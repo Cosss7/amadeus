@@ -159,3 +159,6 @@ vite.config.ts.timestamp-*
 apps/web/dist/
 services/control-plane/web/
 .tina/
+
+# 本地临时文件
+.tmp/
