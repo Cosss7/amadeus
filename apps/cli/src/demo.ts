@@ -86,7 +86,11 @@ try {
       (await board()).cards.find((item: any) => item.id === task.id && item.status === 'review'),
     );
     if (card.latestReport?.state === 'done')
-      await request(`/api/tasks/${task.id}/review`, { projectId, decision: 'approved' });
+      await request(`/api/tasks/${task.id}/review`, {
+        projectId,
+        reportId: card.latestReport.id,
+        decision: 'approved',
+      });
   }
   console.log(JSON.stringify(await board(), null, 2));
   console.log('完整闭环完成；项目数据库：' + db);

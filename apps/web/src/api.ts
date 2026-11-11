@@ -22,6 +22,7 @@ export interface StateView {
 
 export interface RunView {
   id: string;
+  agentId: string;
   state: string;
   startedAt: string | null;
   endedAt: string | null;
@@ -29,7 +30,7 @@ export interface RunView {
   needsReconciliation: boolean;
   diagnostic?: string;
   nodeId: string;
-  handle?: { nativeId: string; metadata?: Record<string, string> };
+  handle?: { nativeId: string; engineId: string; metadata?: Record<string, string> };
   cancellation?: { state: string; admission?: string };
   stop?: { mode: string; root: string; workload: string; sessionUsable: boolean; detail?: string };
 }
@@ -43,6 +44,8 @@ export interface AgentView {
 }
 
 export interface ReportView {
+  id: string;
+  runId: string;
   state: string;
   summary: string;
   decisions: unknown[];
@@ -58,9 +61,11 @@ export interface CardView {
   status: 'todo' | 'doing' | 'review' | 'done';
   kind: 'demand' | 'task';
   assigneeId: string | null;
+  deps: string[] | null;
   planApproved: boolean;
   runs: RunView[];
   latestReport: ReportView | null;
+  latestReview: ApprovalView | null;
   updatedAt: string;
 }
 
@@ -69,7 +74,7 @@ export interface PlanCard {
   title: string;
   description: string;
   acceptance: string[];
-  deps: string[];
+  deps?: string[] | null;
 }
 
 export interface ApprovalView {
@@ -77,7 +82,13 @@ export interface ApprovalView {
   kind: 'plan' | 'final';
   state: string;
   taskId: string | null;
-  payload: { summary?: string; cards?: PlanCard[]; task?: { id: string; title: string }; note?: string };
+  payload: {
+    summary?: string;
+    cards?: PlanCard[];
+    task?: { id: string; title: string };
+    note?: string;
+    reportId?: string;
+  };
   requestedAt: string;
 }
 
@@ -123,20 +134,20 @@ export const api = {
     request<CardView>('/api/cards', { method: 'POST', body: JSON.stringify({ projectId, title, description }) }),
   requestPlan: (projectId: string, taskId: string) =>
     request<{ run: RunView }>('/api/plans', { method: 'POST', body: JSON.stringify({ projectId, taskId }) }),
-  decidePlan: (projectId: string, approvalId: string, decision: 'approved' | 'rejected') =>
+  decidePlan: (projectId: string, approvalId: string, decision: 'approved' | 'rejected', note = '') =>
     request<unknown>(`/api/plans/${approvalId}/decide`, {
       method: 'POST',
-      body: JSON.stringify({ projectId, decision }),
+      body: JSON.stringify({ projectId, decision, note }),
     }),
   dispatch: (projectId: string, taskId: string, resumeFromRunId?: string) =>
     request<unknown>(`/api/tasks/${taskId}/dispatch`, {
       method: 'POST',
       body: JSON.stringify({ projectId, resumeFromRunId }),
     }),
-  review: (projectId: string, taskId: string, decision: 'approved' | 'rejected', note = '') =>
+  review: (projectId: string, taskId: string, reportId: string, decision: 'approved' | 'rejected', note = '') =>
     request<unknown>(`/api/tasks/${taskId}/review`, {
       method: 'POST',
-      body: JSON.stringify({ projectId, decision, note }),
+      body: JSON.stringify({ projectId, reportId, decision, note }),
     }),
 };
 

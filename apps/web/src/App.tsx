@@ -1,14 +1,8 @@
-import { useCallback, useEffect, useState } from 'react';
-import {
-  api,
-  COLUMNS,
-  type AgentView,
-  type ApprovalView,
-  type BoardView,
-  type CardView,
-  type ReportView,
-  type StateView,
-} from './api.ts';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { api, COLUMNS, type AgentView, type BoardView, type CardView, type StateView } from './api.ts';
+import { ApprovalBanner } from './ApprovalBanner.tsx';
+import { CardDetail } from './CardDetail.tsx';
+import { blockedDependencies, elapsed, feedbackNote, isActive, ownerName, runLabel } from './presentation.ts';
 
 export function App() {
   const [state, setState] = useState<StateView | null>(null);
@@ -18,12 +12,22 @@ export function App() {
   const [selected, setSelected] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [boardError, setBoardError] = useState(false);
   const [draft, setDraft] = useState('');
+  const [description, setDescription] = useState('');
   const [agents, setAgents] = useState<AgentView[]>([]);
+  const [mobileColumn, setMobileColumn] = useState<CardView['status']>('todo');
+  const boardRef = useRef<HTMLElement>(null);
+  const descriptionRef = useRef<HTMLDetailsElement>(null);
+  const updating = useRef(false);
+  const revision = useRef(0);
 
   useEffect(() => {
     let alive = true;
+    let loading = false;
     const load = async (): Promise<void> => {
+      if (loading) return;
+      loading = true;
       try {
         const next = await api.state();
         if (!alive) return;
@@ -32,6 +36,8 @@ export function App() {
         setProjectId((current) => current ?? next.projects[0]?.id ?? null);
       } catch {
         if (alive) setConnected(false);
+      } finally {
+        loading = false;
       }
     };
     void load();
@@ -45,15 +51,22 @@ export function App() {
   useEffect(() => {
     if (projectId === null) return;
     let alive = true;
+    let loading = false;
     const load = async (): Promise<void> => {
+      if (loading || updating.current) return;
+      loading = true;
+      const currentRevision = revision.current;
       try {
         const [next, directory] = await Promise.all([api.board(projectId), api.agents(projectId)]);
-        if (alive) {
+        if (alive && currentRevision === revision.current) {
           setBoard(next);
           setAgents(directory);
+          setBoardError(false);
         }
       } catch {
-        // 控制面短暂不可达时保留上一帧。
+        if (alive && currentRevision === revision.current) setBoardError(true);
+      } finally {
+        loading = false;
       }
     };
     void load();
@@ -65,61 +78,86 @@ export function App() {
   }, [projectId]);
 
   const act = useCallback(
-    async (fn: () => Promise<unknown>) => {
-      if (projectId === null) return;
+    async (fn: () => Promise<unknown>): Promise<boolean> => {
+      if (projectId === null || updating.current) return false;
+      updating.current = true;
+      revision.current += 1;
       setBusy(true);
       setError(null);
       try {
         await fn();
         setBoard(await api.board(projectId));
+        setBoardError(false);
+        return true;
       } catch (cause) {
         setError(cause instanceof Error ? cause.message : String(cause));
+        return false;
       } finally {
+        updating.current = false;
+        revision.current += 1;
         setBusy(false);
       }
     },
     [projectId],
   );
 
-  const project = state?.projects.find((item) => item.id === projectId) ?? null;
+  const switchProject = (id: string): void => {
+    if (id === projectId) return;
+    revision.current += 1;
+    setProjectId(id);
+    setSelected(null);
+    setBoard(null);
+    setAgents([]);
+    setBoardError(false);
+    setError(null);
+    setDraft('');
+    setDescription('');
+    setMobileColumn('todo');
+    boardRef.current?.scrollTo({ left: 0 });
+  };
   const createProject = async (): Promise<void> => {
     const name = window.prompt('项目名称')?.trim();
-    if (!name) return;
+    if (!name || updating.current) return;
+    updating.current = true;
     setBusy(true);
     setError(null);
     try {
       const created = await api.createProject(name);
       setState(await api.state());
-      setBoard(null);
-      setSelected(null);
-      setProjectId(created.id);
+      switchProject(created.id);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
     } finally {
+      updating.current = false;
       setBusy(false);
     }
   };
+  const project = state?.projects.find((item) => item.id === projectId) ?? null;
   const cards = board?.cards ?? [];
   const approvals = board?.approvals ?? [];
   const selectedCard = cards.find((card) => card.id === selected) ?? null;
-  const online = state?.nodes.some((node) => node.ready) ?? false;
+  const disabled = busy || !connected || boardError;
+  const openCard = (id: string): void => {
+    setSelected(id);
+    setError(null);
+  };
+  const nodeReady = (id: string): boolean => state?.nodes.some((node) => node.id === id && node.ready) ?? false;
+  const ready = agents.length > 0 && agents.every((agent) => nodeReady(agent.nodeId));
+  const connectionText = !connected ? (state === null ? '正在连接…' : '连接已断开') : ready ? '执行就绪' : '执行未就绪';
 
   return (
     <div className="app">
       <header className="topbar">
         <div className="brand">Tina</div>
-        <nav className="projects">
+        <nav className="projects" aria-label="项目">
           {(state?.projects ?? []).map((item) => (
             <button
               key={item.id}
               type="button"
               disabled={busy}
               className={item.id === projectId ? 'tab active' : 'tab'}
-              onClick={() => {
-                setProjectId(item.id);
-                setSelected(null);
-                setBoard(null);
-              }}
+              aria-current={item.id === projectId ? 'page' : undefined}
+              onClick={() => switchProject(item.id)}
             >
               {item.name}
             </button>
@@ -128,363 +166,219 @@ export function App() {
             ＋项目
           </button>
         </nav>
-        <div className={online && connected ? 'status online' : 'status offline'}>
-          {!connected
-            ? state === null
-              ? '连接控制面…'
-              : '控制面未连接 · 显示上次记录'
-            : online
-              ? `${state!.nodes
-                  .filter((n) => n.ready)
-                  .map((n) => n.name)
-                  .join('/')} 可执行`
-              : '执行节点离线 · 项目可用'}
-        </div>
-        {state !== null && <div className="version">v{state.version}</div>}
+        <details className="connection">
+          <summary className={ready && connected ? 'status online' : 'status offline'}>{connectionText}</summary>
+          <div className="connection-panel">
+            <p>{connected ? '控制面已连接' : '显示上次记录，正在重新连接'}</p>
+            {agents.map((agent) => (
+              <p key={agent.id}>
+                {agent.name} · {state?.nodes.find((node) => node.id === agent.nodeId)?.name ?? '未绑定节点'} ·{' '}
+                {nodeReady(agent.nodeId) ? '就绪' : '未就绪'}
+              </p>
+            ))}
+            {state && <p className="muted">Tina {state.version}</p>}
+          </div>
+        </details>
       </header>
-
-      {error !== null && <div className="banner error">{error}</div>}
-
+      {selectedCard === null && error && (
+        <div className="banner error" role="alert">
+          {error}
+        </div>
+      )}
+      {boardError && selectedCard === null && (
+        <div className="banner error" role="alert">
+          看板暂时无法更新，正在重试。
+        </div>
+      )}
       {approvals.length > 0 && (
-        <section className="approvals">
+        <section className="approvals" aria-label="待批计划">
           {approvals.map((approval) => (
             <ApprovalBanner
               key={approval.id}
               approval={approval}
-              busy={busy || !connected}
-              onDecide={(decision) => act(() => api.decidePlan(projectId!, approval.id, decision))}
+              busy={disabled}
+              onOpenTask={() => openCard(approval.taskId!)}
+              onDecide={(decision, note) => act(() => api.decidePlan(projectId!, approval.id, decision, note))}
             />
           ))}
         </section>
       )}
-
       <form
         className="composer"
         onSubmit={(event) => {
           event.preventDefault();
           const title = draft.trim();
-          if (title === '') return;
+          if (!title) return;
           void act(async () => {
-            await api.createCard(projectId!, title, '');
+            await api.createCard(projectId!, title, description.trim());
             setDraft('');
+            setDescription('');
+            if (descriptionRef.current) descriptionRef.current.open = false;
           });
         }}
       >
-        <input
-          value={draft}
-          onChange={(event) => setDraft(event.target.value)}
-          placeholder={project === null ? '先创建一个项目' : `在「${project.name}」建一张卡`}
-          disabled={project === null || busy || !connected}
-        />
-        <button type="submit" disabled={project === null || busy || !connected || draft.trim() === ''}>
-          建卡
-        </button>
+        <div className="composer-main">
+          <input
+            aria-label="任务标题"
+            value={draft}
+            onChange={(event) => setDraft(event.target.value)}
+            placeholder={project === null ? '先创建一个项目' : `在「${project.name}」建一张卡`}
+            disabled={project === null || disabled}
+          />
+          <button type="submit" disabled={project === null || disabled || !draft.trim()}>
+            建卡
+          </button>
+        </div>
+        {project && (
+          <details ref={descriptionRef} className="composer-description">
+            <summary>补充说明</summary>
+            <textarea
+              aria-label="任务说明"
+              value={description}
+              onChange={(event) => setDescription(event.target.value)}
+              rows={3}
+              disabled={disabled}
+            />
+          </details>
+        )}
       </form>
-
-      <main className="board">
-        {COLUMNS.map((column) => {
-          const columnCards = cards.filter((card) => card.status === column.key);
-          return (
-            <section key={column.key} className="column">
-              <h2>
-                {column.label}
-                <span className="count">{columnCards.length}</span>
-              </h2>
-              {columnCards.length === 0 && <p className="empty">还没有卡片</p>}
-              {columnCards.map((card) => (
-                <button
-                  key={card.id}
-                  type="button"
-                  className={card.id === selected ? 'card selected' : 'card'}
-                  onClick={() => setSelected(card.id === selected ? null : card.id)}
-                >
-                  <span className="card-title">{card.title}</span>
-                  <span className="card-meta">
-                    {card.kind === 'demand' ? '需求' : '任务'}
-                    {card.runs.some((run) => run.state === 'queued') && ' · 等待执行'}
-                    {card.latestReport !== null && ` · 报告 ${card.latestReport.state}`}
-                  </span>
-                </button>
-              ))}
-            </section>
+      <nav className="column-tabs" aria-label="看板状态">
+        {COLUMNS.map((column) => (
+          <button
+            key={column.key}
+            type="button"
+            className={column.key === mobileColumn ? 'active' : ''}
+            aria-current={column.key === mobileColumn ? 'true' : undefined}
+            aria-controls={`column-${column.key}`}
+            onClick={() => {
+              setMobileColumn(column.key);
+              const section = document.getElementById(`column-${column.key}`);
+              const container = boardRef.current;
+              if (section && container)
+                container.scrollTo({
+                  left:
+                    section.getBoundingClientRect().left -
+                    container.getBoundingClientRect().left +
+                    container.scrollLeft,
+                  behavior: 'smooth',
+                });
+            }}
+          >
+            {column.label}
+            <span className="count">{cards.filter((card) => card.status === column.key).length}</span>
+          </button>
+        ))}
+      </nav>
+      <main
+        className="board"
+        ref={boardRef}
+        aria-label="任务看板"
+        onScroll={(event) => {
+          const container = event.currentTarget;
+          const closest = COLUMNS.reduce(
+            (best, column) => {
+              const distance = Math.abs(
+                (document.getElementById(`column-${column.key}`)?.getBoundingClientRect().left ?? 0) -
+                  container.getBoundingClientRect().left,
+              );
+              return distance < best.distance ? { key: column.key, distance } : best;
+            },
+            { key: 'todo' as CardView['status'], distance: Infinity },
           );
-        })}
+          setMobileColumn(closest.key);
+        }}
+      >
+        {COLUMNS.map((column) => (
+          <section
+            key={column.key}
+            id={`column-${column.key}`}
+            className="column"
+            aria-labelledby={`heading-${column.key}`}
+          >
+            <h2 id={`heading-${column.key}`}>
+              {column.label}
+              <span className="count">{cards.filter((card) => card.status === column.key).length}</span>
+            </h2>
+            {cards
+              .filter((card) => card.status === column.key)
+              .map((card) => {
+                const blockers = blockedDependencies(card, cards);
+                const active = card.runs.find(isActive);
+                const pendingPlan = approvals.some((item) => item.taskId === card.id);
+                const note = feedbackNote(card);
+                const attention =
+                  card.status === 'review' || pendingPlan || card.runs.some((run) => run.needsReconciliation);
+                return (
+                  <button
+                    key={card.id}
+                    type="button"
+                    className={card.id === selected ? 'card selected' : 'card'}
+                    onClick={() => openCard(card.id)}
+                  >
+                    <span className="card-top">
+                      <span className="card-title">{card.title}</span>
+                      {attention && (
+                        <span className="attention-dot" role="img" aria-label="需要处理" title="需要处理" />
+                      )}
+                    </span>
+                    <span className="card-meta">
+                      <span className="assignee">{ownerName(card, agents)}</span>
+                      {active?.startedAt && <time dateTime={active.startedAt}>{elapsed(active.startedAt)}</time>}
+                    </span>
+                    {active && active.state !== 'running' && (
+                      <span className="card-note">{runLabel(active.state)}</span>
+                    )}
+                    {!active && card.runs.at(-1)?.state === 'failed' && <span className="card-blocker">执行失败</span>}
+                    {pendingPlan && <span className="card-note">计划待批</span>}
+                    {blockers.length > 0 && (
+                      <span className="card-blocker">等待 {blockers.map((item) => item.title).join('、')} 验收</span>
+                    )}
+                    {!active && note && card.status === 'todo' && !pendingPlan && (
+                      <span className="card-note">退回：{note}</span>
+                    )}
+                    {!active &&
+                      (card.status === 'review' || !note) &&
+                      card.latestReport?.state === 'blocked' &&
+                      card.status !== 'done' && <span className="card-blocker">{card.latestReport.summary}</span>}
+                    {card.runs.some((run) => run.needsReconciliation) && (
+                      <span className="card-blocker">执行结果待核查</span>
+                    )}
+                  </button>
+                );
+              })}
+          </section>
+        ))}
       </main>
-
-      {selectedCard !== null && (
+      {board && cards.length === 0 && <p className="empty-project">写下一件要做的事，创建第一张卡。</p>}
+      {!board && project && !boardError && (
+        <p className="empty-project" role="status">
+          正在加载看板…
+        </p>
+      )}
+      {selectedCard && (
         <CardDetail
           key={selectedCard.id}
           card={selectedCard}
+          cards={cards}
           projectId={projectId!}
           agents={agents}
           nodes={state?.nodes ?? []}
-          busy={busy || !connected}
+          approval={approvals.find((item) => item.taskId === selectedCard.id) ?? null}
+          busy={disabled}
+          error={error ?? (boardError ? '看板暂时无法更新，正在重试。' : null)}
           onClose={() => setSelected(null)}
+          onOpenCard={openCard}
           onPlan={() => act(() => api.requestPlan(projectId!, selectedCard.id))}
+          onDecidePlan={(id, decision, note) => act(() => api.decidePlan(projectId!, id, decision, note))}
           onDispatch={(resume) => act(() => api.dispatch(projectId!, selectedCard.id, resume))}
           onAssign={(id) => act(() => api.assign(projectId!, selectedCard.id, id))}
           onCancel={(id) => act(() => api.cancel(projectId!, id))}
           onReconcile={(id) => act(() => api.reconcile(projectId!, id))}
-          onReview={(decision) => act(() => api.review(projectId!, selectedCard.id, decision))}
+          onReview={(reportId, decision, note) =>
+            act(() => api.review(projectId!, selectedCard.id, reportId, decision, note))
+          }
         />
       )}
     </div>
   );
-}
-
-function ApprovalBanner(props: {
-  approval: ApprovalView;
-  busy: boolean;
-  onDecide: (decision: 'approved' | 'rejected') => void;
-}) {
-  const { approval, busy, onDecide } = props;
-  const cards = approval.payload.cards ?? [];
-  return (
-    <article className="approval">
-      <div className="approval-head">
-        <strong>计划待批</strong>
-        <span className="muted">{approval.payload.task?.title ?? ''}</span>
-      </div>
-      {approval.payload.summary !== undefined && <p className="approval-summary">{approval.payload.summary}</p>}
-      <ol className="approval-cards">
-        {cards.map((card) => (
-          <li key={card.key}>
-            <span className="card-title">{card.title}</span>
-            <ul className="acceptance">
-              {card.acceptance.map((item) => (
-                <li key={item}>{item}</li>
-              ))}
-            </ul>
-          </li>
-        ))}
-      </ol>
-      <div className="approval-actions">
-        <button type="button" disabled={busy} onClick={() => onDecide('approved')}>
-          批准
-        </button>
-        <button type="button" className="ghost" disabled={busy} onClick={() => onDecide('rejected')}>
-          打回
-        </button>
-      </div>
-    </article>
-  );
-}
-
-function CardDetail(props: {
-  card: CardView;
-  projectId: string;
-  agents: AgentView[];
-  nodes: StateView['nodes'];
-  busy: boolean;
-  onClose: () => void;
-  onPlan: () => void;
-  onDispatch: (resume?: string) => void;
-  onAssign: (id: string) => void;
-  onCancel: (id: string) => void;
-  onReconcile: (id: string) => void;
-  onReview: (decision: 'approved' | 'rejected') => void;
-}) {
-  const { card, busy, onClose, onPlan, onDispatch, onReview } = props;
-  const [historyId, setHistoryId] = useState('');
-  const [history, setHistory] = useState<ReportView | null>(null);
-  const [historyError, setHistoryError] = useState('');
-  useEffect(() => {
-    if (!historyId) return;
-    let alive = true;
-    setHistory(null);
-    setHistoryError('');
-    void api
-      .run(props.projectId, historyId)
-      .then((value) => {
-        if (alive) setHistory(value.report);
-      })
-      .catch((error: unknown) => {
-        if (alive) setHistoryError(String(error));
-      });
-    return () => {
-      alive = false;
-    };
-  }, [historyId, props.projectId, card.updatedAt]);
-  const report = historyId ? history : card.latestReport;
-  const active = card.runs.some((run) => ['queued', 'dispatched', 'running'].includes(run.state));
-  const canPlan = card.kind === 'demand' && !card.planApproved && !active;
-  const canDispatch =
-    card.kind === 'task' &&
-    card.planApproved &&
-    card.status !== 'done' &&
-    !active &&
-    !card.runs.some((run) => run.needsReconciliation);
-  const canReview = card.status === 'review';
-  const latest = card.runs.at(-1);
-
-  return (
-    <aside className="detail">
-      <header>
-        <h3>{card.title}</h3>
-        <button type="button" className="ghost" onClick={onClose}>
-          关闭
-        </button>
-      </header>
-      <p className="muted">
-        {card.kind === 'demand' ? '需求卡' : '任务卡'} · {card.id}
-      </p>
-      {card.description !== '' && <pre className="description">{card.description}</pre>}
-      {card.kind === 'task' && (
-        <label>
-          执行 Agent{' '}
-          <select
-            aria-label="执行 Agent"
-            disabled={busy || active}
-            value={card.assigneeId ?? ''}
-            onChange={(event) => props.onAssign(event.target.value)}
-          >
-            {!props.agents.some((agent) => agent.id === card.assigneeId) && (
-              <option value={card.assigneeId ?? ''}>{card.assigneeId ?? '选择 Worker'}</option>
-            )}
-            {props.agents
-              .filter((agent) => agent.role === 'worker')
-              .map((agent) => (
-                <option key={agent.id} value={agent.id}>
-                  {agent.name} · {agent.engineId} ·{' '}
-                  {props.nodes.some((node) => node.id === agent.nodeId && node.ready) ? '在线' : '未就绪'}
-                </option>
-              ))}
-          </select>
-        </label>
-      )}
-
-      <h4>Run</h4>
-      {card.runs.length === 0 ? (
-        <p className="muted">还没有跑过</p>
-      ) : (
-        <ul className="runs">
-          {card.runs.map((run) => (
-            <li key={run.id}>
-              <span className={`pill ${run.state}`}>{run.state}</span>
-              {run.state === 'queued' && <span className="muted"> 等待执行服务接单</span>}
-              {run.error !== null && <span className="muted"> {run.error}</span>}
-              {run.cancellation && (
-                <p>
-                  取消请求：{run.cancellation.state}（{run.cancellation.admission ?? '等待回执'}）
-                </p>
-              )}
-              {run.needsReconciliation && (
-                <p className="banner error">
-                  待核查：{run.diagnostic || '执行或清理结果尚未确认，请核查工作目录和外部状态。'}
-                </p>
-              )}
-              {run.stop && (
-                <p className="muted">
-                  停止方式 {run.stop.mode} · 主进程 {run.stop.root} · 工具进程 {run.stop.workload} ·{' '}
-                  {run.stop.sessionUsable ? '会话可继续' : '续跑需恢复原生会话'}
-                </p>
-              )}
-              {['queued', 'dispatched', 'running'].includes(run.state) && (
-                <button type="button" disabled={busy || !!run.cancellation} onClick={() => props.onCancel(run.id)}>
-                  {run.state === 'queued' ? '撤回排队' : '请求取消'}
-                </button>
-              )}
-              {run.needsReconciliation && (
-                <button type="button" disabled={busy} onClick={() => props.onReconcile(run.id)}>
-                  重新对账
-                </button>
-              )}
-            </li>
-          ))}
-        </ul>
-      )}
-
-      <h4>报告</h4>
-      {card.runs.length > 1 && (
-        <select aria-label="报告版本" value={historyId} onChange={(event) => setHistoryId(event.target.value)}>
-          <option value="">最新报告</option>
-          {card.runs.map((run, index) => (
-            <option key={run.id} value={run.id}>
-              第 {index + 1} 次 · {run.state}
-            </option>
-          ))}
-        </select>
-      )}
-      {historyError && <p className="banner error">{historyError}</p>}
-      {report === null ? (
-        <p className="muted">还没有报告</p>
-      ) : (
-        <div className="report">
-          <div>
-            <span className={`pill ${report.state}`}>{report.state}</span>
-            {report.generated && <span className="muted">（控制面兜底生成）</span>}
-          </div>
-          <p>{report.summary}</p>
-          {report.blockers.length > 0 && (
-            <>
-              <h5>卡住的地方</h5>
-              <ul>
-                {report.blockers.map((item, index) => (
-                  <li key={index}>{String(item)}</li>
-                ))}
-              </ul>
-            </>
-          )}
-          {report.decisions.length > 0 && (
-            <>
-              <h5>做过的判断</h5>
-              <ul>
-                {report.decisions.map((item, index) => (
-                  <li key={index}>{String(item)}</li>
-                ))}
-              </ul>
-            </>
-          )}
-          {report.artifacts.length > 0 && (
-            <>
-              <h5>产物</h5>
-              <ul>
-                {report.artifacts.map((item, index) => (
-                  <li key={index}>{describeArtifact(item)}</li>
-                ))}
-              </ul>
-            </>
-          )}
-        </div>
-      )}
-
-      <div className="detail-actions">
-        {canPlan && (
-          <button type="button" disabled={busy} onClick={onPlan}>
-            让 Router 拆卡
-          </button>
-        )}
-        {canDispatch && (
-          <button type="button" disabled={busy} onClick={() => onDispatch()}>
-            派给 worker
-          </button>
-        )}
-        {canDispatch && latest?.handle && latest.handle.metadata?.resume !== 'false' && (
-          <button type="button" disabled={busy} onClick={() => onDispatch(latest.id)}>
-            恢复原生会话续跑
-          </button>
-        )}
-        {canReview && (
-          <>
-            <button type="button" disabled={busy} onClick={() => onReview('approved')}>
-              终审通过
-            </button>
-            <button type="button" className="ghost" disabled={busy} onClick={() => onReview('rejected')}>
-              打回
-            </button>
-          </>
-        )}
-      </div>
-    </aside>
-  );
-}
-
-function describeArtifact(item: unknown): string {
-  if (typeof item === 'string') return item;
-  if (typeof item === 'object' && item !== null) {
-    const artifact = item as { path?: unknown; note?: unknown };
-    const path = typeof artifact.path === 'string' ? artifact.path : JSON.stringify(item);
-    return typeof artifact.note === 'string' ? `${path} — ${artifact.note}` : path;
-  }
-  return String(item);
 }

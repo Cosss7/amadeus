@@ -135,8 +135,9 @@ type Job struct {
 
 type CardView struct {
 	Task
-	Runs         []Run   `json:"runs"`
-	LatestReport *Report `json:"latestReport"`
+	Runs         []Run     `json:"runs"`
+	LatestReport *Report   `json:"latestReport"`
+	LatestReview *Approval `json:"latestReview"`
 }
 type Board struct {
 	ProjectID string     `json:"projectId"`
@@ -165,6 +166,7 @@ type Plan struct {
 }
 type planPayload struct {
 	Plan
+	Note string `json:"note,omitempty"`
 	Task struct {
 		ID    string `json:"id"`
 		Title string `json:"title"`

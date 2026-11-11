@@ -133,7 +133,11 @@ try {
     );
     assert.ok(card.runs.every((run) => run.nodeId === 'worker-linux'));
     if (card.latestReport.state === 'done')
-      await request('/api/tasks/' + task.id + '/review', { projectId, decision: 'approved' });
+      await request('/api/tasks/' + task.id + '/review', {
+        projectId,
+        reportId: card.latestReport.id,
+        decision: 'approved',
+      });
   }
   const final = await board();
   assert.equal(final.cards.find((card) => card.id === demand.id).runs[0].nodeId, 'router-windows');

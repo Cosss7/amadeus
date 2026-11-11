@@ -42,7 +42,8 @@ tinad 在 /ws/tinad 握手时携带 Authorization 与 X-Tina-Node。随后注册
 - 需求卡在计划批准后完成。Worker 任务必须来自已批计划；依赖任务经人终审完成后才能派发，同一卡片不能有两个活跃 Run。
 - queued、dispatched、running 都是活跃尝试。命令回执不填写 startedAt；收到 activity.started 才记录实际开始。
 - 终态 Run 的任务进入评审；blocked 报告保留给人判断。确定性失败且缺少有效报告时，由控制面生成带 generated 标记的兜底报告。
-- 人终审针对最近一次已结束尝试的报告，不能在新尝试运行时终审旧报告。状态推导保留 manualOverride。
+- 人终审必须提交正在查看的 reportId；控制面在同一事务内确认它属于该任务最新一次已结束尝试，拒绝旧报告、已验收报告和存在新活跃尝试时的验收。状态推导保留 manualOverride。
+- 打回计划或交付时必须填写修改意见。交付打回后任务回到待办；下一次 Worker 执行（含原生会话恢复）携带修改意见。计划打回后再次请求 Router 时携带计划修改意见。看板的 latestReview 返回对应任务最近一次已决定的计划审批或终审，报告归属由 payload.reportId 标明。
 - 模型输出不能指定权威报告 ID、Run ID 或 generated 标记。已有有效报告不因后续引擎失败被兜底文本覆盖；原生用量单独保存为 engineUsage。
 
 控制面使用 human:local 记录单账号操作来源。项目业务授权与机器所有者授予的执行权限分别校验。
@@ -67,16 +68,16 @@ Router 的显式记忆在控制面保存，并与项目事实一起提供给 Rou
 | `POST /api/nodes/enroll` | `{nodeId,name,token}` 在控制面主机登记节点身份 |
 | `GET /api/projects/{id}/agents` | 读取项目 Agent 配置 |
 | `PUT /api/projects/{id}/agents/{agent}` | `{name,engineId,nodeId,cwd,model?,options?}` 修改配置与绑定 |
-| `GET /api/board?project=...` | 看板、历史 Run、最新报告与待批计划 |
+| `GET /api/board?project=...` | 看板、历史 Run、最新报告、每卡 latestReview 与待批计划 |
 | `GET /api/runs/{id}?project=...` | 指定历史尝试及其报告 |
 | `PUT /api/tasks/{id}/assignee` | `{projectId,agentId}` 指派本项目 Worker；存在活跃尝试时拒绝 |
 | `POST /api/cards` | `{projectId,title,description?}` 创建需求卡 |
 | `POST /api/plans` | `{projectId,taskId}` 排队 Router Run，202 返回 `{run,task}` |
-| `POST /api/plans/{id}/decide` | `{projectId,decision}` 批准或拒绝计划 |
+| `POST /api/plans/{id}/decide` | `{projectId,decision,note?}` 批准或拒绝计划；拒绝时 note 必填 |
 | `POST /api/tasks/{id}/dispatch` | `{projectId,resumeFromRunId?}` 校验依赖并排队 Worker Run，返回 202 |
 | `POST /api/runs/{id}/cancel` | `{projectId,reason?}` 记录取消请求 |
 | `POST /api/runs/{id}/reconcile` | `{projectId}` 请求核查已派发尝试 |
-| `POST /api/tasks/{id}/review` | `{projectId,decision,note?}` 人终审 |
+| `POST /api/tasks/{id}/review` | `{projectId,reportId,decision,note?}` 验收指定的最新交付；拒绝时 note 必填 |
 | `GET /api/events?project=...` | 产品事件 |
 | `GET /api/queue?project=...` | 尚未发送的执行请求 |
 

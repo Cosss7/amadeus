@@ -74,8 +74,7 @@ func (s *Service) ConfigureAgent(ctx context.Context, projectID, agentID, name, 
 			return err
 		}
 		for _, prior := range attempts {
-			unproven := prior.InstanceID != "" && terminal(prior.State) && prior.Admission != p.Rejected && (prior.Stop == nil || !prior.Stop.ConfirmsStop())
-			if prior.State == "dispatched" || prior.State == "running" || prior.NeedsReconciliation || unproven {
+			if prior.State == "dispatched" || prior.State == "running" || prior.NeedsReconciliation || cleanupPending(prior) {
 				return problem("conflict", "Agent has unresolved execution or cleanup; reconcile it before changing execution configuration")
 			}
 		}
@@ -167,7 +166,7 @@ func (s *Service) Dispatch(ctx context.Context, projectID, taskID, actor string,
 			return err
 		}
 		for _, prior := range previous {
-			if prior.InstanceID != "" && terminal(prior.State) && prior.Admission != p.Rejected && (prior.Stop == nil || !prior.Stop.ConfirmsStop()) {
+			if cleanupPending(prior) {
 				return problem("conflict", "Prior workload cleanup is not confirmed; reconcile before retrying")
 			}
 		}
@@ -232,6 +231,25 @@ func enqueue(ctx context.Context, tx *sql.Tx, task Task, role, purpose, actor st
 		return Queued{}, err
 	}
 	job := Job{CommandID: run.CommandID, RunID: run.ID, ProjectID: run.ProjectID, AgentID: agent.ID, State: "queued", Prompt: prompt(task, purpose)}
+	kind := "final"
+	if purpose == "plan" {
+		kind = "plan"
+	}
+	review, err := latestDecision(ctx, tx, task.ID, kind)
+	if err != nil {
+		return Queued{}, err
+	}
+	if review != nil && review.State == "rejected" {
+		var feedback struct {
+			Note string `json:"note"`
+		}
+		if err := json.Unmarshal(review.Payload, &feedback); err != nil {
+			return Queued{}, err
+		}
+		if feedback.Note != "" {
+			job.Prompt += "\n\n人工退回的修改要求：\n" + feedback.Note + "\n请根据这些要求修正后重新提交。"
+		}
+	}
 	job.Resume = handle
 	if err := save(ctx, tx, "insert into execution_request(command_id,run_id,project_id,state,body) values(?,?,?,?,?)", job, job.CommandID, run.ID, run.ProjectID, job.State); err != nil {
 		return Queued{}, err
@@ -245,10 +263,14 @@ func enqueue(ctx context.Context, tx *sql.Tx, task Task, role, purpose, actor st
 	return Queued{Run: run, Task: task}, nil
 }
 
-func (s *Service) DecidePlan(ctx context.Context, projectID, approvalID, decision, actor string) (Decision, error) {
+func (s *Service) DecidePlan(ctx context.Context, projectID, approvalID, decision, note, actor string) (Decision, error) {
 	result := Decision{Tasks: []Task{}}
 	if decision != "approved" && decision != "rejected" {
 		return result, problem("invalid_argument", "decision must be approved or rejected")
+	}
+	note = strings.TrimSpace(note)
+	if decision == "rejected" && note == "" {
+		return result, problem("invalid_argument", "请填写需要修改的内容")
 	}
 	err := s.change(ctx, func(tx *sql.Tx) error {
 		a, err := one[Approval](ctx, tx, "select body from approval where id=? and project_id=?", approvalID, projectID)
@@ -265,6 +287,11 @@ func (s *Service) DecidePlan(ctx context.Context, projectID, approvalID, decisio
 		if err := validatePlan(plan.Plan); err != nil {
 			return problem("invalid_argument", err.Error())
 		}
+		plan.Note = note
+		a.Payload, err = json.Marshal(plan)
+		if err != nil {
+			return err
+		}
 		t := now()
 		a.State, a.DecidedAt, a.DecidedBy = decision, &t, &actor
 		if err := save(ctx, tx, "update approval set state=?1,body=?3 where id=?2", a, a.State, a.ID); err != nil {
@@ -275,7 +302,11 @@ func (s *Service) DecidePlan(ctx context.Context, projectID, approvalID, decisio
 			return err
 		}
 		if decision == "rejected" {
-			return nil
+			demand, err := requireTask(ctx, tx, projectID, a.TaskID)
+			if err != nil {
+				return err
+			}
+			return refresh(ctx, tx, &demand)
 		}
 		worker, err := one[Agent](ctx, tx, "select body from agent where project_id=? and role='worker' order by rowid limit 1", projectID)
 		if err != nil {
@@ -309,10 +340,17 @@ func (s *Service) DecidePlan(ctx context.Context, projectID, approvalID, decisio
 	return result, err
 }
 
-func (s *Service) Review(ctx context.Context, projectID, taskID, decision, note, actor string) (Task, error) {
+func (s *Service) Review(ctx context.Context, projectID, taskID, reportID, decision, note, actor string) (Task, error) {
 	var task Task
 	if decision != "approved" && decision != "rejected" {
 		return task, problem("invalid_argument", "decision must be approved or rejected")
+	}
+	if strings.TrimSpace(reportID) == "" {
+		return task, problem("invalid_argument", "请选择需要验收的报告")
+	}
+	note = strings.TrimSpace(note)
+	if decision == "rejected" && note == "" {
+		return task, problem("invalid_argument", "请填写需要修改的内容")
 	}
 	err := s.change(ctx, func(tx *sql.Tx) error {
 		var err error
@@ -333,6 +371,16 @@ func (s *Service) Review(ctx context.Context, projectID, taskID, decision, note,
 		report, err := one[Report](ctx, tx, "select body from report where run_id=?", runs[len(runs)-1].ID)
 		if err != nil {
 			return err
+		}
+		if report.ID != reportID {
+			return problem("conflict", "报告已更新，请查看最新报告后再验收")
+		}
+		var decided int
+		if err := tx.QueryRowContext(ctx, "select count(*) from approval where task_id=? and kind='final' and json_extract(body,'$.payload.reportId')=?", task.ID, reportID).Scan(&decided); err != nil {
+			return err
+		}
+		if decided != 0 {
+			return problem("conflict", "这份报告已验收，请根据修改要求重新执行")
 		}
 		payload, err := json.Marshal(map[string]any{"reportId": report.ID, "summary": report.Summary, "note": note})
 		if err != nil {
@@ -358,6 +406,18 @@ func terminal(state string) bool {
 	return state == "completed" || state == "failed" || state == "cancelled"
 }
 
+func cleanupPending(run Run) bool {
+	return run.InstanceID != "" && terminal(run.State) && run.Admission != p.Rejected && (run.Stop == nil || !run.Stop.ConfirmsStop())
+}
+
+func latestDecision(ctx context.Context, tx *sql.Tx, taskID, kind string) (*Approval, error) {
+	decisions, err := many[Approval](ctx, tx, "select body from approval where task_id=? and kind=? and state in ('approved','rejected') order by rowid desc limit 1", taskID, kind)
+	if err != nil || len(decisions) == 0 {
+		return nil, err
+	}
+	return &decisions[0], nil
+}
+
 func refresh(ctx context.Context, tx *sql.Tx, task *Task) error {
 	if !task.ManualOverride {
 		task.Status = "todo"
@@ -366,23 +426,38 @@ func refresh(ctx context.Context, tx *sql.Tx, task *Task) error {
 				task.Status = "done"
 			}
 		} else {
-			var approved, active, reports int
-			if err := tx.QueryRowContext(ctx, "select count(*) from approval where task_id=? and kind='final' and state='approved'", task.ID).Scan(&approved); err != nil {
-				return err
-			}
+			var active int
 			if err := tx.QueryRowContext(ctx, "select count(*) from run where task_id=? and state in ('queued','dispatched','running')", task.ID).Scan(&active); err != nil {
 				return err
 			}
-			if err := tx.QueryRowContext(ctx, "select count(*) from report join run on report.run_id=run.id where run.task_id=? and run.state in ('completed','failed','cancelled')", task.ID).Scan(&reports); err != nil {
+			reports, err := many[Report](ctx, tx, "select body from report where run_id=(select id from run where task_id=? order by rowid desc limit 1)", task.ID)
+			if err != nil {
 				return err
 			}
 			switch {
-			case approved > 0:
-				task.Status = "done"
 			case active > 0:
 				task.Status = "doing"
-			case reports > 0:
+			case len(reports) > 0:
 				task.Status = "review"
+				review, err := latestDecision(ctx, tx, task.ID, "final")
+				if err != nil {
+					return err
+				}
+				if review != nil {
+					var target struct {
+						ReportID string `json:"reportId"`
+					}
+					if err := json.Unmarshal(review.Payload, &target); err != nil {
+						return err
+					}
+					if target.ReportID == reports[0].ID {
+						if review.State == "approved" {
+							task.Status = "done"
+						} else {
+							task.Status = "todo"
+						}
+					}
+				}
 			}
 		}
 	}
@@ -406,6 +481,14 @@ func (s *Service) Board(ctx context.Context, projectID string) (Board, error) {
 			if err != nil {
 				return err
 			}
+			for index := range runs {
+				if cleanupPending(runs[index]) {
+					runs[index].NeedsReconciliation = true
+					if runs[index].Diagnostic == "" {
+						runs[index].Diagnostic = "执行已结束，进程清理结果尚未确认，请核查后再继续执行。"
+					}
+				}
+			}
 			card := CardView{Task: task, Runs: runs}
 			if len(runs) > 0 {
 				reports, err := many[Report](ctx, tx, "select body from report where run_id=?", runs[len(runs)-1].ID)
@@ -415,6 +498,14 @@ func (s *Service) Board(ctx context.Context, projectID string) (Board, error) {
 				if len(reports) > 0 {
 					card.LatestReport = &reports[0]
 				}
+			}
+			kind := "final"
+			if task.Kind == "demand" {
+				kind = "plan"
+			}
+			card.LatestReview, err = latestDecision(ctx, tx, task.ID, kind)
+			if err != nil {
+				return err
 			}
 			b.Cards = append(b.Cards, card)
 		}

@@ -27,7 +27,7 @@ interface Card {
   kind: string;
   status: string;
   runs: Run[];
-  latestReport: { state: string; summary: string } | null;
+  latestReport: { id: string; state: string; summary: string } | null;
 }
 interface Board {
   cards: Card[];
@@ -195,8 +195,14 @@ test('双 tinad 闭环、取消恢复、控制面重启与节点崩溃对账', a
   assert.equal(resumed.sessionId, cancelled.sessionId);
   assert.equal(resumed.handle?.nativeId, cancelled.handle?.nativeId, 'resume must retain native history');
   await send('POST', `/api/runs/${hung.run.id}/cancel`, { projectId, reason: '迟到的重复取消' });
-  assert.equal((await board()).cards.find((c) => c.id === first.id)!.runs.at(-1)!.state, 'completed');
-  await send('POST', `/api/tasks/${first.id}/review`, { projectId, decision: 'approved' });
+  const completed = (await board()).cards.find((c) => c.id === first.id)!;
+  assert.equal(completed.runs.at(-1)!.state, 'completed');
+  assert.ok(completed.latestReport);
+  await send('POST', `/api/tasks/${first.id}/review`, {
+    projectId,
+    reportId: completed.latestReport.id,
+    decision: 'approved',
+  });
   await send('POST', `/api/tasks/${second.id}/dispatch`, { projectId });
   const finished = await waitFor(async () => {
     const b = await board();

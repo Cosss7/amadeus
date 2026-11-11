@@ -28,6 +28,37 @@ func TestRebindingWaitsForCleanupSoOldNodeCanStillReconcile(t *testing.T) {
 	}
 }
 
+func TestBoardExposesPendingCleanupAndKeepsReconciliationReachable(t *testing.T) {
+	s, _, dispatch := executionSetup(t)
+	result := p.Result{Execution: dispatch.Execution, CommandID: dispatch.CommandID, InstanceID: "instance", Seq: 1, OccurredAt: time.Now().UTC(), State: p.Completed, Output: goodPlan}
+	if err := s.Receive(testCtx, "node", p.Frame{ID: "completed", Message: &result}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.NodeOffline(testCtx, "node"); err != nil {
+		t.Fatal(err)
+	}
+	board, err := s.Board(testCtx, "p")
+	if err != nil || !board.Cards[0].Runs[0].NeedsReconciliation || board.Cards[0].Runs[0].Diagnostic == "" {
+		t.Fatal("the board hid cleanup uncertainty after the terminal result", board, err)
+	}
+	stored, err := s.GetRun(testCtx, "p", dispatch.Execution.RunID)
+	if err != nil || stored.NeedsReconciliation || stored.Diagnostic != "" {
+		t.Fatal("reading the board wrote derived cleanup state into the run", stored, err)
+	}
+	requested, err := s.RequestReconciliation(testCtx, "p", dispatch.Execution.RunID, "human")
+	if err != nil || !requested.NeedsReconciliation {
+		t.Fatal("pending cleanup could not be reconciled", requested, err)
+	}
+	stop := p.Event{Execution: dispatch.Execution, CommandID: dispatch.CommandID, InstanceID: "instance", Seq: 2, OccurredAt: time.Now().UTC(), Kind: p.StopReported, Stop: &p.StopEvidence{Mode: p.InterruptProcess, ActivityStopped: true, Root: p.ExitExited, Workload: p.ExitExited}}
+	if err := s.Receive(testCtx, "node", p.Frame{ID: "cleanup", Message: &stop}); err != nil {
+		t.Fatal(err)
+	}
+	board, err = s.Board(testCtx, "p")
+	if err != nil || board.Cards[0].Runs[0].NeedsReconciliation || board.Cards[0].Runs[0].Diagnostic != "" {
+		t.Fatal("confirmed stop did not clear cleanup uncertainty", board, err)
+	}
+}
+
 func TestHistoricalReportsAndReassignmentRespectProjectAndActiveRun(t *testing.T) {
 	s := openTest(t, ":memory:")
 	task := planned(t, s, "p")

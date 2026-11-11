@@ -86,7 +86,9 @@ func TestProjectAPIRemainsAvailableWithoutAnyNode(t *testing.T) {
 	if err := store.RecordOutcome(context.Background(), queued.Run.ID, `{"state":"blocked","summary":"缺少 API key","blockers":["权限不足"]}`, ""); err != nil {
 		t.Fatal(err)
 	}
-	call(t, server, "POST", "/api/tasks/"+decision.Tasks[0].ID+"/review", `{"projectId":"`+p.ID+`","decision":"approved","note":"确认交付范围"}`, 200, &task)
+	var detail project.RunDetail
+	call(t, server, "GET", "/api/runs/"+queued.Run.ID+"?project="+p.ID, "", 200, &detail)
+	call(t, server, "POST", "/api/tasks/"+decision.Tasks[0].ID+"/review", `{"projectId":"`+p.ID+`","reportId":"`+detail.Report.ID+`","decision":"approved","note":"确认交付范围"}`, 200, &task)
 	if task.Status != "done" {
 		t.Fatal(task)
 	}
@@ -113,6 +115,88 @@ func TestNodeRegistrationCannotCreateOrReassignProjects(t *testing.T) {
 		}
 	}
 	call(t, server, "GET", "/api/board?project=injected", "", 404, nil)
+}
+
+func TestReviewAPIRequiresTheCurrentReportAndRevisionFeedback(t *testing.T) {
+	store, server := testAPI(t)
+	ctx := context.Background()
+	p, err := store.CreateProject(ctx, "p", "项目", "human")
+	if err != nil {
+		t.Fatal(err)
+	}
+	demand, err := store.CreateDemand(ctx, p.ID, "需求", "描述", "human")
+	if err != nil {
+		t.Fatal(err)
+	}
+	router, err := store.RequestPlan(ctx, p.ID, demand.ID, "human")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.RecordOutcome(ctx, router.Run.ID, `{"summary":"计划","cards":[{"key":"a","title":"实现","acceptance":["验证通过"],"deps":[]}]}`, ""); err != nil {
+		t.Fatal(err)
+	}
+	board, err := store.Board(ctx, p.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	planPath := "/api/plans/" + board.Approvals[0].ID + "/decide"
+	call(t, server, "POST", planPath, `{"projectId":"p","decision":"rejected","note":" "}`, 400, nil)
+	call(t, server, "POST", planPath, `{"projectId":"p","decision":"rejected","note":"补充验收步骤"}`, 200, nil)
+	router, err = store.RequestPlan(ctx, p.ID, demand.ID, "human")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.RecordOutcome(ctx, router.Run.ID, `{"summary":"修订计划","cards":[{"key":"a","title":"实现","acceptance":["验证通过"],"deps":[]}]}`, ""); err != nil {
+		t.Fatal(err)
+	}
+	board, err = store.Board(ctx, p.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	decision, err := store.DecidePlan(ctx, p.ID, board.Approvals[0].ID, "approved", "", "human")
+	if err != nil {
+		t.Fatal(err)
+	}
+	task := decision.Tasks[0]
+	first, err := store.Dispatch(ctx, p.ID, task.ID, "human")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.RecordOutcome(ctx, first.Run.ID, `{"state":"done","summary":"首次交付"}`, ""); err != nil {
+		t.Fatal(err)
+	}
+	prior, err := store.InspectRun(ctx, p.ID, first.Run.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reviewPath := "/api/tasks/" + task.ID + "/review"
+	call(t, server, "POST", reviewPath, `{"projectId":"p","decision":"approved"}`, 400, nil)
+	call(t, server, "POST", reviewPath, `{"projectId":"p","reportId":"another-report","decision":"approved"}`, 409, nil)
+	call(t, server, "POST", reviewPath, `{"projectId":"p","reportId":"`+prior.Report.ID+`","decision":"rejected"}`, 400, nil)
+	call(t, server, "POST", reviewPath, `{"projectId":"p","reportId":"`+prior.Report.ID+`","decision":"rejected","note":"补充空态处理"}`, 200, &task)
+	if task.Status != "todo" {
+		t.Fatal("rejected card did not return to todo", task)
+	}
+	call(t, server, "GET", "/api/board?project=p", "", 200, &board)
+	if board.Cards[1].LatestReview == nil || !strings.Contains(string(board.Cards[1].LatestReview.Payload), "补充空态处理") {
+		t.Fatal("board omitted revision feedback", board)
+	}
+	second, err := store.Dispatch(ctx, p.ID, task.ID, "human")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.RecordOutcome(ctx, second.Run.ID, `{"state":"done","summary":"修订交付"}`, ""); err != nil {
+		t.Fatal(err)
+	}
+	current, err := store.InspectRun(ctx, p.ID, second.Run.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	call(t, server, "POST", reviewPath, `{"projectId":"p","reportId":"`+prior.Report.ID+`","decision":"approved"}`, 409, nil)
+	call(t, server, "POST", reviewPath, `{"projectId":"p","reportId":"`+current.Report.ID+`","decision":"approved"}`, 200, &task)
+	if task.Status != "done" {
+		t.Fatal(task)
+	}
 }
 
 func TestAPIRejectsMalformedInputAndCrossProjectMutations(t *testing.T) {

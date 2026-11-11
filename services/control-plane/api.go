@@ -135,7 +135,7 @@ func (a *API) decidePlan(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	v, err := a.projects.DecidePlan(r.Context(), stringField(body, "projectId"), r.PathValue("id"), stringField(body, "decision"), "human:local")
+	v, err := a.projects.DecidePlan(r.Context(), stringField(body, "projectId"), r.PathValue("id"), stringField(body, "decision"), stringField(body, "note"), "human:local")
 	a.reply(w, v, err, 200)
 }
 func (a *API) dispatchTask(w http.ResponseWriter, r *http.Request) {
@@ -151,7 +151,7 @@ func (a *API) reviewTask(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	v, err := a.projects.Review(r.Context(), stringField(body, "projectId"), r.PathValue("id"), stringField(body, "decision"), stringField(body, "note"), "human:local")
+	v, err := a.projects.Review(r.Context(), stringField(body, "projectId"), r.PathValue("id"), stringField(body, "reportId"), stringField(body, "decision"), stringField(body, "note"), "human:local")
 	a.reply(w, v, err, 200)
 }
 func (a *API) reply(w http.ResponseWriter, value any, err error, status int) {

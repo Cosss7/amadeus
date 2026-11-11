@@ -50,7 +50,7 @@ func planned(t *testing.T, s *Service, projectID string) Task {
 	if err != nil {
 		t.Fatal(err)
 	}
-	d, err := s.DecidePlan(testCtx, projectID, b.Approvals[0].ID, "approved", "human")
+	d, err := s.DecidePlan(testCtx, projectID, b.Approvals[0].ID, "approved", "", "human")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -98,7 +98,7 @@ func TestProjectQueueAndApprovalsSurviveRestartWithoutNodes(t *testing.T) {
 	approvalID := b.Approvals[0].ID
 	s.Close()
 	s = openTest(t, path)
-	d, err := s.DecidePlan(testCtx, "p", approvalID, "approved", "human")
+	d, err := s.DecidePlan(testCtx, "p", approvalID, "approved", "", "human")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -121,7 +121,7 @@ func TestProjectQueueAndApprovalsSurviveRestartWithoutNodes(t *testing.T) {
 	if board.Cards[1].Status != "review" || board.Cards[1].LatestReport.Summary != "实现完成" {
 		t.Fatal(board)
 	}
-	final, err := s.Review(testCtx, "p", worker.Task.ID, "approved", "验收通过", "human")
+	final, err := s.Review(testCtx, "p", worker.Task.ID, board.Cards[1].LatestReport.ID, "approved", "验收通过", "human")
 	if err != nil || final.Status != "done" {
 		t.Fatalf("review: %+v %v", final, err)
 	}
@@ -172,7 +172,7 @@ func TestBusinessAndEventsRollbackTogether(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.DecidePlan(testCtx, "p", b.Approvals[0].ID, "approved", "human"); err == nil {
+	if _, err := s.DecidePlan(testCtx, "p", b.Approvals[0].ID, "approved", "", "human"); err == nil {
 		t.Fatal("ignored child creation failure")
 	}
 	b, err = s.Board(testCtx, "p")
@@ -221,7 +221,7 @@ func TestForwardDependenciesArePreservedAndEnforced(t *testing.T) {
 		t.Fatal(err)
 	}
 	b, _ := s.Board(testCtx, "p")
-	d, err := s.DecidePlan(testCtx, "p", b.Approvals[0].ID, "approved", "human")
+	d, err := s.DecidePlan(testCtx, "p", b.Approvals[0].ID, "approved", "", "human")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -241,7 +241,11 @@ func TestForwardDependenciesArePreservedAndEnforced(t *testing.T) {
 	if _, err := s.Dispatch(testCtx, "p", d.Tasks[0].ID, "human"); code(err) != "conflict" {
 		t.Fatal("unreviewed dependency dispatched", err)
 	}
-	if _, err := s.Review(testCtx, "p", base.Task.ID, "approved", "", "human"); err != nil {
+	baseDetail, err := s.InspectRun(testCtx, "p", base.Run.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Review(testCtx, "p", base.Task.ID, baseDetail.Report.ID, "approved", "", "human"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.Dispatch(testCtx, "p", d.Tasks[0].ID, "human"); err != nil {
@@ -301,16 +305,16 @@ func TestCrossProjectOperationsAndActiveReviewAreRejected(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.Review(testCtx, "p", task.ID, "approved", "", "human"); code(err) != "conflict" {
+	if _, err := s.Review(testCtx, "p", task.ID, "unavailable-report", "approved", "", "human"); code(err) != "conflict" {
 		t.Fatal(err)
 	}
 	if err := s.RecordOutcome(testCtx, q.Run.ID, goodReport, ""); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.Review(testCtx, "other", task.ID, "approved", "", "human"); code(err) != "not_found" {
+	if _, err := s.Review(testCtx, "other", task.ID, "unavailable-report", "approved", "", "human"); code(err) != "not_found" {
 		t.Fatal(err)
 	}
-	if _, err := s.Review(testCtx, "p", task.ID, "invalid", "", "human"); code(err) != "invalid_argument" {
+	if _, err := s.Review(testCtx, "p", task.ID, "unavailable-report", "invalid", "", "human"); code(err) != "invalid_argument" {
 		t.Fatal(err)
 	}
 }
