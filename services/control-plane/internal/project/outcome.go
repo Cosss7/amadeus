@@ -74,6 +74,9 @@ func recordOutcome(ctx context.Context, tx *sql.Tx, runID, output, executionFail
 	if terminal(run.State) {
 		return nil
 	}
+	if run.Purpose == "discussion" {
+		return recordDiscussionOutcome(ctx, tx, run, output, executionFailure, forcedState...)
+	}
 	task, err := requireTask(ctx, tx, run.ProjectID, run.TaskID)
 	if err != nil {
 		return err
@@ -139,7 +142,7 @@ func recordOutcome(ctx context.Context, tx *sql.Tx, runID, output, executionFail
 			}
 		}
 	} else if run.Purpose == "plan" {
-		payload := planPayload{Plan: plan}
+		payload := planPayload{Plan: plan, RunID: run.ID}
 		payload.Task.ID, payload.Task.Title = task.ID, task.Title
 		body, err := json.Marshal(payload)
 		if err != nil {

@@ -73,6 +73,8 @@ type Run struct {
 	Stop                *p.StopEvidence  `json:"stop,omitempty"`
 	Cancellation        *Cancellation    `json:"cancellation,omitempty"`
 	Diagnostic          string           `json:"diagnostic,omitempty"`
+	MessageID           string           `json:"messageId,omitempty"`
+	ContextEntryIDs     []string         `json:"contextEntryIds,omitempty"`
 }
 
 type Cancellation struct {
@@ -166,8 +168,9 @@ type Plan struct {
 }
 type planPayload struct {
 	Plan
-	Note string `json:"note,omitempty"`
-	Task struct {
+	RunID string `json:"runId,omitempty"`
+	Note  string `json:"note,omitempty"`
+	Task  struct {
 		ID    string `json:"id"`
 		Title string `json:"title"`
 	} `json:"task"`

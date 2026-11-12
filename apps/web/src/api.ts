@@ -22,6 +22,7 @@ export interface StateView {
 
 export interface RunView {
   id: string;
+  purpose?: string;
   agentId: string;
   state: string;
   startedAt: string | null;
@@ -29,6 +30,7 @@ export interface RunView {
   error: string | null;
   needsReconciliation: boolean;
   diagnostic?: string;
+  contextEntryIds?: string[];
   nodeId: string;
   handle?: { nativeId: string; engineId: string; metadata?: Record<string, string> };
   cancellation?: { state: string; admission?: string };
@@ -98,6 +100,40 @@ export interface BoardView {
   approvals: ApprovalView[];
 }
 
+export interface ThreadEntry {
+  id: string;
+  kind: 'message' | 'response' | 'plan' | 'report' | 'review';
+  actor: string;
+  createdAt: string;
+  text: string;
+  runId?: string;
+  reportId?: string;
+  approvalId?: string;
+  replyTo?: string;
+  contextEntryIds?: string[];
+}
+
+export interface ThreadMessage {
+  id: string;
+  projectId: string;
+  taskId: string;
+  text: string;
+  actor: string;
+  agentId?: string;
+  createdAt: string;
+  attempts: RunView[];
+  state: 'saved' | 'waiting' | 'queued' | 'dispatched' | 'running' | 'completed' | 'failed' | 'cancelled' | 'unknown';
+  waitingReason: string;
+  replyEntryId?: string;
+}
+
+export interface ThreadView {
+  projectId: string;
+  taskId: string;
+  entries: ThreadEntry[];
+  messages: ThreadMessage[];
+}
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(path, {
     ...init,
@@ -117,6 +153,18 @@ export const api = {
     request<ProjectView>('/api/projects', { method: 'POST', body: JSON.stringify({ name }) }),
   board: (projectId: string) => request<BoardView>(`/api/board?project=${encodeURIComponent(projectId)}`),
   agents: (projectId: string) => request<AgentView[]>(`/api/projects/${encodeURIComponent(projectId)}/agents`),
+  thread: (projectId: string, taskId: string) =>
+    request<ThreadView>(`/api/tasks/${encodeURIComponent(taskId)}/thread?project=${encodeURIComponent(projectId)}`),
+  sendMessage: (projectId: string, taskId: string, clientId: string, text: string, agentId?: string) =>
+    request<ThreadMessage>(`/api/tasks/${encodeURIComponent(taskId)}/messages`, {
+      method: 'POST',
+      body: JSON.stringify({ projectId, clientId, text, agentId }),
+    }),
+  retryMessage: (projectId: string, taskId: string, messageId: string, clientId: string) =>
+    request<ThreadMessage>(`/api/tasks/${encodeURIComponent(taskId)}/messages/${encodeURIComponent(messageId)}/retry`, {
+      method: 'POST',
+      body: JSON.stringify({ projectId, clientId }),
+    }),
   run: (projectId: string, id: string) =>
     request<{ run: RunView; report: ReportView | null }>(
       `/api/runs/${encodeURIComponent(id)}?project=${encodeURIComponent(projectId)}`,

@@ -48,6 +48,18 @@ create table if not exists execution_fact (
 create unique index if not exists execution_sequence on execution_fact(node_id,instance_id,seq) where seq>0;
 create table if not exists cancel_request(id text primary key,run_id text not null unique references run(id),state text not null,body text not null);
 create table if not exists migration (fingerprint text primary key,body text not null);
+create table if not exists thread_message (
+ id text primary key, project_id text not null references project(id), task_id text not null references task(id),
+ actor text not null, client_id text not null, body text not null, unique(task_id,actor,client_id));
+create index if not exists thread_message_task on thread_message(task_id);
+create table if not exists thread_entry (
+ id text primary key, task_id text not null references task(id), body text not null);
+create index if not exists thread_entry_task on thread_entry(task_id);
+create table if not exists thread_request (
+ id text primary key, message_id text not null references thread_message(id),
+ task_id text not null references task(id), actor text not null, client_id text not null,
+ state text not null, run_id text references run(id), body text not null, unique(message_id,actor,client_id));
+create index if not exists thread_request_waiting on thread_request(state);
 `
 
 type Service struct {
@@ -124,6 +136,17 @@ func Open(filename string) (*Service, error) {
 	}
 	if _, err := tx.Exec("pragma application_id=1414090305"); err != nil {
 		return fail(err)
+	}
+	interrupted, err := many[Run](context.Background(), tx, "select body from run where state in ('dispatched','running')")
+	if err != nil {
+		return fail(err)
+	}
+	for _, run := range interrupted {
+		run.NeedsReconciliation = true
+		run.Diagnostic = "控制面已重启，等待核查执行结果"
+		if err := updateRun(context.Background(), tx, run); err != nil {
+			return fail(err)
+		}
 	}
 	if err := tx.Commit(); err != nil {
 		return fail(err)

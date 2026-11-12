@@ -754,6 +754,168 @@ button.dependency-link:hover:not(:disabled) {
   border-color: color-mix(in srgb, var(--danger) 40%, var(--line));
 }
 
+.task-thread {
+  margin: 24px 0;
+}
+
+.task-thread > h4 {
+  margin: 0 0 16px;
+}
+
+.thread-entries {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 20px;
+}
+
+.thread-entry {
+  min-width: 0;
+  scroll-margin-block: 20px;
+  border-left: 2px solid var(--line);
+  padding-left: 14px;
+}
+
+.thread-entry.message,
+.thread-entry.response {
+  border-left-color: color-mix(in srgb, var(--accent) 45%, var(--line));
+}
+
+.thread-entry:target {
+  border-left-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 6%, var(--bg));
+  border-radius: 0 7px 7px 0;
+}
+
+.thread-entry-head {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  font-size: 13px;
+}
+
+.thread-entry-head strong {
+  font-weight: 550;
+}
+
+.thread-entry-head time,
+.thread-kind {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.thread-entry-text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  margin: 6px 0;
+}
+
+.thread-mention {
+  color: var(--accent);
+  margin: 6px 0 0;
+  font-size: 13px;
+}
+
+.thread-reply {
+  display: block;
+  width: fit-content;
+  max-width: 100%;
+  font-size: 12px;
+  margin-top: 6px;
+  color: var(--muted);
+  text-underline-offset: 3px;
+}
+
+.thread-message-status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+  color: var(--muted);
+  font-size: 12px;
+  margin-top: 7px;
+}
+
+.thread-message-status.failed,
+.thread-message-status.unknown {
+  color: var(--danger);
+}
+
+.thread-message-status .dependency-link,
+.thread-source {
+  font-size: 12px;
+}
+
+.thread-context {
+  font-size: 12px;
+  color: var(--muted);
+  margin-top: 8px;
+}
+
+.thread-context > summary {
+  width: fit-content;
+}
+
+.thread-context ul,
+.thread-context ol {
+  margin: 8px 0 0;
+  padding-left: 18px;
+}
+
+.thread-context li + li {
+  margin-top: 5px;
+}
+
+.thread-context p {
+  margin: 5px 0;
+}
+
+.thread-context code {
+  overflow-wrap: anywhere;
+}
+
+.thread-composer {
+  margin-top: 22px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  padding: 10px;
+  background: var(--panel);
+}
+
+.thread-composer textarea {
+  min-height: 86px;
+  border: 0;
+  padding: 2px;
+  background: transparent;
+}
+
+.thread-composer-actions {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  margin-top: 10px;
+}
+
+.thread-composer-actions select {
+  max-width: calc(100% - 82px);
+  font-size: 13px;
+  padding: 6px 8px;
+}
+
+.thread-composer-actions button {
+  flex: none;
+}
+
+.thread-load-error,
+.thread-send-error {
+  color: var(--danger);
+  margin: 8px 0;
+  font-size: 13px;
+}
+
 @media (max-width: 700px) {
   .app {
     padding: 16px 16px 40px;
@@ -873,6 +1035,15 @@ button.dependency-link:hover:not(:disabled) {
 
   .detail h3 {
     font-size: 19px;
+  }
+
+  .thread-composer-actions select {
+    min-height: 42px;
+    font-size: 16px;
+  }
+
+  .thread-composer-actions button {
+    min-height: 42px;
   }
 
   .report-head select {

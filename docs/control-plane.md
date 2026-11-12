@@ -13,6 +13,7 @@
 | Run | 一次业务尝试，记录发起人、执行关联与状态；同一 Task 可经历多次 Run |
 | Report | 某次 Run 的业务报告，保留模型内容、用量与生成来源；历史报告不随重试覆盖 |
 | Approval / Event | 人工审批记录与按项目排序的产品事件 |
+| Thread | 任务的持久消息、Agent 回应请求及其各次尝试；关联既有计划、报告和人工决定 |
 
 Router 返回计划建议，控制面校验后创建待批计划；人批准后才创建子任务。Worker 返回报告，控制面保存并推导评审状态；终审由人通过控制面处理。
 
@@ -20,7 +21,7 @@ Router 返回计划建议，控制面校验后创建待批计划；人批准后�
 
 项目数据库使用 SQLite，启用 WAL、外键与 busy timeout。连接池上限为 1，使单进程服务中的业务事务顺序执行；事务内不等待引擎或网络。
 
-数据库以 application_id=TINA 和 user_version=1 标明归属及结构。项目表为 project/agent/task/run/report/approval/event/execution_request，辅助表为 node_identity/execution_fact/cancel_request/migration。关联键、检索字段及状态保存在 SQL 列，完整业务对象保存在 JSON body，两者在同一条写入中更新。
+数据库以 application_id=TINA 和 user_version=1 标明归属及结构。项目表为 project/agent/task/run/report/approval/event/execution_request，Thread 表为 thread_message/thread_entry/thread_request，辅助表为 node_identity/execution_fact/cancel_request/migration。关联键、检索字段及状态保存在 SQL 列，完整业务对象保存在 JSON body，两者在同一条写入中更新。
 
 建卡、排队、审批创建子卡、报告落库与终审都在事务中追加产品事件，失败时一起回滚。项目事件序号从 1 连续追加。唯一索引约束同一卡片的活跃 Run、同一 Run 的报告和待批计划。看板使用一致的读事务，查询不重算并写入业务状态。
 
@@ -58,6 +59,16 @@ tinad 在 /ws/tinad 握手时携带 Authorization 与 X-Tina-Node。随后注册
 
 Router 的显式记忆在控制面保存，并与项目事实一起提供给 Router；项目上下文不依赖某个引擎进程是否仍存活。
 
+## 任务 Thread
+
+每张卡片的 Thread 汇集用户消息、Agent 回复、计划、报告与人工决定。消息和回应条目由控制面持久保存；已有业务历史按原记录来源组合呈现，不复制成另一份可审批的数据。
+
+普通消息保存后供后续协作使用。指定本项目一个 Agent 的消息另建持久回应请求，任务或 Agent 忙碌时保持等待，执行位置可用后由派发流程创建 discussion 用途的 Run。回应重试保留原消息和各次尝试；消息提交及重试都要求稳定 clientId，重复请求复用已保存记录，冲突内容被拒绝。
+
+讨论与业务执行共用执行协议、容量和停止证据。discussion 结果保存为关联原消息的回复，不生成交付报告，也不参与业务最新报告、任务状态推导或终审目标选择；已完成任务仍可讨论。未知执行结果继续对账，清理尚未确认时保留等待原因。
+
+派发前为讨论、计划和交付执行构造完整项目与任务背景，将纳入的 Thread 条目 ID 保存到 Run 的 contextEntryIds，并把完整输入冻结在 dispatch 中。新会话可以据此接续工作。单条消息上限为 64 KiB，完整执行背景上限为 512 KiB，实际编码帧上限为 4 MiB。上下文超过可派发上限时明确结算失败，不静默截断消息，也不阻塞其他任务。
+
 ## HTTP API
 
 | 入口 | 行为 |
@@ -70,6 +81,9 @@ Router 的显式记忆在控制面保存，并与项目事实一起提供给 Rou
 | `PUT /api/projects/{id}/agents/{agent}` | `{name,engineId,nodeId,cwd,model?,options?}` 修改配置与绑定 |
 | `GET /api/board?project=...` | 看板、历史 Run、最新报告、每卡 latestReview 与待批计划 |
 | `GET /api/runs/{id}?project=...` | 指定历史尝试及其报告 |
+| `GET /api/tasks/{id}/thread?project=...` | 任务协作条目、消息处理状态和各次回应尝试 |
+| `POST /api/tasks/{id}/messages` | `{projectId,clientId,text,agentId?}` 保存消息，可指定本项目 Agent 回应 |
+| `POST /api/tasks/{id}/messages/{message}/retry` | `{projectId,clientId}` 重试已确认失败或取消的回应 |
 | `PUT /api/tasks/{id}/assignee` | `{projectId,agentId}` 指派本项目 Worker；存在活跃尝试时拒绝 |
 | `POST /api/cards` | `{projectId,title,description?}` 创建需求卡 |
 | `POST /api/plans` | `{projectId,taskId}` 排队 Router Run，202 返回 `{run,task}` |
