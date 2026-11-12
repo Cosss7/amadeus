@@ -9,6 +9,7 @@ import {
   type StateView,
 } from './api.ts';
 import { ApprovalBanner, FeedbackForm } from './ApprovalBanner.tsx';
+import { TaskThread } from './TaskThread.tsx';
 import {
   blockedDependencies,
   elapsed,
@@ -182,6 +183,23 @@ export function CardDetail(props: Props) {
           ))}
         </ul>
       )}
+      <TaskThread
+        projectId={props.projectId}
+        taskId={card.id}
+        agents={props.agents}
+        busy={busy}
+        canOpenReports={card.kind === 'task'}
+        latestReportId={card.latestReport?.id ?? null}
+        {...(props.approval ? { currentApprovalId: props.approval.id } : {})}
+        onOpenReport={(runId) => {
+          setHistoryId(runId === card.latestReport?.runId ? '' : runId);
+          setRejectReportId('');
+          requestAnimationFrame(() => document.getElementById(`task-report-${card.id}`)?.scrollIntoView());
+        }}
+        onOpenPlan={() => document.getElementById(`task-plan-${card.id}`)?.scrollIntoView()}
+        onCancel={props.onCancel}
+        onReconcile={props.onReconcile}
+      />
       {note && !viewingHistory && (
         <section className="feedback" aria-label="修改意见">
           <strong>{card.kind === 'demand' || rejectedReport ? '修改意见' : '本次修改要求'}</strong>
@@ -189,16 +207,18 @@ export function CardDetail(props: Props) {
         </section>
       )}
       {props.approval && (
-        <ApprovalBanner
-          key={props.approval.id}
-          approval={props.approval}
-          busy={busy}
-          onDecide={(decision, feedback) => props.onDecidePlan(props.approval!.id, decision, feedback)}
-        />
+        <div id={`task-plan-${card.id}`}>
+          <ApprovalBanner
+            key={props.approval.id}
+            approval={props.approval}
+            busy={busy}
+            onDecide={(decision, feedback) => props.onDecidePlan(props.approval!.id, decision, feedback)}
+          />
+        </div>
       )}
 
       {card.kind === 'task' && (card.runs.length > 0 || report) && (
-        <section aria-label="交付报告">
+        <section id={`task-report-${card.id}`} aria-label="交付报告">
           <div className="report-head">
             <h4>{viewingHistory ? '历史报告' : '当前交付'}</h4>
             {card.runs.length > 1 && (

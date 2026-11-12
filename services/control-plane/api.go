@@ -62,6 +62,9 @@ func newHandler(projects *project.Service, hub *Hub, static fs.FS) http.Handler 
 	mux.HandleFunc("POST /api/plans/{id}/decide", a.decidePlan)
 	mux.HandleFunc("POST /api/tasks/{id}/dispatch", a.dispatchTask)
 	mux.HandleFunc("POST /api/tasks/{id}/review", a.reviewTask)
+	mux.HandleFunc("GET /api/tasks/{id}/thread", a.taskThread)
+	mux.HandleFunc("POST /api/tasks/{id}/messages", a.postThreadMessage)
+	mux.HandleFunc("POST /api/tasks/{id}/messages/{message}/retry", a.retryThreadMessage)
 	mux.HandleFunc("PUT /api/tasks/{id}/assignee", func(w http.ResponseWriter, r *http.Request) {
 		body, ok := decodeBody(w, r)
 		if !ok {

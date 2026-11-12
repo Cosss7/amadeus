@@ -173,7 +173,7 @@ func (s *Service) Dispatch(ctx context.Context, projectID, taskID, actor string,
 		var resume *Run
 		if len(resumeFrom) > 0 && resumeFrom[0] != "" {
 			for _, prior := range previous {
-				if prior.ID == resumeFrom[0] {
+				if prior.ID == resumeFrom[0] && prior.Purpose != "discussion" {
 					copy := prior
 					resume = &copy
 					break
@@ -361,7 +361,7 @@ func (s *Service) Review(ctx context.Context, projectID, taskID, reportID, decis
 		if task.Kind != "task" || task.Status == "done" {
 			return problem("conflict", "Card is not available for final review")
 		}
-		runs, err := many[Run](ctx, tx, "select body from run where task_id=? order by rowid", task.ID)
+		runs, err := many[Run](ctx, tx, "select body from run where task_id=? and coalesce(json_extract(body,'$.purpose'),'')!='discussion' order by rowid", task.ID)
 		if err != nil {
 			return err
 		}
@@ -427,10 +427,10 @@ func refresh(ctx context.Context, tx *sql.Tx, task *Task) error {
 			}
 		} else {
 			var active int
-			if err := tx.QueryRowContext(ctx, "select count(*) from run where task_id=? and state in ('queued','dispatched','running')", task.ID).Scan(&active); err != nil {
+			if err := tx.QueryRowContext(ctx, "select count(*) from run where task_id=? and coalesce(json_extract(body,'$.purpose'),'')!='discussion' and state in ('queued','dispatched','running')", task.ID).Scan(&active); err != nil {
 				return err
 			}
-			reports, err := many[Report](ctx, tx, "select body from report where run_id=(select id from run where task_id=? order by rowid desc limit 1)", task.ID)
+			reports, err := many[Report](ctx, tx, "select body from report where run_id=(select id from run where task_id=? and coalesce(json_extract(body,'$.purpose'),'')!='discussion' order by rowid desc limit 1)", task.ID)
 			if err != nil {
 				return err
 			}
@@ -477,7 +477,7 @@ func (s *Service) Board(ctx context.Context, projectID string) (Board, error) {
 			return err
 		}
 		for _, task := range tasks {
-			runs, err := many[Run](ctx, tx, "select body from run where task_id=? order by rowid", task.ID)
+			runs, err := many[Run](ctx, tx, "select body from run where task_id=? and coalesce(json_extract(body,'$.purpose'),'')!='discussion' order by rowid", task.ID)
 			if err != nil {
 				return err
 			}

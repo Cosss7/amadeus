@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 
 	p "github.com/Cosss7/tina/packages/protocol"
@@ -34,6 +35,9 @@ func (s *Service) Claim(ctx context.Context, registration p.Register) (*p.Dispat
 		if active >= registration.MaxConcurrent {
 			return nil
 		}
+		if err := activateDiscussion(ctx, tx, registration); err != nil {
+			return err
+		}
 		jobs, err := many[Job](ctx, tx, "select body from execution_request where state='queued' order by rowid")
 		if err != nil {
 			return err
@@ -63,7 +67,6 @@ func (s *Service) Claim(ctx context.Context, registration p.Register) (*p.Dispat
 			if run.State != "queued" {
 				return problem("conflict", "Queued job does not match its Run")
 			}
-			run.NodeID, run.State, run.NeedsReconciliation = registration.NodeID, "dispatched", true
 			input := job.Prompt
 			if run.Purpose == "plan" {
 				project, err := one[Project](ctx, tx, "select body from project where id=?", run.ProjectID)
@@ -79,10 +82,30 @@ func (s *Service) Claim(ctx context.Context, registration p.Register) (*p.Dispat
 					input += fmt.Sprintf("\n- %s [%s] %s", task.ID, task.Status, task.Title)
 				}
 			}
+			input, err = freezeThreadContext(ctx, tx, &run, input)
+			if err != nil {
+				var business *Error
+				if errors.As(err, &business) && business.Code == "context_too_large" {
+					if err := recordOutcome(ctx, tx, run.ID, "", business.Message); err != nil {
+						return err
+					}
+					continue
+				}
+				return err
+			}
+			run.NodeID, run.State, run.NeedsReconciliation = registration.NodeID, "dispatched", true
 			d := p.Dispatch{CommandID: run.CommandID, Execution: refs(run), Config: p.SessionConfig{EngineID: agent.EngineID, Cwd: agent.Cwd, Model: agent.Model, Options: agent.Options}, Input: input}
 			d.Resume = job.Resume
-			if err := d.Validate(); err != nil {
-				return err
+			frame, err := p.Encode(run.CommandID, d)
+			if err != nil || len(frame) > 4<<20 {
+				failure := "执行消息超过 4 MiB 的传输上限；本次请求未派发"
+				if err != nil {
+					failure = "执行配置无效，本次请求未派发：" + err.Error()
+				}
+				if err := recordOutcome(ctx, tx, run.ID, "", failure); err != nil {
+					return err
+				}
+				continue
 			}
 			job.State, job.Dispatch = "dispatched", &d
 			if err := updateRun(ctx, tx, run); err != nil {
@@ -120,6 +143,7 @@ func (s *Service) NodeOffline(ctx context.Context, nodeID string) error {
 		}
 		for _, run := range runs {
 			run.NeedsReconciliation = true
+			run.Diagnostic = "执行节点离线，等待核查执行结果"
 			if err := updateRun(ctx, tx, run); err != nil {
 				return err
 			}
@@ -342,7 +366,7 @@ func receive(ctx context.Context, tx *sql.Tx, nodeID string, frame p.Frame) erro
 			if err != nil {
 				return err
 			}
-			if message.Usage != nil {
+			if message.Usage != nil && run.Purpose != "discussion" {
 				report, err := one[Report](ctx, tx, "select body from report where run_id=?", run.ID)
 				if err != nil {
 					return err
