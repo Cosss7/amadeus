@@ -1,6 +1,8 @@
 # AGENTS.md
 
-Tina 是一个以任务看板为中心的人机协作平台：人和智能体在同一个看板上推进同一批任务。修改控制面、tinad、共享协议或引擎接入前读 [docs/architecture.md](docs/architecture.md)；文档工作遵循 [docs/AGENTS.md](docs/AGENTS.md)。
+Tina 是一个以任务看板为中心的人机协作平台：人和智能体在同一个看板上推进同一批任务。
+
+评估、编写或实现任何新增或变更需求前，以及进行文档工作时，先读 [文档与需求规则](docs/AGENTS.md)，按其中要求核对产品核心需求。修改控制面、tinad、共享协议或引擎接入前读 [docs/architecture.md](docs/architecture.md)。
 
 ## 当前阶段
 
