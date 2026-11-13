@@ -27,6 +27,8 @@ make verify    # 格式检查、构建、类型检查和离线测试，不调用
 
 日常启动默认使用 `.tina/control-plane.db` 保存项目、`.tina/tinad.json` 保存本机私有授权、`.tina/tinad.db` 保存执行命令和待回传事实；Ctrl+C 停止，下次启动保留数据。清理 `.build` 不会删除默认项目库。
 
+Windows 上的 CLI 将构建产物按仓库与内容保存到 `%LOCALAPPDATA%/Tina/runtime/` 后启动，避免运行镜像继承仓库的 Low 完整性标签。启动入口和 tinad 检查实际执行身份；低完整性启动者会收到具体诊断。运行快照只写入程序字节，保留仓库权限设置。可用 `tinad.exe -check-environment` 单独检查某个运行镜像的执行身份。
+
 ```sh
 # 构建后自定义启动；每个独立环境使用独立数据库和节点配置
 node apps/cli/src/main.ts up --addr 127.0.0.1:7801 --db .tina/work.db --work-dir C:/code/my-project
@@ -55,7 +57,9 @@ SDK profile 必须能读取自己的认证配置。原生 SDK 的凭据插件和
 
 将 Worker 的工作目录配置为已授权 Git 仓库的根目录。批准计划后执行任务，tinad 从仓库当前已提交的 HEAD 创建独立 worktree，位置在仓库的 `.tina/worktrees/`。原目录的未提交修改不复制。任务打回或重试后继续使用同一工作区；更换节点或仓库会被拒绝，以免丢失已有成果。
 
-Worker 可读取、修改文件并运行验证。每次输入都带有本次交付输出目录；将命令、退出码和结果保存为 `validation.txt`，UI 任务保存 `desktop.png`、`mobile.png`。支持 UTF-8 文本（txt/log/md/json）、PNG 和 JPEG；diff 与文件合计不超过 2 MiB，最多 16 个文件。工具停止确认后，tinad 采集相对任务初始版本的累计 diff 和本次文件，控制面保存快照。
+Router 在任务描述中给出准备与验证建议。Worker 读取仓库已有约定，在实际 worktree 中检查依赖，按任务需要复用或安装，并可根据现场事实修正建议；仓库无需额外提供 Tina 配置。各 worktree 使用自己的依赖布局与本地源码链接，包内容缓存由包管理器复用。
+
+Worker 可读取、修改文件并运行验证。每次输入都带有本次交付输出目录；将准备或复用的判断依据、实际命令、工作目录、退出码和结果保存为 `validation.txt`，UI 任务保存 `desktop.png`、`mobile.png`。支持 UTF-8 文本（txt/log/md/json）、PNG 和 JPEG；diff 与文件合计不超过 2 MiB，最多 16 个文件。工具停止确认后，tinad 采集相对任务初始版本的累计 diff 和本次文件，控制面保存快照。
 
 在任务当前或历史报告中可查看 diff、下载补丁、阅读验证日志和查看截图。已保存文件可在节点离线时继续读取，后续执行不覆盖历史交付。采集失败或超限会显示交付不完整及原因。工作区保留供重做，最终通过人工终审；合并改动另行执行。
 

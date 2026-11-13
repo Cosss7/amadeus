@@ -16,6 +16,7 @@ import (
 	"github.com/Cosss7/tina/services/tinad/internal/engine"
 	"github.com/Cosss7/tina/services/tinad/internal/engine/dsh"
 	"github.com/Cosss7/tina/services/tinad/internal/engine/fake"
+	"github.com/Cosss7/tina/services/tinad/internal/process"
 	"github.com/Cosss7/tina/services/tinad/internal/runtime"
 )
 
@@ -28,7 +29,14 @@ type fileConfig struct {
 
 func main() {
 	configPath := flag.String("config", ".tina/tinad.json", "Local node configuration (includes private enrollment token)")
+	checkEnvironment := flag.Bool("check-environment", false, "Check operating-system execution identity without opening configuration or starting an engine")
 	flag.Parse()
+	if *checkEnvironment {
+		if err := process.CheckExecutionIdentity(); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
 	file, err := os.Open(*configPath)
 	if err != nil {
 		log.Fatal(err)
@@ -40,6 +48,11 @@ func main() {
 	file.Close()
 	if err != nil {
 		log.Fatalf("Read tinad configuration: %v", err)
+	}
+	if len(config.Dsh.Command) > 0 {
+		if err := process.CheckExecutionIdentity(); err != nil {
+			log.Fatal(err)
+		}
 	}
 	registry := &engine.Registry{}
 	fakeDriver := fake.NewScripted()
