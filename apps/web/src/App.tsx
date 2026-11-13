@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, COLUMNS, type AgentView, type BoardView, type CardView, type StateView } from './api.ts';
 import { ApprovalBanner } from './ApprovalBanner.tsx';
-import { CardDetail } from './CardDetail.tsx';
+import { CardDetail, type DetailOrigin } from './CardDetail.tsx';
+import { prefetchThread } from './thread-cache.ts';
 import { blockedDependencies, elapsed, feedbackNote, isActive, ownerName, runLabel } from './presentation.ts';
 
 export function App() {
@@ -10,6 +11,7 @@ export function App() {
   const [projectId, setProjectId] = useState<string | null>(null);
   const [board, setBoard] = useState<BoardView | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
+  const [detailOrigin, setDetailOrigin] = useState<DetailOrigin | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [boardError, setBoardError] = useState(false);
@@ -106,6 +108,7 @@ export function App() {
     revision.current += 1;
     setProjectId(id);
     setSelected(null);
+    setDetailOrigin(null);
     setBoard(null);
     setAgents([]);
     setBoardError(false);
@@ -137,7 +140,22 @@ export function App() {
   const approvals = board?.approvals ?? [];
   const selectedCard = cards.find((card) => card.id === selected) ?? null;
   const disabled = busy || !connected || boardError;
-  const openCard = (id: string): void => {
+  const openCard = (id: string, trigger?: HTMLElement): void => {
+    prefetchThread(projectId!, id);
+    const source =
+      trigger ?? [...document.querySelectorAll<HTMLElement>('.board .card')].find((card) => card.dataset.taskId === id);
+    const rect = source?.getBoundingClientRect();
+    setDetailOrigin(
+      rect &&
+        rect.width > 0 &&
+        rect.height > 0 &&
+        rect.right > 0 &&
+        rect.bottom > 0 &&
+        rect.left < window.innerWidth &&
+        rect.top < window.innerHeight
+        ? { left: rect.left, top: rect.top, width: rect.width, height: rect.height }
+        : null,
+    );
     setSelected(id);
     setError(null);
   };
@@ -313,7 +331,10 @@ export function App() {
                     key={card.id}
                     type="button"
                     className={card.id === selected ? 'card selected' : 'card'}
-                    onClick={() => openCard(card.id)}
+                    data-task-id={card.id}
+                    onPointerEnter={() => prefetchThread(projectId!, card.id)}
+                    onFocus={() => prefetchThread(projectId!, card.id)}
+                    onClick={(event) => openCard(card.id, event.currentTarget)}
                   >
                     <span className="card-top">
                       <span className="card-title">{card.title}</span>
@@ -359,6 +380,7 @@ export function App() {
         <CardDetail
           key={selectedCard.id}
           card={selectedCard}
+          origin={detailOrigin}
           cards={cards}
           projectId={projectId!}
           agents={agents}
