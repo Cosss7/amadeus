@@ -1,6 +1,8 @@
 package project
 
 import (
+	"encoding/json"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -39,6 +41,68 @@ func executionSetup(t *testing.T) (*Service, p.Register, p.Dispatch) {
 	}
 	return s, reg, *dispatch
 }
+
+func TestTaskPreparationAdviceSurvivesApprovalRestartAndDispatch(t *testing.T) {
+	filename := filepath.Join(t.TempDir(), "control.db")
+	s := openTest(t, filename)
+	demand := setup(t, s, "p")
+	queued, err := s.RequestPlan(testCtx, "p", demand.ID, "human")
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan := Plan{Summary: "分别处理文档与代码", Cards: []PlanCard{
+		{Key: "docs", Title: "修正文档拼写", Description: "仅修正文档拼写。环境准备：无需安装项目依赖，直接检查文件和文本差异。", Acceptance: []string{"只包含指定拼写修正，检查 diff 和文档内容。"}},
+		{Key: "code", Title: "修复查询排序", Description: "修复查询结果排序。环境准备：先检查仓库现有构建脚本和依赖状态，缺失时按锁文件安装；验证运行排序单测。", Acceptance: []string{"排序单测通过，记录实际准备与验证命令。"}},
+	}}
+	output, err := json.Marshal(plan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RecordOutcome(testCtx, queued.Run.ID, string(output), ""); err != nil {
+		t.Fatal(err)
+	}
+	board, err := s.Board(testCtx, "p")
+	if err != nil || len(board.Approvals) != 1 {
+		t.Fatal(board, err)
+	}
+	decision, err := s.DecidePlan(testCtx, "p", board.Approvals[0].ID, "approved", "", "human")
+	if err != nil || len(decision.Tasks) != len(plan.Cards) {
+		t.Fatal(decision, err)
+	}
+	registration := threadNode(t, s, "p")
+	for _, task := range decision.Tasks {
+		if _, err := s.Dispatch(testCtx, "p", task.ID, "human"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	s = openTest(t, filename)
+	if err := s.RegisterNode(testCtx, registration); err != nil {
+		t.Fatal(err)
+	}
+	for index, task := range decision.Tasks {
+		dispatch := claimThread(t, s, registration)
+		card := plan.Cards[index]
+		run, err := s.GetRun(testCtx, "p", dispatch.Execution.RunID)
+		if err != nil || run.TaskID != task.ID || run.AgentID != "worker-p" || run.Purpose != "report" {
+			t.Fatal(run, err)
+		}
+		if !strings.Contains(dispatch.Input, card.Description) || !strings.Contains(dispatch.Input, card.Acceptance[0]) {
+			t.Fatal("approved preparation and verification advice was lost", dispatch.Input)
+		}
+		other := plan.Cards[1-index]
+		if strings.Contains(dispatch.Input, other.Description) || strings.Contains(dispatch.Input, other.Acceptance[0]) {
+			t.Fatal("another task's preparation advice leaked into dispatch", dispatch.Input)
+		}
+		job, err := one[Job](testCtx, s.db, "select body from execution_request where run_id=?", run.ID)
+		if err != nil || job.Dispatch == nil || job.Dispatch.Input != dispatch.Input {
+			t.Fatal("Worker advice was not frozen with its dispatch", job, err)
+		}
+	}
+}
+
 func TestDispatchRequiresBindingAndFactsDriveBusinessState(t *testing.T) {
 	s, reg, d := executionSetup(t)
 	if !strings.Contains(d.Input, "保留接口兼容性") || !strings.Contains(d.Input, "项目：项目") {

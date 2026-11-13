@@ -187,11 +187,14 @@ func recordOutcome(ctx context.Context, tx *sql.Tx, runID, output, executionFail
 func prompt(task Task, purpose string) string {
 	context := "\n标题：" + task.Title + "\n描述：" + task.Description + "\n"
 	if purpose == "plan" {
-		return "[TINA:PLAN]\n你是项目协调者。将需求拆为可执行的任务建议，不要自己动手。" + context +
+		return "[TINA:PLAN]\n你是项目协调者。查看可访问的仓库约定和已有文件，将需求拆为可执行的任务建议；只做检查和规划，不实施任务或安装依赖。" + context +
+			"\n结合任务范围、验收要求以及仓库已有的 AGENTS.md、README、CI 和构建脚本，在每张卡的 description 中说明环境准备与验证建议。按任务需要判断：无需安装时明确说明，可复用已有环境；信息不足时写明交由 Worker 在实际工作区检查，不能假定 Router 和 Worker 的机器、依赖状态相同。不要求仓库额外提供 Tina 配置。\n" +
 			`只输出 JSON：{"summary":"计划概述","cards":[{"key":"c1","title":"任务","description":"内容","acceptance":["可验证的验收点"],"deps":[]}]}` +
-			"\n每张卡必须有验收标准；deps 只能引用同一计划的 key，不能有环。建议经过控制面校验和人工审批才能执行。"
+			"\n每张卡必须有验收标准；deps 表示任务间依赖，只能引用同一计划的 key，不能填写软件包或形成环。建议经过控制面校验和人工审批才能执行。"
 	}
 	return "[TINA:REPORT]\n你是执行者。完成已批准的真实任务：先读取工作区中的项目约定，检查已有文件，实施修改并运行与改动匹配的验证。只报告实际完成的工作与验证结果；遇到阻塞时说明原因。遵守用户授权范围，保留已有修改。" + context +
-		"\n在执行服务指定的本次输出目录保存 validation.txt，写明验证命令、退出码和实际输出；UI 任务还应保存 desktop.png 和 mobile.png。diff 由执行服务采集，不要把描述或本机路径当作已经交付的文件。\n" +
+		"\n结合 Router 的任务建议、仓库已有的 AGENTS.md、README、CI、构建脚本和当前工作区状态，判断完成任务及验证是否需要准备依赖。无需安装时直接工作，已有环境可用时复用；确有需要时按仓库现有方式安装或更新所需依赖，遵守版本和锁文件约束，不要求仓库额外提供 Tina 配置。Router 的准备建议可以根据现场事实修正，并说明原因。依赖清单、锁文件或工具链变化后重新检查；验证范围与任务匹配，同时完成仓库明确要求的检查。\n" +
+		"包缓存可按工具支持的方式共享；每个 worktree 的安装布局和指向项目源码的链接必须属于当前工作区，不要借用其他工作区的整套安装目录。\n" +
+		"在执行服务指定的本次输出目录保存 validation.txt，写明依赖准备或复用的判断依据，以及实际准备、验证命令、工作目录、退出码和输出；未执行和失败的检查如实记录，不把安装成功当作验证通过。UI 任务还应保存 desktop.png 和 mobile.png。diff 由执行服务采集，不要把描述或本机路径当作已经交付的文件。\n" +
 		`只输出 JSON：{"state":"done","summary":"执行情况","decisions":[],"artifacts":[],"blockers":[],"usage":{}}。state 只能为 done/blocked/failed。`
 }

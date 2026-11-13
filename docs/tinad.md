@@ -44,6 +44,10 @@ flowchart TB
 
 roots 和 agents 的文件变更会热更新并重新注册，已授权活动继续执行；身份、连接或引擎启动配置变化需要重启。CLI 的 autoProjects 选项负责同步本机项目授权，其使用方式见 [本地运行](../README.md#本地运行)。独立 tinad 按明确配置的清单接收请求。
 
+Windows CLI 从 `.build` 读取构建产物，在 `%LOCALAPPDATA%/Tina/runtime/` 按规范化仓库身份和二进制内容哈希生成运行快照。通过新文件写入程序字节，避免将仓库继承的 Low 完整性标签复制到运行镜像；已有快照在运行前核对文件类型与内容哈希。CLI 检查启动者完整性，并用快照中的 tinad 检查实际执行身份，然后启动控制面和节点。非 Windows 保留原构建路径。
+
+`tinad -check-environment` 仅检查操作系统执行身份，不读取私有配置或创建引擎；Windows 低完整性返回明确错误。直接启动带真实 dsh 配置的 tinad 时也进行检查。上述检查不修改令牌或仓库权限。
+
 ## 持久执行与连接恢复
 
 执行数据库与控制面库独立，以 TINJ application_id 标识归属，保存 command 与 outbox 两类记录。独占文件锁防止多个 tinad 同时拥有同一份日志。
@@ -59,6 +63,8 @@ roots 和 agents 的文件变更会热更新并重新注册，已授权活动继
 带 workspace 的 Worker 派发以 config.cwd 指定已授权 Git 仓库根目录。tinad 在执行账本中先保存工作区资源，再在仓库 `.tina/worktrees/` 下按项目和任务的稳定散列创建 detached worktree，记录初始 HEAD。资源记录和实际目录、Git 公共目录均须匹配；缺失或被重定向的旧工作区明确拒绝，不覆盖既有文件。
 
 每次 Run 使用独立 `.tina/deliveries/` 子目录保存输出，实际 worktree 和输出目录追加到引擎输入。后续重做使用同一个 worktree，可在新会话继续，也可按原生能力恢复。任务工作区与未确认执行的容量约束独立于进程是否仍在线。
+
+依赖准备属于 Worker 在实际工作区中的按需执行步骤。Router 的建议随任务背景进入输入，Worker 结合仓库已有约定和验证需要决定复用或安装，准备与验证工具进程沿用同一监管与事实回传路径。tinad 不为每个 worktree 固定运行包安装命令，不要求专用项目配置；各任务保留自己的安装布局，本地源码链接必须指向本工作区，可使用包管理器共享缓存。
 
 引擎及工具清理确认后，tinad 使用临时 Git index 收集相对初始 HEAD 的累计 diff，包含新增、删除、已提交与未提交改动，不改变执行者原 index。`.tina` 输出目录不进入补丁。仅收集本次输出目录中的普通 UTF-8 txt/log/md/json、PNG/JPEG；拒绝链接和错误图片类型。diff 与文件合计不超过 2 MiB、最多 16 个文件，采集问题以 Delivery.diagnostic 明示。
 

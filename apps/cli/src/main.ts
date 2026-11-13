@@ -5,6 +5,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { prepareConfig, saveConfig, synchronizeProjects, type LocalConfig } from './local-node.ts';
+import { checkRuntimeNode, runtimeExecutables } from './runtime.ts';
 
 const ROOT = fileURLToPath(new URL('../../..', import.meta.url));
 const EXE = process.platform === 'win32' ? '.exe' : '';
@@ -97,7 +98,12 @@ async function main(): Promise<void> {
   } catch (error) {
     if (error instanceof Error && error.message.startsWith('Control plane is already')) throw error;
   }
+  const executables = runtimeExecutables(ROOT, options.withNode ? [BIN, TINAD] : [BIN]);
+  const controlBinary = executables[0]!;
+  const nodeBinary = options.withNode ? executables[1]! : undefined;
+  if (nodeBinary) checkRuntimeNode(nodeBinary);
   const children: ChildProcess[] = [];
+  let nodeChild: ChildProcess | undefined;
   let stopping = false;
   let synchronizing = false;
   let timer: ReturnType<typeof setInterval> | undefined;
@@ -113,7 +119,7 @@ async function main(): Promise<void> {
       } catch {
         /* child cleanup still follows */
       }
-      const node = children.find((child) => child.spawnfile === TINAD);
+      const node = nodeChild;
       if (node) {
         const deadline = Date.now() + 8_000;
         while (node.exitCode === null && node.signalCode === null && Date.now() < deadline)
@@ -138,7 +144,7 @@ async function main(): Promise<void> {
   process.on('SIGINT', () => void stop(0));
   process.on('SIGTERM', () => void stop(0));
   const start = (binary: string, args: string[], prefix: string) => {
-    const child = spawn(binary, args, { cwd: ROOT, stdio: ['ignore', 'pipe', 'pipe'] });
+    const child = spawn(binary, args, { cwd: ROOT, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
     children.push(child);
     child.stdout?.on('data', (chunk: Buffer) => process.stdout.write(`[${prefix}] ${chunk.toString('utf8')}`));
     child.stderr?.on('data', (chunk: Buffer) => process.stderr.write(`[${prefix}] ${chunk.toString('utf8')}`));
@@ -150,7 +156,7 @@ async function main(): Promise<void> {
   };
   let config: LocalConfig | undefined;
   if (options.withNode) config = prepareConfig(options.nodeConfig, options.base, options.workDir, options.engine);
-  const control = start(BIN, ['-addr', options.addr, '-db', options.dbPath], 'Control Plane');
+  const control = start(controlBinary, ['-addr', options.addr, '-db', options.dbPath], 'Control Plane');
   control.on('exit', (code) => {
     if (!stopping) {
       console.error('[tina] Control plane stopped');
@@ -177,7 +183,8 @@ async function main(): Promise<void> {
       });
       if (!enrollment.ok) throw new Error(`Node enrollment failed (${enrollment.status}): ${await enrollment.text()}`);
       await synchronizeProjects(options.nodeConfig, options.base, options.engine);
-      const node = start(TINAD, ['-config', options.nodeConfig], 'tinad');
+      const node = start(nodeBinary!, ['-config', options.nodeConfig], 'tinad');
+      nodeChild = node;
       node.on('exit', (code) => {
         if (!stopping) void stop(code ?? 1);
       });
