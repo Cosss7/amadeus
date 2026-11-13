@@ -216,6 +216,9 @@ func enqueue(ctx context.Context, tx *sql.Tx, task Task, role, purpose, actor st
 	if err != nil {
 		return Queued{}, err
 	}
+	if purpose == "report" && task.Workspace != nil && (task.Workspace.NodeID != agent.NodeID || task.Workspace.Repository != agent.Cwd || agent.EngineID == "fake") {
+		return Queued{}, problem("conflict", "任务已有工作区；请选择原节点和仓库继续执行")
+	}
 	run := Run{ID: id("run"), ProjectID: task.ProjectID, TaskID: task.ID, AgentID: agent.ID, NodeID: agent.NodeID,
 		OriginatorID: actor, Purpose: purpose, State: "queued", CommandID: id("command"), SessionID: id("session"), ActivityID: id("activity")}
 	var handle *p.SessionHandle

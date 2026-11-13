@@ -9,25 +9,29 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"time"
 
 	"github.com/Cosss7/tina/services/tinad/internal/filelock"
+	"github.com/Cosss7/tina/services/tinad/internal/workspace"
 
 	p "github.com/Cosss7/tina/packages/protocol"
 	_ "modernc.org/sqlite"
 )
 
 type record struct {
-	Kind            string          `json:"kind,omitempty"`
-	Stage           string          `json:"stage,omitempty"`
-	CancelRequested bool            `json:"cancelRequested"`
-	CommandID       string          `json:"commandId"`
-	Execution       p.Execution     `json:"execution"`
-	Fingerprint     string          `json:"fingerprint"`
-	Receipt         p.Receipt       `json:"receipt"`
-	LastSeq         uint64          `json:"lastSeq"`
-	Started         bool            `json:"started"`
-	Result          *p.Result       `json:"result,omitempty"`
-	Cleanup         *p.StopEvidence `json:"cleanup,omitempty"`
+	Kind            string              `json:"kind,omitempty"`
+	Stage           string              `json:"stage,omitempty"`
+	CancelRequested bool                `json:"cancelRequested"`
+	CommandID       string              `json:"commandId"`
+	Execution       p.Execution         `json:"execution"`
+	Fingerprint     string              `json:"fingerprint"`
+	Receipt         p.Receipt           `json:"receipt"`
+	LastSeq         uint64              `json:"lastSeq"`
+	Started         bool                `json:"started"`
+	Result          *p.Result           `json:"result,omitempty"`
+	ObservedResult  *p.Result           `json:"observedResult,omitempty"`
+	Cleanup         *p.StopEvidence     `json:"cleanup,omitempty"`
+	Workspace       *workspace.Resource `json:"workspace,omitempty"`
 }
 type journal struct {
 	mu   sync.Mutex
@@ -99,6 +103,7 @@ func openJournal(filename string) (*journal, error) {
 	if _, err := tx.Exec(`
 create table if not exists command (id text primary key,body text not null);
 create table if not exists outbox (id text primary key,frame blob not null);
+create table if not exists workspace (id text primary key,body text not null);
 pragma application_id=1414090314;
 pragma user_version=1;`); err != nil {
 		tx.Rollback()
@@ -111,6 +116,41 @@ pragma user_version=1;`); err != nil {
 	}
 	success = true
 	return &journal{db: db, lock: ownership}, nil
+}
+
+func sameFingerprint(stored string, current []byte) bool {
+	if stored == string(current) {
+		return true
+	}
+	frame, err := p.Decode([]byte(stored))
+	if err != nil {
+		return false
+	}
+	normalized, err := p.Encode(frame.ID, frame.Message)
+	return err == nil && string(normalized) == string(current)
+}
+
+func (j *journal) getWorkspace(key string) (workspace.Resource, bool, error) {
+	var resource workspace.Resource
+	var body []byte
+	err := j.db.QueryRow("select body from workspace where id=?", key).Scan(&body)
+	if errors.Is(err, sql.ErrNoRows) {
+		return resource, false, nil
+	}
+	if err != nil {
+		return resource, false, err
+	}
+	err = json.Unmarshal(body, &resource)
+	return resource, true, err
+}
+
+func (j *journal) putWorkspace(resource workspace.Resource) error {
+	body, err := json.Marshal(resource)
+	if err != nil {
+		return err
+	}
+	_, err = j.db.Exec("insert into workspace(id,body) values(?,?) on conflict(id) do update set body=excluded.body", resource.Key, body)
+	return err
 }
 func (j *journal) close() error {
 	err := j.db.Close()
@@ -152,14 +192,18 @@ func (j *journal) all() ([]record, error) {
 	}
 	return result, rows.Err()
 }
-func (j *journal) put(r record, message p.Message) error {
+func (j *journal) put(r record, messages ...p.Message) error {
 	body, err := json.Marshal(r)
 	if err != nil {
 		return err
 	}
-	frame, err := p.Encode(newID(), message)
-	if err != nil {
-		return err
+	frames := make([][]byte, 0, len(messages))
+	for _, message := range messages {
+		frame, err := p.Encode(newID(), message)
+		if err != nil {
+			return err
+		}
+		frames = append(frames, frame)
 	}
 	j.mu.Lock()
 	defer j.mu.Unlock()
@@ -171,8 +215,10 @@ func (j *journal) put(r record, message p.Message) error {
 	if _, err := tx.Exec("insert into command(id,body) values(?,?) on conflict(id) do update set body=excluded.body", r.CommandID, body); err != nil {
 		return err
 	}
-	if err := insertFrame(tx, frame); err != nil {
-		return err
+	for _, frame := range frames {
+		if err := insertFrame(tx, frame); err != nil {
+			return err
+		}
 	}
 	return tx.Commit()
 }
@@ -231,6 +277,42 @@ func (j *journal) recover() error {
 			continue
 		}
 		if r.Result != nil || r.Receipt.Admission == p.Rejected {
+			continue
+		}
+		if r.ObservedResult != nil {
+			result := *r.ObservedResult
+			if r.Workspace != nil && r.Workspace.Ready {
+				resource := r.Workspace
+				result.Delivery = &p.Delivery{WorkspaceID: resource.ID, Repository: resource.Repository, Cwd: resource.Cwd, BaseRevision: resource.BaseRevision, Artifacts: []p.DeliveryArtifact{}, Diagnostic: "交付快照采集期间执行服务重启；原始执行终态已保存，交付内容未确认"}
+				if frame, err := p.Decode([]byte(r.Fingerprint)); err == nil {
+					if dispatch, ok := frame.Message.(*p.Dispatch); ok {
+						result.Delivery.Repository = dispatch.Config.Cwd
+					}
+				}
+			}
+			r.Result = &result
+			r.Stage = "delivery_interrupted"
+			if result.Seq > r.LastSeq {
+				r.LastSeq = result.Seq
+			}
+			proof := r.Cleanup
+			if proof == nil {
+				proof = result.Stop
+			}
+			if proof != nil && proof.ConfirmsStop() {
+				r.Cleanup = proof
+				result.Stop = proof
+				if err := j.put(r, r.Result); err != nil {
+					return err
+				}
+			} else {
+				r.Cleanup = &p.StopEvidence{Mode: p.InterruptProcess, ActivityStopped: true, Root: p.ExitUnproven, Workload: p.ExitUnproven, Detail: "执行服务在交付采集期间重启，进程清理尚未确认"}
+				r.LastSeq++
+				event := p.Event{Execution: r.Execution, InstanceID: result.InstanceID, CommandID: r.CommandID, Seq: r.LastSeq, OccurredAt: time.Now().UTC(), Kind: p.StopReported, Stop: r.Cleanup}
+				if err := j.put(r, r.Result, event); err != nil {
+					return err
+				}
+			}
 			continue
 		}
 		r.Receipt.Admission = p.Unknown

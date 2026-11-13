@@ -35,19 +35,25 @@ type Agent struct {
 }
 
 type Task struct {
-	ID             string   `json:"id"`
-	ProjectID      string   `json:"projectId"`
-	Title          string   `json:"title"`
-	Description    string   `json:"description"`
-	Status         string   `json:"status"`
-	Kind           string   `json:"kind"`
-	AssigneeKind   string   `json:"assigneeKind"`
-	AssigneeID     *string  `json:"assigneeId"`
-	Deps           []string `json:"deps"`
-	ManualOverride bool     `json:"manualOverride"`
-	PlanApproved   bool     `json:"planApproved"`
-	CreatedAt      string   `json:"createdAt"`
-	UpdatedAt      string   `json:"updatedAt"`
+	ID             string         `json:"id"`
+	ProjectID      string         `json:"projectId"`
+	Title          string         `json:"title"`
+	Description    string         `json:"description"`
+	Status         string         `json:"status"`
+	Kind           string         `json:"kind"`
+	AssigneeKind   string         `json:"assigneeKind"`
+	AssigneeID     *string        `json:"assigneeId"`
+	Deps           []string       `json:"deps"`
+	ManualOverride bool           `json:"manualOverride"`
+	PlanApproved   bool           `json:"planApproved"`
+	CreatedAt      string         `json:"createdAt"`
+	UpdatedAt      string         `json:"updatedAt"`
+	Workspace      *TaskWorkspace `json:"workspace,omitempty"`
+}
+
+type TaskWorkspace struct {
+	NodeID     string `json:"nodeId"`
+	Repository string `json:"repository"`
 }
 
 type Run struct {
@@ -98,6 +104,7 @@ type Report struct {
 	Blockers  []string          `json:"blockers"`
 	Usage     map[string]any    `json:"usage"`
 	Generated bool              `json:"generated"`
+	Delivery  *p.Delivery       `json:"delivery,omitempty"`
 }
 
 type Approval struct {

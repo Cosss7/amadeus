@@ -54,6 +54,18 @@ roots 和 agents 的文件变更会热更新并重新注册，已授权活动继
 
 引擎原生转录留在引擎自己的持久目录，执行数据库只维护命令与事实关联。恢复会话使用原生句柄，身份与生命周期见 [适配契约](engine-adapter-contract.md#3-身份与持久句柄)。
 
+## 任务工作区与交付
+
+带 workspace 的 Worker 派发以 config.cwd 指定已授权 Git 仓库根目录。tinad 在执行账本中先保存工作区资源，再在仓库 `.tina/worktrees/` 下按项目和任务的稳定散列创建 detached worktree，记录初始 HEAD。资源记录和实际目录、Git 公共目录均须匹配；缺失或被重定向的旧工作区明确拒绝，不覆盖既有文件。
+
+每次 Run 使用独立 `.tina/deliveries/` 子目录保存输出，实际 worktree 和输出目录追加到引擎输入。后续重做使用同一个 worktree，可在新会话继续，也可按原生能力恢复。任务工作区与未确认执行的容量约束独立于进程是否仍在线。
+
+引擎及工具清理确认后，tinad 使用临时 Git index 收集相对初始 HEAD 的累计 diff，包含新增、删除、已提交与未提交改动，不改变执行者原 index。`.tina` 输出目录不进入补丁。仅收集本次输出目录中的普通 UTF-8 txt/log/md/json、PNG/JPEG；拒绝链接和错误图片类型。diff 与文件合计不超过 2 MiB、最多 16 个文件，采集问题以 Delivery.diagnostic 明示。
+
+Delivery 作为执行事实与原始模型 output 分开，保存在命令与 outbox 中，随 Result 可靠回传。repository 保留原 dispatch.config.cwd 标识供控制面对照，cwd 记录实际任务目录；本机路径授权和 Git 归属按规范化路径验证。无法确认停止时保留交付不完整诊断，既不采集稳定快照，也不解锁未知执行。
+
+Git 可执行文件可通过本机 `TINA_GIT_BIN` 绝对路径指定。Windows 默认优先使用标准 Git for Windows 的 `Git/cmd/git.exe`，否则从 PATH 查找；Git 命令以独立参数执行。
+
 ## 停止与资源管理
 
 取消命令独立登记，并指向确切的活动和执行实例。构造会话期间收到取消会阻止后续提交输入；取消回执在目标活动结果持久保存后返回。停止证据及终态竞争遵循 [接受、终态与取消](execution-protocol.md#4-接受终态与取消)。

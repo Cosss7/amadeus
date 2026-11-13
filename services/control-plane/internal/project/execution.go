@@ -95,6 +95,27 @@ func (s *Service) Claim(ctx context.Context, registration p.Register) (*p.Dispat
 			}
 			run.NodeID, run.State, run.NeedsReconciliation = registration.NodeID, "dispatched", true
 			d := p.Dispatch{CommandID: run.CommandID, Execution: refs(run), Config: p.SessionConfig{EngineID: agent.EngineID, Cwd: agent.Cwd, Model: agent.Model, Options: agent.Options}, Input: input}
+			if run.Purpose == "report" {
+				task, err := requireTask(ctx, tx, run.ProjectID, run.TaskID)
+				if err != nil {
+					return err
+				}
+				if task.Workspace != nil && (task.Workspace.NodeID != agent.NodeID || task.Workspace.Repository != agent.Cwd || agent.EngineID == "fake") {
+					if err := recordOutcome(ctx, tx, run.ID, "", "任务工作区绑定已改变；请恢复原节点和仓库后重试"); err != nil {
+						return err
+					}
+					continue
+				}
+				if agent.EngineID != "fake" {
+					d.Workspace = &p.WorkspaceRequest{ID: task.ID}
+					if task.Workspace == nil {
+						task.Workspace = &TaskWorkspace{NodeID: agent.NodeID, Repository: agent.Cwd}
+						if err := updateTask(ctx, tx, task); err != nil {
+							return err
+						}
+					}
+				}
+			}
 			d.Resume = job.Resume
 			frame, err := p.Encode(run.CommandID, d)
 			if err != nil || len(frame) > 4<<20 {
@@ -162,6 +183,14 @@ func receive(ctx context.Context, tx *sql.Tx, nodeID string, frame p.Frame) erro
 	var existing []byte
 	err = tx.QueryRowContext(ctx, "select frame from execution_fact where node_id=? and message_id=?", nodeID, frame.ID).Scan(&existing)
 	if err == nil {
+		previous, decodeErr := p.Decode(existing)
+		if decodeErr != nil {
+			return decodeErr
+		}
+		existing, err = p.Encode(previous.ID, previous.Message)
+		if err != nil {
+			return err
+		}
 		if !bytes.Equal(encoded, existing) {
 			return problem("conflict", "Execution message identity conflict")
 		}
@@ -343,6 +372,11 @@ func receive(ctx context.Context, tx *sql.Tx, nodeID string, frame p.Frame) erro
 		}
 	case *p.Result:
 		if !wasTerminal {
+			if message.Delivery != nil {
+				if job.Dispatch.Workspace == nil || message.Delivery.WorkspaceID != job.Dispatch.Workspace.ID || message.Delivery.Repository != job.Dispatch.Config.Cwd || run.Purpose != "report" {
+					return problem("conflict", "Delivery does not match the dispatched task workspace")
+				}
+			}
 			run.NeedsReconciliation = false
 			run.Diagnostic = ""
 			run.Handle = message.Handle
@@ -366,7 +400,7 @@ func receive(ctx context.Context, tx *sql.Tx, nodeID string, frame p.Frame) erro
 			if err != nil {
 				return err
 			}
-			if message.Usage != nil && run.Purpose != "discussion" {
+			if (message.Usage != nil || message.Delivery != nil || job.Dispatch.Workspace != nil) && run.Purpose != "discussion" {
 				report, err := one[Report](ctx, tx, "select body from report where run_id=?", run.ID)
 				if err != nil {
 					return err
@@ -374,7 +408,13 @@ func receive(ctx context.Context, tx *sql.Tx, nodeID string, frame p.Frame) erro
 				if report.Usage == nil {
 					report.Usage = map[string]any{}
 				}
-				report.Usage["engineUsage"] = message.Usage
+				if message.Usage != nil {
+					report.Usage["engineUsage"] = message.Usage
+				}
+				report.Delivery = message.Delivery
+				if report.Delivery == nil && job.Dispatch.Workspace != nil {
+					report.Delivery = &p.Delivery{WorkspaceID: job.Dispatch.Workspace.ID, Repository: job.Dispatch.Config.Cwd, Diagnostic: "执行未提供交付快照，请查看执行错误与停止证据"}
+				}
 				if err := save(ctx, tx, "update report set body=?2 where id=?1", report, report.ID); err != nil {
 					return err
 				}

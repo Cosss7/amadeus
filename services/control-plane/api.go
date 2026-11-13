@@ -47,6 +47,9 @@ func newHandler(projects *project.Service, hub *Hub, static fs.FS) http.Handler 
 	mux.HandleFunc("PUT /api/projects/{id}/agents/{agent}", a.configureAgent)
 	mux.HandleFunc("GET /api/board", func(w http.ResponseWriter, r *http.Request) {
 		v, err := projects.Board(r.Context(), r.URL.Query().Get("project"))
+		for i := range v.Cards {
+			v.Cards[i].LatestReport = reportMetadata(v.Cards[i].LatestReport)
+		}
 		a.reply(w, v, err, 200)
 	})
 	mux.HandleFunc("GET /api/events", func(w http.ResponseWriter, r *http.Request) {
@@ -75,9 +78,11 @@ func newHandler(projects *project.Service, hub *Hub, static fs.FS) http.Handler 
 	})
 	mux.HandleFunc("GET /api/runs/{id}", func(w http.ResponseWriter, r *http.Request) {
 		v, err := projects.InspectRun(r.Context(), r.URL.Query().Get("project"), r.PathValue("id"))
+		v.Report = reportMetadata(v.Report)
 		a.reply(w, v, err, 200)
 	})
 	mux.HandleFunc("POST /api/runs/{id}/cancel", a.cancelRun)
+	mux.HandleFunc("GET /api/runs/{id}/delivery/artifacts/{name}", a.deliveryArtifact)
 	mux.HandleFunc("POST /api/runs/{id}/reconcile", a.reconcileRun)
 	mux.Handle("GET /", http.FileServerFS(static))
 	return mux

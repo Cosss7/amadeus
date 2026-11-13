@@ -72,14 +72,20 @@ type Heartbeat struct {
 func (m Heartbeat) Validate() error { return required("nodeId", m.NodeID) }
 
 type Dispatch struct {
-	CommandID string         `json:"commandId"`
-	Execution Execution      `json:"execution"`
-	Config    SessionConfig  `json:"config"`
-	Input     string         `json:"input"`
-	Resume    *SessionHandle `json:"resume,omitempty"`
+	CommandID string            `json:"commandId"`
+	Execution Execution         `json:"execution"`
+	Config    SessionConfig     `json:"config"`
+	Input     string            `json:"input"`
+	Resume    *SessionHandle    `json:"resume,omitempty"`
+	Workspace *WorkspaceRequest `json:"workspace,omitempty"`
 }
 
 func (m Dispatch) Validate() error {
+	if m.Workspace != nil {
+		if err := required("workspace.id", m.Workspace.ID); err != nil {
+			return err
+		}
+	}
 	if err := required("commandId", m.CommandID, "input", m.Input); err != nil {
 		return err
 	}
@@ -299,9 +305,18 @@ type Result struct {
 	Usage      *Usage         `json:"usage,omitempty"`
 	Handle     *SessionHandle `json:"handle,omitempty"`
 	Stop       *StopEvidence  `json:"stop,omitempty"`
+	Delivery   *Delivery      `json:"delivery,omitempty"`
 }
 
 func (m Result) Validate() error {
+	if m.Delivery != nil {
+		if err := m.Delivery.Validate(); err != nil {
+			return err
+		}
+		if m.Delivery.Diagnostic == "" && (m.Stop == nil || !m.Stop.ConfirmsStop()) {
+			return fmt.Errorf("complete delivery requires confirmed activity and workload stop")
+		}
+	}
 	if err := validateFact(m.Execution, m.InstanceID, m.CommandID, m.Seq, m.OccurredAt); err != nil {
 		return err
 	}

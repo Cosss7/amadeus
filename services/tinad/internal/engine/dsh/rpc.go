@@ -6,7 +6,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"strings"
 	"sync"
+	"time"
 )
 
 type rpcReply struct {
@@ -21,12 +23,14 @@ type rpc struct {
 	pending     map[int]chan rpcReply
 	stdin       io.Writer
 	done        chan struct{}
+	stderrDone  chan struct{}
 	tail        []string
 }
 
 func newRPC(stdin io.Writer, stdout, stderr io.Reader, onEvent func(json.RawMessage)) *rpc {
-	r := &rpc{stdin: stdin, pending: map[int]chan rpcReply{}, done: make(chan struct{})}
+	r := &rpc{stdin: stdin, pending: map[int]chan rpcReply{}, done: make(chan struct{}), stderrDone: make(chan struct{})}
 	go func() {
+		defer close(r.stderrDone)
 		if closer, ok := stderr.(io.Closer); ok {
 			defer closer.Close()
 		}
@@ -34,7 +38,11 @@ func newRPC(stdin io.Writer, stdout, stderr io.Reader, onEvent func(json.RawMess
 		scanner.Buffer(make([]byte, 4096), 1<<20)
 		for scanner.Scan() {
 			r.mu.Lock()
-			r.tail = append(r.tail, scanner.Text())
+			line := scanner.Text()
+			if len(line) > 4096 {
+				line = line[len(line)-4096:]
+			}
+			r.tail = append(r.tail, line)
 			if len(r.tail) > 8 {
 				r.tail = r.tail[1:]
 			}
@@ -103,6 +111,21 @@ func (r *rpc) call(ctx context.Context, method string, params any, result any) e
 	case <-ctx.Done():
 		return ctx.Err()
 	case <-r.done:
+		// Startup failures can close stdout just before stderr has drained.
+		select {
+		case <-r.stderrDone:
+		case <-ctx.Done():
+		case <-time.After(100 * time.Millisecond):
+		}
+		r.mu.Lock()
+		tail := strings.Join(r.tail, "\n")
+		r.mu.Unlock()
+		if len(tail) > 8192 {
+			tail = tail[len(tail)-8192:]
+		}
+		if tail != "" {
+			return fmt.Errorf("dsh stdio closed during %s: %s", method, tail)
+		}
 		return fmt.Errorf("dsh stdio closed during %s", method)
 	}
 }
