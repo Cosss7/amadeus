@@ -14,6 +14,7 @@
 | Report | 某次 Run 的业务报告，保留模型内容、用量与生成来源；历史报告不随重试覆盖 |
 | Approval / Event | 人工审批记录与按项目排序的产品事件 |
 | Thread | 任务的持久消息、Agent 回应请求及其各次尝试；关联既有计划、报告和人工决定 |
+| Delivery | tinad 采集的某次 Run 的累计 diff、工作区来源和文件快照，保存在该 Run 的报告中 |
 
 Router 返回计划建议，控制面校验后创建待批计划；人批准后才创建子任务。Worker 返回报告，控制面保存并推导评审状态；终审由人通过控制面处理。
 
@@ -59,6 +60,14 @@ tinad 在 /ws/tinad 握手时携带 Authorization 与 X-Tina-Node。随后注册
 
 Router 的显式记忆在控制面保存，并与项目事实一起提供给 Router；项目上下文不依赖某个引擎进程是否仍存活。
 
+## 真实任务交付
+
+真实 Worker 的 report 请求携带以任务 ID 标识的 workspace，Agent 的 cwd 保持已授权仓库根目录。首次派发在 Task 中固定节点与仓库；后续执行、改派与派发前均核对绑定，禁止静默更换工作区。fake 演示保持原有执行路径。
+
+tinad 返回的 Delivery 与模型报告分别处理。控制面核对执行身份、workspace ID 和冻结 dispatch 中的 repository 原始标识，再将 diff 与文件字节和报告同事务保存。模型不能指定可信交付快照。历史 Run 的终态结果不被迟到或重复消息覆盖。
+
+交付文件入口先校验 project 与 Run 的归属，再匹配已保存的文件名；不访问节点磁盘路径。响应声明文件类型并设置 nosniff，节点离线后仍可读取。没有采集快照时报告显示明确诊断，不把模型自报路径当作已上传文件。
+
 ## 任务 Thread
 
 每张卡片的 Thread 汇集用户消息、Agent 回复、计划、报告与人工决定。消息和回应条目由控制面持久保存；已有业务历史按原记录来源组合呈现，不复制成另一份可审批的数据。
@@ -81,6 +90,7 @@ Router 的显式记忆在控制面保存，并与项目事实一起提供给 Rou
 | `PUT /api/projects/{id}/agents/{agent}` | `{name,engineId,nodeId,cwd,model?,options?}` 修改配置与绑定 |
 | `GET /api/board?project=...` | 看板、历史 Run、最新报告、每卡 latestReview 与待批计划 |
 | `GET /api/runs/{id}?project=...` | 指定历史尝试及其报告 |
+| `GET /api/runs/{id}/delivery/artifacts/{name}?project=...` | 读取该项目 Run 已保存的交付文件 |
 | `GET /api/tasks/{id}/thread?project=...` | 任务协作条目、消息处理状态和各次回应尝试 |
 | `POST /api/tasks/{id}/messages` | `{projectId,clientId,text,agentId?}` 保存消息，可指定本项目 Agent 回应 |
 | `POST /api/tasks/{id}/messages/{message}/retry` | `{projectId,clientId}` 重试已确认失败或取消的回应 |

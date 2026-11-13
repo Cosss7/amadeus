@@ -16,6 +16,7 @@ import (
 
 	p "github.com/Cosss7/tina/packages/protocol"
 	"github.com/Cosss7/tina/services/tinad/internal/engine"
+	"github.com/Cosss7/tina/services/tinad/internal/workspace"
 )
 
 func newID() string { return rand.Text() }
@@ -90,6 +91,11 @@ func New(config Config, registry *engine.Registry, engines []p.EngineRegistratio
 		j.close()
 		return nil, err
 	}
+	records, err = j.all()
+	if err != nil {
+		j.close()
+		return nil, err
+	}
 	lifetime, cancel := context.WithCancel(context.Background())
 	active := map[string]bool{}
 	for _, rec := range records {
@@ -135,6 +141,9 @@ func (r *Runtime) allow(d p.Dispatch) error {
 	allowed := false
 	for _, agent := range r.config.Agents {
 		if agent.ID == d.Execution.AgentID && agent.ProjectID == d.Execution.ProjectID && agent.EngineID == d.Config.EngineID {
+			if d.Workspace != nil && agent.Role != "worker" {
+				return fmt.Errorf("task workspaces require a Worker binding")
+			}
 			allowed = true
 			break
 		}
@@ -174,7 +183,7 @@ func (r *Runtime) dispatch(ctx context.Context, d p.Dispatch) error {
 		return err
 	}
 	if exists {
-		if prior.Fingerprint != string(fingerprint) {
+		if !sameFingerprint(prior.Fingerprint, fingerprint) {
 			return fmt.Errorf("command identity conflict")
 		}
 		err := r.journal.enqueue(prior.Receipt)
@@ -203,6 +212,11 @@ func (r *Runtime) dispatch(ctx context.Context, d p.Dispatch) error {
 			if prior.Kind == "cancel" {
 				continue
 			}
+			if d.Workspace != nil && prior.Workspace != nil && prior.Workspace.ProjectID == d.Execution.ProjectID && prior.Workspace.ID == d.Workspace.ID && r.active[prior.CommandID] {
+				receipt.Admission = p.Rejected
+				receipt.Failure = &p.Failure{Code: "workspace_busy", Message: "task workspace has an unresolved activity or cleanup"}
+				break
+			}
 			if prior.Execution.SessionID == d.Execution.SessionID && d.Resume == nil {
 				receipt.Admission = p.Rejected
 				receipt.Failure = &p.Failure{Code: "session_exists", Message: "existing logical session requires an explicit native resume handle"}
@@ -216,6 +230,9 @@ func (r *Runtime) dispatch(ctx context.Context, d p.Dispatch) error {
 		}
 	}
 	rec := record{Kind: "dispatch", Stage: "admitted", CommandID: d.CommandID, Execution: d.Execution, Fingerprint: string(fingerprint), Receipt: receipt}
+	if d.Workspace != nil {
+		rec.Workspace = &workspace.Resource{ID: d.Workspace.ID, ProjectID: d.Execution.ProjectID, Key: workspace.Key(d.Execution.ProjectID, d.Workspace.ID), Repository: d.Config.Cwd}
+	}
 	// Durably register command identity before engine construction or submission.
 	if err := r.journal.put(rec, receipt); err != nil {
 		return err
@@ -249,6 +266,14 @@ func (r *Runtime) execute(ctx context.Context, d p.Dispatch) {
 	cached := r.sessions[d.Execution.SessionID]
 	cachedConfig := r.sessionConfigs[d.Execution.SessionID]
 	r.mu.Unlock()
+	if d.Workspace != nil {
+		prepared, err := r.prepareWorkspace(ctx, d)
+		if err != nil {
+			r.refuse(d.CommandID, "workspace_unavailable", err)
+			return
+		}
+		d = prepared
+	}
 	options := engine.OpenOptions{SessionID: d.Execution.SessionID, Config: d.Config}
 	var session engine.Session
 	var err error
@@ -338,13 +363,60 @@ func (r *Runtime) execute(ctx context.Context, d p.Dispatch) {
 		}
 	}
 	// A fast terminal event may have already settled this command.
-	if rec.Result == nil {
+	if rec.Result == nil && rec.ObservedResult == nil {
 		rec.Receipt = receipt
 		if err := r.journal.put(rec, receipt); err != nil {
 			log.Printf("persist receipt: %v", err)
 		}
 	}
 	r.notify()
+}
+
+func (r *Runtime) prepareWorkspace(ctx context.Context, d p.Dispatch) (p.Dispatch, error) {
+	key := workspace.Key(d.Execution.ProjectID, d.Workspace.ID)
+	r.mu.Lock()
+	resource, exists, err := r.journal.getWorkspace(key)
+	r.mu.Unlock()
+	if err != nil {
+		return d, err
+	}
+	if !exists {
+		resource, err = workspace.Plan(ctx, d.Config.Cwd, d.Execution.ProjectID, d.Workspace.ID)
+		if err != nil {
+			return d, err
+		}
+		r.mu.Lock()
+		err = r.journal.putWorkspace(resource)
+		r.mu.Unlock()
+		if err != nil {
+			return d, err
+		}
+	}
+	resource, err = workspace.Ensure(ctx, resource, d.Config.Cwd)
+	if err != nil {
+		return d, err
+	}
+	output, err := workspace.OutputDir(resource, d.Execution.RunID)
+	if err != nil {
+		return d, err
+	}
+	r.mu.Lock()
+	err = r.journal.putWorkspace(resource)
+	if err == nil {
+		rec, _, readErr := r.journal.get(d.CommandID)
+		err = readErr
+		if err == nil {
+			rec.Workspace = &resource
+			err = r.journal.put(rec, rec.Receipt)
+		}
+	}
+	r.mu.Unlock()
+	if err != nil {
+		return d, err
+	}
+	d.Config.Cwd = resource.Cwd
+	d.Input += "\n\n本任务在独立 Git worktree 中执行：" + resource.Cwd + "\n请实际完成任务并验证改动。终端优先使用 MSYS2 Bash C:/msys64/usr/bin/bash.exe（Windows）；需要 PowerShell 时仅使用 pwsh.exe。遵循仓库 AGENTS.md 的命令与验证要求。交付目录：" + output + "\n将验证命令和实际结果写入 validation.txt；UI 任务另提供 desktop.png 和 mobile.png。可交付 UTF-8 txt/log/md/json 与 PNG/JPEG 文件，单次总量不超过 2 MiB。系统会采集累计 Git diff 及该目录文件，请不要把 .tina 输出目录加入 Git，不要修改其他工作区。最后仍按要求返回结构化报告。"
+	return d, nil
 }
 func (r *Runtime) refuse(commandID, code string, cause error) {
 	r.mu.Lock()
@@ -373,6 +445,9 @@ func (r *Runtime) refuse(commandID, code string, cause error) {
 }
 func (r *Runtime) collect(session engine.Session) {
 	for update := range session.Updates() {
+		if update.Result != nil {
+			update.Result = r.deliveryResult(session, update.Result)
+		}
 		message, err := update.Message()
 		if err != nil {
 			log.Printf("invalid engine update: %v", err)
@@ -428,7 +503,7 @@ func (r *Runtime) collect(session engine.Session) {
 		}
 		r.notify()
 		if update.Result != nil {
-			if update.Result.State == p.Cancelled && update.Result.Stop != nil && update.Result.Stop.SessionUsable {
+			if rec.Workspace == nil && update.Result.State == p.Cancelled && update.Result.Stop != nil && update.Result.Stop.SessionUsable {
 				r.mu.Lock()
 				keep := len(r.sessions) <= r.config.MaxConcurrent
 				if keep {
@@ -488,6 +563,73 @@ func (r *Runtime) collect(session engine.Session) {
 		}
 	}
 	r.notify()
+}
+
+func (r *Runtime) deliveryResult(session engine.Session, result *p.Result) *p.Result {
+	r.mu.Lock()
+	rec, exists, err := r.journal.get(result.CommandID)
+	if err != nil || !exists || rec.Result != nil || rec.Workspace == nil || !rec.Workspace.Ready || result.Execution != rec.Execution || result.InstanceID != session.Info().InstanceID || (rec.Receipt.InstanceID != "" && result.InstanceID != rec.Receipt.InstanceID) || result.Seq <= rec.LastSeq {
+		r.mu.Unlock()
+		return result
+	}
+	if err := result.Validate(); err != nil {
+		r.mu.Unlock()
+		return result
+	}
+	copy := *result
+	rec.ObservedResult = &copy
+	rec.Stage = "collecting_delivery"
+	err = r.journal.put(rec, rec.Receipt)
+	r.mu.Unlock()
+	if err != nil {
+		log.Printf("persist observed terminal result: %v", err)
+		return result
+	}
+	closeCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	proof, closeErr := session.Close(closeCtx)
+	cancel()
+	if proof.Mode == "" {
+		proof.Mode = p.InterruptProcess
+		proof.Root = p.ExitUnproven
+		proof.Workload = p.ExitUnproven
+	}
+	if closeErr != nil {
+		proof.Detail = closeErr.Error()
+	}
+	if proof.ConfirmsStop() || copy.Stop == nil {
+		copy.Stop = &proof
+	}
+	r.mu.Lock()
+	if latest, ok, readErr := r.journal.get(result.CommandID); readErr == nil && ok {
+		latest.Cleanup = &proof
+		latest.Stage = "snapshotting_delivery"
+		if err := r.journal.put(latest, latest.Receipt); err != nil {
+			log.Printf("persist delivery cleanup evidence: %v", err)
+		}
+	}
+	r.mu.Unlock()
+	resource := *rec.Workspace
+	if proof.ConfirmsStop() {
+		snapshotCtx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+		copy.Delivery = workspace.Snapshot(snapshotCtx, resource, result.Execution.RunID)
+		cancel()
+	} else {
+		copy.Delivery = &p.Delivery{WorkspaceID: resource.ID, Repository: resource.Repository, Cwd: resource.Cwd, BaseRevision: resource.BaseRevision, Artifacts: []p.DeliveryArtifact{}, Diagnostic: "执行或工具清理尚未确认，未采集交付快照"}
+	}
+	if closeErr != nil {
+		copy.Delivery.Diagnostic += "\n清理诊断：" + closeErr.Error()
+	}
+	if frame, err := p.Decode([]byte(rec.Fingerprint)); err == nil {
+		if dispatch, ok := frame.Message.(*p.Dispatch); ok {
+			copy.Delivery.Repository = dispatch.Config.Cwd
+		}
+	}
+	if encoded, err := p.Encode("delivery-size-check", copy); err == nil && len(encoded) > (4<<20)-(16<<10) {
+		copy.Delivery.Diff = ""
+		copy.Delivery.Artifacts = []p.DeliveryArtifact{}
+		copy.Delivery.Diagnostic += "\n编码后执行消息超过 4 MiB，未附带交付内容；原始文件保留在执行工作区"
+	}
+	return &copy
 }
 func (r *Runtime) reconcile(request p.ReconcileRequest) error {
 	if request.NodeID != r.config.NodeID {
@@ -554,7 +696,23 @@ func (r *Runtime) reconcile(request p.ReconcileRequest) error {
 			response.Observations = append(response.Observations, p.Observation{Cursor: cursor, State: "unknown"})
 		}
 	}
-	err = r.journal.enqueue(response)
+	if len(response.Observations) == 0 {
+		err = r.journal.enqueue(response)
+	} else {
+		for _, observation := range response.Observations {
+			part := p.ReconcileResponse{NodeID: response.NodeID, Observations: []p.Observation{observation}}
+			encoded, encodeErr := p.Encode("reconciliation-size-check", part)
+			if encodeErr != nil {
+				return encodeErr
+			}
+			if len(encoded) > 4<<20 {
+				return fmt.Errorf("single reconciliation observation exceeds 4 MiB")
+			}
+			if err = r.journal.enqueue(part); err != nil {
+				break
+			}
+		}
+	}
 	r.notify()
 	return err
 }

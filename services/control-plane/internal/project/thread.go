@@ -446,6 +446,15 @@ func reportText(report Report) string {
 	for _, artifact := range report.Artifacts {
 		text += "\n产物：" + string(artifact)
 	}
+	if delivery := report.Delivery; delivery != nil {
+		text += "\n执行服务采集的交付快照：" + report.RunID + "\n任务工作区：" + delivery.Cwd + "\n初始版本：" + delivery.BaseRevision
+		for _, artifact := range delivery.Artifacts {
+			text += "\n已保存文件：" + artifact.Name
+		}
+		if delivery.Diagnostic != "" {
+			text += "\n交付诊断：" + delivery.Diagnostic
+		}
+	}
 	if report.Generated {
 		text += "\n来源：系统生成的兜底报告"
 	}

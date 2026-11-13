@@ -54,6 +54,17 @@ export interface ReportView {
   artifacts: unknown[];
   blockers: unknown[];
   generated: boolean;
+  delivery?: DeliveryView;
+}
+
+export interface DeliveryView {
+  workspaceId: string;
+  repository: string;
+  cwd: string;
+  baseRevision: string;
+  diff: string;
+  artifacts: Array<{ name: string; mediaType: string; data: string }>;
+  diagnostic?: string;
 }
 
 export interface CardView {
@@ -154,7 +165,9 @@ export const api = {
   board: (projectId: string) => request<BoardView>(`/api/board?project=${encodeURIComponent(projectId)}`),
   agents: (projectId: string) => request<AgentView[]>(`/api/projects/${encodeURIComponent(projectId)}/agents`),
   thread: (projectId: string, taskId: string) =>
-    request<ThreadView>(`/api/tasks/${encodeURIComponent(taskId)}/thread?project=${encodeURIComponent(projectId)}`),
+    request<ThreadView>(`/api/tasks/${encodeURIComponent(taskId)}/thread?project=${encodeURIComponent(projectId)}`, {
+      signal: AbortSignal.timeout(10_000),
+    }),
   sendMessage: (projectId: string, taskId: string, clientId: string, text: string, agentId?: string) =>
     request<ThreadMessage>(`/api/tasks/${encodeURIComponent(taskId)}/messages`, {
       method: 'POST',
@@ -169,6 +182,8 @@ export const api = {
     request<{ run: RunView; report: ReportView | null }>(
       `/api/runs/${encodeURIComponent(id)}?project=${encodeURIComponent(projectId)}`,
     ),
+  deliveryArtifactURL: (projectId: string, runId: string, name: string) =>
+    `/api/runs/${encodeURIComponent(runId)}/delivery/artifacts/${encodeURIComponent(name)}?project=${encodeURIComponent(projectId)}`,
   assign: (projectId: string, id: string, agentId: string) =>
     request<unknown>(`/api/tasks/${id}/assignee`, { method: 'PUT', body: JSON.stringify({ projectId, agentId }) }),
   cancel: (projectId: string, id: string) =>

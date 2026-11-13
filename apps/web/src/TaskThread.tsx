@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { api, type AgentView, type ThreadMessage, type ThreadView } from './api.ts';
 import { isActive } from './presentation.ts';
+import { cachedThread, invalidateThread, loadThread, rememberThread } from './thread-cache.ts';
 
 interface Props {
   projectId: string;
@@ -9,6 +10,7 @@ interface Props {
   busy: boolean;
   canOpenReports: boolean;
   latestReportId: string | null;
+  onSettled: (ready: boolean) => void;
   currentApprovalId?: string;
   onOpenReport: (runId: string) => void;
   onOpenPlan: () => void;
@@ -37,7 +39,7 @@ const stateLabel: Record<ThreadMessage['state'], string> = {
 };
 
 export function TaskThread(props: Props) {
-  const [thread, setThread] = useState<ThreadView | null>(null);
+  const [thread, setThread] = useState<ThreadView | null>(() => cachedThread(props.projectId, props.taskId));
   const [loadError, setLoadError] = useState('');
   const [sendError, setSendError] = useState('');
   const [text, setText] = useState('');
@@ -61,14 +63,22 @@ export function TaskThread(props: Props) {
       loading = true;
       const version = revision.current;
       try {
-        const next = await api.thread(props.projectId, props.taskId);
+        const next = await loadThread(props.projectId, props.taskId);
         if (active && version === revision.current) {
           setThread(next);
           setLoadError('');
+          props.onSettled(true);
         }
       } catch (cause) {
         if (active && version === revision.current) {
-          setLoadError(cause instanceof Error ? cause.message : '协作记录暂时无法更新');
+          setLoadError(
+            cause instanceof Error && cause.name === 'TimeoutError'
+              ? '协作记录读取超时'
+              : cause instanceof Error
+                ? cause.message
+                : '协作记录暂时无法更新',
+          );
+          props.onSettled(true);
         }
       } finally {
         loading = false;
@@ -83,28 +93,29 @@ export function TaskThread(props: Props) {
       clearInterval(timer);
       refresh.current = async () => {};
     };
-  }, [props.projectId, props.taskId]);
+  }, [props.projectId, props.taskId, props.onSettled]);
 
   const saveMessage = (message: ThreadMessage): void => {
-    setThread((current) => {
-      current ??= { projectId: props.projectId, taskId: props.taskId, messages: [], entries: [] };
-      const messages = current.messages.some((item) => item.id === message.id)
-        ? current.messages.map((item) => (item.id === message.id ? message : item))
-        : [...current.messages, message];
-      const entries = current.entries.some((entry) => entry.id === message.id)
-        ? current.entries
-        : [
-            ...current.entries,
-            {
-              id: message.id,
-              kind: 'message' as const,
-              actor: message.actor,
-              createdAt: message.createdAt,
-              text: message.text,
-            },
-          ];
-      return { ...current, messages, entries };
-    });
+    const current = cachedThread(props.projectId, props.taskId) ??
+      thread ?? { projectId: props.projectId, taskId: props.taskId, messages: [], entries: [] };
+    const messages = current.messages.some((item) => item.id === message.id)
+      ? current.messages.map((item) => (item.id === message.id ? message : item))
+      : [...current.messages, message];
+    const entries = current.entries.some((entry) => entry.id === message.id)
+      ? current.entries
+      : [
+          ...current.entries,
+          {
+            id: message.id,
+            kind: 'message' as const,
+            actor: message.actor,
+            createdAt: message.createdAt,
+            text: message.text,
+          },
+        ];
+    const next = { ...current, messages, entries };
+    rememberThread(next);
+    if (alive.current) setThread(next);
   };
 
   const send = async (): Promise<void> => {
@@ -115,6 +126,7 @@ export function TaskThread(props: Props) {
     }
     const request = pendingSend.current;
     mutation.current = true;
+    invalidateThread(props.projectId, props.taskId);
     revision.current++;
     setSending(true);
     setSendError('');
@@ -126,8 +138,8 @@ export function TaskThread(props: Props) {
         request.text,
         request.agentId || undefined,
       );
-      if (!alive.current) return;
       saveMessage(message);
+      if (!alive.current) return;
       setText('');
       pendingSend.current = null;
       composer.current?.focus();
@@ -148,13 +160,14 @@ export function TaskThread(props: Props) {
     const clientId = retryIds.current.get(messageId) ?? crypto.randomUUID();
     retryIds.current.set(messageId, clientId);
     mutation.current = true;
+    invalidateThread(props.projectId, props.taskId);
     revision.current++;
     setRetrying(messageId);
     setSendError('');
     try {
       const message = await api.retryMessage(props.projectId, props.taskId, messageId, clientId);
-      if (!alive.current) return;
       saveMessage(message);
+      if (!alive.current) return;
       retryIds.current.delete(messageId);
     } catch (cause) {
       if (alive.current) setSendError(cause instanceof Error ? cause.message : '重试失败');
@@ -183,7 +196,6 @@ export function TaskThread(props: Props) {
           {loadError}，正在重试。
         </p>
       )}
-      {!thread && !loadError && <p className="muted">正在加载协作记录…</p>}
       {thread && thread.entries.length === 0 && <p className="muted">在这里补充要求或向 Agent 提问。</p>}
       <ol className="thread-entries">
         {(thread?.entries ?? []).map((entry) => {

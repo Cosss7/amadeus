@@ -56,6 +56,9 @@ func (s *Service) AssignTask(ctx context.Context, projectID, taskID, agentID, ac
 		if err != nil {
 			return err
 		}
+		if task.Workspace != nil && (task.Workspace.NodeID != agent.NodeID || task.Workspace.Repository != agent.Cwd || agent.EngineID == "fake") {
+			return problem("conflict", "任务已有工作区；请选择原节点和仓库继续执行")
+		}
 		task.AssigneeID, task.AssigneeKind, task.UpdatedAt = &agent.ID, "agent", now()
 		if err := updateTask(ctx, tx, task); err != nil {
 			return err

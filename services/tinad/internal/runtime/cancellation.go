@@ -59,7 +59,7 @@ func (r *Runtime) cancelCommand(command p.Cancel) error {
 	if err != nil {
 		return err
 	}
-	if exists && (prior.Kind != "cancel" || prior.Fingerprint != string(fingerprint)) {
+	if exists && (prior.Kind != "cancel" || !sameFingerprint(prior.Fingerprint, fingerprint)) {
 		return engine.ErrConflict
 	}
 	if exists && (prior.Receipt.Admission == p.Accepted || prior.Receipt.Admission == p.Rejected) {
@@ -124,7 +124,7 @@ func (r *Runtime) performCancel(command p.Cancel) {
 				}
 			}
 		}
-		if target != nil && (target.Result != nil || target.Receipt.Admission == p.Rejected) {
+		if target != nil && (target.Result != nil || target.ObservedResult != nil || target.Receipt.Admission == p.Rejected) {
 			receipt := p.Receipt{CommandID: command.CommandID, Execution: command.Execution, InstanceID: target.Receipt.InstanceID, Admission: p.Accepted, Stop: proof}
 			if receipt.InstanceID == "" {
 				receipt.InstanceID = "admission-" + newID()

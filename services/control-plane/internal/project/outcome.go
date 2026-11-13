@@ -191,6 +191,7 @@ func prompt(task Task, purpose string) string {
 			`只输出 JSON：{"summary":"计划概述","cards":[{"key":"c1","title":"任务","description":"内容","acceptance":["可验证的验收点"],"deps":[]}]}` +
 			"\n每张卡必须有验收标准；deps 只能引用同一计划的 key，不能有环。建议经过控制面校验和人工审批才能执行。"
 	}
-	return "[TINA:REPORT]\n你是执行者。这是联调环境，无真实代码交付要求。不要执行命令或读仓库；按任务信息返回结构化报告。" + context +
+	return "[TINA:REPORT]\n你是执行者。完成已批准的真实任务：先读取工作区中的项目约定，检查已有文件，实施修改并运行与改动匹配的验证。只报告实际完成的工作与验证结果；遇到阻塞时说明原因。遵守用户授权范围，保留已有修改。" + context +
+		"\n在执行服务指定的本次输出目录保存 validation.txt，写明验证命令、退出码和实际输出；UI 任务还应保存 desktop.png 和 mobile.png。diff 由执行服务采集，不要把描述或本机路径当作已经交付的文件。\n" +
 		`只输出 JSON：{"state":"done","summary":"执行情况","decisions":[],"artifacts":[],"blockers":[],"usage":{}}。state 只能为 done/blocked/failed。`
 }

@@ -1,0 +1,62 @@
+.delivery {
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+  margin: 20px 0;
+}
+
+.delivery summary {
+  font-weight: 600;
+}
+
+.delivery-actions {
+  display: flex;
+  justify-content: flex-end;
+  margin: 8px 0;
+}
+
+.delivery a {
+  overflow-wrap: anywhere;
+}
+
+.delivery pre {
+  max-height: 380px;
+  margin: 0;
+  overflow: auto;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--panel);
+  font:
+    12px/1.6 ui-monospace,
+    Consolas,
+    monospace;
+  tab-size: 2;
+  white-space: pre;
+  overflow-wrap: normal;
+}
+
+.delivery-text pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.delivery-image {
+  min-width: 0;
+  margin: 0;
+}
+
+.delivery-image img {
+  display: block;
+  width: 100%;
+  height: auto;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+}
+
+.delivery-image figcaption {
+  margin-top: 6px;
+  color: var(--muted);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}

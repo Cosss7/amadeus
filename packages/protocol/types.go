@@ -7,7 +7,53 @@ import (
 	"strings"
 )
 
-const Version = 1
+const Version = 2
+
+// WorkspaceRequest selects a durable task workspace on the authorized repository.
+type WorkspaceRequest struct {
+	ID string `json:"id"`
+}
+
+type DeliveryArtifact struct {
+	Name      string `json:"name"`
+	MediaType string `json:"mediaType"`
+	Data      []byte `json:"data"`
+}
+
+// Delivery is a tinad-observed immutable snapshot, separate from model output.
+type Delivery struct {
+	WorkspaceID  string             `json:"workspaceId"`
+	Repository   string             `json:"repository"`
+	Cwd          string             `json:"cwd"`
+	BaseRevision string             `json:"baseRevision"`
+	Diff         string             `json:"diff"`
+	Artifacts    []DeliveryArtifact `json:"artifacts"`
+	Diagnostic   string             `json:"diagnostic,omitempty"`
+}
+
+const MaxDeliveryBytes = 2 << 20
+
+func (d Delivery) Validate() error {
+	if err := required("workspaceId", d.WorkspaceID, "repository", d.Repository, "cwd", d.Cwd, "baseRevision", d.BaseRevision); err != nil {
+		return err
+	}
+	total := len(d.Diff)
+	seen := map[string]bool{}
+	for _, a := range d.Artifacts {
+		if a.Name == "" || len(a.Name) > 128 || strings.ContainsAny(a.Name, "/\\\x00\n\r") || a.Name == "." || a.Name == ".." || seen[a.Name] {
+			return fmt.Errorf("invalid or duplicate delivery artifact name")
+		}
+		seen[a.Name] = true
+		if a.MediaType != "text/plain" && a.MediaType != "image/png" && a.MediaType != "image/jpeg" {
+			return fmt.Errorf("unsupported delivery media type")
+		}
+		total += len(a.Data)
+	}
+	if total > MaxDeliveryBytes {
+		return fmt.Errorf("delivery exceeds 2 MiB")
+	}
+	return nil
+}
 
 type InterruptMode string
 
