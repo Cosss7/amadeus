@@ -49,7 +49,21 @@ make up
 
 默认 profile 为 sdk-minimal，provider 为 deepseek-official，model 为 deepseek-flash，分别可由 `TINA_DSH_PROFILE`、`TINA_DSH_PROVIDER`、`TINA_DSH_MODEL` 覆盖。这些启动选项会保存到本机 tinad 配置；不要把 token 或模型密钥提交到 Git。也可直接编辑 `dsh.command` 参数数组，接入其他本机启动器。
 
-SDK profile 必须能读取自己的认证配置。原生 SDK 的凭据插件和会话压缩配置随版本变化；配置建议与已验收版本见 [docs/tinad.md](docs/tinad.md)。当前 dsh 取消明确采用进程级降级，恢复能力由原生方法检查收窄。Worker 仍处于结构化报告联调阶段，本次迁移不等于已经交付自动修改仓库和制品上传。
+SDK profile 必须能读取自己的认证配置。原生 SDK 的凭据插件和会话压缩配置随版本变化；配置建议与已验收版本见 [docs/tinad.md](docs/tinad.md)。当前 dsh 取消采用进程级降级，恢复能力由原生方法检查收窄。
+
+### 真实仓库任务
+
+将 Worker 的工作目录配置为已授权 Git 仓库的根目录。批准计划后执行任务，tinad 从仓库当前已提交的 HEAD 创建独立 worktree，位置在仓库的 `.tina/worktrees/`。原目录的未提交修改不复制。任务打回或重试后继续使用同一工作区；更换节点或仓库会被拒绝，以免丢失已有成果。
+
+Worker 可读取、修改文件并运行验证。每次输入都带有本次交付输出目录；将命令、退出码和结果保存为 `validation.txt`，UI 任务保存 `desktop.png`、`mobile.png`。支持 UTF-8 文本（txt/log/md/json）、PNG 和 JPEG；diff 与文件合计不超过 2 MiB，最多 16 个文件。工具停止确认后，tinad 采集相对任务初始版本的累计 diff 和本次文件，控制面保存快照。
+
+在任务当前或历史报告中可查看 diff、下载补丁、阅读验证日志和查看截图。已保存文件可在节点离线时继续读取，后续执行不覆盖历史交付。采集失败或超限会显示交付不完整及原因。工作区保留供重做，最终通过人工终审；合并改动另行执行。
+
+任务详情布局的浏览器验收入口如下，使用已安装的 Chrome（可由 `TINA_CHROME_BIN` 指定路径），启动隔离 fake 后端并保存截图和检查结果：
+
+```sh
+node scripts/accept-task-detail.mjs --workspace /path/to/task-worktree --output /path/to/run-output
+```
 
 ## 导入已有 H0 文件库
 
