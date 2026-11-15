@@ -15,11 +15,11 @@ export LOCALAPPDATA
 endif
 
 TSC := node ./node_modules/typescript/bin/tsc
-EXE := $(shell go env GOEXE)
-BIN := .build/control-plane$(EXE)
-TINAD_BIN := .build/tinad$(EXE)
+EXE = $(shell go env GOEXE)
+BIN = .build/control-plane$(EXE)
+TINAD_BIN = .build/tinad$(EXE)
 
-.PHONY: verify format format-check web build typecheck test up demo clean
+.PHONY: verify format format-check web build typecheck test up down demo clean
 
 verify: format-check web build typecheck test
 
@@ -51,6 +51,9 @@ test:
 
 up: build
 	node apps/cli/src/main.ts up
+
+down:
+	node apps/cli/src/main.ts down
 
 demo: build
 	bash demo.sh

@@ -15,6 +15,16 @@ make up
 
 浏览器打开 <http://127.0.0.1:7801>。默认 fake 引擎可体验建卡、Router 拆卡、批计划、派 Worker、报告和终审。它输出固定演示内容；真实 dsh 需要下面的本机配置。第二张演示任务依赖第一张，先终审第一张才能派发第二张。
 
+在另一个终端停止本机实例：
+
+```sh
+make down
+# 自定义端口的实例
+node apps/cli/src/main.ts down --addr 127.0.0.1:7802
+```
+
+`down` 默认停止当前代码目录启动的 7801 实例，也支持 `up --no-node`。它联系原启动器，等待该次控制面和 tinad 退出后报告结果；不需要重新构建。已经停止时可重复执行。旧版启动器没有实例记录时，需要先用原终端或原节点配置停止，再使用新版 up 启动。
+
 点开卡片可在任务 Thread 中留言，选择 `@Agent` 请本项目的 Agent 回应。消息、回复、交付和人工决定持续保留，后续讨论与执行会带入这些背景。Agent 忙碌或离线时，请求显示等待状态；已完成的任务也可以继续讨论。默认 fake 的回应为固定演示文本。
 
 ```sh
@@ -25,7 +35,7 @@ make verify    # 格式检查、构建、类型检查和离线测试，不调用
 
 完整验证统一使用 `make verify`。GitHub CI 暂停 push 和 PR 自动触发，仅保留手动运行。格式化要求见 [AGENTS.md](AGENTS.md)。
 
-日常启动默认使用 `.tina/control-plane.db` 保存项目、`.tina/tinad.json` 保存本机私有授权、`.tina/tinad.db` 保存执行命令和待回传事实；Ctrl+C 停止，下次启动保留数据。清理 `.build` 不会删除默认项目库。
+日常启动默认使用 `.tina/control-plane.db` 保存项目、`.tina/tinad.json` 保存本机私有授权、`.tina/tinad.db` 保存执行命令和待回传事实；原终端 Ctrl+C 或其他终端 `make down` 停止，下次启动保留数据。`.tina/instances/` 保存启动器的私有实例记录，用于选择停止对象；正常退出后移除。清理 `.build` 不会删除默认项目库。
 
 Windows 上的 CLI 将构建产物按仓库与内容保存到 `%LOCALAPPDATA%/Tina/runtime/` 后启动，避免运行镜像继承仓库的 Low 完整性标签。启动入口和 tinad 检查实际执行身份；低完整性启动者会收到具体诊断。运行快照只写入程序字节，保留仓库权限设置。可用 `tinad.exe -check-environment` 单独检查某个运行镜像的执行身份。
 
