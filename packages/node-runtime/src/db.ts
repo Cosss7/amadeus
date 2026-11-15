@@ -1,5 +1,5 @@
 /**
- * 节点侧的 SQLite。表结构照 `docs/h0.md` 第 6 节，一行不差。
+ * H0 节点侧的 SQLite 存储。
  *
  * 用 Node 内置的 node:sqlite，不引原生依赖——`make verify` 要能离线跑，
  * 多一个需要编译的东西就多一个坏掉的理由。

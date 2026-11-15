@@ -1,6 +1,8 @@
 # Tina
 
-以任务看板为中心的人机协作平台。Go 控制面保存项目与审批，Go tinad 在本机或服务器承载 Router/Worker。架构图见 [docs/architecture.md](docs/architecture.md)。
+以 Thread 为核心的人机协作平台。产品目标与原则见 [产品核心需求](docs/2026-11-12-product-core.md)，已确定的产品方向与待讨论事项见 [产品愿景](docs/vision.md)。
+
+当前程序仍包含看板和 Router/Worker 固定流程，下文说明其现有用法。当前技术结构见 [架构入口](docs/architecture.md)。
 
 ## 本地运行
 
@@ -62,32 +64,3 @@ make up
 默认 profile 为 sdk-minimal，provider 为 deepseek-official，model 为 deepseek-flash，分别可由 `TINA_DSH_PROFILE`、`TINA_DSH_PROVIDER`、`TINA_DSH_MODEL` 覆盖。这些启动选项会保存到本机 tinad 配置；不要把 token 或模型密钥提交到 Git。也可直接编辑 `dsh.command` 参数数组，接入其他本机启动器。
 
 SDK profile 必须能读取自己的认证配置。原生 SDK 的凭据插件和会话压缩配置随版本变化；配置建议与已验收版本见 [docs/tinad.md](docs/tinad.md)。当前 dsh 取消采用进程级降级，恢复能力由原生方法检查收窄。
-
-### 真实仓库任务
-
-将 Worker 的工作目录配置为已授权 Git 仓库的根目录。批准计划后执行任务，tinad 从仓库当前已提交的 HEAD 创建独立 worktree，位置在仓库的 `.tina/worktrees/`。原目录的未提交修改不复制。任务打回或重试后继续使用同一工作区；更换节点或仓库会被拒绝，以免丢失已有成果。
-
-Router 在任务描述中给出准备与验证建议。Worker 读取仓库已有约定，在实际 worktree 中检查依赖，按任务需要复用或安装，并可根据现场事实修正建议；仓库无需额外提供 Tina 配置。各 worktree 使用自己的依赖布局与本地源码链接，包内容缓存由包管理器复用。
-
-Worker 可读取、修改文件并运行验证。每次输入都带有本次交付输出目录；将准备或复用的判断依据、实际命令、工作目录、退出码和结果保存为 `validation.txt`，UI 任务保存 `desktop.png`、`mobile.png`。支持 UTF-8 文本（txt/log/md/json）、PNG 和 JPEG；diff 与文件合计不超过 2 MiB，最多 16 个文件。工具停止确认后，tinad 采集相对任务初始版本的累计 diff 和本次文件，控制面保存快照。
-
-在任务当前或历史报告中可查看 diff、下载补丁、阅读验证日志和查看截图。已保存文件可在节点离线时继续读取，后续执行不覆盖历史交付。采集失败或超限会显示交付不完整及原因。工作区保留供重做，最终通过人工终审；合并改动另行执行。
-
-任务详情布局的浏览器验收入口如下，使用已安装的 Chrome（可由 `TINA_CHROME_BIN` 指定路径），启动隔离 fake 后端并保存截图和检查结果：
-
-```sh
-node scripts/accept-task-detail.mjs --workspace /path/to/task-worktree --output /path/to/run-output
-```
-
-## 导入已有 H0 文件库
-
-先停止旧执行服务及其工具进程，再显式导入一个新的控制面库。下面的确认参数由执行操作的人负责；工具不会停止任意旧进程，也不自动导入个人历史数据。
-
-```sh
-.build/control-plane -db .tina/imported.db -import-h0 /path/to/h0.db -h0-stopped
-node apps/cli/src/main.ts up --db .tina/imported.db
-```
-
-Windows 二进制带 `.exe`。导入前生成包含已提交 WAL 的快照，输出备份路径；来源保持只读。重复导入同一快照无副作用，项目冲突回滚。ID、依赖、报告、审批、人工覆盖和原事件顺序保留；旧活跃 Run 记录为迁移中断并提示核查外部效果，绝不自动重跑。历史 Agent ID 保留，新执行前在任务详情选择本项目的 Worker。
-
-已有 H0 只有内存库时没有文件可导入。回退使用旧版本和 H0 快照；新控制面库不能交给旧节点写入。更多 API、远程节点配置及故障处理见 [控制面服务](docs/control-plane.md)、[tinad](docs/tinad.md) 和 [迁移验收报告](docs/architecture-migration-report.md)。

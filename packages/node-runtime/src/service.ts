@@ -1,8 +1,5 @@
 /**
- * 节点上的闭环：建卡 → Router 拆卡 → 批计划 → 派 worker → 收报告 → 评审 → 终审。
- *
- * 每一步都写事件、都重算状态，所以数据库里的状态与 `docs/h0.md` 第 7 节对得上，
- * 而不是靠某处偷偷改了一笔。
+ * H0 业务闭环：建卡 → Router 拆卡 → 批计划 → 派 worker → 收报告 → 评审 → 终审。
  */
 
 import type { Approval, Run, Store, Task } from './db.ts';

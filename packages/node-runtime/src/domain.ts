@@ -1,8 +1,5 @@
 /**
- * 领域规则：卡片状态推导、Router 计划与 Worker 报告的解析。
- *
- * 状态规则就是 `docs/h0.md` 第 7 节那张表，一条一条对上；这里是它唯一的实现，
- * 别处不许再算一遍。
+ * H0 领域规则：卡片状态推导、Router 计划与 Worker 报告的解析。
  */
 
 import type { Store, Task, TaskStatus } from './db.ts';
