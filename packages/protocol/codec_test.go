@@ -88,15 +88,17 @@ func TestLanguageNeutralFlowFixture(t *testing.T) {
 }
 
 func TestDecodeRejectsMalformedOrUnsupportedFrames(t *testing.T) {
-	valid := `{"version":1,"id":"f","type":"heartbeat","payload":{"nodeId":"n"}}`
+	valid := `{"version":2,"id":"f","type":"heartbeat","payload":{"nodeId":"n"}}`
 	cases := map[string]string{
-		"version":                `{"version":3,"id":"f","type":"heartbeat","payload":{"nodeId":"n"}}`,
-		"business RPC":           `{"version":1,"id":"f","type":"task.create","payload":{}}`,
-		"unknown envelope field": `{"version":1,"id":"f","type":"heartbeat","payload":{"nodeId":"n"},"secret":true}`,
-		"unknown payload field":  `{"version":1,"id":"f","type":"heartbeat","payload":{"nodeId":"n","homeNodeId":"n"}}`,
-		"null payload":           `{"version":1,"id":"f","type":"heartbeat","payload":null}`,
-		"missing payload":        `{"version":1,"id":"f","type":"heartbeat"}`,
-		"missing identity":       `{"version":1,"type":"heartbeat","payload":{"nodeId":"n"}}`,
+		"future version":         `{"version":3,"id":"f","type":"heartbeat","payload":{"nodeId":"n"}}`,
+		"old version":            `{"version":1,"id":"f","type":"heartbeat","payload":{"nodeId":"n"}}`,
+		"missing version":        `{"id":"f","type":"heartbeat","payload":{"nodeId":"n"}}`,
+		"business RPC":           `{"version":2,"id":"f","type":"task.create","payload":{}}`,
+		"unknown envelope field": `{"version":2,"id":"f","type":"heartbeat","payload":{"nodeId":"n"},"secret":true}`,
+		"unknown payload field":  `{"version":2,"id":"f","type":"heartbeat","payload":{"nodeId":"n","homeNodeId":"n"}}`,
+		"null payload":           `{"version":2,"id":"f","type":"heartbeat","payload":null}`,
+		"missing payload":        `{"version":2,"id":"f","type":"heartbeat"}`,
+		"missing identity":       `{"version":2,"type":"heartbeat","payload":{"nodeId":"n"}}`,
 		"trailing value":         valid + `{}`,
 		"array":                  `[]`,
 		"empty":                  ``,

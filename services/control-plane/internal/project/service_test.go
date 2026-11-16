@@ -371,8 +371,8 @@ func TestUnsentQueueCanBindAnAgentButRunningConfigurationIsFrozen(t *testing.T) 
 	}
 }
 
-func TestExistingH0DatabaseIsRejectedWithoutChangingTables(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "h0.db")
+func TestForeignDatabaseIsRejectedWithoutChangingTables(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "foreign.db")
 	db, err := sql.Open("sqlite", path)
 	if err != nil {
 		t.Fatal(err)
@@ -383,7 +383,7 @@ func TestExistingH0DatabaseIsRejectedWithoutChangingTables(t *testing.T) {
 	db.Close()
 	if s, err := Open(path); err == nil {
 		s.Close()
-		t.Fatal("silently reused H0 database")
+		t.Fatal("silently reused a foreign database")
 	}
 	db, err = sql.Open("sqlite", path)
 	if err != nil {

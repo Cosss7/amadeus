@@ -16,5 +16,5 @@
     "forceConsistentCasingInFileNames": true,
     "jsx": "react-jsx"
   },
-  "include": ["packages/*/src/**/*.ts", "packages/*/test/**/*.ts", "apps/*/src/**/*.ts", "apps/*/src/**/*.tsx"]
+  "include": ["apps/*/src/**/*.ts", "apps/*/src/**/*.tsx", "tests/integration/**/*.ts"]
 }

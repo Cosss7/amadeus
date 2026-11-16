@@ -58,7 +58,7 @@
 
 ## 4. 最小操作与可选能力
 
-操作名用于描述语义；Go 接口位于 `services/tinad/internal/engine`，线格式与状态规则见 [执行协议 v1](execution-protocol.md)。
+操作名用于描述语义；Go 接口位于 `services/tinad/internal/engine`，线格式与状态规则见 [执行协议](execution-protocol.md)。
 
 | 操作 | 约定 |
 |---|---|

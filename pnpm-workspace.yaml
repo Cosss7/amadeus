@@ -1,6 +1,5 @@
 packages:
   - apps/*
-  - packages/*
 
 # 隐藏 pnpm 的命令回显，检查输出由脚本控制；警告与错误仍会显示。
 loglevel: warn

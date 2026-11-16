@@ -183,7 +183,7 @@ func (r *Runtime) dispatch(ctx context.Context, d p.Dispatch) error {
 		return err
 	}
 	if exists {
-		if !sameFingerprint(prior.Fingerprint, fingerprint) {
+		if prior.Fingerprint != string(fingerprint) {
 			return fmt.Errorf("command identity conflict")
 		}
 		err := r.journal.enqueue(prior.Receipt)

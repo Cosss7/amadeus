@@ -8,9 +8,9 @@ import { createServer } from 'node:net';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
-import { instanceFile } from '../../../apps/cli/src/instance-control.ts';
+import { instanceFile } from '../../apps/cli/src/instance-control.ts';
 
-const ROOT = fileURLToPath(new URL('../../..', import.meta.url));
+const ROOT = fileURLToPath(new URL('../..', import.meta.url));
 const CLI = path.join(ROOT, 'apps/cli/src/main.ts');
 const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 

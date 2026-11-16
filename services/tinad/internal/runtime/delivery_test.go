@@ -313,26 +313,3 @@ func TestDeliveryWorktreeAndSnapshotsSurviveRestartAndRework(t *testing.T) {
 		t.Fatal("task modified source checkout", err)
 	}
 }
-
-func TestLegacyCommandFingerprintIsNormalizedWithoutReexecution(t *testing.T) {
-	config := testConfig(t)
-	r := testRuntime(t, config)
-	defer r.Close()
-	d := testDispatch(config)
-	encoded, err := p.Encode("command", d)
-	if err != nil {
-		t.Fatal(err)
-	}
-	legacy := strings.Replace(string(encoded), `"version":2`, `"version":1`, 1)
-	receipt := p.Receipt{CommandID: d.CommandID, Execution: d.Execution, Admission: p.Rejected, Failure: &p.Failure{Code: "fixture", Message: "prior command did not execute"}}
-	if err := r.journal.put(record{CommandID: d.CommandID, Kind: "dispatch", Execution: d.Execution, Fingerprint: legacy, Receipt: receipt}, receipt); err != nil {
-		t.Fatal(err)
-	}
-	if err := r.Handle(context.Background(), &d); err != nil {
-		t.Fatal(err)
-	}
-	rec, _, err := r.journal.get(d.CommandID)
-	if err != nil || rec.Receipt.Admission != p.Rejected || rec.Started {
-		t.Fatal("legacy command was reexecuted", err)
-	}
-}

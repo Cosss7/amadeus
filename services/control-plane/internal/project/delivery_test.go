@@ -1,7 +1,6 @@
 package project
 
 import (
-	"bytes"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -132,30 +131,5 @@ func TestDeliveryRejectsWrongWorkspaceAndChangedBinding(t *testing.T) {
 	}
 	if _, err := s.Dispatch(testCtx, "p", task.ID, "human"); code(err) != "conflict" {
 		t.Fatal("silently moved task workspace", err)
-	}
-}
-
-func TestLegacyFactsRemainIdempotentAfterProtocolUpgrade(t *testing.T) {
-	s, _, dispatch := executionSetup(t)
-	result := &p.Result{Execution: dispatch.Execution, CommandID: dispatch.CommandID, InstanceID: "legacy", Seq: 1, OccurredAt: time.Now().UTC(), State: p.Completed, Output: goodPlan}
-	frame := p.Frame{ID: "legacy-result", Message: result}
-	if err := s.Receive(testCtx, "node", frame); err != nil {
-		t.Fatal(err)
-	}
-	encoded, err := p.Encode(frame.ID, result)
-	if err != nil {
-		t.Fatal(err)
-	}
-	legacy := bytes.Replace(encoded, []byte(`"version":2`), []byte(`"version":1`), 1)
-	if _, err := s.db.Exec("update execution_fact set frame=? where message_id=?", legacy, frame.ID); err != nil {
-		t.Fatal(err)
-	}
-	before, _ := s.Events(testCtx, "p")
-	if err := s.Receive(testCtx, "node", frame); err != nil {
-		t.Fatal("legacy replay conflicted", err)
-	}
-	after, _ := s.Events(testCtx, "p")
-	if len(before) != len(after) {
-		t.Fatal("legacy replay duplicated business effects")
 	}
 }

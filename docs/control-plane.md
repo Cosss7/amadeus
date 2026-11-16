@@ -24,11 +24,11 @@ Router 在原拆任务阶段检查可访问的仓库约定，通过各卡片的 
 
 项目数据库使用 SQLite，启用 WAL、外键与 busy timeout。连接池上限为 1，使单进程服务中的业务事务顺序执行；事务内不等待引擎或网络。
 
-数据库以 application_id=TINA 和 user_version=1 标明归属及结构。项目表为 project/agent/task/run/report/approval/event/execution_request，Thread 表为 thread_message/thread_entry/thread_request，辅助表为 node_identity/execution_fact/cancel_request/migration。关联键、检索字段及状态保存在 SQL 列，完整业务对象保存在 JSON body，两者在同一条写入中更新。
+数据库以 application_id=TINA 和 user_version=1 标明归属及结构。项目表为 project/agent/task/run/report/approval/event/execution_request，Thread 表为 thread_message/thread_entry/thread_request，辅助表为 node_identity/execution_fact/cancel_request。关联键、检索字段及状态保存在 SQL 列，完整业务对象保存在 JSON body，两者在同一条写入中更新。
 
 建卡、排队、审批创建子卡、报告落库与终审都在事务中追加产品事件，失败时一起回滚。项目事件序号从 1 连续追加。唯一索引约束同一卡片的活跃 Run、同一 Run 的报告和待批计划。看板使用一致的读事务，查询不重算并写入业务状态。
 
-控制面数据库与 tinad 执行日志分别标识归属，不能交换使用。导入旧库时先生成包含已提交 WAL 的快照，再从快照只读导入；目标事务负责冲突检查和重复导入识别。源 ID、引用关系、人工覆盖和事件顺序保留，旧活跃尝试记录中断，不自动重跑。启动与数据库路径见 [使用说明](../README.md)。
+控制面数据库与 tinad 执行日志分别标识归属，不能交换使用。只接受当前数据库格式，不提供旧数据导入或结构升级。启动与数据库路径见 [使用说明](../README.md)。
 
 ## 节点身份与执行绑定
 

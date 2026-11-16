@@ -60,7 +60,7 @@ func Decode(data []byte) (Frame, error) {
 	if err := decodeObject(data, &wire); err != nil {
 		return Frame{}, err
 	}
-	if wire.Version != Version && wire.Version != 1 {
+	if wire.Version != Version {
 		return Frame{}, fmt.Errorf("unsupported protocol version %d", wire.Version)
 	}
 	if err := required("id", wire.ID); err != nil {
@@ -97,37 +97,6 @@ func Decode(data []byte) (Frame, error) {
 	}
 	if err := decodeObject(wire.Payload, message); err != nil {
 		return Frame{}, fmt.Errorf("%s: %w", wire.Type, err)
-	}
-	if wire.Version == 1 {
-		var payload map[string]json.RawMessage
-		if err := json.Unmarshal(wire.Payload, &payload); err != nil {
-			return Frame{}, err
-		}
-		if _, exists := payload["workspace"]; exists {
-			return Frame{}, fmt.Errorf("workspace requires protocol v2")
-		}
-		if _, exists := payload["delivery"]; exists {
-			return Frame{}, fmt.Errorf("delivery requires protocol v2")
-		}
-		if wire.Type == "reconcile.response" {
-			var observations []map[string]json.RawMessage
-			if raw, exists := payload["observations"]; exists {
-				if err := json.Unmarshal(raw, &observations); err != nil {
-					return Frame{}, err
-				}
-			}
-			for _, observation := range observations {
-				var result map[string]json.RawMessage
-				if raw, exists := observation["result"]; exists {
-					if err := json.Unmarshal(raw, &result); err != nil {
-						return Frame{}, err
-					}
-					if _, exists := result["delivery"]; exists {
-						return Frame{}, fmt.Errorf("delivery requires protocol v2")
-					}
-				}
-			}
-		}
 	}
 	if err := message.Validate(); err != nil {
 		return Frame{}, fmt.Errorf("%s: %w", wire.Type, err)

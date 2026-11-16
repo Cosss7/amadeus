@@ -45,7 +45,7 @@ Task 可有多次 Run；一次 Run 对应一个业务尝试与一份最终报告
 
 `id` 是这条消息的稳定回传/去重身份，补传保留原值；`commandId` 是操作的幂等身份。同一命令的回执、进度和结果使用各自的消息 ID，均关联原命令 ID。取消和交互回复使用新的命令 ID，并指向已有活动。
 
-v2 拒绝未知版本、未知消息、未知字段、空身份、空/null payload 及尾随第二个 JSON 值；字段采用下述大小写。新增字段或消息时升级协议版本，避免旧实现静默忽略。v2 解码兼容 v1 的原有消息，以读取已保存的 outbox、事实与命令指纹；v1 消息不能携带 workspace/delivery 新字段，发送统一使用 v2。控制面与 tinad 同步升级；命令幂等比较先规范化已保存的旧版本指纹。`options` 和交互 `answer` 是显式开放的 JSON；普通字符串、整数、布尔值不携带引擎 SDK 对象。
+仅接收和发送 v2，拒绝其他版本、未知消息、未知字段、空身份、空/null payload 及尾随第二个 JSON 值；字段采用下述大小写。新增字段或消息时升级协议版本，控制面与 tinad 同步更新，不保留历史协议读取或指纹升级逻辑。`options` 和交互 `answer` 是显式开放的 JSON；普通字符串、整数、布尔值不携带引擎 SDK 对象。
 
 ## 3. 消息目录
 
@@ -112,7 +112,7 @@ v2 拒绝未知版本、未知消息、未知字段、空身份、空/null paylo
 
 ## 7. 完整业务路径与样例
 
-可机器读取的 v1 消息见 [`flow.json`](../packages/protocol/testdata/flow.json)，包含注册与 Router/Worker dispatch/result。业务 API 和计划审批规则见 [控制面项目服务](control-plane.md)。
+可机器读取的 v2 消息见 [`flow.json`](../packages/protocol/testdata/flow.json)，包含注册与 Router/Worker dispatch/result。业务 API 和计划审批规则见 [控制面项目服务](control-plane.md)。
 
 ```mermaid
 sequenceDiagram

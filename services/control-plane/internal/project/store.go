@@ -47,7 +47,6 @@ create table if not exists execution_fact (
  primary key(node_id,message_id));
 create unique index if not exists execution_sequence on execution_fact(node_id,instance_id,seq) where seq>0;
 create table if not exists cancel_request(id text primary key,run_id text not null unique references run(id),state text not null,body text not null);
-create table if not exists migration (fingerprint text primary key,body text not null);
 create table if not exists thread_message (
  id text primary key, project_id text not null references project(id), task_id text not null references task(id),
  actor text not null, client_id text not null, body text not null, unique(task_id,actor,client_id));
@@ -63,8 +62,7 @@ create index if not exists thread_request_waiting on thread_request(state);
 `
 
 type Service struct {
-	db       *sql.DB
-	filename string
+	db *sql.DB
 }
 
 func Open(filename string) (*Service, error) {
@@ -80,7 +78,6 @@ func Open(filename string) (*Service, error) {
 		if err := os.MkdirAll(filepath.Dir(absolute), 0700); err != nil {
 			return nil, err
 		}
-		// Reject H0 databases rather than adding a second writable schema to them.
 		u := url.URL{Scheme: "file", Path: filepath.ToSlash(absolute)}
 		if len(u.Path) > 1 && u.Path[1] == ':' {
 			u.Path = "/" + u.Path
@@ -94,7 +91,7 @@ func Open(filename string) (*Service, error) {
 	}
 	db.SetMaxOpenConns(1)
 	db.SetMaxIdleConns(1)
-	s := &Service{db: db, filename: filename}
+	s := &Service{db: db}
 	fail := func(err error) (*Service, error) { db.Close(); return nil, err }
 	var format int
 	if err := db.QueryRow("pragma user_version").Scan(&format); err != nil {
@@ -109,7 +106,7 @@ func Open(filename string) (*Service, error) {
 		return fail(err)
 	}
 	if (format == 1 && application != applicationID) || (format == 0 && application != 0) {
-		return fail(fmt.Errorf("database does not belong to the Tina control plane; preserve it and use a new path"))
+		return fail(fmt.Errorf("database does not belong to the Tina control plane; use a new path"))
 	}
 	if format == 0 {
 		var tables int
@@ -117,7 +114,7 @@ func Open(filename string) (*Service, error) {
 			return fail(err)
 		}
 		if tables != 0 {
-			return fail(fmt.Errorf("unrecognized database (possibly H0); use a new control-plane path and preserve the old file for migration"))
+			return fail(fmt.Errorf("unrecognized database; use a new control-plane path"))
 		}
 	}
 	if _, err := db.Exec("pragma journal_mode=WAL"); err != nil {

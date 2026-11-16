@@ -118,18 +118,6 @@ pragma user_version=1;`); err != nil {
 	return &journal{db: db, lock: ownership}, nil
 }
 
-func sameFingerprint(stored string, current []byte) bool {
-	if stored == string(current) {
-		return true
-	}
-	frame, err := p.Decode([]byte(stored))
-	if err != nil {
-		return false
-	}
-	normalized, err := p.Encode(frame.ID, frame.Message)
-	return err == nil && string(normalized) == string(current)
-}
-
 func (j *journal) getWorkspace(key string) (workspace.Resource, bool, error) {
 	var resource workspace.Resource
 	var body []byte

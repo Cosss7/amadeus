@@ -59,7 +59,7 @@ func (r *Runtime) cancelCommand(command p.Cancel) error {
 	if err != nil {
 		return err
 	}
-	if exists && (prior.Kind != "cancel" || !sameFingerprint(prior.Fingerprint, fingerprint)) {
+	if exists && (prior.Kind != "cancel" || prior.Fingerprint != string(fingerprint)) {
 		return engine.ErrConflict
 	}
 	if exists && (prior.Receipt.Admission == p.Accepted || prior.Receipt.Admission == p.Rejected) {

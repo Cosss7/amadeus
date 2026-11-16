@@ -25,7 +25,7 @@ pnpm stop
 pnpm stop --addr 127.0.0.1:7802
 ```
 
-`pnpm stop` 默认停止当前代码目录启动的 7801 实例，也支持 `pnpm start --no-node` 启动的实例。它联系原启动器，等待该次控制面和 tinad 退出后报告结果；不需要重新构建。已经停止时可重复执行。旧版启动器没有实例记录时，需要先用原终端或原节点配置停止，再用 `pnpm start` 启动。
+`pnpm stop` 默认停止当前代码目录启动的 7801 实例，也支持 `pnpm start --no-node` 启动的实例。它联系原启动器，等待该次控制面和 tinad 退出后报告结果；不需要重新构建。已经停止时可重复执行。
 
 点开卡片可在任务 Thread 中留言，选择 `@Agent` 请本项目的 Agent 回应。消息、回复、交付和人工决定持续保留，后续讨论与执行会带入这些背景。Agent 忙碌或离线时，请求显示等待状态；已完成的任务也可以继续讨论。默认 fake 的回应为固定演示文本。
 
@@ -37,7 +37,7 @@ pnpm test      # 运行各 Go 模块测试和 Node 测试
 pnpm verify    # 格式与文档检查、构建、类型检查和离线测试，不调用模型
 ```
 
-单独运行 `pnpm test` 前先执行 `pnpm build`，端到端测试需要 Go 构建产物；`pnpm verify` 会自动完成构建。
+Go/CLI 系统测试位于 `tests/integration/`，由 Node 测试入口自动发现。单独运行 `pnpm test` 前先执行 `pnpm build`，端到端测试需要 Go 构建产物；`pnpm verify` 会自动完成构建。
 
 完整验证统一使用 `pnpm verify`，默认显示当前检查步骤和最终结果，失败时输出诊断；`pnpm verify --verbose` 实时显示完整检查与测试日志。可用 `pnpm run docs:check` 单独检查文档链接、故事编号与产品需求关联。GitHub CI 暂停 push 和 PR 自动触发，仅保留手动运行。格式化要求见 [AGENTS.md](AGENTS.md)。
 

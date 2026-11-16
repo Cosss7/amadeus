@@ -183,14 +183,6 @@ func receive(ctx context.Context, tx *sql.Tx, nodeID string, frame p.Frame) erro
 	var existing []byte
 	err = tx.QueryRowContext(ctx, "select frame from execution_fact where node_id=? and message_id=?", nodeID, frame.ID).Scan(&existing)
 	if err == nil {
-		previous, decodeErr := p.Decode(existing)
-		if decodeErr != nil {
-			return decodeErr
-		}
-		existing, err = p.Encode(previous.ID, previous.Message)
-		if err != nil {
-			return err
-		}
 		if !bytes.Equal(encoded, existing) {
 			return problem("conflict", "Execution message identity conflict")
 		}
