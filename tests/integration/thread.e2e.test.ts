@@ -55,7 +55,7 @@ test('Thread 与首条 Post 同时创建，失败不残留记录，普通正文�
     { body: { ...input, body: ' \n\t' }, status: 400 },
     { body: { ...input, projectId: '' }, status: 400 },
     { body: { ...input, projectId: 'missing-project' }, status: 404 },
-    { body: { ...input, body: '@dsh 开始工作' }, status: 400 },
+    { body: { ...input, body: '@missing-agent 开始工作' }, status: 400 },
     { body: { ...input, body: '@dsh @helper' }, status: 400 },
   ];
   for (const entry of invalid) {
@@ -82,7 +82,7 @@ test('Thread 与首条 Post 同时创建，失败不残留记录，普通正文�
   for (const reply of [
     { clientId: '', body: '普通回复' },
     { clientId: replyId, body: ' \n ' },
-    { clientId: replyId, body: '@dsh 接续' },
+    { clientId: replyId, body: '@missing-agent 接续' },
   ]) {
     assert.equal((await response(control.base, endpoint, reply)).status, 400);
     assert.deepEqual((await json<Detail>(control.base, `/api/threads/${created.thread.id}`)).posts, created.posts);

@@ -10,7 +10,7 @@
 
 各阶段围绕以下边界推进：
 
-- [存储结构](../../../services/control-plane/internal/project/store.go) 已保存用户注册、项目、节点与 Thread/Post；参与者与工作模型将在后续子阶段加入。
+- [存储结构](../../../services/control-plane/internal/project/store.go) 已保存用户注册、项目、Thread/Post、参与者、逻辑 Session 与排队 Work；后续按真实执行补充 Run/Activity 和原生句柄关联。
 - [配置入口](../../../services/control-plane/internal/project/service.go) 维护不可修改的用户注册及独立项目执行配置，旧 Task、计划、审批与项目 Agent 业务入口随之移除。
 - [节点连接](../../../services/control-plane/execution.go) 当前接通认证、项目仓库授权登记和心跳；新的工作派发与执行事实处理待后续阶段接通。
 - [tinad 执行管理](../../../services/tinad/internal/runtime/runtime.go) 在结果回传后关闭会话运行实例，工作区快照采集也会关闭实例；后续接续必须处理真实原生会话恢复，不能更换会话冒充接续。
@@ -83,7 +83,7 @@ Agent 主动 Post 需要显式的工具调用通道。拟采用薄的 Tina 发�
 
 阶段 1 所迁出的测试资产为 control-plane、demo、execution、offline、shutdown、startup、thread、web 八份系统测试；旧 config、service、closed-loop 和 migration 测试随旧实现删除。目录迁移不涉及业务数据迁移。
 
-第 1 阶段、2A 和 2B 已完成并通过验收，范围与记录见 [清理旧执行实现与兼容分支](../implemented/2026-11-16-legacy-runtime-cleanup.md)、[注册与项目配置解耦](../implemented/2026-11-16-agent-project-configuration.md)、[Thread 与 Post 基础入口](../implemented/2026-11-16-thread-post-foundation.md)。2C 和第 3～5 阶段尚未实现。
+第 1 阶段与第 2 阶段的 2A、2B、2C 均已完成并通过验收，范围与记录见 [清理旧执行实现与兼容分支](../implemented/2026-11-16-legacy-runtime-cleanup.md)、[注册与项目配置解耦](../implemented/2026-11-16-agent-project-configuration.md)、[Thread 与 Post 基础入口](../implemented/2026-11-16-thread-post-foundation.md)、[提及、参与者与工作记录](../implemented/2026-11-16-thread-mentions.md)。第 3～5 阶段尚未实现，逻辑绑定和排队不代替原生执行验收。
 
 当前五阶段计划与验收不包含独立执行详情、全部历史工作展示、原始日志浏览、代码 diff 或附件界面。是否加入这些能力需要先讨论其用户需求与范围。内部执行记录的持久化仍服务于已经确认的恢复与诊断行为。
 

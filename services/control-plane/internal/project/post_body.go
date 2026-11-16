@@ -1,6 +1,7 @@
 package project
 
 import (
+	"net/mail"
 	"regexp"
 	"sort"
 	"strings"
@@ -14,14 +15,15 @@ import (
 
 var emailAddress = regexp.MustCompile("[A-Za-z0-9][A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]*@[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?")
 
-func validatePostBody(body string) error {
+func postMentions(body string) ([]string, error) {
 	if strings.TrimSpace(body) == "" || !utf8.ValidString(body) {
-		return problem("invalid_argument", "Post 正文不能为空")
+		return nil, problem("invalid_argument", "Post 正文不能为空")
 	}
 	source := []byte(body)
-	emails := emailAddress.FindAllIndex(source, -1)
+	emails := completeEmailRanges(source)
 	root := goldmark.New().Parser().Parse(text.NewReader(source))
-	return ast.Walk(root, func(node ast.Node, entering bool) (ast.WalkStatus, error) {
+	mentions := []string{}
+	err := ast.Walk(root, func(node ast.Node, entering bool) (ast.WalkStatus, error) {
 		if !entering {
 			return ast.WalkContinue, nil
 		}
@@ -37,13 +39,27 @@ func validatePostBody(body string) error {
 			if source[offset] != '@' || escapedAt(source, offset) || emailAt(emails, offset) {
 				continue
 			}
-			next, _ := utf8.DecodeRune(source[offset+1:])
-			if unicode.IsLetter(next) || unicode.IsNumber(next) || next == '_' || next == '-' {
-				return ast.WalkStop, problem("invalid_argument", "暂时无法邀请 Agent，请先移除正文中的提及")
+			end := offset + 1
+			// Adjacent plain-text AST nodes may split one identifier (for example
+			// around underscores); the source still owns the complete name.
+			for end < len(source) {
+				r, size := utf8.DecodeRune(source[end:])
+				if !unicode.IsLetter(r) && !unicode.IsNumber(r) && r != '_' && r != '-' {
+					break
+				}
+				end += size
+			}
+			if end > offset+1 {
+				mentions = append(mentions, string(source[offset+1:end]))
+				if len(mentions) > 1 {
+					return ast.WalkStop, problem("invalid_argument", "首版每条 Post 最多提及一个对象，请移除多余提及")
+				}
+				offset = end - 1
 			}
 		}
 		return ast.WalkContinue, nil
 	})
+	return mentions, err
 }
 
 func escapedAt(source []byte, offset int) bool {
@@ -58,4 +74,33 @@ func escapedAt(source []byte, offset int) bool {
 func emailAt(emails [][]int, offset int) bool {
 	index := sort.Search(len(emails), func(index int) bool { return emails[index][1] > offset })
 	return index < len(emails) && emails[index][0] <= offset
+}
+
+func completeEmailRanges(source []byte) [][]int {
+	candidates := emailAddress.FindAllIndex(source, -1)
+	emails := make([][]int, 0, len(candidates))
+	for _, span := range candidates {
+		// A token such as @dsh@helper is two mentions, not an email
+		// starting inside the first mention's name (including Chinese names).
+		if precededByMention(source, span[0]) || (span[1] < len(source) && source[span[1]] == '@') {
+			continue
+		}
+		candidate := string(source[span[0]:span[1]])
+		parsed, err := mail.ParseAddress(candidate)
+		if err == nil && parsed.Address == candidate {
+			emails = append(emails, span)
+		}
+	}
+	return emails
+}
+
+func precededByMention(source []byte, offset int) bool {
+	for offset > 0 {
+		r, size := utf8.DecodeLastRune(source[:offset])
+		if !unicode.IsLetter(r) && !unicode.IsNumber(r) && r != '_' && r != '-' {
+			return r == '@' && !escapedAt(source, offset-size)
+		}
+		offset -= size
+	}
+	return false
 }

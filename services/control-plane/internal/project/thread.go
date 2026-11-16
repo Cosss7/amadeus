@@ -34,9 +34,6 @@ func (s *Service) CreateThread(ctx context.Context, input CreateThreadInput) (Th
 		if input.Title == "" || !utf8.ValidString(input.Title) || input.ProjectID == "" {
 			return problem("invalid_argument", "标题和所属项目不能为空")
 		}
-		if err := validatePostBody(input.Body); err != nil {
-			return err
-		}
 		project, err := one[Project](ctx, tx, "select body from project where id=?", input.ProjectID)
 		if err != nil {
 			return err
@@ -46,17 +43,30 @@ func (s *Service) CreateThread(ctx context.Context, input CreateThreadInput) (Th
 			return err
 		}
 		// Thread creation and ordinary posting have independent operation identities.
-		post, err := insertPost(ctx, tx, thread.ID, nil, input.Body)
+		_, err = publishPost(ctx, tx, thread.ID, Author{Kind: "user", ID: LocalUser, Name: "你"}, nil, input.Body)
 		if err != nil {
 			return err
 		}
-		detail = ThreadDetail{Thread: thread, Project: project, Posts: []Post{post}}
-		return nil
+		detail, err = threadDetail(ctx, tx, thread.ID)
+		return err
 	})
 	return detail, err
 }
 
 func (s *Service) CreatePost(ctx context.Context, threadID string, input CreatePostInput) (Post, error) {
+	return s.createAuthoredPost(ctx, threadID, "", input)
+}
+
+// PublishAgentPost is an internal publication entry. HTTP clients cannot choose
+// an author; the participant must already belong to this Thread.
+func (s *Service) PublishAgentPost(ctx context.Context, threadID, participantID string, input CreatePostInput) (Post, error) {
+	if strings.TrimSpace(participantID) == "" {
+		return Post{}, problem("invalid_argument", "Agent 发帖必须指定当前 Thread 参与者")
+	}
+	return s.createAuthoredPost(ctx, threadID, participantID, input)
+}
+
+func (s *Service) createAuthoredPost(ctx context.Context, threadID, participantID string, input CreatePostInput) (Post, error) {
 	var post Post
 	input.ClientID = strings.TrimSpace(input.ClientID)
 	if input.ClientID == "" {
@@ -66,7 +76,15 @@ func (s *Service) CreatePost(ctx context.Context, threadID string, input CreateP
 		if _, err := one[Thread](ctx, tx, "select body from thread where id=? and owner_id=?", threadID, LocalUser); err != nil {
 			return err
 		}
-		prior, err := many[Post](ctx, tx, "select body from post where thread_id=? and author_id=? and client_id=?", threadID, LocalUser, input.ClientID)
+		author := Author{Kind: "user", ID: LocalUser, Name: "你"}
+		if participantID != "" {
+			participant, err := one[Participant](ctx, tx, "select body from participant where id=? and thread_id=?", participantID, threadID)
+			if err != nil {
+				return err
+			}
+			author = Author{Kind: "agent", ID: participant.ID, Name: participant.Name}
+		}
+		prior, err := many[Post](ctx, tx, "select body from post where thread_id=? and author_kind=? and author_id=? and client_id=?", threadID, author.Kind, author.ID, input.ClientID)
 		if err != nil {
 			return err
 		}
@@ -75,24 +93,54 @@ func (s *Service) CreatePost(ctx context.Context, threadID string, input CreateP
 			if post.Body != input.Body {
 				return problem("conflict", "同一提交身份不能用于不同的 Post 内容")
 			}
+			works, err := many[Work](ctx, tx, "select body from work where post_id=? and thread_id=?", post.ID, threadID)
+			if err != nil {
+				return err
+			}
+			if len(works) > 0 {
+				post.Work = &works[0]
+			}
 			return nil
 		}
-		if err := validatePostBody(input.Body); err != nil {
-			return err
-		}
-		post, err = insertPost(ctx, tx, threadID, input.ClientID, input.Body)
+		post, err = publishPost(ctx, tx, threadID, author, input.ClientID, input.Body)
 		return err
 	})
 	return post, err
 }
 
-func insertPost(ctx context.Context, tx *sql.Tx, threadID string, clientID any, body string) (Post, error) {
-	post := Post{ID: id("post"), ThreadID: threadID, Author: Author{Kind: "user", ID: LocalUser, Name: "你"}, Body: body, CreatedAt: now()}
+func publishPost(ctx context.Context, tx *sql.Tx, threadID string, author Author, clientID any, body string) (Post, error) {
+	post := Post{ID: id("post"), ThreadID: threadID, Author: author, Body: body, CreatedAt: now()}
+	mentions, err := postMentions(body)
+	if err != nil {
+		return post, err
+	}
+	if len(mentions) == 1 {
+		mention, participant, err := resolveMention(ctx, tx, threadID, mentions[0])
+		if err != nil {
+			return post, err
+		}
+		post.Mention = &mention
+		work := Work{ID: id("work"), ThreadID: threadID, PostID: post.ID, ParticipantID: participant.ID, ParticipantName: participant.Name, SessionID: participant.SessionID, State: "queued", CreatedAt: now()}
+		if err := tx.QueryRowContext(ctx, "select coalesce(max(sequence),0)+1 from work where thread_id=?", threadID).Scan(&work.Sequence); err != nil {
+			return post, err
+		}
+		post.Work = &work
+	}
 	if err := tx.QueryRowContext(ctx, "select coalesce(max(sequence),0)+1 from post where thread_id=?", threadID).Scan(&post.Sequence); err != nil {
 		return post, err
 	}
-	err := save(ctx, tx, "insert into post(id,thread_id,sequence,author_id,client_id,body) values(?,?,?,?,?,?)", post, post.ID, threadID, post.Sequence, LocalUser, clientID)
-	return post, err
+	stored := post
+	stored.Work = nil
+	if err := save(ctx, tx, "insert into post(id,thread_id,sequence,author_kind,author_id,client_id,body) values(?,?,?,?,?,?,?)", stored, post.ID, threadID, post.Sequence, author.Kind, author.ID, clientID); err != nil {
+		return post, err
+	}
+	if post.Work != nil {
+		work := post.Work
+		if err := save(ctx, tx, "insert into work(id,thread_id,post_id,participant_id,session_id,sequence,state,body) values(?,?,?,?,?,?,?,?)", work, work.ID, threadID, post.ID, work.ParticipantID, work.SessionID, work.Sequence, work.State); err != nil {
+			return post, err
+		}
+	}
+	return post, nil
 }
 
 func (s *Service) Thread(ctx context.Context, threadID string) (ThreadDetail, error) {
@@ -120,7 +168,24 @@ func threadDetail(ctx context.Context, q queryer, threadID string) (ThreadDetail
 		return detail, err
 	}
 	posts, err := many[Post](ctx, q, "select body from post where thread_id=? order by sequence", threadID)
-	return ThreadDetail{Thread: thread, Project: project, Posts: posts}, err
+	if err != nil {
+		return detail, err
+	}
+	works, err := many[Work](ctx, q, "select body from work where thread_id=? order by sequence", threadID)
+	if err != nil {
+		return detail, err
+	}
+	byPost := map[string]Work{}
+	for _, work := range works {
+		byPost[work.PostID] = work
+	}
+	for index := range posts {
+		if work, exists := byPost[posts[index].ID]; exists {
+			posts[index].Work = &work
+		}
+	}
+	participants, err := many[Participant](ctx, q, "select body from participant where thread_id=? order by rowid", threadID)
+	return ThreadDetail{Thread: thread, Project: project, Posts: posts, Participants: participants}, err
 }
 
 func (s *Service) Threads(ctx context.Context) ([]ThreadSummary, error) {

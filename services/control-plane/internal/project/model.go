@@ -48,12 +48,48 @@ type Author struct {
 }
 
 type Post struct {
-	ID        string `json:"id"`
-	ThreadID  string `json:"threadId"`
-	Sequence  int64  `json:"sequence"`
-	Author    Author `json:"author"`
-	Body      string `json:"body"`
-	CreatedAt string `json:"createdAt"`
+	ID        string   `json:"id"`
+	ThreadID  string   `json:"threadId"`
+	Sequence  int64    `json:"sequence"`
+	Author    Author   `json:"author"`
+	Body      string   `json:"body"`
+	CreatedAt string   `json:"createdAt"`
+	Mention   *Mention `json:"mention,omitempty"`
+	Work      *Work    `json:"work,omitempty"`
+}
+
+type Mention struct {
+	Kind string `json:"kind"`
+	ID   string `json:"id"`
+	Name string `json:"name"`
+}
+
+type Participant struct {
+	ID                string `json:"id"`
+	ThreadID          string `json:"threadId"`
+	RegisteredAgentID string `json:"registeredAgentId"`
+	Name              string `json:"name"`
+	SessionID         string `json:"sessionId"`
+	CreatedAt         string `json:"createdAt"`
+}
+
+type Session struct {
+	ID                string `json:"id"`
+	ThreadID          string `json:"threadId"`
+	RegisteredAgentID string `json:"registeredAgentId"`
+	CreatedAt         string `json:"createdAt"`
+}
+
+type Work struct {
+	ID              string `json:"id"`
+	ThreadID        string `json:"threadId"`
+	PostID          string `json:"postId"`
+	ParticipantID   string `json:"participantId"`
+	ParticipantName string `json:"participantName"`
+	SessionID       string `json:"sessionId"`
+	Sequence        int64  `json:"sequence"`
+	State           string `json:"state"`
+	CreatedAt       string `json:"createdAt"`
 }
 
 type Thread struct {
@@ -77,9 +113,10 @@ type ThreadSummary struct {
 }
 
 type ThreadDetail struct {
-	Thread  Thread  `json:"thread"`
-	Project Project `json:"project"`
-	Posts   []Post  `json:"posts"`
+	Thread       Thread        `json:"thread"`
+	Project      Project       `json:"project"`
+	Posts        []Post        `json:"posts"`
+	Participants []Participant `json:"participants"`
 }
 
 type CreateThreadInput struct {

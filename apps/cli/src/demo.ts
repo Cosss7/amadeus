@@ -100,16 +100,23 @@ try {
     clientId: randomUUID(),
     body: '补充：下次打开这条 Thread 时，可以沿用这些背景继续交流。',
   });
+  const post = (body: string) => request(`/api/threads/${created.thread.id}/posts`, { clientId: randomUUID(), body });
+  const invited = await post('@dsh 分析这条 Thread 中记录的项目背景。');
+  await post('@dsh 分析这条 Thread 中记录的项目背景。');
+  await post(`@${invited.work.participantName} 根据补充信息继续分析。`);
+  await post('@helper 从另一个角度检查这些背景。');
+  const thread = await request(`/api/threads/${created.thread.id}`);
   console.log(
     JSON.stringify({
       projects: state.projects,
       agents: await request('/api/agents'),
       nodes: state.nodes,
       threads: await request('/api/threads'),
-      thread: await request(`/api/threads/${created.thread.id}`),
+      thread,
+      queue: thread.posts.flatMap((post: any) => (post.work ? [post.work] : [])),
     }),
   );
-  console.log('Thread 创建与普通发帖演示完成；控制面数据库：' + db);
+  console.log('Thread 邀请与接续已记录，工作已排队；控制面数据库：' + db);
 } catch (error) {
   console.error(String(error) + '\n' + log);
   process.exitCode = 1;

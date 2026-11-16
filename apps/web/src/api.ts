@@ -71,9 +71,30 @@ export interface ThreadView {
 }
 
 export interface PostAuthor {
-  kind: 'user';
-  id: 'local';
+  kind: 'user' | 'agent';
+  id: string;
   name: string;
+}
+
+export interface ParticipantView {
+  id: string;
+  threadId: string;
+  registeredAgentId: string;
+  name: string;
+  sessionId: string;
+  createdAt: string;
+}
+
+export interface WorkView {
+  id: string;
+  threadId: string;
+  postId: string;
+  participantId: string;
+  participantName: string;
+  sessionId: string;
+  sequence: number;
+  state: 'queued';
+  createdAt: string;
 }
 
 export interface PostView {
@@ -83,6 +104,8 @@ export interface PostView {
   author: PostAuthor;
   body: string;
   createdAt: string;
+  mention?: { kind: 'registered_agent' | 'participant'; id: string; name: string };
+  work?: WorkView;
 }
 
 export interface ThreadSummary extends ThreadView {
@@ -94,6 +117,7 @@ export interface ThreadDetail {
   thread: ThreadView;
   project: ProjectView;
   posts: PostView[];
+  participants: ParticipantView[];
 }
 
 export interface ThreadInput {

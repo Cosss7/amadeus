@@ -15,7 +15,7 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-const schemaVersion = 3
+const schemaVersion = 4
 const applicationID = 0x54494e41
 const schema = `
 create table if not exists project (id text primary key, name text not null, body text not null);
@@ -33,8 +33,21 @@ create table if not exists thread (
 create table if not exists post (
  publication_order integer primary key autoincrement,
  id text not null unique,thread_id text not null references thread(id),
- sequence integer not null,author_id text not null,client_id text,body text not null,
- unique(thread_id,sequence),unique(thread_id,author_id,client_id));
+ sequence integer not null,author_kind text not null,author_id text not null,client_id text,body text not null,
+ unique(thread_id,sequence),unique(thread_id,author_kind,author_id,client_id));
+create table if not exists session (
+ id text primary key,thread_id text not null references thread(id),
+ registered_agent_id text not null references registered_agent(id),body text not null);
+create table if not exists participant (
+ id text primary key,thread_id text not null references thread(id),
+ registered_agent_id text not null references registered_agent(id),
+ name text not null,session_id text not null unique references session(id),body text not null,
+ unique(thread_id,name));
+create table if not exists work (
+ id text primary key,thread_id text not null references thread(id),
+ post_id text not null unique references post(id),participant_id text not null references participant(id),
+ session_id text not null references session(id),sequence integer not null,state text not null,body text not null,
+ unique(thread_id,sequence));
 `
 
 type Service struct{ db *sql.DB }
@@ -89,7 +102,7 @@ func Open(filename string) (*Service, error) {
 	if _, err := tx.Exec(schema); err != nil {
 		return fail(err)
 	}
-	if _, err := tx.Exec("pragma application_id=1414090305; pragma user_version=3;"); err != nil {
+	if _, err := tx.Exec("pragma application_id=1414090305; pragma user_version=4;"); err != nil {
 		return fail(err)
 	}
 	if err := tx.Commit(); err != nil {

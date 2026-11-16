@@ -47,6 +47,12 @@ func (s *Service) CreateAgent(ctx context.Context, input AgentInput) (Registered
 		if count != 0 {
 			return problem("conflict", "注册名已被占用")
 		}
+		if err := tx.QueryRowContext(ctx, "select count(*) from participant join thread on thread.id=participant.thread_id where thread.owner_id=? and participant.name=?", LocalUser, a.Name).Scan(&count); err != nil {
+			return err
+		}
+		if count != 0 {
+			return problem("conflict", "注册名与已有 Thread 参与者同名，请选择其他注册名")
+		}
 		return save(ctx, tx, "insert into registered_agent(id,owner_id,name,body) values(?,?,?,?)", a, a.ID, a.OwnerID, a.Name)
 	})
 	return a, err

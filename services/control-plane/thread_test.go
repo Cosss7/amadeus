@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"testing"
 
 	"github.com/Cosss7/tina/services/control-plane/internal/project"
@@ -48,4 +49,65 @@ func TestThreadAPITransactionsAndReadOnlyAuthors(t *testing.T) {
 	}
 	call(t, server, "GET", "/api/threads/missing", "", 404, nil)
 	call(t, server, "POST", "/api/threads/missing/posts", `{"clientId":"new","body":"消息"}`, 404, nil)
+}
+
+func TestMentionAPIKeepsParticipantBindingsAndCannotForgeAgentAuthors(t *testing.T) {
+	store, server := testAPI(t)
+	ctx := context.Background()
+	registered, err := store.CreateAgent(ctx, project.AgentInput{Name: "dsh", EngineID: "dsh"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := store.CreateProject(ctx, project.ProjectInput{Name: "A", Repository: "/repo", NodeID: "offline"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	jsonBody := func(value any) string {
+		t.Helper()
+		body, err := json.Marshal(value)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(body)
+	}
+	input := project.CreateThreadInput{ClientID: "invitation", Title: "邀请与接续", ProjectID: p.ID, Body: "@dsh 开始工作"}
+	var created project.ThreadDetail
+	call(t, server, "POST", "/api/threads", jsonBody(input), 201, &created)
+	if len(created.Participants) != 1 || len(created.Posts) != 1 {
+		t.Fatal(created)
+	}
+	participant := created.Participants[0]
+	first := created.Posts[0]
+	if first.Mention == nil || first.Mention.Kind != "registered_agent" || first.Mention.ID != registered.ID || first.Work == nil || first.Work.ParticipantID != participant.ID || first.Work.SessionID != participant.SessionID || first.Work.State != "queued" {
+		t.Fatal(first, participant)
+	}
+	var repeated project.ThreadDetail
+	call(t, server, "POST", "/api/threads", jsonBody(input), 201, &repeated)
+	if len(repeated.Participants) != 1 || len(repeated.Posts) != 1 || repeated.Posts[0].Work == nil || repeated.Posts[0].Work.ID != first.Work.ID {
+		t.Fatal("replay duplicated an invitation", repeated)
+	}
+	endpoint := "/api/threads/" + created.Thread.ID + "/posts"
+	var continued project.Post
+	call(t, server, "POST", endpoint, jsonBody(project.CreatePostInput{ClientID: "continue", Body: "@" + participant.Name + " 补充要求"}), 201, &continued)
+	if continued.Mention == nil || continued.Mention.Kind != "participant" || continued.Mention.ID != participant.ID || continued.Work == nil || continued.Work.SessionID != participant.SessionID || continued.Work.Sequence != 2 {
+		t.Fatal(continued)
+	}
+	var invited project.Post
+	call(t, server, "POST", endpoint, jsonBody(project.CreatePostInput{ClientID: "invite-again", Body: input.Body}), 201, &invited)
+	if invited.Work == nil || invited.Work.ParticipantID == participant.ID || invited.Work.SessionID == participant.SessionID || invited.Work.Sequence != 3 {
+		t.Fatal(invited)
+	}
+	call(t, server, "POST", endpoint, `{"clientId":"forged","body":"冒充参与者","participantId":"`+participant.ID+`"}`, 400, nil)
+	call(t, server, "POST", endpoint, `{"clientId":"multiple","body":"@dsh @dsh"}`, 400, nil)
+	call(t, server, "POST", "/api/agents", jsonBody(project.AgentInput{Name: participant.Name, EngineID: "dsh"}), 409, nil)
+	var saved project.ThreadDetail
+	call(t, server, "GET", "/api/threads/"+created.Thread.ID, "", 200, &saved)
+	if len(saved.Participants) != 2 || len(saved.Posts) != 3 || saved.Participants[0].ID != participant.ID || saved.Participants[0].SessionID != participant.SessionID {
+		t.Fatal(saved)
+	}
+	var agents []project.RegisteredAgent
+	call(t, server, "GET", "/api/agents", "", 200, &agents)
+	if len(agents) != 1 || agents[0].ID != registered.ID {
+		t.Fatal("invitations changed registration records", agents)
+	}
 }

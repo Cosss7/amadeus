@@ -4,7 +4,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { fixture, freePort, ROOT } from './helpers.ts';
 
-test('一条命令保存独立注册配置、授权项目并完成 Thread 普通交流', async (t) => {
+test('一条命令保存配置与普通交流，并记录多参与者邀请、接续及排队身份', async (t) => {
   const env = fixture(t, 'demo');
   const result = spawnSync(process.execPath, ['apps/cli/src/demo.ts'], {
     cwd: ROOT,
@@ -33,16 +33,35 @@ test('一条命令保存独立注册配置、授权项目并完成 Thread 普通
   assert.equal(output.threads.length, 1);
   assert.equal(output.thread.thread.id, output.threads[0].id);
   assert.equal(output.thread.thread.projectId, output.projects[0].id);
-  assert.equal(output.thread.posts.length, 2);
+  assert.equal(output.thread.posts.length, 6);
   assert.deepEqual(
     output.thread.posts.map((post: { sequence: number }) => post.sequence),
-    [1, 2],
+    [1, 2, 3, 4, 5, 6],
   );
   assert.ok(
     output.thread.posts.every(
       (post: { author: { kind: string; name: string } }) => post.author.kind === 'user' && post.author.name === '你',
     ),
   );
-  assert.equal(output.threads[0].lastPost.id, output.thread.posts[1].id);
-  assert.match(result.stdout, /Thread 创建与普通发帖演示完成/);
+  assert.equal(output.thread.posts[0].work, undefined);
+  assert.equal(output.thread.posts[1].work, undefined);
+  assert.equal(output.thread.participants.length, 3);
+  assert.equal(
+    new Set(output.thread.participants.map((participant: { sessionId: string }) => participant.sessionId)).size,
+    3,
+  );
+  assert.equal(output.queue.length, 4);
+  assert.deepEqual(
+    output.queue.map((work: { sequence: number }) => work.sequence),
+    [1, 2, 3, 4],
+  );
+  assert.ok(output.queue.every((work: { state: string }) => work.state === 'queued'));
+  assert.notEqual(output.queue[0].participantId, output.queue[1].participantId);
+  assert.notEqual(output.queue[0].sessionId, output.queue[1].sessionId);
+  assert.equal(output.queue[2].participantId, output.queue[0].participantId);
+  assert.equal(output.queue[2].sessionId, output.queue[0].sessionId);
+  assert.ok(output.queue[0].participantName.startsWith('dsh-'));
+  assert.ok(output.queue[3].participantName.startsWith('helper-'));
+  assert.equal(output.threads[0].lastPost.id, output.thread.posts.at(-1).id);
+  assert.match(result.stdout, /Thread 邀请与接续已记录，工作已排队/);
 });

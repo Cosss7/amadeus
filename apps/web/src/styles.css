@@ -305,6 +305,30 @@ time {
   font-size: 16px;
   font-weight: 600;
 }
+.post-label-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  margin: 18px 0 8px;
+}
+.post-label-row label {
+  margin: 0;
+  white-space: nowrap;
+}
+.post-label-row .mention-picker {
+  width: auto;
+  max-width: min(260px, 65%);
+  min-height: 34px;
+  padding: 5px 8px;
+  font-size: 12px;
+}
+.post-composer .post-label-row {
+  margin: 0 0 12px;
+}
+.post-work {
+  margin: 14px 0 0;
+}
 .composer-actions {
   display: flex;
   justify-content: flex-end;

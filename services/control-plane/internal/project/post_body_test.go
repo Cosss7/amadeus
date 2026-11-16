@@ -1,45 +1,69 @@
 package project
 
-import "testing"
+import (
+	"reflect"
+	"testing"
+)
 
-func TestPostMentionGuardRespectsCommonMarkAndLiteralAtSigns(t *testing.T) {
+func TestPostMentionsRespectCommonMarkAndFullNames(t *testing.T) {
 	cases := []struct {
-		name  string
-		body  string
-		valid bool
+		name     string
+		body     string
+		mentions []string
+		invalid  bool
 	}{
-		{"plain paragraphs", "第一段\n\n- 下一步\n- 补充背景", true},
-		{"inline code", "例子 `@dsh` 和 ``@helper ` text``。", true},
-		{"fenced code", "```go\n@dsh\n```\n\n正文", true},
-		{"tilde fence", "~~~text\n@helper\n~~~", true},
-		{"unclosed fence", "```text\n@dsh", true},
-		{"indented code", "背景\n\n    @dsh\n    @helper", true},
-		{"quoted code", "> ```text\n> @dsh\n> ```", true},
-		{"email", "联系 alice+tag@example.com 或 <bob@sub.example.com>。", true},
-		{"email in Chinese", "邮箱alice@example.com后续联系", true},
-		{"escaped at", `示例 \@dsh`, true},
-		{"odd backslashes", `示例 \\\@dsh`, true},
-		{"at symbol", "输入 @ 后选择名字", true},
-		{"direct mention", "@dsh 完成任务", false},
-		{"Chinese mention", "请@助手继续", false},
-		{"Chinese surrounding text", "请@dsh继续处理", false},
-		{"quoted mention", "> @dsh 回答", false},
-		{"formatted mention", "**@dsh** 回答", false},
-		{"link label", "[@dsh](https://example.com)", false},
-		{"email then mention", "alice@example.com 请@helper处理", false},
-		{"multiple emails", "alice@example.com\nbob+tag@sub.example.com\n<claire@example.com>", true},
-		{"multiple emails then mention", "alice@example.com\nbob@example.com\n请@dsh处理", false},
-		{"code then mention", "`@dsh`\n\n@helper 处理", false},
-		{"unclosed inline delimiter", "示例 `@dsh", false},
-		{"paragraph continuation", "背景\n    @dsh", false},
-		{"even backslashes", `示例 \\@dsh`, false},
-		{"empty", " \t\r\n", false},
+		{name: "plain paragraphs", body: "第一段\n\n- 下一步\n- 补充背景"},
+		{name: "inline code", body: "正文 `@dsh`"},
+		{name: "fenced code", body: "```go\n@dsh\n```"},
+		{name: "unclosed fence", body: "```go\n@dsh"},
+		{name: "indented code", body: "背景\n\n    @dsh\n    @helper"},
+		{name: "quoted code", body: "> ```text\n> @dsh\n> ```"},
+		{name: "email", body: "联系 alice+tag@example.com 或 <bob@sub.example.com>。"},
+		{name: "email in Chinese", body: "邮箱alice@example.com后续联系"},
+		{name: "escaped at before email", body: `\@alice@example.com`},
+		{name: "formatted email", body: "**alice@example.com**"},
+		{name: "email punctuation then mention", body: "alice@example.com，@dsh 处理", mentions: []string{"dsh"}},
+		{name: "email period then mention", body: "alice@example.com.@dsh 处理", mentions: []string{"dsh"}},
+		{name: "escaped at", body: `示例 \@dsh`},
+		{name: "odd backslashes", body: `示例 \\\@dsh`},
+		{name: "at symbol", body: "输入 @ 后选择名字"},
+		{name: "direct mention", body: "@dsh 完成任务", mentions: []string{"dsh"}},
+		{name: "Chinese boundary", body: "请@dsh，继续。", mentions: []string{"dsh"}},
+		{name: "full Chinese name", body: "请@助手_2-anna 继续", mentions: []string{"助手_2-anna"}},
+		{name: "full name not prefix", body: "@dsh-anna-extra 继续", mentions: []string{"dsh-anna-extra"}},
+		{name: "quoted mention", body: "> @dsh 回答", mentions: []string{"dsh"}},
+		{name: "formatted mention", body: "**@dsh** 回答", mentions: []string{"dsh"}},
+		{name: "link label", body: "[@dsh](https://example.com)", mentions: []string{"dsh"}},
+		{name: "multiple emails then mention", body: "alice@example.com bob@sub.example.com 请@helper 处理", mentions: []string{"helper"}},
+		{name: "code then mention", body: "`@dsh`\n\n@helper 处理", mentions: []string{"helper"}},
+		{name: "unclosed inline delimiter", body: "示例 `@dsh", mentions: []string{"dsh"}},
+		{name: "paragraph continuation", body: "背景\n    @dsh", mentions: []string{"dsh"}},
+		{name: "even backslashes", body: `示例 \\@dsh`, mentions: []string{"dsh"}},
+		{name: "two targets", body: "@dsh @helper", invalid: true},
+		{name: "repeated target", body: "@dsh @dsh", invalid: true},
+		{name: "adjacent targets", body: "@dsh@helper", invalid: true},
+		{name: "dot adjacent targets", body: "@dsh.@helper", invalid: true},
+		{name: "hyphen adjacent targets", body: "@dsh-@helper", invalid: true},
+		{name: "dot adjacent duplicate", body: "@dsh.@dsh", invalid: true},
+		{name: "adjacent repeated targets", body: "@dsh@dsh@dsh", invalid: true},
+		{name: "adjacent duplicate target", body: "@dsh@dsh", invalid: true},
+		{name: "adjacent Chinese targets", body: "@助手2@dsh", invalid: true},
+		{name: "Chinese repeated target", body: "@助手，@助手", invalid: true},
+		{name: "empty", body: " \t\r\n", invalid: true},
 	}
 	for _, test := range cases {
 		t.Run(test.name, func(t *testing.T) {
-			err := validatePostBody(test.body)
-			if (err == nil) != test.valid {
-				t.Fatalf("body=%q valid=%t, got %v", test.body, test.valid, err)
+			mentions, err := postMentions(test.body)
+			if (err != nil) != test.invalid {
+				t.Fatalf("body=%q got %v", test.body, err)
+			}
+			if !test.invalid {
+				if test.mentions == nil {
+					test.mentions = []string{}
+				}
+				if !reflect.DeepEqual(mentions, test.mentions) {
+					t.Fatalf("got %v, want %v", mentions, test.mentions)
+				}
 			}
 		})
 	}

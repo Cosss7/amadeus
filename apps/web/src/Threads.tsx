@@ -1,6 +1,14 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent, type RefObject } from 'react';
 import Markdown from 'react-markdown';
-import { api, type PostView, type ProjectView, type ThreadDetail, type ThreadSummary } from './api.ts';
+import {
+  api,
+  type AgentView,
+  type ParticipantView,
+  type PostView,
+  type ProjectView,
+  type ThreadDetail,
+  type ThreadSummary,
+} from './api.ts';
 import { currentRoute, threadURL, type Route } from './thread-route.ts';
 
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
@@ -21,6 +29,70 @@ interface NewThreadDraft extends PostDraft {
 }
 const emptyThreadDraft: NewThreadDraft = { ...emptyDraft, title: '', projectId: '' };
 type UpdateDraft = (update: (draft: PostDraft) => PostDraft) => void;
+
+function MentionPicker({
+  agents,
+  participants = [],
+  body,
+  textareaRef,
+  onInsert,
+}: {
+  agents: AgentView[];
+  participants?: ParticipantView[];
+  body: string;
+  textareaRef: RefObject<HTMLTextAreaElement | null>;
+  onInsert: (body: string) => void;
+}) {
+  const available = agents.length > 0 || participants.length > 0;
+  return (
+    <select
+      className="mention-picker"
+      aria-label="提及对象"
+      value=""
+      disabled={!available}
+      onChange={(event) => {
+        const selected = event.target.value;
+        const name = selected.startsWith('agent:')
+          ? agents.find((agent) => agent.id === selected.slice(6))?.name
+          : participants.find((participant) => participant.id === selected.slice(12))?.name;
+        if (!name) return;
+        const textarea = textareaRef.current;
+        const start = textarea?.selectionStart ?? body.length;
+        const end = textarea?.selectionEnd ?? body.length;
+        const before = body.slice(0, start);
+        const after = body.slice(end);
+        const token = `${before && !/\s$/.test(before) ? ' ' : ''}@${name}${/^\s/.test(after) ? '' : ' '}`;
+        onInsert(before + token + after);
+        requestAnimationFrame(() => {
+          if (textarea?.isConnected) {
+            textarea.focus();
+            textarea.setSelectionRange(start + token.length, start + token.length);
+          }
+        });
+      }}
+    >
+      <option value="">{available ? '插入 @' : '暂无可提及对象'}</option>
+      {participants.length > 0 && (
+        <optgroup label="继续已有参与者">
+          {participants.map((participant) => (
+            <option key={participant.id} value={`participant:${participant.id}`}>
+              @{participant.name}
+            </option>
+          ))}
+        </optgroup>
+      )}
+      {agents.length > 0 && (
+        <optgroup label="邀请注册 Agent">
+          {agents.map((agent) => (
+            <option key={agent.id} value={`agent:${agent.id}`}>
+              @{agent.name} · {agent.engineId}
+            </option>
+          ))}
+        </optgroup>
+      )}
+    </select>
+  );
+}
 
 function ThreadList() {
   const [threads, setThreads] = useState<ThreadSummary[] | null>(null);
@@ -101,16 +173,19 @@ function ThreadList() {
 
 function NewThread({
   projects,
+  agents,
   draft,
   updateDraft,
   onCreated,
 }: {
   projects: ProjectView[];
+  agents: AgentView[];
   draft: NewThreadDraft;
   updateDraft: (update: (draft: NewThreadDraft) => NewThreadDraft) => void;
   onCreated: (id: string) => void;
 }) {
   const submitting = useRef(false);
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
   const edit = (key: 'title' | 'projectId' | 'body', value: string) =>
     updateDraft((current) => ({ ...current, [key]: value, version: current.version + 1, clientId: null, error: '' }));
   const submit = async (event: FormEvent<HTMLFormElement>) => {
@@ -175,8 +250,17 @@ function NewThread({
               <a href="#projects">先添加项目</a>
             </p>
           )}
-          <label htmlFor="thread-body">首条 Post</label>
+          <div className="post-label-row">
+            <label htmlFor="thread-body">首条 Post</label>
+            <MentionPicker
+              agents={agents}
+              body={draft.body}
+              textareaRef={textareaRef}
+              onInsert={(body) => edit('body', body)}
+            />
+          </div>
           <textarea
+            ref={textareaRef}
             id="thread-body"
             name="body"
             value={draft.body}
@@ -198,43 +282,60 @@ function NewThread({
   );
 }
 
-function ThreadPage({ id, draft, updateDraft }: { id: string; draft: PostDraft; updateDraft: UpdateDraft }) {
+function ThreadPage({
+  id,
+  agents,
+  draft,
+  updateDraft,
+}: {
+  id: string;
+  agents: AgentView[];
+  draft: PostDraft;
+  updateDraft: UpdateDraft;
+}) {
   const [detail, setDetail] = useState<ThreadDetail | null>(null);
   const [error, setError] = useState('');
   const revision = useRef(0);
   const active = useRef(false);
   const submitting = useRef(false);
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const refresh = useRef<() => void>(() => {});
   useEffect(() => {
     let alive = true;
     active.current = true;
     let loading = false;
     let controller: AbortController | undefined;
-    const load = async () => {
-      if (loading) return;
+    let latestRequest = 0;
+    const load = async (force = false) => {
+      if (loading && !force) return;
+      if (force) controller?.abort();
       loading = true;
+      const request = ++latestRequest;
       const startedAtRevision = revision.current;
       const requestController = new AbortController();
       controller = requestController;
       const timeout = setTimeout(() => requestController.abort(), 10_000);
       try {
         const next = await api.thread(id, requestController.signal);
-        if (alive && startedAtRevision === revision.current) {
+        if (alive && request === latestRequest && startedAtRevision === revision.current) {
           setDetail(next);
           setError('');
         }
       } catch (cause) {
-        if (alive && startedAtRevision === revision.current) setError(message(cause));
+        if (alive && request === latestRequest && startedAtRevision === revision.current) setError(message(cause));
       } finally {
         clearTimeout(timeout);
         requestController.abort();
-        loading = false;
+        if (request === latestRequest) loading = false;
       }
     };
+    refresh.current = () => void load(true);
     void load();
     const timer = setInterval(() => void load(), 2000);
     return () => {
       alive = false;
       active.current = false;
+      refresh.current = () => {};
       clearInterval(timer);
       controller?.abort();
     };
@@ -264,6 +365,7 @@ function ThreadPage({ id, draft, updateDraft }: { id: string; draft: PostDraft; 
               ),
             },
         );
+        refresh.current();
       }
       updateDraft((current) =>
         current.version === submittedVersion
@@ -313,12 +415,33 @@ function ThreadPage({ id, draft, updateDraft }: { id: string; draft: PostDraft; 
                 <div className="post-body">
                   <Markdown skipHtml>{post.body}</Markdown>
                 </div>
+                {post.work?.state === 'queued' && (
+                  <p className="post-work status">{post.work.participantName} 等待处理</p>
+                )}
               </article>
             ))}
           </section>
           <form className="post-composer" onSubmit={(event) => void submit(event)}>
-            <label htmlFor="post-body">回复</label>
+            <div className="post-label-row">
+              <label htmlFor="post-body">回复</label>
+              <MentionPicker
+                agents={agents}
+                participants={detail.participants}
+                body={draft.body}
+                textareaRef={textareaRef}
+                onInsert={(body) =>
+                  updateDraft((current) => ({
+                    ...current,
+                    body,
+                    version: current.version + 1,
+                    clientId: null,
+                    error: '',
+                  }))
+                }
+              />
+            </div>
             <textarea
+              ref={textareaRef}
               id="post-body"
               name="body"
               value={draft.body}
@@ -352,7 +475,15 @@ function ThreadPage({ id, draft, updateDraft }: { id: string; draft: PostDraft; 
   );
 }
 
-export function ThreadPages({ route, projects }: { route: Route; projects: ProjectView[] }) {
+export function ThreadPages({
+  route,
+  projects,
+  agents,
+}: {
+  route: Route;
+  projects: ProjectView[];
+  agents: AgentView[];
+}) {
   const [newDraft, setNewDraft] = useState<NewThreadDraft>({ ...emptyThreadDraft });
   const [postDrafts, setPostDrafts] = useState<Record<string, PostDraft>>({});
   if (route.kind === 'threads') return <ThreadList />;
@@ -360,6 +491,7 @@ export function ThreadPages({ route, projects }: { route: Route; projects: Proje
     return (
       <NewThread
         projects={projects}
+        agents={agents}
         draft={newDraft}
         updateDraft={setNewDraft}
         onCreated={(id) => {
@@ -373,6 +505,7 @@ export function ThreadPages({ route, projects }: { route: Route; projects: Proje
       <ThreadPage
         key={id}
         id={id}
+        agents={agents}
         draft={postDrafts[id] ?? emptyDraft}
         updateDraft={(update) => setPostDrafts((current) => ({ ...current, [id]: update(current[id] ?? emptyDraft) }))}
       />

@@ -315,7 +315,7 @@ func TestPreviousSchemaIsRejectedWithoutMigration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.Exec("pragma application_id=1414090305; pragma user_version=2; create table previous(value text); insert into previous values('old')"); err != nil {
+	if _, err := db.Exec("pragma application_id=1414090305; pragma user_version=3; create table previous(value text); insert into previous values('old')"); err != nil {
 		t.Fatal(err)
 	}
 	db.Close()
@@ -329,7 +329,7 @@ func TestPreviousSchemaIsRejectedWithoutMigration(t *testing.T) {
 	}
 	defer db.Close()
 	var version, count int
-	if err := db.QueryRow("pragma user_version").Scan(&version); err != nil || version != 2 {
+	if err := db.QueryRow("pragma user_version").Scan(&version); err != nil || version != 3 {
 		t.Fatal(version, err)
 	}
 	if err := db.QueryRow("select count(*) from sqlite_master where type='table'").Scan(&count); err != nil || count != 1 {
@@ -355,7 +355,7 @@ func TestThreadModelUsesExpectedJSONFields(t *testing.T) {
 	if err := json.Unmarshal(encoded, &actual); err != nil {
 		t.Fatal(err)
 	}
-	if len(actual) != 3 || actual["thread"] == nil || actual["project"] == nil || actual["posts"] == nil {
+	if len(actual) != 4 || actual["thread"] == nil || actual["project"] == nil || actual["posts"] == nil || actual["participants"] == nil {
 		t.Fatal(string(encoded))
 	}
 	post := actual["posts"].([]any)[0].(map[string]any)
