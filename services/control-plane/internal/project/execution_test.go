@@ -1,0 +1,516 @@
+package project
+
+import (
+	"context"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	p "github.com/Cosss7/tina/packages/protocol"
+)
+
+func executionProject(t *testing.T, s *Service) (Project, p.Register) {
+	t.Helper()
+	project, err := s.CreateProject(context.Background(), ProjectInput{Name: "A", Repository: "/repo", NodeID: "node"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = s.CreateAgent(context.Background(), AgentInput{Name: "helper", EngineID: "fake", Model: "model-one"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return project, p.Register{NodeID: "node", Name: "Local", Version: "test", MaxConcurrent: 1, Projects: []p.ProjectAuthorization{{ID: project.ID, Repository: project.Repository}}, Engines: []p.EngineRegistration{{ID: "fake", Available: true, Capabilities: p.Capabilities{Resume: true, Interrupt: p.InterruptTurn}}}}
+}
+
+func executionThread(t *testing.T, s *Service, project Project, clientID string) ThreadDetail {
+	t.Helper()
+	detail, err := s.CreateThread(context.Background(), CreateThreadInput{ClientID: clientID, ProjectID: project.ID, Title: clientID, Body: "@helper 第一项"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := workspaceRequest(detail.Workspace)
+	if _, err := s.MarkWorkspaceDispatched(context.Background(), request); err != nil {
+		t.Fatal(err)
+	}
+	result := workspaceResult(request, "ready")
+	result.Cwd = "/repo/.tina/" + detail.Thread.ID
+	if err := s.AcceptWorkspaceResult(context.Background(), project.NodeID, "workspace-"+clientID, result); err != nil {
+		t.Fatal(err)
+	}
+	return detail
+}
+
+func claim(t *testing.T, s *Service, registration p.Register) Run {
+	t.Helper()
+	run, err := s.ClaimNextRun(context.Background(), registration)
+	if err != nil || run == nil {
+		t.Fatal("no run", run, err)
+	}
+	return *run
+}
+
+func sent(t *testing.T, s *Service, run Run) {
+	t.Helper()
+	if ok, err := s.MarkRunDispatched(context.Background(), run.ID); err != nil || !ok {
+		t.Fatal(ok, err)
+	}
+}
+
+func provenStop() *p.StopEvidence {
+	return &p.StopEvidence{Mode: p.InterruptTurn, ActivityStopped: true, SessionUsable: true, Root: p.ExitNotApplicable, Workload: p.ExitNotApplicable}
+}
+
+func event(run Run, seq uint64, kind p.EventKind) p.Event {
+	return p.Event{Execution: run.Dispatch.Execution, CommandID: run.Dispatch.CommandID, InstanceID: "instance-" + run.ID, Seq: seq, OccurredAt: time.Unix(1700000000, int64(seq)).UTC(), Kind: kind}
+}
+
+func terminal(run Run, seq uint64, state p.TerminalState) p.Result {
+	value := p.Result{Execution: run.Dispatch.Execution, CommandID: run.Dispatch.CommandID, InstanceID: "instance-" + run.ID, Seq: seq, OccurredAt: time.Unix(1700000000, int64(seq)).UTC(), State: state}
+	if state == p.Failed {
+		value.Failure = &p.Failure{Code: "native_failed", Message: "native execution failed"}
+	}
+	return value
+}
+
+func accept(t *testing.T, s *Service, id string, message p.Message) {
+	t.Helper()
+	if err := s.AcceptExecutionFact(context.Background(), "node", id, message); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestClaimIsAtomicAcrossThreadsAndRespectsNodeCapacity(t *testing.T) {
+	s := testStore(t, ":memory:")
+	project, registration := executionProject(t, s)
+	first := executionThread(t, s, project, "first")
+	executionThread(t, s, project, "second")
+	const attempts = 12
+	var wg sync.WaitGroup
+	runs := make(chan *Run, attempts)
+	errors := make(chan error, attempts)
+	for range attempts {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			run, err := s.ClaimNextRun(context.Background(), registration)
+			runs <- run
+			errors <- err
+		}()
+	}
+	wg.Wait()
+	close(runs)
+	close(errors)
+	for err := range errors {
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	count := 0
+	for run := range runs {
+		if run != nil {
+			count++
+			if run.ThreadID != first.Thread.ID {
+				t.Fatal(run)
+			}
+		}
+	}
+	if count != 1 {
+		t.Fatal("capacity overcommitted", count)
+	}
+	registration.MaxConcurrent = 2
+	second := claim(t, s, registration)
+	if second.ThreadID == first.Thread.ID {
+		t.Fatal("Thread had two simultaneous owners", second)
+	}
+}
+
+func TestClaimRequiresReadyWorkspaceAndRegisteredEngine(t *testing.T) {
+	s := testStore(t, ":memory:")
+	project, registration := executionProject(t, s)
+	detail, err := s.CreateThread(context.Background(), CreateThreadInput{ClientID: "not-ready", Title: "title", ProjectID: project.ID, Body: "@helper work"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if run, err := s.ClaimNextRun(context.Background(), registration); err != nil || run != nil {
+		t.Fatal("workspace not ready", run, err)
+	}
+	request := workspaceRequest(detail.Workspace)
+	s.MarkWorkspaceDispatched(context.Background(), request)
+	if err := s.AcceptWorkspaceResult(context.Background(), "node", "ready", workspaceResult(request, "ready")); err != nil {
+		t.Fatal(err)
+	}
+	registration.Engines[0].Available = false
+	if run, err := s.ClaimNextRun(context.Background(), registration); err != nil || run != nil {
+		t.Fatal("engine unavailable", run, err)
+	}
+	registration.Engines[0].Available = true
+	registration.Projects[0].Repository = "/other"
+	if run, err := s.ClaimNextRun(context.Background(), registration); err != nil || run != nil {
+		t.Fatal("wrong grant", run, err)
+	}
+	registration.Projects[0].Repository = project.Repository
+	run := claim(t, s, registration)
+	if run.Dispatch.Execution.AgentID != detail.Participants[0].ID || run.Dispatch.Execution.SessionID != detail.Participants[0].SessionID || run.Dispatch.Workspace.ID != detail.Thread.ID || run.Dispatch.Config.Model != "model-one" {
+		t.Fatal(run)
+	}
+}
+
+func TestFrozenBackgroundAndNativeSessionBindingSurviveRestart(t *testing.T) {
+	filename := filepath.Join(t.TempDir(), "execution.db")
+	s := testStore(t, filename)
+	project, registration := executionProject(t, s)
+	detail := executionThread(t, s, project, "first")
+	ordinary, err := s.CreatePost(context.Background(), detail.Thread.ID, CreatePostInput{ClientID: "ordinary", Body: "排队期间补充背景"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := claim(t, s, registration)
+	if run.BackgroundFrom != 1 || run.BackgroundThrough != ordinary.Sequence || !strings.Contains(run.Dispatch.Input, "排队期间补充背景") || !strings.Contains(run.Dispatch.Input, `"workingDirectory":"/repo/.tina/`) {
+		t.Fatal(run)
+	}
+	if _, err := s.CreatePost(context.Background(), detail.Thread.ID, CreatePostInput{ClientID: "late", Body: "启动后补充"}); err != nil {
+		t.Fatal(err)
+	}
+	loaded, _ := s.Run(context.Background(), run.ID)
+	if loaded.Dispatch.Input != run.Dispatch.Input {
+		t.Fatal("frozen input changed")
+	}
+	sent(t, s, run)
+	opened := event(run, 1, p.SessionOpened)
+	opened.Handle = &p.SessionHandle{EngineID: "fake", SessionID: run.Dispatch.Execution.SessionID, NativeID: "native-one", Metadata: map[string]string{"cwd": "original"}}
+	accept(t, s, "opened", opened)
+	started := event(run, 2, p.ActivityStarted)
+	accept(t, s, "started", started)
+	failed := terminal(run, 3, p.Failed)
+	failed.Stop = provenStop()
+	accept(t, s, "failed", failed)
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	s = testStore(t, filename)
+	_, err = s.CreatePost(context.Background(), detail.Thread.ID, CreatePostInput{ClientID: "continue", Body: "@" + detail.Participants[0].Name + " 继续"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	next := claim(t, s, registration)
+	if next.Dispatch.Resume == nil || next.Dispatch.Resume.NativeID != "native-one" || next.Dispatch.Execution.SessionID != run.Dispatch.Execution.SessionID || next.BackgroundFrom != 3 || !strings.Contains(next.Dispatch.Input, "启动后补充") {
+		t.Fatal(next)
+	}
+	if strings.Contains(next.Dispatch.Input, "排队期间补充背景") {
+		t.Fatal("previous background repeated", next.Dispatch.Input)
+	}
+	if next.Dispatch.CommandID == run.Dispatch.CommandID || next.Dispatch.Execution.ActivityID == run.Dispatch.Execution.ActivityID {
+		t.Fatal("input identity reused")
+	}
+}
+
+func TestResultsWaitForPostWhileReleasingModelCapacity(t *testing.T) {
+	s := testStore(t, ":memory:")
+	project, registration := executionProject(t, s)
+	detail := executionThread(t, s, project, "first")
+	_, err := s.CreatePost(context.Background(), detail.Thread.ID, CreatePostInput{ClientID: "queued", Body: "@helper next"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := claim(t, s, registration)
+	sent(t, s, run)
+	result := terminal(run, 4, p.Completed)
+	accept(t, s, "result", result)
+	loaded, _ := s.Run(context.Background(), run.ID)
+	if loaded.State != "awaiting_post" || !loaded.NodeHeld || !loaded.ThreadHeld {
+		t.Fatal(loaded)
+	}
+	stop := event(run, 5, p.StopReported)
+	stop.Stop = provenStop()
+	accept(t, s, "stop", stop)
+	loaded, _ = s.Run(context.Background(), run.ID)
+	if loaded.NodeHeld || !loaded.ThreadHeld {
+		t.Fatal("resource and product ownership not independent", loaded)
+	}
+	if got, err := s.ClaimNextRun(context.Background(), registration); err != nil || got != nil {
+		t.Fatal("success before Post publication released Thread", got, err)
+	}
+	executionThread(t, s, project, "other")
+	if next := claim(t, s, registration); next.ThreadID == detail.Thread.ID {
+		t.Fatal(next)
+	}
+	thread, _ := s.Thread(context.Background(), detail.Thread.ID)
+	if len(thread.Posts) != 2 || thread.Posts[0].Work.State != "awaiting_post" {
+		t.Fatal("execution created a Post", thread)
+	}
+}
+
+func TestExecutionFactsDeduplicateSemanticsAndRejectConflictingIdentity(t *testing.T) {
+	s := testStore(t, ":memory:")
+	project, registration := executionProject(t, s)
+	executionThread(t, s, project, "first")
+	run := claim(t, s, registration)
+	sent(t, s, run)
+	admitted := p.Receipt{Execution: run.Dispatch.Execution, CommandID: run.Dispatch.CommandID, Admission: p.Admitted}
+	accept(t, s, "receipt-one", admitted)
+	admitted.InstanceID = "instance-" + run.ID
+	accept(t, s, "receipt-two", admitted)
+	accept(t, s, "receipt-copy", admitted)
+	unknown := p.Receipt{Execution: run.Dispatch.Execution, CommandID: run.Dispatch.CommandID, Admission: p.Unknown, Failure: &p.Failure{Code: "submission_unknown", Message: "not known"}}
+	accept(t, s, "unknown", unknown)
+	unknown.Failure = &p.Failure{Code: "stream_closed", Message: "still not known"}
+	accept(t, s, "unknown-later", unknown)
+	started := event(run, 2, p.ActivityStarted)
+	accept(t, s, "started", started)
+	accept(t, s, "started-copy", started)
+	requireCode(t, s.AcceptExecutionFact(context.Background(), "node", "receipt-one", started), "conflict")
+	wrong := started
+	wrong.Kind = p.MessageText
+	wrong.Text = "changed"
+	requireCode(t, s.AcceptExecutionFact(context.Background(), "node", "conflict", wrong), "conflict")
+	accepted := p.Receipt{Execution: run.Dispatch.Execution, CommandID: run.Dispatch.CommandID, Admission: p.Accepted, InstanceID: started.InstanceID}
+	accept(t, s, "accepted", accepted)
+	loaded, _ := s.Run(context.Background(), run.ID)
+	if loaded.State != "running" || !loaded.InputAccepted {
+		t.Fatal("late receipt regressed activity", loaded)
+	}
+	wrong = event(run, 3, p.MessageText)
+	wrong.Text = "foreign"
+	wrong.Execution.ActivityID = "other"
+	requireCode(t, s.AcceptExecutionFact(context.Background(), "node", "foreign", wrong), "conflict")
+}
+
+func TestResultBeforeOldEventsKeepsCursorAndCleanupEvidence(t *testing.T) {
+	s := testStore(t, ":memory:")
+	project, registration := executionProject(t, s)
+	detail := executionThread(t, s, project, "first")
+	run := claim(t, s, registration)
+	sent(t, s, run)
+	stop := event(run, 5, p.StopReported)
+	stop.Stop = provenStop()
+	accept(t, s, "stop", stop)
+	result := terminal(run, 4, p.Completed)
+	accept(t, s, "result", result)
+	opened := event(run, 1, p.SessionOpened)
+	opened.Handle = &p.SessionHandle{EngineID: "fake", SessionID: run.Dispatch.Execution.SessionID, NativeID: "native"}
+	accept(t, s, "old-open", opened)
+	message := event(run, 2, p.MessageText)
+	message.Text = "older text"
+	accept(t, s, "old-text", message)
+	oldStop := event(run, 3, p.StopReported)
+	oldStop.Stop = &p.StopEvidence{Mode: p.InterruptProcess, Root: p.ExitUnproven, Workload: p.ExitUnproven}
+	accept(t, s, "old-stop", oldStop)
+	loaded, _ := s.Run(context.Background(), run.ID)
+	session, _ := s.Session(context.Background(), detail.Participants[0].SessionID)
+	if loaded.NodeHeld || loaded.CleanupSeq != 5 || session.Handle == nil || session.LastPostSequence != 1 {
+		t.Fatal(loaded, session)
+	}
+	opened.Seq = 6
+	opened.Handle = &p.SessionHandle{EngineID: "fake", SessionID: session.ID, NativeID: "other"}
+	requireCode(t, s.AcceptExecutionFact(context.Background(), "node", "replacement", opened), "conflict")
+}
+
+func TestUnsubmittedCancelDoesNotAdvanceBackgroundAndLostHandleCannotBeReplaced(t *testing.T) {
+	s := testStore(t, ":memory:")
+	project, registration := executionProject(t, s)
+	detail := executionThread(t, s, project, "first")
+	run := claim(t, s, registration)
+	sent(t, s, run)
+	cancelled := terminal(run, 1, p.Cancelled)
+	cancelled.Stop = provenStop()
+	accept(t, s, "cancel", cancelled)
+	session, _ := s.Session(context.Background(), run.Dispatch.Execution.SessionID)
+	if session.LastPostSequence != 0 {
+		t.Fatal("unsubmitted cancellation skipped background", session)
+	}
+	_, err := s.CreatePost(context.Background(), detail.Thread.ID, CreatePostInput{ClientID: "continue", Body: "@" + detail.Participants[0].Name + " 继续"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if next, err := s.ClaimNextRun(context.Background(), registration); err != nil || next != nil {
+		t.Fatal("lost handle silently replaced", next, err)
+	}
+	loaded, _ := s.Thread(context.Background(), detail.Thread.ID)
+	if loaded.Posts[1].Work.State != "failed" || loaded.Posts[1].Work.Failure.Code != "session_unavailable" {
+		t.Fatal(loaded)
+	}
+}
+
+func TestFactTransactionFailureAndNodeRestartKeepOwnership(t *testing.T) {
+	s := testStore(t, ":memory:")
+	project, registration := executionProject(t, s)
+	executionThread(t, s, project, "first")
+	run := claim(t, s, registration)
+	sent(t, s, run)
+	if _, err := s.db.Exec("create trigger reject_run before update on execution_run begin select raise(abort,'injected'); end"); err != nil {
+		t.Fatal(err)
+	}
+	result := terminal(run, 1, p.Completed)
+	if err := s.AcceptExecutionFact(context.Background(), "node", "result", result); err == nil {
+		t.Fatal("failed result write accepted")
+	}
+	var count int
+	if err := s.db.QueryRow("select count(*) from execution_fact").Scan(&count); err != nil || count != 0 {
+		t.Fatal("fact committed before Run", count, err)
+	}
+	s.db.Exec("drop trigger reject_run")
+	if err := s.MarkNodeUncertain(context.Background(), "node"); err != nil {
+		t.Fatal(err)
+	}
+	loaded, _ := s.Run(context.Background(), run.ID)
+	if loaded.State != "unknown" || !loaded.NodeHeld || !loaded.ThreadHeld {
+		t.Fatal(loaded)
+	}
+	if next, err := s.ClaimNextRun(context.Background(), registration); err != nil || next != nil {
+		t.Fatal("unknown work repeated", next, err)
+	}
+	accept(t, s, "result", result)
+}
+
+func TestHugeInputFailsBeforeDispatchAndDoesNotConsumeCapacity(t *testing.T) {
+	s := testStore(t, ":memory:")
+	project, registration := executionProject(t, s)
+	detail := executionThread(t, s, project, "first")
+	_, err := s.CreatePost(context.Background(), detail.Thread.ID, CreatePostInput{ClientID: "huge", Body: strings.Repeat("x", 4<<20)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if run, err := s.ClaimNextRun(context.Background(), registration); err != nil || run != nil {
+		t.Fatal(run, err)
+	}
+	loaded, _ := s.Thread(context.Background(), detail.Thread.ID)
+	if loaded.Posts[0].Work.Failure == nil || loaded.Posts[0].Work.Failure.Code != "input_too_large" {
+		t.Fatal(loaded.Posts[0].Work)
+	}
+	pending, err := s.PendingRuns(context.Background(), "node")
+	if err != nil || len(pending) != 0 {
+		t.Fatal(pending, err)
+	}
+}
+
+func TestClaimRollbackAndEarliestQueuedWork(t *testing.T) {
+	s := testStore(t, ":memory:")
+	project, registration := executionProject(t, s)
+	detail := executionThread(t, s, project, "first")
+	post, err := s.CreatePost(context.Background(), detail.Thread.ID, CreatePostInput{ClientID: "next", Body: "@helper another participant"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec("create trigger reject_run_insert before insert on execution_run begin select raise(abort,'injected'); end"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.ClaimNextRun(context.Background(), registration); err == nil {
+		t.Fatal("claim persistence failure ignored")
+	}
+	loaded, _ := s.Thread(context.Background(), detail.Thread.ID)
+	if loaded.Posts[0].Work.State != "queued" {
+		t.Fatal("partial claim committed", loaded)
+	}
+	if _, err := s.db.Exec("drop trigger reject_run_insert"); err != nil {
+		t.Fatal(err)
+	}
+	first := claim(t, s, registration)
+	if first.WorkID != detail.Posts[0].Work.ID {
+		t.Fatal("queue head skipped", first)
+	}
+	sent(t, s, first)
+	failed := terminal(first, 1, p.Failed)
+	failed.Stop = provenStop()
+	accept(t, s, "failed", failed)
+	next := claim(t, s, registration)
+	if next.WorkID != post.Work.ID || next.Dispatch.Execution.SessionID == first.Dispatch.Execution.SessionID {
+		t.Fatal(next)
+	}
+}
+
+func TestNativeHandleMetadataCannotChangeAndLowSequenceCanAddHandle(t *testing.T) {
+	s := testStore(t, ":memory:")
+	project, registration := executionProject(t, s)
+	executionThread(t, s, project, "first")
+	run := claim(t, s, registration)
+	sent(t, s, run)
+	opened := event(run, 1, p.SessionOpened)
+	opened.Handle = &p.SessionHandle{EngineID: "fake", SessionID: run.Dispatch.Execution.SessionID, NativeID: "native", Metadata: map[string]string{"cwd": "recorded"}}
+	accept(t, s, "handle", opened)
+	changed := opened
+	changed.Seq = 2
+	changed.Handle = &p.SessionHandle{EngineID: "fake", SessionID: run.Dispatch.Execution.SessionID, NativeID: "native", Metadata: map[string]string{"cwd": "redirected"}}
+	requireCode(t, s.AcceptExecutionFact(context.Background(), "node", "redirect", changed), "conflict")
+}
+
+func TestRejectedUnstartedInputCanWaitButCannotLaterBecomeAccepted(t *testing.T) {
+	ctx := context.Background()
+	s := testStore(t, ":memory:")
+	project, registration := executionProject(t, s)
+	detail := executionThread(t, s, project, "first")
+	run := claim(t, s, registration)
+	sent(t, s, run)
+	rejected := p.Receipt{Execution: run.Dispatch.Execution, CommandID: run.Dispatch.CommandID, Admission: p.Rejected, Failure: &p.Failure{Code: "capacity", Message: "no capacity"}}
+	accept(t, s, "rejected", rejected)
+	loaded, _ := s.Run(ctx, run.ID)
+	thread, _ := s.Thread(ctx, detail.Thread.ID)
+	if loaded.NodeHeld || loaded.ThreadHeld || !loaded.Retryable || thread.Posts[0].Work.State != "queued" {
+		t.Fatal(loaded, thread)
+	}
+	late := p.Receipt{Execution: run.Dispatch.Execution, CommandID: run.Dispatch.CommandID, InstanceID: "instance-" + run.ID, Admission: p.Accepted}
+	requireCode(t, s.AcceptExecutionFact(ctx, "node", "late-receipt", late), "conflict")
+	requireCode(t, s.AcceptExecutionFact(ctx, "node", "late-start", event(run, 1, p.ActivityStarted)), "conflict")
+	requireCode(t, s.AcceptExecutionFact(ctx, "node", "late-result", terminal(run, 2, p.Completed)), "conflict")
+	next := claim(t, s, registration)
+	if next.WorkID != run.WorkID || next.ID == run.ID {
+		t.Fatal(next)
+	}
+}
+
+func TestRejectedOpeningWithUnprovenCleanupDoesNotReleaseResources(t *testing.T) {
+	s := testStore(t, ":memory:")
+	project, registration := executionProject(t, s)
+	executionThread(t, s, project, "first")
+	run := claim(t, s, registration)
+	sent(t, s, run)
+	failed := p.Receipt{Execution: run.Dispatch.Execution, CommandID: run.Dispatch.CommandID, Admission: p.Rejected, Failure: &p.Failure{Code: "engine_open", Message: "open failed"}}
+	accept(t, s, "rejected", failed)
+	loaded, _ := s.Run(context.Background(), run.ID)
+	session, _ := s.Session(context.Background(), run.Dispatch.Execution.SessionID)
+	if !loaded.NodeHeld || !loaded.ThreadHeld || !session.MayExist {
+		t.Fatal("missing instance treated as no side effects", loaded, session)
+	}
+}
+
+func TestLateUnknownReceiptCannotRegressStartedInput(t *testing.T) {
+	s := testStore(t, ":memory:")
+	project, registration := executionProject(t, s)
+	detail := executionThread(t, s, project, "first")
+	run := claim(t, s, registration)
+	sent(t, s, run)
+	accept(t, s, "started", event(run, 1, p.ActivityStarted))
+	accept(t, s, "acceptance-unknown", p.Receipt{Execution: run.Dispatch.Execution, CommandID: run.Dispatch.CommandID, Admission: p.Unknown, Failure: &p.Failure{Code: "native_acceptance_unknown", Message: "receipt lost"}})
+	accept(t, s, "accepted", p.Receipt{Execution: run.Dispatch.Execution, CommandID: run.Dispatch.CommandID, InstanceID: "instance-" + run.ID, Admission: p.Accepted})
+	loaded, _ := s.Run(context.Background(), run.ID)
+	thread, _ := s.Thread(context.Background(), detail.Thread.ID)
+	if loaded.State != "running" || !loaded.Started || !loaded.InputAccepted || thread.Posts[0].Work.State != "running" {
+		t.Fatal("late admission evidence regressed running", loaded, thread)
+	}
+}
+
+func TestDisconnectCannotBeResolvedByBufferedAcceptanceFacts(t *testing.T) {
+	s := testStore(t, ":memory:")
+	project, registration := executionProject(t, s)
+	detail := executionThread(t, s, project, "first")
+	run := claim(t, s, registration)
+	sent(t, s, run)
+	if err := s.MarkNodeUncertain(context.Background(), "node"); err != nil {
+		t.Fatal(err)
+	}
+	accept(t, s, "buffered-start", event(run, 1, p.ActivityStarted))
+	accept(t, s, "buffered-accepted", p.Receipt{Execution: run.Dispatch.Execution, CommandID: run.Dispatch.CommandID, InstanceID: "instance-" + run.ID, Admission: p.Accepted})
+	loaded, _ := s.Run(context.Background(), run.ID)
+	thread, _ := s.Thread(context.Background(), detail.Thread.ID)
+	if loaded.State != "unknown" || !loaded.NeedsReconcile || thread.Posts[0].Work.State != "unknown" || !loaded.NodeHeld || !loaded.ThreadHeld {
+		t.Fatal("buffered fact resolved uncertain execution", loaded, thread)
+	}
+	result := terminal(run, 2, p.Completed)
+	result.Stop = provenStop()
+	accept(t, s, "complete", result)
+	loaded, _ = s.Run(context.Background(), run.ID)
+	if loaded.NeedsReconcile || loaded.State != "awaiting_post" || loaded.NodeHeld || !loaded.ThreadHeld {
+		t.Fatal(loaded)
+	}
+}

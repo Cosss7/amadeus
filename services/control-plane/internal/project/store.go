@@ -15,7 +15,7 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-const schemaVersion = 5
+const schemaVersion = 6
 const applicationID = 0x54494e41
 const schema = `
 create table if not exists project (id text primary key, name text not null, body text not null);
@@ -55,6 +55,15 @@ create table if not exists workspace_attempt (
  command_id text primary key,workspace_id text not null references workspace(id),
  dispatched integer not null default 0,request text not null,
  result text,result_message_id text unique);
+create table if not exists execution_run (
+ id text primary key,work_id text not null references work(id),thread_id text not null references thread(id),
+ node_id text not null,command_id text not null unique,session_id text not null references session(id),
+ node_held integer not null,thread_held integer not null,body text not null);
+create unique index if not exists execution_thread_owner on execution_run(thread_id) where thread_held=1;
+create table if not exists execution_fact (
+ fact_key text primary key,node_id text not null,body text not null);
+create table if not exists execution_message (
+ message_id text primary key,fact_key text not null references execution_fact(fact_key));
 `
 
 type Service struct{ db *sql.DB }
@@ -109,7 +118,7 @@ func Open(filename string) (*Service, error) {
 	if _, err := tx.Exec(schema); err != nil {
 		return fail(err)
 	}
-	if _, err := tx.Exec("pragma application_id=1414090305; pragma user_version=5;"); err != nil {
+	if _, err := tx.Exec("pragma application_id=1414090305; pragma user_version=6;"); err != nil {
 		return fail(err)
 	}
 	if err := tx.Commit(); err != nil {

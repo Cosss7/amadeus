@@ -10,7 +10,7 @@
 
 各阶段围绕以下边界推进：
 
-- [存储结构](../../../services/control-plane/internal/project/store.go) 已保存用户注册、项目、Thread/Post、参与者、逻辑 Session 与排队 Work；后续按真实执行补充 Run/Activity 和原生句柄关联。
+- [存储结构](../../../services/control-plane/internal/project/store.go) 已保存用户注册、项目、Thread/Post、参与者、逻辑 Session、Work 及内部 Run/Activity、输入快照、事实事务和原生句柄关联；真实派发及恢复在 3B 后续步骤接通。
 - [配置入口](../../../services/control-plane/internal/project/service.go) 维护不可修改的用户注册及独立项目执行配置，旧 Task、计划、审批与项目 Agent 业务入口随之移除。
 - [节点连接](../../../services/control-plane/execution.go) 当前接通认证、项目仓库授权登记、心跳及独立工作区准备和结果持久确认；Agent 工作派发与执行事实处理待后续阶段接通。
 - [tinad 执行管理](../../../services/tinad/internal/runtime/runtime.go) 在结果回传后关闭会话运行实例，工作区快照采集也会关闭实例；后续接续必须处理真实原生会话恢复，不能更换会话冒充接续。

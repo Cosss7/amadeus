@@ -12,9 +12,9 @@
 
 ## 数据与事务
 
-SQLite 启用 WAL、外键及 busy timeout，单连接顺序处理事务。数据库以 application_id=TINA、user_version=5 标识当前格式；仅接受空库或当前格式，不提供旧数据导入或结构升级。
+SQLite 启用 WAL、外键及 busy timeout，单连接顺序处理事务。数据库以 application_id=TINA、user_version=6 标识当前格式；仅接受空库或当前格式，不提供旧数据导入或结构升级。
 
-表为 `registered_agent`、`project`、`node_identity`、`thread`、`post`、`participant`、`session`、`work`、`workspace` 和 `workspace_attempt`。注册记录由 `(owner_id,name)` 唯一约束保证不被同名创建覆盖。关联字段与完整 JSON body 同事务保存，节点登记不写入用户注册配置。
+表为 `registered_agent`、`project`、`node_identity`、`thread`、`post`、`participant`、`session`、`work`、`workspace`、`workspace_attempt`、`execution_run`、`execution_fact` 和 `execution_message`。注册记录由 `(owner_id,name)` 唯一约束保证不被同名创建覆盖。关联字段与完整 JSON body 同事务保存，节点登记不写入用户注册配置。
 
 控制面与 tinad 执行日志分别标识归属，不能交换使用。启动与路径见 [使用说明](../README.md)。
 
@@ -59,6 +59,14 @@ CLI 只同步绑定本机且实际路径处于既有 roots 内的项目授权；
 `GET /api/engines` 展示引擎默认名及当前可用性。结果来自已连接节点的 Probe 上报，离线或不可用时显示原因。Probe 只检查基础启动条件，保存注册也只表示配置已持久保存；认证、模型访问和实际执行需在后续会话中验证。
 
 ## 派发、事实与取消
+
+3B-1 已建立内部执行事务，尚未接到节点连接。`ClaimNextRun` 只在工作区 ready、项目仓库授权匹配、引擎可用且节点有容量时选择 Thread 队首；同一事务保存 Run、稳定 Dispatch、当时的完整或增量正式 Post、触发 Post、实际工作目录，以及 Thread 与节点两类占用。实际消息超过现有 4 MiB 限制时，在外部副作用前明确失败，不截断协作背景。
+
+`MarkRunDispatched` 在外部发送前持久标记，Session 保存原生句柄、执行位置及已确认输入覆盖的 Post 游标。收到接受、开始或正常结果证据后才推进背景游标；未提交取消不推进。曾经打开或可能接受输入而缺少句柄时，不沿用旧名字创建新原生会话。
+
+`AcceptExecutionFact` 核对完整执行关联、命令与实例，分别保存事实和消息身份，重复封装的同一事实只应用一次。事件与结果按节点、实例、序号去重，回执按实际内容去重并校验接纳进展。结果先到时仍接收旧序号的背景证据及后续 Stop；迟到回执不回退已确认进展，停止证据不被更旧结果覆盖。本地断连的 NeedsReconcile 与接受未知分别保存，缓存的旧接受或开始消息不能冒充连接恢复后的当前执行状态。
+
+成功结果停在 awaiting_post，继续占用 Thread；确认运行资源释放后让出节点容量。失败与拒绝分别保留原因，未确认清理继续占用。capacity 或 node_shutdown 明确未开始时恢复 queued；未知执行保持占用，待后续核实。上述接口当前仅由模块测试调用，不新增公共执行详情入口。
 
 当前 WebSocket 接通登记、心跳、独立工作区准备及其持久结果确认，尚未接通 Agent 工作派发和执行事实接收；不确认未经请求的事实。旧任务派发、报告生成与取消 HTTP 入口已删除。
 
