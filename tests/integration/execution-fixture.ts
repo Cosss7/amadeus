@@ -136,6 +136,17 @@ export function assertRunning(process: RunningProcess): void {
   if (process.child.exitCode !== null || process.child.signalCode !== null) throw new Error(process.log());
 }
 
+export async function crash(process: RunningProcess): Promise<void> {
+  assertRunning(process);
+  assert.ok(process.child.kill('SIGKILL'), '应能强制结束本测试持有的进程');
+  await waitFor(
+    async () => (process.child.exitCode !== null || process.child.signalCode !== null ? true : undefined),
+    () => `Process ${process.child.pid} did not crash: ${process.log()}`,
+    10000,
+  );
+  await process.closed;
+}
+
 export async function executionFixture(t: TestContext, label: string, maxConcurrent = 1) {
   const env = fixture(t, label);
   const repository = path.join(env.directory, 'repository');

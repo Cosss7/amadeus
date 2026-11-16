@@ -4,7 +4,7 @@
 
 ## 职责与业务记录
 
-控制面维护用户注册 Agent、项目、Thread/Post、参与者、会话绑定、工作队列、Run、事实、工作区准备和节点登记。当前接通正常派发与执行事实持久确认；最终回复发布和完整故障核实按后续步骤验收。旧 Task、看板、计划、审批和报告业务已删除。
+控制面维护用户注册 Agent、项目、Thread/Post、参与者、会话绑定、工作队列、Run、事实、工作区准备和节点登记。当前接通正常派发、执行事实持久确认与断线重启核实；最终回复发布由 3C 接通。旧 Task、看板、计划、审批和报告业务已删除。
 
 注册 Agent 归单用户 `local` 所有，可跨项目复用，保存独立 ID、唯一注册名、引擎、可选模型和引擎选项。首版只新增和读取，不提供修改、停用、删除接口。注册、引擎类型、节点和项目分别具有自己的身份。
 
@@ -12,7 +12,7 @@
 
 ## 数据与事务
 
-SQLite 启用 WAL、外键及 busy timeout，单连接顺序处理事务。数据库以 application_id=TINA、user_version=6 标识当前格式；仅接受空库或当前格式，不提供旧数据导入或结构升级。
+SQLite 启用 WAL、外键及 busy timeout，单连接顺序处理事务。数据库以 application_id=TINA、user_version=7 标识当前格式；仅接受空库或当前格式，不提供旧数据导入或结构升级。
 
 表为 `registered_agent`、`project`、`node_identity`、`thread`、`post`、`participant`、`session`、`work`、`workspace`、`workspace_attempt`、`execution_run`、`execution_fact` 和 `execution_message`。注册记录由 `(owner_id,name)` 唯一约束保证不被同名创建覆盖。关联字段与完整 JSON body 同事务保存，节点登记不写入用户注册配置。
 
@@ -66,9 +66,11 @@ CLI 只同步绑定本机且实际路径处于既有 roots 内的项目授权；
 
 `AcceptExecutionFact` 核对完整执行关联、命令与实例，分别保存事实和消息身份，重复封装的同一事实只应用一次。事件与结果按节点、实例、序号去重，回执按实际内容去重并校验接纳进展。结果先到时仍接收旧序号的背景证据及后续 Stop；迟到回执不回退已确认进展，停止证据不被更旧结果覆盖。本地断连的 NeedsReconcile 与接受未知分别保存，缓存的旧接受或开始消息不能冒充连接恢复后的当前执行状态。
 
-成功结果停在 awaiting_post，继续占用 Thread；确认运行资源释放后让出节点容量。失败与拒绝分别保留原因，未确认清理继续占用。capacity 或 node_shutdown 明确未开始时恢复 queued；未知执行保持占用，待后续核实。Run 与事实保存在内部，未新增公共执行详情入口。
+成功结果停在 awaiting_post，继续占用 Thread；确认运行资源释放后让出节点容量。失败与拒绝分别保留原因，未确认清理继续占用。capacity 或 node_shutdown 明确未开始时恢复 queued；未知执行保持占用，先向原节点核实。Run 与事实保存在内部，未新增公共执行详情入口。
 
-WebSocket 接通登记、心跳、独立工作区准备、Agent 派发和 Receipt/Event/Result 持久确认。已发送命令在重新连接后不盲目重发，先保持待核实。节点连接接管、断开标记和该节点派发串行处理，旧连接不能把新连接的工作标成 unknown；目录读取与心跳不等待数据库操作。
+WebSocket 接通登记、心跳、独立工作区准备、Agent 派发、Receipt/Event/Result 持久确认和 ReconcileResponse。节点连接接管、断开标记、派发与快照应用串行处理，旧连接不能把新连接的工作标成 unknown 或解除其待核实状态；目录读取与心跳不等待数据库操作。
+
+重新连接时，尚未标记发送的 Run 释放占用、将 Work 放回队列，重新开工时纳入离线期间的新 Post；已标记发送的 Run 保留原命令、输入及占用，只向节点查询。非终态快照必须属于当前连接已发出的有效轮次，且序号不落后；缺失、旧轮次或 unknown 均不能解锁。查询窗口满时等待原请求返回，避免慢响应被持续淘汰。原 Result 和静态句柄即使由旧查询返回，也经共享事实事务验证保存；包装消息和内嵌事实一起提交，失败全部回滚。旧 Run 的迟到事实不覆盖同 Work 后续 Run 的投影。
 
 tinad 保留通用的持久命令、outbox、去重、停止证据和恢复机制及模块测试，见 [执行协议](execution-protocol.md) 与 [tinad](tinad.md)。第 3、4 阶段将按 Thread/Work 的新关联接回这些能力；配置和节点上线测试不代表执行闭环已经验收。
 

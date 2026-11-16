@@ -3,6 +3,7 @@ package protocol
 import (
 	"encoding/json"
 	"fmt"
+	"reflect"
 	"time"
 )
 
@@ -149,12 +150,13 @@ func (m Respond) Validate() error {
 }
 
 type Receipt struct {
-	CommandID  string        `json:"commandId"`
-	Execution  Execution     `json:"execution"`
-	InstanceID string        `json:"instanceId,omitempty"`
-	Admission  Admission     `json:"admission"`
-	Failure    *Failure      `json:"failure,omitempty"`
-	Stop       *StopEvidence `json:"stop,omitempty"`
+	CommandID  string         `json:"commandId"`
+	Execution  Execution      `json:"execution"`
+	InstanceID string         `json:"instanceId,omitempty"`
+	Admission  Admission      `json:"admission"`
+	Failure    *Failure       `json:"failure,omitempty"`
+	Stop       *StopEvidence  `json:"stop,omitempty"`
+	Handle     *SessionHandle `json:"handle,omitempty"`
 }
 
 func (m Receipt) Validate() error {
@@ -183,7 +185,17 @@ func (m Receipt) Validate() error {
 		}
 	}
 	if m.Stop != nil {
-		return m.Stop.Validate()
+		if err := m.Stop.Validate(); err != nil {
+			return err
+		}
+	}
+	if m.Handle != nil {
+		if err := m.Handle.Validate(); err != nil {
+			return err
+		}
+		if m.Handle.SessionID != m.Execution.SessionID {
+			return fmt.Errorf("receipt handle does not match its logical session")
+		}
 	}
 	return nil
 }
@@ -368,12 +380,13 @@ type Cursor struct {
 }
 
 type ReconcileRequest struct {
-	NodeID string   `json:"nodeId"`
-	Known  []Cursor `json:"known"`
+	NodeID    string   `json:"nodeId"`
+	RequestID string   `json:"requestId"`
+	Known     []Cursor `json:"known"`
 }
 
 func (m ReconcileRequest) Validate() error {
-	if err := required("nodeId", m.NodeID); err != nil {
+	if err := required("nodeId", m.NodeID, "requestId", m.RequestID); err != nil {
 		return err
 	}
 	for _, cursor := range m.Known {
@@ -392,12 +405,14 @@ func (m ReconcileRequest) Validate() error {
 
 type Observation struct {
 	Cursor
-	State  string  `json:"state"`
-	Result *Result `json:"result,omitempty"`
+	State  string         `json:"state"`
+	Result *Result        `json:"result,omitempty"`
+	Handle *SessionHandle `json:"handle,omitempty"`
 }
 
 type ReconcileResponse struct {
 	NodeID       string        `json:"nodeId"`
+	RequestID    string        `json:"requestId"`
 	Observations []Observation `json:"observations"`
 }
 
@@ -405,9 +420,20 @@ func (m ReconcileResponse) Validate() error {
 	cursors := make([]Cursor, 0, len(m.Observations))
 	for _, observation := range m.Observations {
 		cursors = append(cursors, observation.Cursor)
+		if observation.Handle != nil {
+			if err := observation.Handle.Validate(); err != nil {
+				return err
+			}
+			if observation.Handle.SessionID != observation.Execution.SessionID {
+				return fmt.Errorf("observed handle does not match its logical session")
+			}
+		}
 		if observation.Result != nil {
 			if err := observation.Result.Validate(); err != nil {
 				return err
+			}
+			if observation.Handle != nil && observation.Result.Handle != nil && !reflect.DeepEqual(observation.Handle, observation.Result.Handle) {
+				return fmt.Errorf("reconciled handle does not match its terminal result")
 			}
 			result := observation.Result
 			if result.Execution != observation.Execution || result.InstanceID != observation.InstanceID ||
@@ -421,7 +447,7 @@ func (m ReconcileResponse) Validate() error {
 			return fmt.Errorf("running observation requires an instanceId")
 		}
 	}
-	return (ReconcileRequest{NodeID: m.NodeID, Known: cursors}).Validate()
+	return (ReconcileRequest{NodeID: m.NodeID, RequestID: m.RequestID, Known: cursors}).Validate()
 }
 
 func validateFact(execution Execution, instanceID, commandID string, seq uint64, at time.Time) error {

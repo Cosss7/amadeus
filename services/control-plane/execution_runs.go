@@ -2,15 +2,20 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
 	"log"
 	"time"
 
+	p "github.com/Cosss7/tina/packages/protocol"
 	"github.com/Cosss7/tina/services/control-plane/internal/project"
 )
 
 func (a *API) attachNodeExecution(ctx context.Context, peer *executionPeer) error {
 	unlock := a.hub.lockNodeExecution(peer.registration.NodeID)
 	defer unlock()
+	if err := a.projects.RequeueUnsentRuns(ctx, peer.registration.NodeID); err != nil {
+		return err
+	}
 	if err := a.projects.MarkNodeUncertain(ctx, peer.registration.NodeID); err != nil {
 		return err
 	}
@@ -43,6 +48,9 @@ func (a *API) dispatchRuns(ctx context.Context, peer *executionPeer) error {
 	if err != nil {
 		return err
 	}
+	if err := a.reconcileRuns(ctx, peer, pending); err != nil {
+		return err
+	}
 	for _, run := range pending {
 		// A sent input may already have executed. Reconnection is resolved by
 		// reconciliation, never by issuing another dispatch here.
@@ -63,6 +71,69 @@ func (a *API) dispatchRuns(ctx context.Context, peer *executionPeer) error {
 		if err := a.sendRun(ctx, peer, *run); err != nil {
 			return err
 		}
+	}
+	return nil
+}
+
+func (a *API) reconcileRuns(ctx context.Context, peer *executionPeer, pending []project.Run) error {
+	if time.Since(peer.lastReconciliation) < time.Second {
+		return nil
+	}
+	known := []p.Cursor{}
+	for _, run := range pending {
+		needsReconciliation := run.NeedsReconcile || run.State == "unknown" || run.Rejected || run.Result != nil || run.Receipt != nil && run.Receipt.Admission == p.Unknown
+		if run.Sent && needsReconciliation {
+			known = append(known, p.Cursor{Execution: run.Dispatch.Execution, InstanceID: run.InstanceID, LastSeq: run.LastSeq})
+		}
+	}
+	if len(known) == 0 {
+		return nil
+	}
+	peer.reconcileMu.Lock()
+	if peer.reconciliations == nil {
+		peer.reconciliations = map[string]uint64{}
+	}
+	// Keep outstanding requests valid when a node takes longer to answer.
+	// Backpressure limits memory without expiring every slow response.
+	if len(peer.reconciliations) >= 8 {
+		peer.reconcileMu.Unlock()
+		return nil
+	}
+	id := "reconcile-" + rand.Text()
+	peer.reconcileNext++
+	peer.reconciliations[id] = peer.reconcileNext
+	peer.reconcileMu.Unlock()
+	peer.lastReconciliation = time.Now()
+	return writeExecution(ctx, peer.conn, id, p.ReconcileRequest{NodeID: peer.registration.NodeID, RequestID: id, Known: known})
+}
+
+func (a *API) acceptReconciliation(ctx context.Context, peer *executionPeer, messageID string, response p.ReconcileResponse) error {
+	unlock := a.hub.lockNodeExecution(peer.registration.NodeID)
+	defer unlock()
+	a.hub.mu.Lock()
+	current := a.hub.peers[peer.registration.NodeID] == peer
+	a.hub.mu.Unlock()
+	requestID := ""
+	peer.reconcileMu.Lock()
+	order, issued := peer.reconciliations[response.RequestID]
+	if current && issued && order >= peer.reconcileApplied {
+		requestID = response.RequestID
+	}
+	peer.reconcileMu.Unlock()
+	if err := a.projects.ApplyReconciliation(ctx, peer.registration.NodeID, messageID, response, requestID); err != nil {
+		return err
+	}
+	if requestID != "" {
+		peer.reconcileMu.Lock()
+		if order > peer.reconcileApplied {
+			peer.reconcileApplied = order
+		}
+		for previous, previousOrder := range peer.reconciliations {
+			if previousOrder < peer.reconcileApplied {
+				delete(peer.reconciliations, previous)
+			}
+		}
+		peer.reconcileMu.Unlock()
 	}
 	return nil
 }

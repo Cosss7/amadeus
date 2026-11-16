@@ -36,8 +36,8 @@ func TestMessageRoundTrips(t *testing.T) {
 			Kind: p.ToolCall, Tool: &p.Tool{CallID: "tool-1", Name: "read", Input: json.RawMessage(`{"path":"a.txt"}`)}},
 		r,
 		p.Ack{NodeID: "node-1", MessageID: "result-1"},
-		p.ReconcileRequest{NodeID: "node-1", Known: []p.Cursor{{Execution: execution(), InstanceID: "instance-1", LastSeq: 1}}},
-		p.ReconcileResponse{NodeID: "node-1", Observations: []p.Observation{{Cursor: p.Cursor{Execution: execution(), InstanceID: "instance-1", LastSeq: 2}, State: "completed", Result: &r}}},
+		p.ReconcileRequest{NodeID: "node-1", RequestID: "reconcile-1", Known: []p.Cursor{{Execution: execution(), InstanceID: "instance-1", LastSeq: 1}}},
+		p.ReconcileResponse{NodeID: "node-1", RequestID: "reconcile-1", Observations: []p.Observation{{Cursor: p.Cursor{Execution: execution(), InstanceID: "instance-1", LastSeq: 2}, State: "completed", Result: &r}}},
 	}
 	for _, message := range messages {
 		t.Run(reflect.TypeOf(message).Name(), func(t *testing.T) {
@@ -87,20 +87,21 @@ func TestLanguageNeutralFlowFixture(t *testing.T) {
 }
 
 func TestDecodeRejectsMalformedOrUnsupportedFrames(t *testing.T) {
-	valid := `{"version":4,"id":"f","type":"heartbeat","payload":{"nodeId":"n"}}`
+	valid := `{"version":5,"id":"f","type":"heartbeat","payload":{"nodeId":"n"}}`
 	cases := map[string]string{
-		"future version":                `{"version":5,"id":"f","type":"heartbeat","payload":{"nodeId":"n"}}`,
+		"future version":                `{"version":6,"id":"f","type":"heartbeat","payload":{"nodeId":"n"}}`,
+		"previous workspace version":    `{"version":4,"id":"f","type":"heartbeat","payload":{"nodeId":"n"}}`,
 		"previous registration version": `{"version":3,"id":"f","type":"heartbeat","payload":{"nodeId":"n"}}`,
 		"old version":                   `{"version":1,"id":"f","type":"heartbeat","payload":{"nodeId":"n"}}`,
 		"previous version":              `{"version":2,"id":"f","type":"heartbeat","payload":{"nodeId":"n"}}`,
 		"missing version":               `{"id":"f","type":"heartbeat","payload":{"nodeId":"n"}}`,
-		"business RPC":                  `{"version":4,"id":"f","type":"task.create","payload":{}}`,
-		"unknown envelope field":        `{"version":4,"id":"f","type":"heartbeat","payload":{"nodeId":"n"},"secret":true}`,
-		"unknown payload field":         `{"version":4,"id":"f","type":"heartbeat","payload":{"nodeId":"n","homeNodeId":"n"}}`,
-		"old agent registration":        `{"version":4,"id":"f","type":"register","payload":{"nodeId":"n","name":"node","version":"dev","maxConcurrent":1,"agents":[]}}`,
-		"null payload":                  `{"version":4,"id":"f","type":"heartbeat","payload":null}`,
-		"missing payload":               `{"version":4,"id":"f","type":"heartbeat"}`,
-		"missing identity":              `{"version":4,"type":"heartbeat","payload":{"nodeId":"n"}}`,
+		"business RPC":                  `{"version":5,"id":"f","type":"task.create","payload":{}}`,
+		"unknown envelope field":        `{"version":5,"id":"f","type":"heartbeat","payload":{"nodeId":"n"},"secret":true}`,
+		"unknown payload field":         `{"version":5,"id":"f","type":"heartbeat","payload":{"nodeId":"n","homeNodeId":"n"}}`,
+		"old agent registration":        `{"version":5,"id":"f","type":"register","payload":{"nodeId":"n","name":"node","version":"dev","maxConcurrent":1,"agents":[]}}`,
+		"null payload":                  `{"version":5,"id":"f","type":"heartbeat","payload":null}`,
+		"missing payload":               `{"version":5,"id":"f","type":"heartbeat"}`,
+		"missing identity":              `{"version":5,"type":"heartbeat","payload":{"nodeId":"n"}}`,
 		"trailing value":                valid + `{}`,
 		"array":                         `[]`,
 		"empty":                         ``,
@@ -156,10 +157,10 @@ func TestCrossIdentityAndStateValidation(t *testing.T) {
 		"unknown without reason":    p.Receipt{CommandID: "c", Execution: execution(), Admission: p.Unknown},
 		"resume another session": p.Dispatch{CommandID: "c", Execution: execution(), Config: p.SessionConfig{EngineID: "fake", Cwd: "/work"}, Input: "work",
 			Resume: &p.SessionHandle{EngineID: "fake", SessionID: "another", NativeID: "native"}},
-		"snapshot disagrees with result": p.ReconcileResponse{NodeID: "node-1", Observations: []p.Observation{{Cursor: p.Cursor{Execution: execution(), InstanceID: "instance-1", LastSeq: 2}, State: "cancelled", Result: &r}}},
-		"snapshot from another node":     p.ReconcileRequest{NodeID: "another", Known: []p.Cursor{{Execution: execution()}}},
-		"running without instance":       p.ReconcileResponse{NodeID: "node-1", Observations: []p.Observation{{Cursor: p.Cursor{Execution: execution()}, State: "running"}}},
-		"unproven terminal snapshot":     p.ReconcileResponse{NodeID: "node-1", Observations: []p.Observation{{Cursor: p.Cursor{Execution: execution()}, State: "cancelled"}}},
+		"snapshot disagrees with result": p.ReconcileResponse{NodeID: "node-1", RequestID: "reconcile-1", Observations: []p.Observation{{Cursor: p.Cursor{Execution: execution(), InstanceID: "instance-1", LastSeq: 2}, State: "cancelled", Result: &r}}},
+		"snapshot from another node":     p.ReconcileRequest{NodeID: "another", RequestID: "reconcile-1", Known: []p.Cursor{{Execution: execution()}}},
+		"running without instance":       p.ReconcileResponse{NodeID: "node-1", RequestID: "reconcile-1", Observations: []p.Observation{{Cursor: p.Cursor{Execution: execution()}, State: "running"}}},
+		"unproven terminal snapshot":     p.ReconcileResponse{NodeID: "node-1", RequestID: "reconcile-1", Observations: []p.Observation{{Cursor: p.Cursor{Execution: execution()}, State: "cancelled"}}},
 		"event with mixed payloads":      p.Event{Execution: execution(), InstanceID: "i", CommandID: "c", Seq: 1, OccurredAt: r.OccurredAt, Kind: p.MessageText, Text: "hi", Usage: &p.Usage{}},
 		"project without repository":     p.Register{NodeID: "n", Name: "n", Version: "dev", MaxConcurrent: 1, Projects: []p.ProjectAuthorization{{ID: "project"}}},
 		"duplicate project":              p.Register{NodeID: "n", Name: "n", Version: "dev", MaxConcurrent: 1, Projects: []p.ProjectAuthorization{{ID: "project", Repository: "/work/tina"}, {ID: "project", Repository: "/work/other"}}},
@@ -171,7 +172,7 @@ func TestCrossIdentityAndStateValidation(t *testing.T) {
 			}
 		})
 	}
-	unknown := p.ReconcileResponse{NodeID: "node-1", Observations: []p.Observation{{Cursor: p.Cursor{Execution: execution()}, State: "unknown"}}}
+	unknown := p.ReconcileResponse{NodeID: "node-1", RequestID: "reconcile-1", Observations: []p.Observation{{Cursor: p.Cursor{Execution: execution()}, State: "unknown"}}}
 	if err := unknown.Validate(); err != nil {
 		t.Fatal(err)
 	}

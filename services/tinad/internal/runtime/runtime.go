@@ -381,6 +381,7 @@ func (r *Runtime) execute(ctx context.Context, d p.Dispatch) {
 	if err == nil {
 		rec.Receipt.InstanceID = session.Info().InstanceID
 		rec.Handle = session.Info().Handle
+		rec.Receipt.Handle = rec.Handle
 	}
 	if err == nil && rec.CancelRequested {
 		r.mu.Unlock()
@@ -426,6 +427,7 @@ func (r *Runtime) execute(ctx context.Context, d p.Dispatch) {
 	}
 	// A fast terminal event may have already settled this command.
 	if rec.Result == nil && rec.ObservedResult == nil {
+		receipt.Handle = rec.Handle
 		rec.Receipt = receipt
 		if err := r.journal.put(rec, receipt); err != nil {
 			log.Printf("persist receipt: %v", err)
@@ -481,6 +483,7 @@ func (r *Runtime) refuse(commandID, code string, cause error) {
 			}
 		}
 	}
+	rec.Receipt.Handle = rec.Handle
 	rec.Receipt.Failure = &p.Failure{Code: code, Message: cause.Error()}
 	if rec.CancelRequested && rec.Receipt.Admission == p.Rejected {
 		r.cancelUnsubmittedLocked(&rec, rec.Receipt.Stop)
@@ -541,6 +544,7 @@ func (r *Runtime) collect(session engine.Session) {
 				rec.LastSeq = seq
 				if update.Event.Kind == p.SessionOpened && update.Event.Handle != nil {
 					rec.Handle = update.Event.Handle
+					rec.Receipt.Handle = rec.Handle
 				}
 				if update.Event.Kind == p.ActivityStarted {
 					rec.Started = true
@@ -550,6 +554,7 @@ func (r *Runtime) collect(session engine.Session) {
 				rec.Result = update.Result
 				if update.Result.Handle != nil {
 					rec.Handle = update.Result.Handle
+					rec.Receipt.Handle = rec.Handle
 				}
 			}
 			err = r.journal.put(rec, message)
@@ -702,7 +707,7 @@ func (r *Runtime) reconcile(request p.ReconcileRequest) error {
 	if err != nil {
 		return err
 	}
-	response := p.ReconcileResponse{NodeID: r.config.NodeID, Observations: []p.Observation{}}
+	response := p.ReconcileResponse{NodeID: r.config.NodeID, RequestID: request.RequestID, Observations: []p.Observation{}}
 	seen := map[p.Execution]bool{}
 	requested := map[p.Execution]bool{}
 	for _, cursor := range request.Known {
@@ -741,13 +746,15 @@ func (r *Runtime) reconcile(request p.ReconcileRequest) error {
 		if !requested[rec.Execution] && (rec.Result != nil || rec.Receipt.Admission == p.Rejected) {
 			continue
 		}
-		observation := p.Observation{Cursor: p.Cursor{Execution: rec.Execution, InstanceID: rec.Receipt.InstanceID, LastSeq: rec.LastSeq}, State: "unknown", Result: rec.Result}
+		observation := p.Observation{Cursor: p.Cursor{Execution: rec.Execution, InstanceID: rec.Receipt.InstanceID, LastSeq: rec.LastSeq}, State: "unknown", Result: rec.Result, Handle: rec.Handle}
 		if rec.Result != nil {
 			observation.State = string(rec.Result.State)
 			observation.LastSeq = rec.Result.Seq
 			observation.InstanceID = rec.Result.InstanceID
-		} else if r.active[rec.CommandID] && rec.Started && r.sessions[rec.Execution.SessionID] != nil && !r.sessions[rec.Execution.SessionID].Info().Uncertain {
+		} else if rec.ObservedResult == nil && r.active[rec.CommandID] && rec.Started && r.sessions[rec.Execution.SessionID] != nil && !r.sessions[rec.Execution.SessionID].Info().Uncertain {
 			observation.State = "running"
+		} else if rec.ObservedResult == nil && r.active[rec.CommandID] && !rec.Started && rec.Stage == "admitted" && rec.Receipt.Admission == p.Admitted && r.ctx.Err() == nil {
+			observation.State = "queued"
 		}
 		response.Observations = append(response.Observations, observation)
 		seen[rec.Execution] = true
@@ -761,7 +768,7 @@ func (r *Runtime) reconcile(request p.ReconcileRequest) error {
 		err = r.journal.enqueue(response)
 	} else {
 		for _, observation := range response.Observations {
-			part := p.ReconcileResponse{NodeID: response.NodeID, Observations: []p.Observation{observation}}
+			part := p.ReconcileResponse{NodeID: response.NodeID, RequestID: request.RequestID, Observations: []p.Observation{observation}}
 			encoded, encodeErr := p.Encode("reconciliation-size-check", part)
 			if encodeErr != nil {
 				return encodeErr

@@ -1,11 +1,11 @@
-# 执行协议 v4
+# 执行协议 v5
 
 > 修改控制面与 tinad 的消息、重放、对账或适配调用前读取本文。
 > 数据边界见 [架构](architecture.md)，操作语义见 [适配契约](engine-adapter-contract.md)。
 
 本协议只传递控制面与 tinad 之间的执行请求和事实。项目业务由 [控制面](control-plane.md) 维护，本机执行资源由 [tinad](tinad.md) 管理。
 
-当前控制面已接通工作区准备、Agent 派发及 Receipt/Event/Result 持久确认，正常模型输出保存为待发布结果。已发送的未决执行在重连后保持占用，完整核实由 3B-3 接通；取消和交互回复的产品入口仍在后续阶段验收。
+当前控制面已接通工作区准备、Agent 派发、执行事实持久确认与断线重启核实，正常模型输出保存为待发布结果。已发送的未决执行在重连后先核实，不重新提交输入；取消和交互回复的产品入口仍在后续阶段验收。
 
 ## 1. 数据边界
 
@@ -29,7 +29,7 @@
 
 ```json
 {
-  "version": 4,
+  "version": 5,
   "id": "dispatch-1",
   "type": "dispatch",
   "payload": {
@@ -47,7 +47,7 @@
 
 `id` 是这条消息的稳定回传/去重身份，补传保留原值；`commandId` 是操作的幂等身份。同一命令的回执、进度和结果使用各自的消息 ID，均关联原命令 ID。取消和交互回复使用新的命令 ID，并指向已有活动。
 
-仅接收和发送 v4，拒绝其他版本、未知消息、未知字段、空身份、空/null payload 及尾随第二个 JSON 值；字段采用下述大小写。新增字段或消息时升级协议版本，控制面与 tinad 同步更新，不保留历史协议读取或指纹升级逻辑。`options` 和交互 `answer` 是显式开放的 JSON；普通字符串、整数、布尔值不携带引擎 SDK 对象。
+仅接收和发送 v5，拒绝其他版本、未知消息、未知字段、空身份、空/null payload 及尾随第二个 JSON 值；字段采用下述大小写。新增字段或消息时升级协议版本，控制面与 tinad 同步更新，不保留历史协议读取或指纹升级逻辑。`options` 和交互 `answer` 是显式开放的 JSON；普通字符串、整数、布尔值不携带引擎 SDK 对象。
 
 ## 3. 消息目录
 
@@ -63,12 +63,12 @@
 | `input` | CP → N | `commandId/execution/instanceId/text`；向明确的现存实例提交下一活动，不能重叠执行或暗中创建新实例 |
 | `cancel` | CP → N | `commandId/execution/reason`，可选 `instanceId`；已知实例必须指定，尚未启动时可按已登记的活动撤销 |
 | `respond` | CP → N | `commandId/execution/instanceId/requestId/answer`；回答引擎授权或提问，由实际会话能力决定是否可用 |
-| `receipt` | N → CP | `commandId/execution/admission`，可选 `instanceId/failure/stop`；见第 4 节 |
+| `receipt` | N → CP | `commandId/execution/admission`，可选 `instanceId/failure/stop/handle`；见第 4 节 |
 | `event` | N → CP | `execution/instanceId/commandId/seq/occurredAt/kind` 和对应载荷；见下文 |
 | `result` | N → CP | 同样的关联、序号与时间，`state`，可选 `output/failure/usage/handle/stop/delivery` |
 | `ack` | CP → N | `nodeId/messageId`；表示已持久保存某条回传消息，不能代替引擎接受回执 |
-| `reconcile.request` | CP → N | `nodeId/known[]`；每项含 `execution/instanceId?/lastSeq` |
-| `reconcile.response` | N → CP | `nodeId/observations[]`；每项含上述游标、`state` 和可选 `result` |
+| `reconcile.request` | CP → N | `nodeId/requestId/known[]`；每项含 `execution/instanceId?/lastSeq` |
+| `reconcile.response` | N → CP | `nodeId/requestId/observations[]`；每项含上述游标、`state` 和可选 `result/handle` |
 
 事件 kind 与载荷：`session.opened` 可带真实 `handle`，无持久句柄时不编造；`activity.started` 无附加载荷；`message` 带 `text`；`tool.call/tool.result` 带 `tool`；`usage` 带非负 `inputTokens/outputTokens`；`interaction.request` 带 `interaction{requestId,kind,prompt}`；`stop` 带停止证据。每条只能带与 kind 对应的载荷。`interaction.kind` 为 `approval` 或 `question`。工具调用至少包含 `callId/name`，结果至少包含 `callId`，可带 `input/output/isError`。
 
@@ -93,7 +93,7 @@
 
 `StopEvidence` 分别表达 `mode`（none/turn/process）、`requested`、`activityStopped`、`sessionUsable`、`root` 和 `workload`，可带诊断 `detail`。root/workload 为 `live/unproven/exited/not_applicable`。`requested` 表示已向目标发出请求，不证明停止。`not_applicable` 只用于确实没有对应受管进程的情况，不能用于掩盖观测缺失。
 
-执行帧不超过 4 MiB。一次对账允许拆成多条 reconcile.response，各帧观察结果的并集覆盖请求记录；完整交付结果分帧回传，不能将多份文件快照聚合成无法接收的大帧。
+执行帧不超过 4 MiB。一次对账允许拆成多条 reconcile.response，各帧保留请求的 requestId，观察结果的并集覆盖请求记录；完整交付结果分帧回传，不能将多份文件快照聚合成无法接收的大帧。
 
 取消终态必须证明活动已停止，且其工具工作负载已退出或确实不适用；process 降级还要求父进程退出或不适用，且不能宣称会话仍可用。turn 取消允许父进程继续存活。仅发信号、收到回执、等待超时或 WebSocket 断开，都不足以产生 cancelled。
 
@@ -115,6 +115,10 @@
 | 恢复历史缺失、工作环境不匹配或能力不支持 | 明确拒绝；新建会话需要独立决定，不能冒充原生恢复 |
 
 对账的非终态为 `unknown/queued/running`；running 必须标明实例，已知序号也必须标明实例。对账响应应覆盖请求中的活动，额外回报本机未确认活动；CP 将缺少响应的条目保留为待对账，不能按“未出现”结算。禁止凭内存中的 unknown 状态承诺跨重启幂等。
+
+requestId 关联当前连接发出的查询轮次。控制面仅用当前连接已发出、且不早于已应用轮次的响应更新非终态；较旧快照不能解除待核实状态。每个连接最多保留八个未应答轮次，窗口满时暂停新查询，不淘汰仍可能返回的慢请求。同轮分帧响应均可应用，已收到较新轮次后忽略旧轮次的动态状态。
+
+旧响应仍可补齐原生 handle 或回传原 result，经相同事实事务校验、去重和保存后才 ack。handle 的原生身份及 metadata 不可变；快照与内嵌 result 同时携带 handle 时必须完全相同。queued 只表示当前节点仍持有、尚未提交输入的活动；节点重启后的未决记录及查无记录均返回 unknown。
 
 ## 6. 内部 Go 适配接口
 

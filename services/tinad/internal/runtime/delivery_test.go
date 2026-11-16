@@ -92,7 +92,7 @@ func TestReconciliationSplitsLargeDeliverySnapshotsIntoBoundedFrames(t *testing.
 	config := testConfig(t)
 	r := testRuntime(t, config)
 	defer r.Close()
-	request := p.ReconcileRequest{NodeID: config.NodeID}
+	request := p.ReconcileRequest{NodeID: config.NodeID, RequestID: "large-reconciliation"}
 	for i := 0; i < 2; i++ {
 		d := testDispatch(config)
 		d.CommandID = fmt.Sprintf("large-command-%d", i)
@@ -123,6 +123,9 @@ func TestReconciliationSplitsLargeDeliverySnapshotsIntoBoundedFrames(t *testing.
 			t.Fatal(err)
 		}
 		if response, ok := frame.Message.(*p.ReconcileResponse); ok {
+			if response.RequestID != request.RequestID {
+				t.Fatal("response frame lost its reconciliation request identity", response)
+			}
 			count++
 			total += len(encoded)
 			if len(response.Observations) != 1 {

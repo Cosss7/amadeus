@@ -50,6 +50,17 @@ func saveWork(ctx context.Context, tx *sql.Tx, work Work) error {
 	return err
 }
 
+func saveRunWork(ctx context.Context, tx *sql.Tx, run Run, work Work) error {
+	var latest string
+	if err := tx.QueryRowContext(ctx, "select id from execution_run where work_id=? order by rowid desc limit 1", run.WorkID).Scan(&latest); err != nil {
+		return err
+	}
+	if latest != run.ID {
+		return nil
+	}
+	return saveWork(ctx, tx, work)
+}
+
 func (s *Service) ClaimNextRun(ctx context.Context, registration p.Register) (*Run, error) {
 	if err := registration.Validate(); err != nil {
 		return nil, err
@@ -229,7 +240,7 @@ func (s *Service) MarkNodeUncertain(ctx context.Context, nodeID string) error {
 					return err
 				}
 				work.State = "unknown"
-				if err := saveWork(ctx, tx, work); err != nil {
+				if err := saveRunWork(ctx, tx, run, work); err != nil {
 					return err
 				}
 			}
@@ -271,6 +282,10 @@ func (s *Service) AcceptExecutionFact(ctx context.Context, nodeID, messageID str
 	if messageID == "" {
 		return problem("invalid_argument", "事实消息身份不能为空")
 	}
+	return s.change(ctx, func(tx *sql.Tx) error { return acceptExecutionFactTx(ctx, tx, nodeID, messageID, message) })
+}
+
+func acceptExecutionFactTx(ctx context.Context, tx *sql.Tx, nodeID, messageID string, message p.Message) error {
 	encoded, err := p.Encode("fact", message)
 	if err != nil {
 		return err
@@ -284,178 +299,164 @@ func (s *Service) AcceptExecutionFact(ctx context.Context, nodeID, messageID str
 	if key == "" || execution.NodeID != nodeID {
 		return problem("conflict", "执行事实类型或节点不匹配")
 	}
-	return s.change(ctx, func(tx *sql.Tx) error {
-		run, err := one[Run](ctx, tx, "select body from execution_run where id=?", execution.RunID)
-		if err != nil {
+
+	run, err := one[Run](ctx, tx, "select body from execution_run where id=?", execution.RunID)
+	if err != nil {
+		return err
+	}
+	if !run.Sent || run.Dispatch.Execution != execution || run.Dispatch.CommandID != commandID {
+		return problem("conflict", "执行事实与原命令不匹配")
+	}
+	seen, err := storeFact(ctx, tx, nodeID, messageID, key, encoded)
+	if err != nil || seen {
+		return err
+	}
+	session, err := one[Session](ctx, tx, "select body from session where id=?", execution.SessionID)
+	if err != nil {
+		return err
+	}
+	work, err := one[Work](ctx, tx, "select body from work where id=?", run.WorkID)
+	if err != nil {
+		return err
+	}
+	instance := ""
+	switch value := message.(type) {
+	case *p.Receipt:
+		instance = value.InstanceID
+		if err := bindHandle(&session, run, value.Handle); err != nil {
 			return err
 		}
-		if !run.Sent || run.Dispatch.Execution != execution || run.Dispatch.CommandID != commandID {
-			return problem("conflict", "执行事实与原命令不匹配")
+		if run.Rejected && value.Admission == p.Accepted {
+			return problem("conflict", "已拒绝的输入不能变为已接受")
 		}
-		var priorKey string
-		err = tx.QueryRowContext(ctx, "select fact_key from execution_message where message_id=?", messageID).Scan(&priorKey)
-		if err != nil && err != sql.ErrNoRows {
-			return err
+		if value.Admission == p.Accepted {
+			run.InputAccepted = true
 		}
-		if err == nil && priorKey != key {
-			return problem("conflict", "执行消息身份冲突")
+		if value.Admission == p.Rejected && (run.InputAccepted || run.Result != nil) {
+			return problem("conflict", "已有输入接受证据，不能再拒绝输入")
 		}
-		var prior []byte
-		err = tx.QueryRowContext(ctx, "select body from execution_fact where fact_key=?", key).Scan(&prior)
-		if err != nil && err != sql.ErrNoRows {
-			return err
+		if run.Result == nil && !run.Rejected {
+			if value.Admission == p.Accepted && !run.Started && !run.NeedsReconcile {
+				run.State = "accepted"
+				work.State = "dispatching"
+			}
+			if value.Admission == p.Unknown && !run.InputAccepted {
+				run.State = "unknown"
+				work.State = "unknown"
+			}
+			if value.Admission == p.Rejected {
+				run.Rejected = true
+				run.Failure = value.Failure
+			}
+			if run.Receipt == nil || value.Admission != p.Admitted {
+				run.Receipt = value
+			}
 		}
-		if err == nil {
-			if string(prior) != string(encoded) {
-				return problem("conflict", "同一事实身份的内容冲突")
-			}
-			_, err = tx.ExecContext(ctx, "insert into execution_message(message_id,fact_key) values(?,?) on conflict(message_id) do nothing", messageID, key)
-			return err
+		if value.Stop != nil && run.Cleanup == nil {
+			run.Cleanup = value.Stop
 		}
-		if _, err = tx.ExecContext(ctx, "insert into execution_fact(fact_key,node_id,body) values(?,?,?)", key, nodeID, string(encoded)); err != nil {
-			return err
+	case *p.Event:
+		instance = value.InstanceID
+		if run.Rejected && value.Kind == p.ActivityStarted {
+			return problem("conflict", "已拒绝的输入不能开始")
 		}
-		if _, err = tx.ExecContext(ctx, "insert into execution_message(message_id,fact_key) values(?,?)", messageID, key); err != nil {
-			return err
-		}
-		session, err := one[Session](ctx, tx, "select body from session where id=?", execution.SessionID)
-		if err != nil {
-			return err
-		}
-		work, err := one[Work](ctx, tx, "select body from work where id=?", run.WorkID)
-		if err != nil {
-			return err
-		}
-		instance := ""
-		switch value := message.(type) {
-		case *p.Receipt:
-			instance = value.InstanceID
-			if run.Rejected && value.Admission == p.Accepted {
-				return problem("conflict", "已拒绝的输入不能变为已接受")
-			}
-			if value.Admission == p.Accepted {
-				run.InputAccepted = true
-			}
-			if value.Admission == p.Rejected && (run.InputAccepted || run.Result != nil) {
-				return problem("conflict", "已有输入接受证据，不能再拒绝输入")
-			}
-			if run.Result == nil && !run.Rejected {
-				if value.Admission == p.Accepted && !run.Started && !run.NeedsReconcile {
-					run.State = "accepted"
-					work.State = "dispatching"
-				}
-				if value.Admission == p.Unknown && !run.InputAccepted {
-					run.State = "unknown"
-					work.State = "unknown"
-				}
-				if value.Admission == p.Rejected {
-					run.Rejected = true
-					run.Failure = value.Failure
-				}
-				if run.Receipt == nil || value.Admission != p.Admitted {
-					run.Receipt = value
-				}
-			}
-			if value.Stop != nil && run.Cleanup == nil {
-				run.Cleanup = value.Stop
-			}
-		case *p.Event:
-			instance = value.InstanceID
-			if run.Rejected && value.Kind == p.ActivityStarted {
-				return problem("conflict", "已拒绝的输入不能开始")
-			}
-			if value.Kind == p.SessionOpened {
-				if err := bindHandle(&session, run, value.Handle); err != nil {
-					return err
-				}
-			}
-			if run.Result != nil && value.Seq > run.Result.Seq && value.Kind != p.StopReported {
-				return problem("conflict", "终态后不能继续产生执行内容")
-			}
-			if value.Kind == p.ActivityStarted {
-				run.InputAccepted, run.Started = true, true
-				if run.Result == nil && !run.NeedsReconcile {
-					run.State = "running"
-					work.State = "running"
-				}
-			}
-			if value.Kind == p.StopReported && value.Seq >= run.CleanupSeq {
-				run.Cleanup = value.Stop
-				run.CleanupSeq = value.Seq
-			}
-		case *p.Result:
-			instance = value.InstanceID
-			if run.Rejected && value.State != p.Cancelled {
-				return problem("conflict", "已拒绝的输入不能产生模型结果")
-			}
-			if run.Result != nil {
-				return problem("conflict", "一次活动不能有多个终态")
-			}
+		if value.Kind == p.SessionOpened {
 			if err := bindHandle(&session, run, value.Handle); err != nil {
 				return err
 			}
-			run.Result = value
-			run.NeedsReconcile = false
-			if value.Stop != nil && value.Seq >= run.CleanupSeq {
-				run.Cleanup = value.Stop
-				run.CleanupSeq = value.Seq
-			}
-			if value.State == p.Completed {
-				run.InputAccepted = true
+		}
+		if run.Result != nil && value.Seq > run.Result.Seq && value.Kind != p.StopReported {
+			return problem("conflict", "终态后不能继续产生执行内容")
+		}
+		if value.Kind == p.ActivityStarted {
+			run.InputAccepted, run.Started = true, true
+			if run.Result == nil && !run.NeedsReconcile {
+				run.State = "running"
+				work.State = "running"
 			}
 		}
-		if instance != "" {
-			if run.InstanceID != "" && run.InstanceID != instance {
-				return problem("conflict", "执行实例已改变")
-			}
-			run.InstanceID = instance
-			session.MayExist = true
+		if value.Kind == p.StopReported && value.Seq >= run.CleanupSeq {
+			run.Cleanup = value.Stop
+			run.CleanupSeq = value.Seq
 		}
-		if seq > run.LastSeq {
-			run.LastSeq = seq
-		}
-		if run.InputAccepted && run.BackgroundThrough > session.LastPostSequence {
-			session.LastPostSequence = run.BackgroundThrough
+	case *p.Result:
+		instance = value.InstanceID
+		if run.Rejected && value.State != p.Cancelled {
+			return problem("conflict", "已拒绝的输入不能产生模型结果")
 		}
 		if run.Result != nil {
-			if run.Cleanup != nil && run.Cleanup.ConfirmsStop() {
-				run.NodeHeld = false
-			}
-			if run.Result.State == p.Completed {
-				run.State = "awaiting_post"
-				work.State = "awaiting_post"
-			} else {
-				run.State = string(run.Result.State)
-				work.State = string(run.Result.State)
-				work.Failure = run.Result.Failure
-				if !run.NodeHeld {
-					run.ThreadHeld = false
-				}
-			}
-		} else if run.Rejected {
-			run.State = "failed"
-			work.State = "failed"
-			work.Failure = run.Failure
-			beforeOpen := run.Failure != nil && (run.Failure.Code == "capacity" || run.Failure.Code == "node_shutdown" || run.Failure.Code == "workspace_unavailable" || run.Failure.Code == "local_policy")
-			run.Retryable = run.InstanceID == "" && (run.Failure.Code == "capacity" || run.Failure.Code == "node_shutdown")
-			if run.InstanceID == "" && beforeOpen || run.Cleanup != nil && run.Cleanup.ConfirmsStop() {
-				run.NodeHeld = false
+			return problem("conflict", "一次活动不能有多个终态")
+		}
+		if err := bindHandle(&session, run, value.Handle); err != nil {
+			return err
+		}
+		run.Result = value
+		run.NeedsReconcile = false
+		if value.Stop != nil && value.Seq >= run.CleanupSeq {
+			run.Cleanup = value.Stop
+			run.CleanupSeq = value.Seq
+		}
+		if value.State == p.Completed {
+			run.InputAccepted = true
+		}
+	}
+	if instance != "" {
+		if run.InstanceID != "" && run.InstanceID != instance {
+			return problem("conflict", "执行实例已改变")
+		}
+		run.InstanceID = instance
+		session.MayExist = true
+	}
+	if seq > run.LastSeq {
+		run.LastSeq = seq
+	}
+	if run.InputAccepted && run.BackgroundThrough > session.LastPostSequence {
+		session.LastPostSequence = run.BackgroundThrough
+	}
+	if run.Result != nil {
+		if run.Cleanup != nil && run.Cleanup.ConfirmsStop() {
+			run.NodeHeld = false
+		}
+		if run.Result.State == p.Completed {
+			run.State = "awaiting_post"
+			work.State = "awaiting_post"
+		} else {
+			run.State = string(run.Result.State)
+			work.State = string(run.Result.State)
+			work.Failure = run.Result.Failure
+			if !run.NodeHeld {
 				run.ThreadHeld = false
 			}
-			if run.InstanceID == "" && beforeOpen && session.Handle == nil {
+		}
+	} else if run.Rejected {
+		run.State = "failed"
+		work.State = "failed"
+		work.Failure = run.Failure
+		beforeOpen := run.Failure != nil && (run.Failure.Code == "capacity" || run.Failure.Code == "node_shutdown" || run.Failure.Code == "workspace_unavailable" || run.Failure.Code == "local_policy")
+		run.Retryable = run.InstanceID == "" && (run.Failure.Code == "capacity" || run.Failure.Code == "node_shutdown")
+		if run.InstanceID == "" && beforeOpen || run.Cleanup != nil && run.Cleanup.ConfirmsStop() {
+			run.NodeHeld = false
+			run.ThreadHeld = false
+		}
+		if run.InstanceID == "" && beforeOpen && session.Handle == nil {
+			var latest string
+			if err := tx.QueryRowContext(ctx, "select id from execution_run where session_id=? order by rowid desc limit 1", session.ID).Scan(&latest); err != nil {
+				return err
+			}
+			if latest == run.ID {
 				session.MayExist = false
 			}
-			if run.Retryable {
-				work.State = "queued"
-				work.Failure = nil
-			}
 		}
-		if err := saveSession(ctx, tx, session); err != nil {
-			return err
+		if run.Retryable {
+			work.State = "queued"
+			work.Failure = nil
 		}
-		if err := saveRun(ctx, tx, run); err != nil {
-			return err
-		}
-		return saveWork(ctx, tx, work)
-	})
+	}
+	if err := saveSession(ctx, tx, session); err != nil {
+		return err
+	}
+	if err := saveRun(ctx, tx, run); err != nil {
+		return err
+	}
+	return saveRunWork(ctx, tx, run, work)
 }

@@ -5,6 +5,7 @@ import (
 	"log"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	p "github.com/Cosss7/tina/packages/protocol"
@@ -12,10 +13,15 @@ import (
 )
 
 type executionPeer struct {
-	registration p.Register
-	generation   uint64
-	conn         *websocket.Conn
-	cancel       context.CancelFunc
+	registration       p.Register
+	generation         uint64
+	conn               *websocket.Conn
+	cancel             context.CancelFunc
+	reconcileMu        sync.Mutex
+	reconciliations    map[string]uint64
+	reconcileNext      uint64
+	reconcileApplied   uint64
+	lastReconciliation time.Time
 }
 
 func (h *Hub) attachExecution(peer *executionPeer) {
@@ -138,6 +144,15 @@ func (a *API) serveExecution(w http.ResponseWriter, request *http.Request) {
 			if err := a.projects.AcceptExecutionFact(ctx, nodeID, frame.ID, message); err != nil {
 				log.Printf("Node %s execution fact rejected: %v", nodeID, err)
 				conn.Close(websocket.StatusPolicyViolation, "Execution fact does not match a persisted command")
+				return
+			}
+			if err := writeExecution(ctx, conn, "ack-"+frame.ID, p.Ack{NodeID: nodeID, MessageID: frame.ID}); err != nil {
+				return
+			}
+		case *p.ReconcileResponse:
+			if err := a.acceptReconciliation(ctx, peer, frame.ID, *message); err != nil {
+				log.Printf("Node %s reconciliation rejected: %v", nodeID, err)
+				conn.Close(websocket.StatusPolicyViolation, "Reconciliation does not match persisted execution")
 				return
 			}
 			if err := writeExecution(ctx, conn, "ack-"+frame.ID, p.Ack{NodeID: nodeID, MessageID: frame.ID}); err != nil {

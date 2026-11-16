@@ -15,7 +15,7 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-const schemaVersion = 6
+const schemaVersion = 7
 const applicationID = 0x54494e41
 const schema = `
 create table if not exists project (id text primary key, name text not null, body text not null);
@@ -118,7 +118,7 @@ func Open(filename string) (*Service, error) {
 	if _, err := tx.Exec(schema); err != nil {
 		return fail(err)
 	}
-	if _, err := tx.Exec("pragma application_id=1414090305; pragma user_version=6;"); err != nil {
+	if _, err := tx.Exec("pragma application_id=1414090305; pragma user_version=7;"); err != nil {
 		return fail(err)
 	}
 	if err := tx.Commit(); err != nil {

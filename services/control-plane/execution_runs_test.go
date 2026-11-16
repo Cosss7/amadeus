@@ -66,15 +66,19 @@ func TestExecutionConnectionDispatchesFrozenInputAndKeepsResultPending(t *testin
 	}
 	read := func() p.Message {
 		t.Helper()
-		_, data, err := conn.Read(ctx)
-		if err != nil {
-			t.Fatal(err)
+		for {
+			_, data, err := conn.Read(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			frame, err := p.Decode(data)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, query := frame.Message.(*p.ReconcileRequest); !query {
+				return frame.Message
+			}
 		}
-		frame, err := p.Decode(data)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return frame.Message
 	}
 	write("register", p.Register{NodeID: "node", Name: "Local", Version: "test", MaxConcurrent: 1, Projects: []p.ProjectAuthorization{{ID: configuredProject.ID, Repository: "/repo"}}, Engines: []p.EngineRegistration{{ID: "fake", Available: true, Capabilities: p.Capabilities{Resume: true, Interrupt: p.InterruptTurn}}}})
 	dispatch, ok := read().(*p.Dispatch)

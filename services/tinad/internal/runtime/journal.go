@@ -88,7 +88,7 @@ func openJournal(filename string) (*journal, error) {
 		db.Close()
 		return nil, err
 	}
-	if !((application == 0 && version == 0 && tables == 0) || (application == 0x54494e4a && version == 3)) {
+	if !((application == 0 && version == 0 && tables == 0) || (application == 0x54494e4a && version == 4)) {
 		db.Close()
 		return nil, fmt.Errorf("database does not belong to tinad")
 	}
@@ -107,7 +107,7 @@ create table if not exists outbox (id text primary key,frame blob not null);
 create table if not exists workspace (id text primary key,body text not null);
 create table if not exists workspace_command (id text primary key,body text not null);
 pragma application_id=1414090314;
-pragma user_version=3;`); err != nil {
+pragma user_version=4;`); err != nil {
 		tx.Rollback()
 		db.Close()
 		return nil, err

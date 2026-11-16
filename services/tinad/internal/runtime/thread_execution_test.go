@@ -65,7 +65,6 @@ func TestFrozenInputAndNativeIdentitySurviveAReleasedInstance(t *testing.T) {
 	case <-time.After(4 * time.Second):
 		t.Fatal("engine never reached submission")
 	}
-	<-driver.submitting
 	opened, exists, err := r.journal.get(d.CommandID)
 	if err != nil || !exists || opened.Handle == nil || opened.Receipt.InstanceID == "" || opened.Stage != "submitting" || len(driver.History(opened.Handle.NativeID)) != 0 {
 		t.Fatal("confirmed native identity was not durable before submission", opened, err)
@@ -140,7 +139,7 @@ func TestConstructorStopEvidenceControlsAdmissionAndResourceRelease(t *testing.T
 				t.Fatal(err)
 			}
 			rec := waitRecord(t, r, func(rec record) bool { return rec.Receipt.Failure != nil })
-			if rec.Handle == nil || rec.Receipt.InstanceID == "" || rec.Receipt.Stop == nil || rec.Receipt.Stop.ConfirmsStop() == unproven {
+			if rec.Handle == nil || rec.Receipt.Handle == nil || rec.Receipt.Handle.NativeID != rec.Handle.NativeID || rec.Receipt.InstanceID == "" || rec.Receipt.Stop == nil || rec.Receipt.Stop.ConfirmsStop() == unproven {
 				t.Fatal("constructor resource evidence was discarded", rec)
 			}
 			r.mu.Lock()
@@ -188,7 +187,7 @@ func TestCleanupPersistenceFailureKeepsCapacityUntilReconciled(t *testing.T) {
 	if _, err := r.journal.db.Exec("drop trigger reject_cleanup"); err != nil {
 		t.Fatal(err)
 	}
-	if err := r.Handle(context.Background(), &p.ReconcileRequest{NodeID: config.NodeID, Known: []p.Cursor{{Execution: d.Execution, InstanceID: started.Receipt.InstanceID, LastSeq: rec.LastSeq}}}); err != nil {
+	if err := r.Handle(context.Background(), &p.ReconcileRequest{NodeID: config.NodeID, RequestID: "cleanup-reconciliation", Known: []p.Cursor{{Execution: d.Execution, InstanceID: started.Receipt.InstanceID, LastSeq: rec.LastSeq}}}); err != nil {
 		t.Fatal(err)
 	}
 	rec, _, err = r.journal.get(d.CommandID)

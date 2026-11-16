@@ -1,6 +1,6 @@
 [
   {
-    "version": 4,
+    "version": 5,
     "id": "register-1",
     "type": "register",
     "payload": {
@@ -15,7 +15,7 @@
     }
   },
   {
-    "version": 4,
+    "version": 5,
     "id": "dispatch-router-1",
     "type": "dispatch",
     "payload": {
@@ -33,7 +33,7 @@
     }
   },
   {
-    "version": 4,
+    "version": 5,
     "id": "result-router-1",
     "type": "result",
     "payload": {
@@ -54,7 +54,7 @@
     }
   },
   {
-    "version": 4,
+    "version": 5,
     "id": "dispatch-worker-1",
     "type": "dispatch",
     "payload": {
@@ -72,7 +72,7 @@
     }
   },
   {
-    "version": 4,
+    "version": 5,
     "id": "result-worker-1",
     "type": "result",
     "payload": {
