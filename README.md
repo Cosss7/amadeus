@@ -1,6 +1,6 @@
 # Tina
 
-以 Thread 为核心的人机协作平台。产品目标与原则见 [产品核心需求](docs/2026-11-12-product-core.md)，已确定的产品方向与待讨论事项见 [产品愿景](docs/vision.md)。
+以 Thread 为核心的人机协作平台。产品目标、原则和用户故事以 [产品愿景](docs/vision.md) 为准。
 
 当前程序仍包含看板和 Router/Worker 固定流程，下文说明其现有用法。当前技术结构见 [架构入口](docs/architecture.md)。
 
@@ -32,10 +32,10 @@ node apps/cli/src/main.ts down --addr 127.0.0.1:7802
 ```sh
 make demo      # 自动演示完整闭环；数据保留在输出的 .build/demo-* 目录
 make format    # 格式化 Go、前端、脚本与配置；提交前执行
-make verify    # 格式检查、构建、类型检查和离线测试，不调用模型
+make verify    # 格式与文档检查、构建、类型检查和离线测试，不调用模型
 ```
 
-完整验证统一使用 `make verify`。GitHub CI 暂停 push 和 PR 自动触发，仅保留手动运行。格式化要求见 [AGENTS.md](AGENTS.md)。
+完整验证统一使用 `make verify`，可用 `make docs-check` 单独检查文档链接、故事编号与产品需求关联。GitHub CI 暂停 push 和 PR 自动触发，仅保留手动运行。格式化要求见 [AGENTS.md](AGENTS.md)。
 
 日常启动默认使用 `.tina/control-plane.db` 保存项目、`.tina/tinad.json` 保存本机私有授权、`.tina/tinad.db` 保存执行命令和待回传事实；原终端 Ctrl+C 或其他终端 `make down` 停止，下次启动保留数据。`.tina/instances/` 保存启动器的私有实例记录，用于选择停止对象；正常退出后移除。清理 `.build` 不会删除默认项目库。
 
