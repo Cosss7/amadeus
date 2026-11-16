@@ -2,7 +2,7 @@
  * M0.3 的验收：一条命令起全栈之后，杀掉节点，控制面要在 3 秒内显示离线。
  *
  * 这个测试用真的控制面二进制和真的节点进程，不 mock 任何东西。它依赖
- * `make build` 的产物，所以 `make test` 会先构建。
+ * `pnpm build` 的产物；`pnpm verify` 会先构建再运行测试。
  */
 
 import { test } from 'node:test';
@@ -33,7 +33,7 @@ interface State {
 }
 
 test('节点掉线后控制面三秒内标记离线', async (t) => {
-  if (!existsSync(BIN)) throw new Error(`${BIN} 不存在，先跑 make build`);
+  if (!existsSync(BIN)) throw new Error(`${BIN} 不存在，先跑 pnpm build`);
 
   const port = await freePort();
   const control = spawn(BIN, ['-addr', `127.0.0.1:${port}`, '-db', ':memory:'], { stdio: ['ignore', 'pipe', 'pipe'] });

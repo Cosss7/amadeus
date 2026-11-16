@@ -7,10 +7,20 @@
     "node": ">=22"
   },
   "scripts": {
+    "start": "pnpm build && node apps/cli/src/main.ts up",
+    "stop": "node apps/cli/src/main.ts down",
+    "build": "node scripts/tasks.mjs build",
+    "build:web": "node scripts/tasks.mjs build:web",
+    "demo": "pnpm build && node apps/cli/src/demo.ts",
     "format": "node scripts/format.mjs --write",
     "format:check": "node scripts/format.mjs --check",
+    "docs:check": "node scripts/check-docs.mjs",
     "typecheck": "tsc -p tsconfig.json",
-    "test": "node --test",
+    "test": "pnpm run test:go && pnpm run test:node",
+    "test:go": "node scripts/tasks.mjs test:go",
+    "test:node": "node --test",
+    "verify": "node scripts/verify.mjs",
+    "clean": "node scripts/tasks.mjs clean",
     "tina": "node apps/cli/src/main.ts"
   },
   "devDependencies": {

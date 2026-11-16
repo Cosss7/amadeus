@@ -46,7 +46,7 @@ for (const filepath of new Set(paths.split('\0').filter(Boolean))) {
 }
 
 if (failed || (changed > 0 && mode !== '--write')) {
-  console.error('Run make format.');
+  console.error('Run pnpm format.');
   process.exitCode = 1;
 } else {
   console.log(`Formatting passed (${checked} files${mode === '--write' ? `, ${changed} updated` : ''}).`);

@@ -33,7 +33,7 @@ jobs:
           go -C services/tinad mod download
 
       # 安装后离线验证；真实模型验收必须显式开启，不进入 CI。
-      - run: make verify
+      - run: pnpm verify
         env:
           GOPROXY: 'off'
           GOSUMDB: 'off'

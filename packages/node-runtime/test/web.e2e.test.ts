@@ -2,7 +2,7 @@
  * 前端的验收：控制面里嵌进去的必须是构建产物，而不是那个手写的占位页。
  *
  * 只看两件事：`/` 返回的 HTML 挂了打包出来的 JS，而且那个 JS 真的拿得到。
- * 这条测试挡住的是"make build 忘了跑 web 构建"这种低级错误。
+ * 这条测试检查 `pnpm build` 是否把前端构建产物嵌入控制面。
  */
 
 import { test } from 'node:test';
@@ -17,7 +17,7 @@ const ROOT = fileURLToPath(new URL('../../..', import.meta.url));
 const BIN = path.join(ROOT, '.build', process.platform === 'win32' ? 'control-plane.exe' : 'control-plane');
 
 test('控制面服务的是构建出来的前端，静态资源可取', async (t) => {
-  if (!existsSync(BIN)) throw new Error(`${BIN} 不存在，先跑 make build`);
+  if (!existsSync(BIN)) throw new Error(`${BIN} 不存在，先跑 pnpm build`);
   const port = await freePort();
   const control = spawn(BIN, ['-addr', `127.0.0.1:${port}`, '-db', ':memory:'], {
     stdio: ['ignore', 'ignore', 'pipe'],

@@ -137,7 +137,7 @@ async function main(): Promise<void> {
   }
   const options = parseArgs(process.argv.slice(3));
   for (const binary of options.withNode ? [BIN, TINAD] : [BIN])
-    if (!existsSync(binary)) throw new Error(`${binary} is missing. Run make build first.`);
+    if (!existsSync(binary)) throw new Error(`${binary} is missing. Run pnpm build first.`);
   try {
     const existing = await fetch(options.base + '/health', { signal: AbortSignal.timeout(500) });
     await existing.body?.cancel();
