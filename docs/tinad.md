@@ -2,7 +2,7 @@
 
 配置或修改节点接入、执行资源、引擎和本机权限时读取本文。系统边界见 [架构入口](architecture.md)；消息定义见 [执行协议](execution-protocol.md)，引擎操作语义见 [适配契约](engine-adapter-contract.md)。
 
-tinad 管理本机引擎、项目仓库授权与执行资源，不持有项目业务库。当前控制面已接通 Thread/Post、工作区、派发、会话绑定、执行事实持久确认与断线重启核实。正常模型结果保存在控制面等待发布；取消与交互回复的产品入口仍在后续阶段验收。
+tinad 管理本机引擎、项目仓库授权与执行资源，不持有项目业务库。当前控制面已接通 Thread/Post、工作区、派发、会话绑定、执行事实持久确认、断线重启核实及最终回复发布。发布校验修正沿用原生句柄，以原 Work 下的新 Run/Activity 提交；取消与交互回复的产品入口仍在后续阶段验收。
 
 ## 内部结构
 
@@ -94,7 +94,7 @@ CLI up 为每次启动保存 `.tina/instances/` 下的私有实例身份和本�
 
 ### fake
 
-fake 提供可人工控制的会话和 scripted 演示模式，默认返回普通 Thread 文本。离线验收通过 model=test/slow、test/fail-once、test/wait 选择慢结果、同一原生会话首轮失败和持续运行场景，不增加调试 HTTP。每个会话独立，支持同一 Driver 内的句柄恢复；新 Driver 不持有旧历史。fake 没有 OS 子进程，停止证据中的进程项为 not_applicable。
+fake 提供可人工控制的会话和 scripted 演示模式，默认返回普通 Thread 文本。离线验收通过 model=test/slow、test/fail-once、test/wait 选择慢结果、同一原生会话首轮失败和持续运行场景；test/correct-twice 连续两次输出非法提及后给出合法回复，test/handoff/目标名 与 test/handoff-author 分别邀请指定对象和交回触发 Post 的 Agent 作者，不增加调试 HTTP。每个会话独立，支持同一 Driver 内的句柄恢复；新 Driver 不持有旧历史。fake 没有 OS 子进程，停止证据中的进程项为 not_applicable。
 
 ### dsh
 

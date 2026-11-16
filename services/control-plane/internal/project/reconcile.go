@@ -54,6 +54,9 @@ func (s *Service) RequeueUnsentRuns(ctx context.Context, nodeID string) error {
 				continue
 			}
 			run.State, run.NodeHeld, run.ThreadHeld, run.NeedsReconcile = "abandoned", false, false, false
+			if run.FeedbackFor != "" {
+				run.ThreadHeld = true
+			}
 			if err := saveRun(ctx, tx, run); err != nil {
 				return err
 			}
@@ -62,6 +65,10 @@ func (s *Service) RequeueUnsentRuns(ctx context.Context, nodeID string) error {
 				return err
 			}
 			work.State, work.Failure = "queued", nil
+			if run.FeedbackFor != "" {
+				work.State = "correcting"
+				work.PendingFeedbackFor = run.FeedbackFor
+			}
 			if err := saveRunWork(ctx, tx, run, work); err != nil {
 				return err
 			}

@@ -200,11 +200,11 @@ func TestConnectionRecoveryRejectsStaleSnapshotsAndReplaysCommittedResults(t *te
 	wire.send("same-fact-new-envelope", result)
 	wire.ack("same-fact-new-envelope")
 	run, err = store.Run(ctx, dispatch.Execution.RunID)
-	if err != nil || run.Result.Output != "原结果" || run.State != "awaiting_post" || run.NodeHeld || !run.ThreadHeld {
+	if err != nil || run.Result.Output != "原结果" || run.State != "completed" || run.NodeHeld || run.ThreadHeld {
 		t.Fatal(run, err)
 	}
 	detail, err := store.Thread(ctx, thread.Thread.ID)
-	if err != nil || len(detail.Posts) != 1 || len(detail.Participants) != 1 || detail.Participants[0].SessionID != handle.SessionID {
+	if err != nil || len(detail.Posts) != 2 || len(detail.Participants) != 1 || detail.Participants[0].SessionID != handle.SessionID || detail.Posts[1].Author.ID != dispatch.Execution.AgentID || detail.Posts[1].Body != result.Output || detail.Posts[0].Work.State != "completed" {
 		t.Fatal("recovery republished output or replaced a participant", detail, err)
 	}
 }

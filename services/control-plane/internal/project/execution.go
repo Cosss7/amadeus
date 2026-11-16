@@ -75,9 +75,10 @@ func (s *Service) ClaimNextRun(ctx context.Context, registration p.Register) (*R
 			return nil
 		}
 		works, err := many[Work](ctx, tx, `select work.body from work join workspace on workspace.thread_id=work.thread_id
- where work.state='queued' and workspace.state='ready' and workspace.node_id=?
- and not exists(select 1 from execution_run where execution_run.thread_id=work.thread_id and thread_held=1)
- and not exists(select 1 from work earlier where earlier.thread_id=work.thread_id and earlier.sequence<work.sequence and earlier.state='queued')
+ where workspace.state='ready' and workspace.node_id=? and (
+ (work.state='queued' and not exists(select 1 from execution_run where execution_run.thread_id=work.thread_id and thread_held=1)
+ and not exists(select 1 from work earlier where earlier.thread_id=work.thread_id and earlier.sequence<work.sequence and earlier.state='queued'))
+ or (work.state='correcting' and not exists(select 1 from execution_run where execution_run.thread_id=work.thread_id and node_held=1)))
  order by work.rowid`, registration.NodeID)
 		if err != nil {
 			return err
@@ -130,10 +131,26 @@ func (s *Service) ClaimNextRun(ctx context.Context, registration p.Register) (*R
 			}
 			if session.MayExist && session.Handle == nil {
 				work.State, work.Failure = "failed", &p.Failure{Code: "session_unavailable", Message: "原工作会话没有可恢复句柄，请通过注册名邀请新参与者"}
+				if work.PendingFeedbackFor != "" {
+					if err := failCorrection(ctx, tx, &work); err != nil {
+						return err
+					}
+				}
 				if err := saveWork(ctx, tx, work); err != nil {
 					return err
 				}
 				continue
+			}
+			var publicationError *feedbackInput
+			if work.PendingFeedbackFor != "" {
+				source, err := one[Run](ctx, tx, "select body from execution_run where id=?", work.PendingFeedbackFor)
+				if err != nil {
+					return err
+				}
+				if source.WorkID != work.ID || source.PublicationFailure == nil {
+					return problem("conflict", "工作缺少原回复校验错误")
+				}
+				publicationError = &feedbackInput{RunID: source.ID, Code: source.PublicationFailure.Code, Message: source.PublicationFailure.Message, Instruction: "上一轮最终回复未发布，请修正上述错误并重新给出完整最终回复"}
 			}
 			posts, err := many[Post](ctx, tx, "select body from post where thread_id=? and sequence>? order by sequence", work.ThreadID, session.LastPostSequence)
 			if err != nil {
@@ -148,17 +165,18 @@ func (s *Service) ClaimNextRun(ctx context.Context, registration p.Register) (*R
 				through = post.Sequence
 			}
 			input, err := json.Marshal(struct {
-				Project          Project     `json:"project"`
-				WorkingDirectory string      `json:"workingDirectory"`
-				Thread           Thread      `json:"thread"`
-				Participant      Participant `json:"participant"`
-				Trigger          Post        `json:"triggerPost"`
-				Posts            []Post      `json:"posts"`
-			}{project, workspace.Cwd, thread, participant, trigger, posts})
+				Project          Project        `json:"project"`
+				WorkingDirectory string         `json:"workingDirectory"`
+				Thread           Thread         `json:"thread"`
+				Participant      Participant    `json:"participant"`
+				Trigger          Post           `json:"triggerPost"`
+				Posts            []Post         `json:"posts"`
+				PublicationError *feedbackInput `json:"publicationError,omitempty"`
+			}{project, workspace.Cwd, thread, participant, trigger, posts, publicationError})
 			if err != nil {
 				return err
 			}
-			run := Run{ID: id("run"), WorkID: work.ID, ThreadID: work.ThreadID, RegisteredAgentID: agent.ID, BackgroundFrom: session.LastPostSequence + 1, BackgroundThrough: through, State: "prepared", NodeHeld: true, ThreadHeld: true, CreatedAt: now()}
+			run := Run{ID: id("run"), WorkID: work.ID, ThreadID: work.ThreadID, RegisteredAgentID: agent.ID, BackgroundFrom: session.LastPostSequence + 1, BackgroundThrough: through, State: "prepared", NodeHeld: true, ThreadHeld: true, CreatedAt: now(), FeedbackFor: work.PendingFeedbackFor}
 			run.Dispatch = p.Dispatch{CommandID: id("command"), Execution: p.Execution{ProjectID: project.ID, RunID: run.ID, AgentID: participant.ID, NodeID: registration.NodeID, SessionID: session.ID, ActivityID: id("activity")}, Config: p.SessionConfig{EngineID: agent.EngineID, Cwd: project.Repository, Model: agent.Model, Options: agent.Options}, Input: string(input), Resume: session.Handle, Workspace: &p.WorkspaceRequest{ID: work.ThreadID}}
 			if err := run.Dispatch.Validate(); err != nil {
 				return err
@@ -171,6 +189,11 @@ func (s *Service) ClaimNextRun(ctx context.Context, registration p.Register) (*R
 				run.State, run.NodeHeld, run.ThreadHeld = "failed", false, false
 				run.Failure = &p.Failure{Code: "input_too_large", Message: "Thread 背景超过执行消息大小限制，本次工作未提交"}
 			}
+			if run.FeedbackFor != "" {
+				if err := releaseThreadOwner(ctx, tx, run.ThreadID); err != nil {
+					return err
+				}
+			}
 			if err := save(ctx, tx, "insert into execution_run(id,work_id,thread_id,node_id,command_id,session_id,node_held,thread_held,body) values(?,?,?,?,?,?,?,?,?)", run, run.ID, work.ID, work.ThreadID, registration.NodeID, run.Dispatch.CommandID, session.ID, run.NodeHeld, run.ThreadHeld); err != nil {
 				return err
 			}
@@ -178,6 +201,7 @@ func (s *Service) ClaimNextRun(ctx context.Context, registration p.Register) (*R
 			if run.Failure != nil {
 				work.State = "failed"
 				work.Failure = run.Failure
+				work.PendingFeedbackFor = ""
 			}
 			if err := saveWork(ctx, tx, work); err != nil {
 				return err
@@ -414,19 +438,8 @@ func acceptExecutionFactTx(ctx context.Context, tx *sql.Tx, nodeID, messageID st
 		session.LastPostSequence = run.BackgroundThrough
 	}
 	if run.Result != nil {
-		if run.Cleanup != nil && run.Cleanup.ConfirmsStop() {
-			run.NodeHeld = false
-		}
-		if run.Result.State == p.Completed {
-			run.State = "awaiting_post"
-			work.State = "awaiting_post"
-		} else {
-			run.State = string(run.Result.State)
-			work.State = string(run.Result.State)
-			work.Failure = run.Result.Failure
-			if !run.NodeHeld {
-				run.ThreadHeld = false
-			}
+		if err := updateResultWork(ctx, tx, &run, &work); err != nil {
+			return err
 		}
 	} else if run.Rejected {
 		run.State = "failed"
@@ -450,6 +463,16 @@ func acceptExecutionFactTx(ctx context.Context, tx *sql.Tx, nodeID, messageID st
 		if run.Retryable {
 			work.State = "queued"
 			work.Failure = nil
+			if run.FeedbackFor != "" {
+				var latest string
+				if err := tx.QueryRowContext(ctx, "select id from execution_run where work_id=? order by rowid desc limit 1", run.WorkID).Scan(&latest); err != nil {
+					return err
+				}
+				if latest == run.ID && work.PendingFeedbackFor == run.FeedbackFor {
+					work.State = "correcting"
+					run.ThreadHeld = true
+				}
+			}
 		}
 	}
 	if err := saveSession(ctx, tx, session); err != nil {

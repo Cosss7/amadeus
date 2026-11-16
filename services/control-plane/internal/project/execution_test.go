@@ -71,6 +71,9 @@ func terminal(run Run, seq uint64, state p.TerminalState) p.Result {
 	if state == p.Failed {
 		value.Failure = &p.Failure{Code: "native_failed", Message: "native execution failed"}
 	}
+	if state == p.Completed {
+		value.Output = "处理完成"
+	}
 	return value
 }
 
@@ -206,11 +209,11 @@ func TestFrozenBackgroundAndNativeSessionBindingSurviveRestart(t *testing.T) {
 	}
 }
 
-func TestResultsWaitForPostWhileReleasingModelCapacity(t *testing.T) {
+func TestPublishedResultStillWaitsForCleanupBeforeNextWork(t *testing.T) {
 	s := testStore(t, ":memory:")
 	project, registration := executionProject(t, s)
 	detail := executionThread(t, s, project, "first")
-	_, err := s.CreatePost(context.Background(), detail.Thread.ID, CreatePostInput{ClientID: "queued", Body: "@helper next"})
+	nextPost, err := s.CreatePost(context.Background(), detail.Thread.ID, CreatePostInput{ClientID: "queued", Body: "@helper next"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -219,26 +222,26 @@ func TestResultsWaitForPostWhileReleasingModelCapacity(t *testing.T) {
 	result := terminal(run, 4, p.Completed)
 	accept(t, s, "result", result)
 	loaded, _ := s.Run(context.Background(), run.ID)
-	if loaded.State != "awaiting_post" || !loaded.NodeHeld || !loaded.ThreadHeld {
+	if loaded.FinalPostID == "" || !loaded.NodeHeld || !loaded.ThreadHeld {
 		t.Fatal(loaded)
+	}
+	if next, err := s.ClaimNextRun(context.Background(), registration); err != nil || next != nil {
+		t.Fatal("unproven cleanup released Thread", next, err)
 	}
 	stop := event(run, 5, p.StopReported)
 	stop.Stop = provenStop()
 	accept(t, s, "stop", stop)
 	loaded, _ = s.Run(context.Background(), run.ID)
-	if loaded.NodeHeld || !loaded.ThreadHeld {
-		t.Fatal("resource and product ownership not independent", loaded)
+	if loaded.NodeHeld || loaded.ThreadHeld || loaded.State != "completed" {
+		t.Fatal(loaded)
 	}
-	if got, err := s.ClaimNextRun(context.Background(), registration); err != nil || got != nil {
-		t.Fatal("success before Post publication released Thread", got, err)
-	}
-	executionThread(t, s, project, "other")
-	if next := claim(t, s, registration); next.ThreadID == detail.Thread.ID {
-		t.Fatal(next)
+	next := claim(t, s, registration)
+	if next.WorkID != nextPost.Work.ID {
+		t.Fatal("queue order changed", next)
 	}
 	thread, _ := s.Thread(context.Background(), detail.Thread.ID)
-	if len(thread.Posts) != 2 || thread.Posts[0].Work.State != "awaiting_post" {
-		t.Fatal("execution created a Post", thread)
+	if len(thread.Posts) != 3 || thread.Posts[0].Work.State != "completed" || thread.Posts[2].Author.ID != run.Dispatch.Execution.AgentID {
+		t.Fatal(thread)
 	}
 }
 
@@ -510,7 +513,7 @@ func TestDisconnectCannotBeResolvedByBufferedAcceptanceFacts(t *testing.T) {
 	result.Stop = provenStop()
 	accept(t, s, "complete", result)
 	loaded, _ = s.Run(context.Background(), run.ID)
-	if loaded.NeedsReconcile || loaded.State != "awaiting_post" || loaded.NodeHeld || !loaded.ThreadHeld {
+	if loaded.NeedsReconcile || loaded.State != "completed" || loaded.NodeHeld || loaded.ThreadHeld {
 		t.Fatal(loaded)
 	}
 }

@@ -128,6 +128,13 @@ try {
     options: { reasoningEffort: 'off', maxTokens: 8192 },
   });
   await request('/api/agents', { name: 'fake', engineId: 'fake' });
+  const collaborator = await request('/api/agents', {
+    name: 'collaborator',
+    engineId: 'fake',
+    model: 'test/handoff/reviewer',
+  });
+  await request('/api/agents', { name: 'reviewer', engineId: 'fake', model: 'test/handoff-author' });
+  await request('/api/agents', { name: 'editor', engineId: 'fake', model: 'test/correct-twice' });
   const project = await request('/api/projects', { name: 'Tina 演示项目', repository });
   const state = await wait(async () => {
     const state = await request('/api/state');
@@ -165,7 +172,7 @@ try {
     const detail = await request(`/api/threads/${executionCreated.thread.id}`);
     const work = detail.posts[0].work;
     if (work.state === 'failed') throw new Error(work.failure?.message || 'Fake execution failed');
-    return work.state === 'awaiting_post' ? detail : undefined;
+    return work.state === 'completed' ? detail : undefined;
   });
   const executionEvidence = await wait(async () => {
     const database = new DatabaseSync(db, { readOnly: true });
@@ -185,12 +192,70 @@ try {
             handle: run.result.handle,
             threadHeld: run.threadHeld,
             nodeHeld: run.nodeHeld,
+            finalPostId: run.finalPostId,
           }
         : undefined;
     } finally {
       database.close();
     }
   });
+  const waitPublished = (threadId: string, replyCount: number) =>
+    wait(async () => {
+      const detail = await request(`/api/threads/${threadId}`);
+      const works = detail.posts.flatMap((post: any) => (post.work ? [post.work] : []));
+      const failure = works.find((work: any) => work.state === 'failed');
+      if (failure) throw new Error(failure.failure?.message || 'Demo work failed');
+      return detail.posts.filter((post: any) => post.author.kind === 'agent').length === replyCount &&
+        works.every((work: any) => work.state === 'completed')
+        ? detail
+        : undefined;
+    });
+  const collaborationCreated = await request('/api/threads', {
+    clientId: randomUUID(),
+    title: '多个参与者交接并接续原会话',
+    projectId: project.id,
+    body: '@collaborator 先处理，再交给另一位参与者检查。',
+  });
+  const collaborationInitial = await waitPublished(collaborationCreated.thread.id, 3);
+  const continuing = collaborationInitial.participants.find(
+    (participant: any) => participant.registeredAgentId === collaborator.id,
+  );
+  await request(`/api/threads/${collaborationCreated.thread.id}/posts`, {
+    clientId: randomUUID(),
+    body: `@${continuing.name} 请在原会话补充最后的说明。`,
+  });
+  const collaborationThread = await waitPublished(collaborationCreated.thread.id, 4);
+  const correctionCreated = await request('/api/threads', {
+    clientId: randomUUID(),
+    title: '最终回复发布失败后原会话修正',
+    projectId: project.id,
+    body: '@editor 在原会话修正两次非法提及后回复。',
+  });
+  const correctionThread = await waitPublished(correctionCreated.thread.id, 1);
+  const publicationRuns = (threadId: string) => {
+    const database = new DatabaseSync(db, { readOnly: true });
+    try {
+      return database
+        .prepare('select body from execution_run where thread_id=? order by rowid')
+        .all(threadId)
+        .map((row) => {
+          const run = JSON.parse(String(row.body));
+          return {
+            runId: run.id,
+            workId: run.workId,
+            sessionId: run.dispatch.execution.sessionId,
+            commandId: run.dispatch.commandId,
+            nativeId: run.result?.handle?.nativeId,
+            workspaceId: run.dispatch.workspace.id,
+            feedbackFor: run.feedbackFor,
+            finalPostId: run.finalPostId,
+            publicationFailure: run.publicationFailure,
+          };
+        });
+    } finally {
+      database.close();
+    }
+  };
   console.log(
     JSON.stringify({
       projects: state.projects,
@@ -201,6 +266,12 @@ try {
       queue: thread.posts.flatMap((post: any) => (post.work ? [post.work] : [])),
       executionThread,
       executionEvidence,
+      collaborationThread,
+      correctionThread,
+      publicationEvidence: {
+        collaboration: publicationRuns(collaborationThread.thread.id),
+        corrections: publicationRuns(correctionThread.thread.id),
+      },
       workspaceEvidence: {
         repository,
         baseRevision,
@@ -209,9 +280,7 @@ try {
       },
     }),
   );
-  console.log(
-    'Thread 工作区已准备，邀请与接续已排队；fake 已执行并保存结果，等待接通最终回复发布；控制面数据库：' + db,
-  );
+  console.log('Thread 工作区已准备；fake 已完成回复发布、多参与者交接、原会话接续和两次校验修正；控制面数据库：' + db);
 } catch (error) {
   console.error(String(error) + '\n' + log);
   process.exitCode = 1;

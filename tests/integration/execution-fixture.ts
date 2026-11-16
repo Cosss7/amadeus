@@ -56,6 +56,9 @@ export interface Run {
   needsReconcile: boolean;
   nodeHeld: boolean;
   threadHeld: boolean;
+  finalPostId?: string;
+  publicationFailure?: { code: string; message: string };
+  feedbackFor?: string;
   result?: Result;
   cleanup?: { activityStopped: boolean; root: string; workload: string; sessionUsable: boolean };
   failure?: { code: string; message: string };
@@ -78,6 +81,7 @@ export interface Work {
   sessionId: string;
   state: string;
   failure?: { code: string; message: string };
+  pendingFeedbackFor?: string;
 }
 export interface Post {
   id: string;
@@ -99,6 +103,7 @@ export interface InputSnapshot {
   participant: { id: string; sessionId: string; name: string };
   triggerPost: Post;
   posts: Post[];
+  publicationError?: { runId: string; code: string; message: string; instruction: string };
 }
 export interface NodeCommand {
   commandId: string;

@@ -136,7 +136,7 @@ func TestOldResponseResultIsAppliedWithoutLosingNewerStop(t *testing.T) {
 		t.Fatal(err)
 	}
 	loaded, _ := s.Run(ctx, run.ID)
-	if loaded.Result == nil || loaded.NodeHeld || loaded.CleanupSeq != 5 || !loaded.ThreadHeld || loaded.State != "awaiting_post" {
+	if loaded.Result == nil || loaded.NodeHeld || loaded.CleanupSeq != 5 || loaded.ThreadHeld || loaded.State != "completed" {
 		t.Fatal(loaded)
 	}
 	changed := response
@@ -216,7 +216,7 @@ func TestTerminalSnapshotCanSupplyHandleWithoutChangingResult(t *testing.T) {
 	}
 	loaded, _ := s.Run(ctx, run.ID)
 	session, _ := s.Session(ctx, run.Dispatch.Execution.SessionID)
-	if session.Handle == nil || session.Handle.NativeID != "snapshot-native" || loaded.Result == nil || loaded.Result.Handle != nil || loaded.NodeHeld || !loaded.ThreadHeld {
+	if session.Handle == nil || session.Handle.NativeID != "snapshot-native" || loaded.Result == nil || loaded.Result.Handle != nil || loaded.NodeHeld || loaded.ThreadHeld {
 		t.Fatal(session, loaded)
 	}
 }

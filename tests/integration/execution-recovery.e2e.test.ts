@@ -13,7 +13,7 @@ function outboxCount(filename: string): number {
   }
 }
 
-test('控制面中断期间完成的结果补传后保留原执行和会话，不重复输入或放行同 Thread 下一项', async (t) => {
+test('控制面中断期间完成的结果补传后只发布一次，保留原执行并接续同 Thread 后续工作', async (t) => {
   const env = await executionFixture(t, 'execution-control-recovery');
   await env.agent('runner', 'test/slow');
   const node = await env.startNode();
@@ -34,18 +34,37 @@ test('控制面中断期间完成的结果补传后保留原执行和会话，�
   assert.ok(outboxCount(env.nodeDatabase) > 0, '控制面不可用时执行事实不能被直接删除');
   const restarted = await env.startControl(env.port, env.controlDatabase);
   assert.equal(restarted.base, env.control.base);
-  const restored = await env.waitRun(firstWork.id, (run) => run.state === 'awaiting_post' && !run.nodeHeld, node);
+  const restored = await env.waitRun(
+    firstWork.id,
+    (run) => run.state === 'completed' && !run.nodeHeld && !run.threadHeld,
+    node,
+  );
   assert.equal(restored.id, started.id);
   assert.equal(restored.dispatch.commandId, started.dispatch.commandId);
   assert.equal(restored.dispatch.input, started.dispatch.input);
   assert.equal(restored.result?.handle?.nativeId, originalHandle.nativeId);
-  assert.equal(env.commands().length, 1);
-  assert.equal(env.runs().length, 1);
+  const continued = await env.waitRun(
+    work(queued).id,
+    (run) => run.state === 'completed' && !run.nodeHeld && !run.threadHeld,
+    node,
+  );
+  assert.equal(continued.dispatch.resume?.nativeId, originalHandle.nativeId);
+  assert.equal(continued.result?.handle?.nativeId, originalHandle.nativeId);
+  assert.equal(env.commands().filter((command) => command.commandId === started.dispatch.commandId).length, 1);
+  assert.equal(env.commands().length, 2);
+  assert.equal(env.runs().length, 2);
   const detail = await env.detail(created.thread.id);
-  assert.equal(detail.posts.length, 2);
-  assert.equal(work(detail.posts[0]!).state, 'awaiting_post');
-  assert.equal(work(detail.posts.find((post) => post.id === queued.id)!).state, 'queued');
-  assert.ok(detail.posts.every((post) => post.author.kind === 'user'));
+  assert.equal(detail.posts.length, 4);
+  assert.equal(work(detail.posts[0]!).state, 'completed');
+  assert.equal(work(detail.posts.find((post) => post.id === queued.id)!).state, 'completed');
+  const replies = detail.posts.filter((post) => post.author.kind === 'agent');
+  assert.equal(replies.length, 2);
+  assert.equal(new Set(replies.map((post) => post.id)).size, 2);
+  assert.deepEqual(
+    replies.map((post) => post.body),
+    [restored.result!.output, continued.result!.output],
+  );
+  assert.ok(replies.every((post) => post.author.id === firstWork.participantId));
 });
 
 test('节点在活动中退出后保持 unknown，不重跑原命令或以新实例替换尚未核实的会话', async (t) => {
@@ -134,7 +153,7 @@ test('fake 进程重启丢失原生历史时接续明确失败，保留原句柄
   const fresh = await env.post(created.thread.id, '@helper 另行邀请新会话处理。');
   const freshRun = await env.waitRun(
     work(fresh).id,
-    (run) => run.state === 'awaiting_post' && !run.nodeHeld,
+    (run) => run.state === 'completed' && !run.nodeHeld && !run.threadHeld,
     restarted,
   );
   assert.notEqual(freshRun.dispatch.execution.sessionId, firstWork.sessionId);

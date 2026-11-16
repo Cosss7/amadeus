@@ -5,7 +5,7 @@
 
 本协议只传递控制面与 tinad 之间的执行请求和事实。项目业务由 [控制面](control-plane.md) 维护，本机执行资源由 [tinad](tinad.md) 管理。
 
-当前控制面已接通工作区准备、Agent 派发、执行事实持久确认与断线重启核实，正常模型输出保存为待发布结果。已发送的未决执行在重连后先核实，不重新提交输入；取消和交互回复的产品入口仍在后续阶段验收。
+当前控制面已接通工作区准备、Agent 派发、执行事实持久确认、断线重启核实与最终回复发布。已发送的未决执行在重连后先核实，不重新提交输入；非法最终回复的修正是原 Work 下新的 Run/Activity，使用原会话句柄；取消和交互回复的产品入口仍在后续阶段验收。
 
 ## 1. 数据边界
 
@@ -87,7 +87,7 @@
 | `rejected` | 明确未接受，必须给出 `failure{code,message}` |
 | `unknown` | 接受与否无法证明，必须给出原因，等待对账 |
 
-`activity.started` 才是开始事实，`result` 才是活动终态。每个活动最多一个终态。`state` 为 `completed/failed/cancelled`；failed 必须保留失败原因。`output` 是原始模型输出，协议不要求计划或报告格式，也不据此修改业务状态。模型输出转为正式 Post 的流程尚未接通。
+`activity.started` 才是开始事实，`result` 才是活动终态。每个活动最多一个终态。`state` 为 `completed/failed/cancelled`；failed 必须保留失败原因。`output` 是原始模型输出，协议不要求计划或报告格式。控制面将 completed 的完整最终输出通过统一规则发布为 Post；拒绝发布时持久保存错误并在原会话继续修正，不把逐字事件或工具日志拼成最终回复。原生终态不等于产品 Work 已结算。
 
 `workspace{id}` 为项目下稳定的工作区身份，config.cwd 仍指已授权仓库；实际 worktree 由 tinad 选择。`delivery{workspaceId,repository,cwd,baseRevision,diff,artifacts,diagnostic?}` 是 tinad 在停止确认后采集的交付快照，与原始 output 分离。repository 保留 dispatch.config.cwd 原始标识供接收端核对，cwd 是实际工作目录。每个 artifact 含 name、mediaType、data（base64 文件字节），支持 text/plain、image/png、image/jpeg，总文件字节与 diff 不超过 2 MiB。没有 diagnostic 的完整快照必须有确认停止的证据；不完整快照明确说明原因。保留这些底层字段不引入首版 diff 或附件界面。
 
@@ -126,7 +126,7 @@ requestId 关联当前连接发出的查询轮次。控制面仅用当前连接�
 
 ## 7. 完整业务路径与样例
 
-节点使用已登记的私有 token 建立连接，发送 register 并持续发送 heartbeat。Thread 保存后独立准备工作区；节点授权和引擎可用时，控制面领取队首 Work、冻结背景、持久标记发送，再派发 Dispatch。节点创建或恢复会话并输入，回传的 Receipt/Event/Result 经控制面校验和事务提交后才 ack。正常结果保存在内部等待 3C 发布，不提前释放 Thread。
+节点使用已登记的私有 token 建立连接，发送 register 并持续发送 heartbeat。Thread 保存后独立准备工作区；节点授权和引擎可用时，控制面领取队首 Work、冻结背景、持久标记发送，再派发 Dispatch。节点创建或恢复会话并输入，回传的 Receipt/Event/Result 经控制面校验和事务提交后才 ack。最终发布或拒绝决定与结果一起保存，发布成功及停止确认后才释放 Thread；需要修正时沿用原 Work 和会话，以新命令提交具体错误。
 
 [`flow.json`](../packages/protocol/testdata/flow.json) 提供当前版本注册及两组 dispatch/result 的编解码样例；Thread 工作区和实际派发另有进程验收。以下时序说明执行关联与持久确认规则。
 

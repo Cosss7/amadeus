@@ -93,7 +93,16 @@ export interface WorkView {
   participantName: string;
   sessionId: string;
   sequence: number;
-  state: 'queued' | 'dispatching' | 'running' | 'unknown' | 'awaiting_post' | 'failed' | 'cancelled';
+  state:
+    | 'queued'
+    | 'dispatching'
+    | 'running'
+    | 'correcting'
+    | 'unknown'
+    | 'awaiting_post'
+    | 'completed'
+    | 'failed'
+    | 'cancelled';
   failure?: { code: string; message: string };
   createdAt: string;
 }

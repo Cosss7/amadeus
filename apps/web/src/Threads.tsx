@@ -516,7 +516,7 @@ function ThreadPage({
                 {post.work?.state === 'queued' && (
                   <p className="post-work status">{post.work.participantName} 等待处理</p>
                 )}
-                {post.work && ['dispatching', 'running', 'awaiting_post'].includes(post.work.state) && (
+                {post.work && ['dispatching', 'running', 'correcting', 'awaiting_post'].includes(post.work.state) && (
                   <p className="post-work status">{post.work.participantName} 正在处理</p>
                 )}
                 {post.work?.state === 'unknown' && (

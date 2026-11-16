@@ -4,7 +4,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { fixture, freePort, ROOT } from './helpers.ts';
 
-test('一条命令演示配置、排队及真实 fake 执行，结果待发布且不伪造 Agent Post', async (t) => {
+test('一条命令演示 fake 回复、多参与者交接、同会话接续和两次发布修正', async (t) => {
   const env = fixture(t, 'demo');
   const result = spawnSync(process.execPath, ['apps/cli/src/demo.ts'], {
     cwd: ROOT,
@@ -20,10 +20,17 @@ test('一条命令演示配置、排队及真实 fake 执行，结果待发布�
   assert.equal(result.status, 0, result.stdout + '\n' + result.stderr);
   const output = JSON.parse(result.stdout.trim().split('\n')[0]!);
   assert.equal(output.projects.length, 1);
-  assert.deepEqual(output.agents.map((agent: { name: string }) => agent.name).sort(), ['dsh', 'fake', 'helper']);
+  assert.deepEqual(output.agents.map((agent: { name: string }) => agent.name).sort(), [
+    'collaborator',
+    'dsh',
+    'editor',
+    'fake',
+    'helper',
+    'reviewer',
+  ]);
   assert.ok(
     output.agents
-      .filter((agent: { name: string }) => agent.name !== 'fake')
+      .filter((agent: { name: string }) => ['dsh', 'helper'].includes(agent.name))
       .every((agent: { engineId: string }) => agent.engineId === 'dsh'),
   );
   assert.equal(output.agents.find((agent: { name: string }) => agent.name === 'fake').engineId, 'fake');
@@ -35,7 +42,7 @@ test('一条命令演示配置、排队及真实 fake 执行，结果待发布�
         node.ready && node.projects.some((project) => project.id === output.projects[0].id),
     ),
   );
-  assert.equal(output.threads.length, 2);
+  assert.equal(output.threads.length, 4);
   assert.ok(output.threads.some((thread: { id: string }) => thread.id === output.thread.thread.id));
   assert.equal(output.thread.thread.projectId, output.projects[0].id);
   assert.equal(output.thread.posts.length, 6);
@@ -80,9 +87,13 @@ test('一条命令演示配置、排队及真实 fake 执行，结果待发布�
   assert.equal(output.workspaceEvidence.worktreeRevision, output.workspaceEvidence.baseRevision);
   assert.equal(output.workspaceEvidence.content, '# Tina workspace demo\n');
   assert.notEqual(output.executionThread.thread.id, output.thread.thread.id);
-  assert.equal(output.executionThread.posts.length, 1);
+  assert.equal(output.executionThread.posts.length, 2);
   assert.equal(output.executionThread.posts[0].author.kind, 'user');
-  assert.equal(output.executionThread.posts[0].work.state, 'awaiting_post');
+  assert.equal(output.executionThread.posts[0].work.state, 'completed');
+  assert.equal(output.executionThread.posts[1].author.kind, 'agent');
+  assert.equal(output.executionThread.posts[1].author.id, output.executionThread.posts[0].work.participantId);
+  assert.equal(output.executionThread.posts[1].body, output.executionEvidence.output);
+  assert.equal(output.executionThread.posts[1].id, output.executionEvidence.finalPostId);
   assert.equal(output.executionThread.workspace.state, 'ready');
   assert.notEqual(output.executionThread.workspace.cwd, output.thread.workspace.cwd);
   assert.ok(output.executionEvidence.output.trim());
@@ -93,11 +104,46 @@ test('一条命令演示配置、排队及真实 fake 执行，结果待发布�
     output.executionEvidence.registeredAgentId,
     output.agents.find((agent: { name: string }) => agent.name === 'fake').id,
   );
-  assert.equal(output.executionEvidence.threadHeld, true);
+  assert.equal(output.executionEvidence.threadHeld, false);
   assert.equal(output.executionEvidence.nodeHeld, false);
   const snapshot = JSON.parse(output.executionEvidence.input);
   assert.equal(snapshot.thread.id, output.executionThread.thread.id);
   assert.equal(snapshot.triggerPost.id, output.executionThread.posts[0].id);
   assert.equal(snapshot.workingDirectory, output.executionThread.workspace.cwd);
-  assert.match(result.stdout, /fake 已执行并保存结果，等待接通最终回复发布/);
+  const collaboration = output.publicationEvidence.collaboration;
+  assert.equal(output.collaborationThread.participants.length, 2);
+  assert.equal(output.collaborationThread.posts.length, 6);
+  assert.equal(
+    output.collaborationThread.posts.filter((post: { author: { kind: string } }) => post.author.kind === 'agent')
+      .length,
+    4,
+  );
+  assert.equal(collaboration.length, 4);
+  assert.equal(new Set(collaboration.map((run: { nativeId: string }) => run.nativeId)).size, 2);
+  assert.equal(collaboration[0].nativeId, collaboration[2].nativeId);
+  assert.equal(collaboration[0].nativeId, collaboration[3].nativeId);
+  assert.notEqual(collaboration[0].nativeId, collaboration[1].nativeId);
+  assert.ok(
+    collaboration.every((run: { workspaceId: string }) => run.workspaceId === output.collaborationThread.thread.id),
+  );
+  assert.ok(
+    output.collaborationThread.posts.every(
+      (post: { work?: { state: string } }) => !post.work || post.work.state === 'completed',
+    ),
+  );
+  const corrections = output.publicationEvidence.corrections;
+  assert.equal(corrections.length, 3);
+  assert.equal(new Set(corrections.map((run: { workId: string }) => run.workId)).size, 1);
+  assert.equal(new Set(corrections.map((run: { nativeId: string }) => run.nativeId)).size, 1);
+  assert.ok(corrections[0].publicationFailure.message);
+  assert.ok(corrections[1].publicationFailure.message);
+  assert.ok(!corrections[0].finalPostId && !corrections[1].finalPostId);
+  assert.equal(corrections[1].feedbackFor, corrections[0].runId);
+  assert.equal(corrections[2].feedbackFor, corrections[1].runId);
+  assert.equal(output.correctionThread.participants.length, 1);
+  assert.equal(output.correctionThread.posts.length, 2);
+  assert.equal(output.correctionThread.posts[0].work.state, 'completed');
+  assert.equal(output.correctionThread.posts[1].author.kind, 'agent');
+  assert.equal(output.correctionThread.posts[1].id, corrections[2].finalPostId);
+  assert.match(result.stdout, /fake 已完成回复发布、多参与者交接、原会话接续和两次校验修正/);
 });

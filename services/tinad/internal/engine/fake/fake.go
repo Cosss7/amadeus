@@ -15,10 +15,15 @@ import (
 
 var capabilities = protocol.Capabilities{Resume: true, Interrupt: protocol.InterruptTurn}
 
+type historyEntry struct {
+	text  string
+	input bool
+}
+
 type history struct {
 	sessionID string
 	cwd       string
-	entries   []string
+	entries   []historyEntry
 }
 
 // History survives Session.Close, but deliberately not the lifetime of Driver.
@@ -108,15 +113,33 @@ func (d *Driver) History(nativeID string) []string {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if stored := d.histories[nativeID]; stored != nil {
-		return append([]string(nil), stored.entries...)
+		entries := make([]string, 0, len(stored.entries))
+		for _, entry := range stored.entries {
+			entries = append(entries, entry.text)
+		}
+		return entries
 	}
 	return nil
 }
 
-func (d *Driver) record(nativeID, text string) {
+func (d *Driver) record(nativeID, text string, input bool) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	d.histories[nativeID].entries = append(d.histories[nativeID].entries, text)
+	d.histories[nativeID].entries = append(d.histories[nativeID].entries, historyEntry{text: text, input: input})
+}
+
+func (d *Driver) inputCount(nativeID string) int {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	count := 0
+	if stored := d.histories[nativeID]; stored != nil {
+		for _, entry := range stored.entries {
+			if entry.input {
+				count++
+			}
+		}
+	}
+	return count
 }
 
 type command struct {
@@ -190,7 +213,7 @@ func (s *Session) Submit(ctx context.Context, input protocol.Input) (protocol.Re
 		}
 		s.active = &input
 		s.activities[input.Execution.ActivityID] = true
-		s.driver.record(s.info.Handle.NativeID, input.Text)
+		s.driver.record(s.info.Handle.NativeID, input.Text, true)
 		if !s.opened {
 			s.opened = true
 			s.seq++
@@ -219,7 +242,7 @@ func (s *Session) Complete(activityID, output string) error {
 	if err := s.finishLocked(protocol.Completed, output, nil, nil); err != nil {
 		return err
 	}
-	s.driver.record(s.info.Handle.NativeID, output)
+	s.driver.record(s.info.Handle.NativeID, output, false)
 	return nil
 }
 

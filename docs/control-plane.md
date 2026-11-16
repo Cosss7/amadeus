@@ -4,7 +4,7 @@
 
 ## 职责与业务记录
 
-控制面维护用户注册 Agent、项目、Thread/Post、参与者、会话绑定、工作队列、Run、事实、工作区准备和节点登记。当前接通正常派发、执行事实持久确认与断线重启核实；最终回复发布由 3C 接通。旧 Task、看板、计划、审批和报告业务已删除。
+控制面维护用户注册 Agent、项目、Thread/Post、参与者、会话绑定、工作队列、Run、事实、工作区准备和节点登记。当前接通正常派发、执行事实持久确认、断线重启核实，以及最终回复发布和同会话修正。旧 Task、看板、计划、审批和报告业务已删除。
 
 注册 Agent 归单用户 `local` 所有，可跨项目复用，保存独立 ID、唯一注册名、引擎、可选模型和引擎选项。首版只新增和读取，不提供修改、停用、删除接口。注册、引擎类型、节点和项目分别具有自己的身份。
 
@@ -12,7 +12,7 @@
 
 ## 数据与事务
 
-SQLite 启用 WAL、外键及 busy timeout，单连接顺序处理事务。数据库以 application_id=TINA、user_version=7 标识当前格式；仅接受空库或当前格式，不提供旧数据导入或结构升级。
+SQLite 启用 WAL、外键及 busy timeout，单连接顺序处理事务。数据库以 application_id=TINA、user_version=8 标识当前格式；仅接受空库或当前格式，不提供旧数据导入或结构升级。
 
 表为 `registered_agent`、`project`、`node_identity`、`thread`、`post`、`participant`、`session`、`work`、`workspace`、`workspace_attempt`、`execution_run`、`execution_fact` 和 `execution_message`。注册记录由 `(owner_id,name)` 唯一约束保证不被同名创建覆盖。关联字段与完整 JSON body 同事务保存，节点登记不写入用户注册配置。
 
@@ -32,7 +32,7 @@ CommonMark 代码、邮箱和转义中的普通 `@` 不计作提及。正文允�
 
 每个有效提及创建一项 queued Work，保存触发 Post、参与者、Session 和 Thread 内递增工作序号。Post、Participant、Session、Work 同事务提交，失败全部回滚。Post 的提及目标不可变；`Post.work` 读取 Work 权威记录，状态不复制到 Post 的持久正文中。详情返回参与者目录，Web 只在对应触发 Post 下显示名字及等待处理。
 
-用户发帖与内部 `PublishAgentPost` 共用发布内核。Agent 作者由当前 Thread 参与者生成，公共 HTTP 不接受指定作者；实际工具通道与校验错误反馈执行在后续阶段接通。Web 呈现 Markdown 的段落、列表与代码，原始 HTML 不作为可执行内容。
+用户发帖、内部 `PublishAgentPost` 与最终回复共用发布内核。Agent 作者由当前 Thread 参与者生成，公共 HTTP 不接受指定作者；主动发帖工具通道仍待后续阶段接通。Web 呈现 Markdown 的段落、列表与代码，原始 HTML 不作为可执行内容。
 
 ## 独立工作区准备
 
@@ -66,7 +66,13 @@ CLI 只同步绑定本机且实际路径处于既有 roots 内的项目授权；
 
 `AcceptExecutionFact` 核对完整执行关联、命令与实例，分别保存事实和消息身份，重复封装的同一事实只应用一次。事件与结果按节点、实例、序号去重，回执按实际内容去重并校验接纳进展。结果先到时仍接收旧序号的背景证据及后续 Stop；迟到回执不回退已确认进展，停止证据不被更旧结果覆盖。本地断连的 NeedsReconcile 与接受未知分别保存，缓存的旧接受或开始消息不能冒充连接恢复后的当前执行状态。
 
-成功结果停在 awaiting_post，继续占用 Thread；确认运行资源释放后让出节点容量。失败与拒绝分别保留原因，未确认清理继续占用。capacity 或 node_shutdown 明确未开始时恢复 queued；未知执行保持占用，先向原节点核实。Run 与事实保存在内部，未新增公共执行详情入口。
+正常结果的最终输出在事实事务内通过统一发布内核创建 Post，Run 保存 FinalPostID；相同结果重放不重复发布，不同 Work 的相同正文独立保留。发布成功但未确认停止时保持 awaiting_post 及 Thread 占用；资源释放后 Work 变为 completed，移除触发 Post 下提示，下一项按 FIFO 执行。
+
+发布因无效或多个提及被拒绝时，Run 保存 PublicationFailure，Work 保存 PendingFeedbackFor 并进入 correcting，不生成正式 Post、目标参与者或目标工作。取得节点容量并确认上一实例停止后，以新的 Run/Activity/命令在原 Work、参与者、Session 和注册配置上接续；输入纳入当时增量背景及 publicationError 的来源、错误和修正要求。Thread 占用同事务转移，原 Work 的顺序不变。不增加修正次数限制。
+
+未发送的修正遇到重连，或明确未开始而因 capacity、node_shutdown 被拒绝时，保留原反馈来源，继续等待修正；原命令可能执行时仍先核实。数据库保存失败使事实及发布决定一起回滚，不能提前 ack、结算或丢失反馈。空白最终输出明确记为 missing_final_reply 失败，不拼接事件文本或工具日志生成回复。
+
+失败与拒绝分别保留原因，未确认清理继续占用。普通工作因 capacity 或 node_shutdown 明确未开始时恢复 queued；未知执行保持占用，先向原节点核实。Run 与事实保存在内部，未新增公共执行详情入口。
 
 WebSocket 接通登记、心跳、独立工作区准备、Agent 派发、Receipt/Event/Result 持久确认和 ReconcileResponse。节点连接接管、断开标记、派发与快照应用串行处理，旧连接不能把新连接的工作标成 unknown 或解除其待核实状态；目录读取与心跳不等待数据库操作。
 
