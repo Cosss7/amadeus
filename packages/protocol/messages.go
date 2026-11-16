@@ -7,26 +7,25 @@ import (
 )
 
 type Register struct {
-	NodeID        string               `json:"nodeId"`
-	Name          string               `json:"name"`
-	Version       string               `json:"version"`
-	MaxConcurrent int                  `json:"maxConcurrent"`
-	Engines       []EngineRegistration `json:"engines"`
-	Agents        []AgentRegistration  `json:"agents"`
+	NodeID        string                 `json:"nodeId"`
+	Name          string                 `json:"name"`
+	Version       string                 `json:"version"`
+	MaxConcurrent int                    `json:"maxConcurrent"`
+	Engines       []EngineRegistration   `json:"engines"`
+	Projects      []ProjectAuthorization `json:"projects"`
 }
 
 type EngineRegistration struct {
 	ID           string       `json:"id"`
 	Version      string       `json:"version,omitempty"`
 	Capabilities Capabilities `json:"capabilities"`
+	Available    bool         `json:"available"`
+	Diagnostic   string       `json:"diagnostic,omitempty"`
 }
 
-type AgentRegistration struct {
-	ID        string `json:"id"`
-	ProjectID string `json:"projectId"`
-	Role      string `json:"role"`
-	EngineID  string `json:"engineId"`
-	ConfigRef string `json:"configRef,omitempty"`
+type ProjectAuthorization struct {
+	ID         string `json:"id"`
+	Repository string `json:"repository"`
 }
 
 func (m Register) Validate() error {
@@ -49,18 +48,15 @@ func (m Register) Validate() error {
 		}
 		engines[engine.ID] = true
 	}
-	agents := map[string]bool{}
-	for _, agent := range m.Agents {
-		if err := required("agent.id", agent.ID, "agent.projectId", agent.ProjectID); err != nil {
+	projects := map[string]bool{}
+	for _, project := range m.Projects {
+		if err := required("project.id", project.ID, "project.repository", project.Repository); err != nil {
 			return err
 		}
-		if agents[agent.ID] || !engines[agent.EngineID] {
-			return fmt.Errorf("duplicate agent or unregistered engine for %q", agent.ID)
+		if projects[project.ID] {
+			return fmt.Errorf("duplicate project %q", project.ID)
 		}
-		if agent.Role != "router" && agent.Role != "worker" {
-			return fmt.Errorf("invalid agent role %q", agent.Role)
-		}
-		agents[agent.ID] = true
+		projects[project.ID] = true
 	}
 	return nil
 }

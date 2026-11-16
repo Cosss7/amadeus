@@ -1,0 +1,172 @@
+package project
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+
+	p "github.com/Cosss7/tina/packages/protocol"
+)
+
+func testStore(t *testing.T, filename string) *Service {
+	t.Helper()
+	s, err := Open(filename)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { s.Close() })
+	return s
+}
+
+func TestRegistrationsRemainIndependentAcrossProjectsNodesAndRestart(t *testing.T) {
+	ctx := context.Background()
+	filename := filepath.Join(t.TempDir(), "config.db")
+	s := testStore(t, filename)
+	first, err := s.CreateAgent(ctx, AgentInput{Name: "dsh", EngineID: "dsh", Model: "first-model", Options: map[string]json.RawMessage{"maxTokens": json.RawMessage(`1024`)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := s.CreateAgent(ctx, AgentInput{Name: "helper", EngineID: "dsh", Model: "second-model", Options: map[string]json.RawMessage{"maxTokens": json.RawMessage(`2048`)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first.ID == second.ID || first.OwnerID != LocalUser || second.OwnerID != LocalUser {
+		t.Fatal(first, second)
+	}
+	if _, err := s.CreateAgent(ctx, AgentInput{Name: "dsh", EngineID: "fake"}); err == nil {
+		t.Fatal("duplicate name overwrote registration")
+	}
+	token := strings.Repeat("t", 32)
+	if err := s.EnrollNode(ctx, "node", "Local", token, true); err != nil {
+		t.Fatal(err)
+	}
+	project, err := s.CreateProject(ctx, ProjectInput{Name: "A", Repository: "/remote/repo"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if project.NodeID != "node" {
+		t.Fatal(project)
+	}
+	registration := p.Register{NodeID: "node", Name: "Local", Version: "test", MaxConcurrent: 1, Engines: []p.EngineRegistration{{ID: "fake", Available: true, Capabilities: p.Capabilities{Interrupt: p.InterruptNone}}}, Projects: []p.ProjectAuthorization{{ID: project.ID, Repository: project.Repository}}}
+	if err := s.RegisterNode(ctx, registration); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.EnrollNode(ctx, "node", "Renamed", token, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	s = testStore(t, filename)
+	agents, err := s.Agents(ctx)
+	if err != nil || !reflect.DeepEqual(agents, []RegisteredAgent{first, second}) {
+		t.Fatal(agents, err)
+	}
+	projects, err := s.Projects(ctx)
+	if err != nil || !reflect.DeepEqual(projects, []Project{project}) {
+		t.Fatal(projects, err)
+	}
+	if node, err := s.LocalNodeID(ctx); err != nil || node != "node" {
+		t.Fatal(node, err)
+	}
+	if !s.AuthenticateNode(ctx, "node", token) || s.AuthenticateNode(ctx, "node", "incorrect") {
+		t.Fatal("node credentials changed")
+	}
+}
+
+func TestInvalidRegistrationLeavesNoRecords(t *testing.T) {
+	s := testStore(t, ":memory:")
+	ctx := context.Background()
+	cases := []AgentInput{
+		{Name: " ", EngineID: "dsh"}, {Name: "with space", EngineID: "dsh"}, {Name: "@dsh", EngineID: "dsh"},
+		{Name: "x", EngineID: "unsupported"},
+		{Name: "x", EngineID: "dsh", Options: map[string]json.RawMessage{"maxTokens": json.RawMessage(`0`)}},
+		{Name: "x", EngineID: "dsh", Options: map[string]json.RawMessage{"maxTokens": json.RawMessage(`1.5`)}},
+		{Name: "x", EngineID: "dsh", Options: map[string]json.RawMessage{"reasoningEffort": json.RawMessage(`null`)}},
+		{Name: "x", EngineID: "dsh", Options: map[string]json.RawMessage{"secret": json.RawMessage(`"hidden"`)}},
+		{Name: "x", EngineID: "fake", Options: map[string]json.RawMessage{"maxTokens": json.RawMessage(`1`)}},
+	}
+	for _, input := range cases {
+		if _, err := s.CreateAgent(ctx, input); err == nil {
+			t.Fatal("accepted invalid configuration", input)
+		}
+	}
+	agents, err := s.Agents(ctx)
+	if err != nil || len(agents) != 0 {
+		t.Fatal(agents, err)
+	}
+	for _, name := range []string{"dsh-custom", "助手_2"} {
+		if _, err := s.CreateAgent(ctx, AgentInput{Name: name, EngineID: "dsh"}); err != nil {
+			t.Fatal(name, err)
+		}
+	}
+}
+
+func TestProjectAuthorizationCannotClaimAnotherNodeOrRepository(t *testing.T) {
+	ctx := context.Background()
+	s := testStore(t, ":memory:")
+	token := strings.Repeat("a", 32)
+	if err := s.EnrollNode(ctx, "node", "Local", token, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.EnrollNode(ctx, "other", "Remote", token, false); err != nil {
+		t.Fatal(err)
+	}
+	project, err := s.CreateProject(ctx, ProjectInput{Name: "A", Repository: "C:/code/repo", NodeID: "node"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	registration := p.Register{NodeID: "node", Name: "Local", Version: "test", MaxConcurrent: 1, Engines: []p.EngineRegistration{}, Projects: []p.ProjectAuthorization{{ID: project.ID, Repository: project.Repository}}}
+	if err := s.RegisterNode(ctx, registration); err != nil {
+		t.Fatal(err)
+	}
+	registration.Projects[0].Repository = "C:/code/sibling"
+	if err := s.RegisterNode(ctx, registration); err == nil {
+		t.Fatal("accepted another repository")
+	}
+	registration.Projects[0].Repository = project.Repository
+	registration.NodeID = "other"
+	if err := s.RegisterNode(ctx, registration); err == nil {
+		t.Fatal("accepted another node")
+	}
+	if err := s.EnrollNode(ctx, "node", "Overwrite", strings.Repeat("b", 32), true); err == nil {
+		t.Fatal("replaced enrolled credentials")
+	}
+	registrations, err := s.Registrations(ctx)
+	if err != nil || len(registrations) != 1 || registrations[0].Projects[0].Repository != project.Repository {
+		t.Fatal(registrations, err)
+	}
+}
+
+func TestForeignDatabaseIsUnchangedWhenRejected(t *testing.T) {
+	filename := filepath.Join(t.TempDir(), "foreign.db")
+	db, err := sql.Open("sqlite", filename)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec("create table original(value text); insert into original values('keep')"); err != nil {
+		t.Fatal(err)
+	}
+	db.Close()
+	if s, err := Open(filename); err == nil {
+		s.Close()
+		t.Fatal("opened a foreign database")
+	}
+	db, err = sql.Open("sqlite", filename)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	var count int
+	if err := db.QueryRow("select count(*) from sqlite_master where type='table'").Scan(&count); err != nil || count != 1 {
+		t.Fatal(count, err)
+	}
+	var value string
+	if err := db.QueryRow("select value from original").Scan(&value); err != nil || value != "keep" {
+		t.Fatal(value, err)
+	}
+}

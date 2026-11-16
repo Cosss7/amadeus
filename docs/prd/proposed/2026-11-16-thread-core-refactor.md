@@ -6,15 +6,15 @@
 
 ## 解决的问题
 
-当前控制面的 Thread 仍依附 Task，派发由固定计划和审批流程驱动。用户注册配置、Thread 参与者、工作会话及单次输入尚未按首版需求分离。重构需要直接采用新的业务模型，并复用已实现的执行可靠性。
+重构开始时，Thread 依附 Task，派发由固定计划和审批流程驱动。目标是直接采用以 Thread 为核心的业务模型，并复用已实现的执行可靠性。第 1 阶段已完成；第 2 阶段按讨论拆分为 2A、2B、2C，分别交付配置管理、Thread/Post 基础入口、提及与参与者工作记录。
 
-以下现有实现构成需要替换的具体边界：
+各阶段围绕以下边界推进：
 
-- [存储结构](../../../services/control-plane/internal/project/store.go) 中 Thread 相关表通过 `task_id` 关联 Task，活跃 Run 的唯一约束也按 Task 设置。
-- [业务入口](../../../services/control-plane/internal/project/service.go) 在创建项目时固定创建 Router/Worker，Worker 派发要求任务来自已批准计划。
-- [消息激活](../../../services/control-plane/internal/project/thread.go) 为每次 discussion 创建新 SessionID；[执行派发](../../../services/control-plane/internal/project/execution.go) 只在 report 用途中准备 Task 工作区。
+- [存储结构](../../../services/control-plane/internal/project/store.go) 已替换为用户注册、项目和节点配置；Thread、Post、参与者与工作模型将在后续子阶段加入。
+- [配置入口](../../../services/control-plane/internal/project/service.go) 维护不可修改的用户注册及独立项目执行配置，旧 Task、计划、审批与项目 Agent 业务入口随之移除。
+- [节点连接](../../../services/control-plane/execution.go) 当前接通认证、项目仓库授权登记和心跳；新的工作派发与执行事实处理待后续阶段接通。
 - [tinad 执行管理](../../../services/tinad/internal/runtime/runtime.go) 在结果回传后关闭会话运行实例，工作区快照采集也会关闭实例；后续接续必须处理真实原生会话恢复，不能更换会话冒充接续。
-- [本机配置同步](../../../apps/cli/src/local-node.ts) 当前按项目修改 Agent 的引擎和目录，与用户级独立、保存后不可修改的注册配置冲突。
+- [本机配置同步](../../../apps/cli/src/local-node.ts) 仅维护既有 roots 内、绑定本机的项目仓库授权，不改写用户注册配置。
 
 不考虑任何数据、数据库结构、HTTP API、执行协议或配置的迁移兼容性。直接替换旧模型和入口，删除导入、旧协议读取、双套业务及历史配置升级逻辑。
 
@@ -24,7 +24,7 @@
 
 继续使用 Go 控制面、Go tinad 和现有 Web/CLI。控制面维护用户注册、项目、Thread、Post、参与者和工作队列；tinad 管理本机工作区、引擎会话、输入和执行事实。
 
-引擎实现与节点身份、机器授权、进程监管、持久回传、去重、取消和未知结果核实继续作为通用执行能力使用。现有 plan/report/discussion 业务分支由新的统一工作链路替换。
+引擎实现与节点身份、机器授权、进程监管、持久回传、去重、取消和未知结果核实继续作为通用执行能力使用。旧 plan/report/discussion 控制面业务已移除，后续接通新的统一工作链路。
 
 ### 目标模型
 
@@ -76,14 +76,14 @@ Agent 主动 Post 需要显式的工具调用通道。拟采用薄的 Tina 发�
 按以下五个阶段组织实施；每个阶段替换业务时同步删除对应旧入口和断言，不保留迁移适配层。每阶段完成并通过验证后提交代码与对应需求文档；已验收的阶段需求放入 `implemented/`，整体方案与尚未完成的产品需求继续保留在 `proposed/`。
 
 1. **清理历史实现与测试目录。** 将仍直接测试 Go/CLI 的八份系统测试迁到明确的集成测试目录；删除旧 TS node-runtime 源码、engine-port、engine-fake、旧实现测试、H0 导入及旧协议兼容分支。更新工作区依赖和测试发现路径。保留 Go fake 及当前启动、停止和进程监管实现。
-2. **重建业务模型和基础入口。** 替换控制面 schema 和业务 API，完成用户注册 Agent、项目执行配置、Thread 与首 Post 的事务创建、列表和详情读取、统一提及校验。提供对应注册页、Thread 创建和基础列表/详情页面，删除已被替换的看板与审批入口。
-3. **接通工作区与参与者会话。** 改造节点登记和工作区准备协议；接通 Thread worktree 准备、失败重试、注册名邀请、临时名接续、背景冻结及首版队列。用 Go fake 验证身份和排队，用真实 dsh 验证独立会话及原生恢复。
+2. **重建业务模型和基础入口。** 2A 完成用户注册 Agent、项目仓库与执行位置、配置页面，以及提前处理的节点登记和项目授权解耦；同步清理受影响的旧业务入口、看板与审批页面。2B 完成 Thread 与首 Post 的事务创建、列表、详情、普通发帖及页面。2C 完成统一提及校验、参与者和逻辑会话绑定、原子创建待执行工作及提交幂等。三个子阶段分别验收和提交。
+3. **接通工作区与参与者会话。** 在 2A 的节点登记和授权基础上改造工作区准备协议；接通 Thread worktree 准备、失败重试、注册名邀请和临时名接续的真实执行、背景冻结及首版队列。用 Go fake 验证身份和排队，用真实 dsh 验证独立会话及原生恢复。
 4. **完成执行中的协作和结果发布。** 接通 Agent 主动发帖通道、最终回复自动 Post、同会话校验修正、提问、停止、取消、离线与重启核实。先完成拒绝与反馈的离线场景，再验证真实 dsh 的发帖与错误反馈，不以 fake 代替真实引擎接入验收。
 5. **完成界面、演示与整体验收。** 在触发 Post 下落实等待、处理中和失败反馈，成功后移除临时状态，以正式回复呈现结果，完成 Post 浏览与协作操作；重写 Go fake 演示和集成测试场景，删除残留的旧卡片、计划、终审、报告提示词和无调用组件。README 与架构文档随最终实现更新。
 
 阶段 1 所迁出的测试资产为 control-plane、demo、execution、offline、shutdown、startup、thread、web 八份系统测试；旧 config、service、closed-loop 和 migration 测试随旧实现删除。目录迁移不涉及业务数据迁移。
 
-第 1 阶段已完成并通过验收，范围与验证记录见 [清理旧执行实现与兼容分支](../implemented/2026-11-16-legacy-runtime-cleanup.md)。第 2～5 阶段尚未实现。
+第 1 阶段和 2A 已完成并通过验收，范围与记录见 [清理旧执行实现与兼容分支](../implemented/2026-11-16-legacy-runtime-cleanup.md)、[注册与项目配置解耦](../implemented/2026-11-16-agent-project-configuration.md)。2B、2C 和第 3～5 阶段尚未实现。
 
 当前五阶段计划与验收不包含独立执行详情、全部历史工作展示、原始日志浏览、代码 diff 或附件界面。是否加入这些能力需要先讨论其用户需求与范围。内部执行记录的持久化仍服务于已经确认的恢复与诊断行为。
 

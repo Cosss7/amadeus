@@ -1,143 +1,137 @@
-import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
-import { once } from 'node:events';
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
-import { createServer } from 'node:net';
+import { readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
-const ROOT = fileURLToPath(new URL('../..', import.meta.url));
+import { test } from 'node:test';
+import type { LocalConfig } from '../../apps/cli/src/local-node.ts';
+import { fixture, freePort, json, ROOT, waitFor } from './helpers.ts';
 
-test('新项目授权热更新保留活动实例，统一启动优雅停止并保留原项目', async () => {
-  const server = createServer();
-  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
-  const address = server.address();
-  assert.ok(address && typeof address === 'object');
-  const port = address.port;
-  await new Promise<void>((resolve) => server.close(() => resolve()));
-  mkdirSync(path.join(ROOT, '.build'), { recursive: true });
-  const directory = mkdtempSync(path.join(ROOT, '.build', 'startup-'));
-  const configPath = path.join(directory, 'tinad.json');
-  const db = path.join(directory, 'control.db');
+interface State {
+  localNodeId: string;
+  projects: Array<{ id: string; nodeId: string }>;
+  nodes: Array<{ id: string; ready: boolean; projects: Array<{ id: string; repository: string }> }>;
+}
+
+test('统一启动与新项目授权不改注册配置，不扩大 roots，重启后保持绑定', async (t) => {
+  const env = fixture(t, 'startup');
+  const port = await freePort();
   const base = `http://127.0.0.1:${port}`;
-  let log = '';
-  let failure: Error | null = null;
-  const start = () => {
-    const child = spawn(
-      process.execPath,
-      [
-        'apps/cli/src/main.ts',
-        'up',
-        '--addr',
-        `127.0.0.1:${port}`,
-        '--db',
-        db,
-        '--node-config',
-        configPath,
-        '--engine',
-        'fake',
-      ],
-      { cwd: ROOT, stdio: ['ignore', 'pipe', 'pipe'] },
-    );
-    child.on('error', (error) => {
-      failure = error;
-    });
-    child.stdout.on('data', (data: Buffer) => {
-      log += data.toString();
-    });
-    child.stderr.on('data', (data: Buffer) => {
-      log += data.toString();
-    });
-    return child;
-  };
+  const configPath = path.join(env.directory, 'tinad.json');
+  const repository = path.resolve(ROOT);
+  const start = () =>
+    env.launch(process.execPath, [
+      'apps/cli/src/main.ts',
+      'up',
+      '--addr',
+      `127.0.0.1:${port}`,
+      '--db',
+      path.join(env.directory, 'control.db'),
+      '--node-config',
+      configPath,
+      '--work-dir',
+      repository,
+      '--engine',
+      'fake',
+    ]);
   let child = start();
-  const stop = async () => {
-    if (child.exitCode !== null || child.signalCode !== null) return;
-    const done = once(child, 'exit');
+  const stopCli = async () => {
+    if (child.child.exitCode !== null || child.child.signalCode !== null || child.failure()) return child.closed;
     try {
-      const config = JSON.parse(readFileSync(configPath, 'utf8'));
+      const config = JSON.parse(readFileSync(configPath, 'utf8')) as LocalConfig;
       config.stopping = true;
       writeFileSync(configPath, JSON.stringify(config));
     } catch {
-      child.kill();
+      child.child.kill();
     }
-    const timer = setTimeout(() => child.kill(), 10_000);
-    await done;
-    clearTimeout(timer);
-  };
-  const request = async (url: string, body?: unknown, method = 'POST'): Promise<any> => {
-    const response = await fetch(
-      base + url,
-      body === undefined ? {} : { method, headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) },
-    );
-    assert.ok(response.ok, await response.clone().text());
-    return await response.json();
-  };
-  const wait = async <T>(probe: () => Promise<T | undefined>): Promise<T> => {
-    const end = Date.now() + 12_000;
-    for (;;) {
-      if (failure) throw failure;
-      if (child.exitCode !== null) throw new Error(log);
-      const value = await probe();
-      if (value !== undefined) return value;
-      if (Date.now() > end) throw new Error(log);
-      await new Promise((resolve) => setTimeout(resolve, 50));
+    const timer = setTimeout(() => child.child.kill(), 10000);
+    try {
+      await child.closed;
+    } finally {
+      clearTimeout(timer);
     }
   };
+  const ready = () =>
+    waitFor(async () => {
+      if (child.failure()) throw child.failure();
+      if (child.child.exitCode !== null) throw new Error(child.log());
+      try {
+        const state = await json<State>(base, '/api/state');
+        return state.nodes.some((node) => node.ready) ? state : undefined;
+      } catch {
+        return undefined;
+      }
+    }, 'CLI readiness');
   try {
-    await wait(async () => {
-      try {
-        return (await request('/api/state')).nodes.some((node: any) => node.ready) ? true : undefined;
-      } catch {
-        return undefined;
-      }
+    const initial = await ready();
+    assert.ok(initial.localNodeId);
+    assert.deepEqual(initial.projects, []);
+    assert.deepEqual(await json(base, '/api/agents'), []);
+    const config = JSON.parse(readFileSync(configPath, 'utf8')) as LocalConfig;
+    assert.deepEqual(config.roots, [repository]);
+    assert.equal(config.dsh, undefined);
+    await json(base, '/api/agents', {
+      name: 'dsh',
+      engineId: 'dsh',
+      model: 'first-model',
+      options: { maxTokens: 4096 },
     });
-    const projectId = 'proj-website';
-    const agents = await request('/api/projects/' + projectId + '/agents');
-    const router = agents.find((agent: any) => agent.role === 'router');
-    await request(
-      '/api/projects/' + projectId + '/agents/' + router.id,
-      { ...router, options: { delayMs: -1 } },
-      'PUT',
-    );
-    const demand = await request('/api/cards', { projectId, title: '授权重载期间保持运行' });
-    const queued = await request('/api/plans', { projectId, taskId: demand.id });
-    const before = await wait(async () => {
-      const detail = await request(`/api/runs/${queued.run.id}?project=${projectId}`);
-      return detail.run.state === 'running' ? detail.run : undefined;
+    await json(base, '/api/agents', {
+      name: 'helper',
+      engineId: 'dsh',
+      model: 'second-model',
+      options: { maxTokens: 8192 },
     });
-    const created = await request('/api/projects', { name: '启动后新建项目' });
-    await wait(async () =>
-      (await request('/api/state')).nodes.some(
-        (node: any) => node.ready && node.agents.some((agent: any) => agent.projectId === created.id),
-      )
+    const registered = await json(base, '/api/agents');
+    const created = await json<{ id: string; nodeId: string }>(base, '/api/projects', { name: '本机项目', repository });
+    assert.equal(created.nodeId, config.nodeId);
+    await waitFor(async () => {
+      const state = await json<State>(base, '/api/state');
+      return state.nodes.some((node) => node.ready && node.projects.some((project) => project.id === created.id))
         ? true
-        : undefined,
-    );
-    const after = await request(`/api/runs/${queued.run.id}?project=${projectId}`);
-    assert.equal(after.run.state, 'running');
-    assert.equal(after.run.instanceId, before.instanceId);
-    await request(`/api/runs/${queued.run.id}/cancel`, { projectId, reason: '热更新完成' });
-    await wait(async () =>
-      (await request(`/api/runs/${queued.run.id}?project=${projectId}`)).run.state === 'cancelled' ? true : undefined,
-    );
-    await stop();
-    assert.equal(child.exitCode, 0, log);
-    child = start();
-    await wait(async () => {
-      try {
-        return (await request('/api/state')).nodes.some((node: any) => node.ready) ? true : undefined;
-      } catch {
-        return undefined;
-      }
+        : undefined;
+    }, 'new project authorization');
+    const outside = await json<{ id: string }>(base, '/api/projects', {
+      name: 'roots 外的项目',
+      repository: path.dirname(repository),
     });
-    const restored = await request(`/api/runs/${queued.run.id}?project=${projectId}`);
-    assert.equal(restored.run.state, 'cancelled');
-    assert.equal(restored.run.instanceId, before.instanceId);
-    assert.ok((await request('/api/state')).projects.some((project: any) => project.id === created.id));
+    const remote = await json<{ id: string }>(base, '/api/projects', {
+      name: '其他节点的项目',
+      repository,
+      nodeId: 'offline-remote',
+    });
+    const redirectedPath = path.join(env.directory, 'outside-link');
+    symlinkSync(path.dirname(repository), redirectedPath, 'junction');
+    const redirected = await json<{ id: string }>(base, '/api/projects', {
+      name: '链接指向 roots 外的项目',
+      repository: redirectedPath,
+    });
+    const second = await json<{ id: string }>(base, '/api/projects', { name: '第二个本机项目', repository });
+    const synchronized = await waitFor(async () => {
+      const state = await json<State>(base, '/api/state');
+      const node = state.nodes.find((node) => node.id === config.nodeId);
+      return node?.projects.some((project) => project.id === second.id) ? node : undefined;
+    }, 'authorization refresh');
+    assert.deepEqual(synchronized.projects.map((project) => project.id).sort(), [created.id, second.id].sort());
+    assert.ok(
+      !synchronized.projects.some(
+        (project) => project.id === outside.id || project.id === remote.id || project.id === redirected.id,
+      ),
+    );
+    const updated = JSON.parse(readFileSync(configPath, 'utf8')) as LocalConfig;
+    assert.deepEqual(updated.roots, config.roots);
+    assert.equal(updated.nodeId, config.nodeId);
+    assert.deepEqual(await json(base, '/api/agents'), registered);
+    await stopCli();
+    assert.equal(child.child.exitCode, 0, child.log());
+    child = start();
+    const restored = await ready();
+    assert.equal(restored.localNodeId, config.nodeId);
+    assert.deepEqual(await json(base, '/api/agents'), registered);
+    assert.deepEqual(
+      restored.projects.map((project) => project.id).sort(),
+      [created.id, outside.id, remote.id, redirected.id, second.id].sort(),
+    );
+    assert.deepEqual((JSON.parse(readFileSync(configPath, 'utf8')) as LocalConfig).roots, config.roots);
   } finally {
-    await stop();
-    assert.ok(directory.startsWith(path.join(ROOT, '.build') + path.sep));
-    rmSync(directory, { recursive: true, force: true });
+    await stopCli();
   }
 });

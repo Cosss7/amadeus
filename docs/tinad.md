@@ -2,7 +2,7 @@
 
 配置或修改节点接入、执行资源、引擎和本机权限时读取本文。系统边界见 [架构入口](architecture.md)；消息定义见 [执行协议](execution-protocol.md)，引擎操作语义见 [适配契约](engine-adapter-contract.md)。
 
-tinad 执行已授权的 Agent 请求，管理本机资源与执行事实，不持有项目业务库。Router 和 Worker 使用相同的接入方式。
+tinad 管理本机引擎、项目仓库授权与执行资源，不持有项目业务库。当前 2A 阶段通过控制面完成节点登记、心跳和引擎可用性展示，尚未接通 Thread、Post 或引擎工作的产品入口。本文中的派发、会话、工作区、取消和恢复描述已保留并由模块测试验证的底层机制。
 
 ## 内部结构
 
@@ -19,30 +19,30 @@ flowchart TB
   PROC --> DSH
 ```
 
-连接层接收控制面的执行命令，并回传带稳定身份的事实。执行管理检查本机授权与容量，选择会话实例并记录命令；注册表按引擎类型选择工厂，公共进程监管负责 tinad 持有的进程与工具工作负载。
+连接层实现登记、心跳、命令接收和事实回传；当前控制面使用登记与心跳。执行管理检查本机授权与容量，选择会话实例并记录命令；注册表按引擎类型选择工厂，公共进程监管负责 tinad 持有的进程与工具工作负载。
 
 工厂、会话和原生句柄的职责及复用规则见 [适配契约的注册与复用](engine-adapter-contract.md#2-注册与复用)。
 
 ## 本机授权与配置
 
-配置包含 nodeId、name、url（ws/wss 执行端点）、私有 token、database、maxConcurrent、roots，以及本机允许的 agents（id/projectId/role/engineId）。token 只用于本机私有配置与握手 Authorization 头，不进入注册消息或普通日志。
+配置包含 nodeId、name、url（ws/wss 执行端点）、私有 token、database、maxConcurrent、roots，以及本机允许的 projects（id/repository）。token 只用于本机私有配置与握手 Authorization 头，不进入注册消息或普通日志。
 
-请求中的工作目录经真实路径解析后，必须处于 roots 内；Agent、项目及引擎绑定必须匹配本机清单。roots 限制工作目录选择，工具进程仍以当前操作系统用户身份运行。
+派发的 projectId 必须在 projects 中，config.cwd 经真实路径解析后必须与该项目授权仓库指向同一目录，并处于 roots 内；同一 roots 下的其他仓库不能借用该项目授权。引擎必须已在节点登记且可用。注册 Agent ID 不进入本机授权清单；工具进程仍以当前操作系统用户身份运行。
 
-控制面保存 Agent 的项目角色和执行绑定，本机配置保存机器所有者授予的执行权限。注册时两者必须匹配，登记流程见 [控制面身份登记](control-plane.md#节点身份与执行绑定)。
+控制面保存用户注册的独立 Agent 配置，以及项目仓库和执行位置；本机配置保存机器所有者授予的项目仓库执行权限。登记只报告节点身份、引擎探测结果和项目授权，不创建或改写注册 Agent，见 [控制面项目服务](control-plane.md)。
 
 ```json
 {
-  "nodeId": "server-1", "name": "Server Worker",
+  "nodeId": "server-1", "name": "Server",
   "url": "ws://CONTROL_HOST:7801/ws/tinad",
   "token": "REPLACE_WITH_PRIVATE_RANDOM_TOKEN_32_CHARS_OR_LONGER",
   "database": "/var/lib/tina/tinad.db", "maxConcurrent": 2,
   "roots": ["/srv/work"],
-  "agents": [{"id": "worker-proj-website", "projectId": "proj-website", "role": "worker", "engineId": "fake"}]
+  "projects": [{"id": "proj-website", "repository": "/srv/work/website"}]
 }
 ```
 
-roots 和 agents 的文件变更会热更新并重新注册，已授权活动继续执行；身份、连接或引擎启动配置变化需要重启。CLI 的 autoProjects 选项负责同步本机项目授权，其使用方式见 [本地运行](../README.md#本地运行)。独立 tinad 按明确配置的清单接收请求。
+roots 和 projects 的文件变更会热更新并重新注册，已授权活动继续执行；身份、连接或引擎启动配置变化需要重启。CLI 的 autoProjects 选项负责将绑定本机的项目仓库同步到本机授权清单，不写入 Agent 注册配置，使用方式见 [本地运行](../README.md#本地运行)。独立 tinad 使用明确配置的清单。
 
 Windows CLI 从 `.build` 读取构建产物，在 `%LOCALAPPDATA%/Tina/runtime/` 按规范化仓库身份和二进制内容哈希生成运行快照。通过新文件写入程序字节，避免将仓库继承的 Low 完整性标签复制到运行镜像；已有快照在运行前核对文件类型与内容哈希。CLI 检查启动者完整性，并用快照中的 tinad 检查实际执行身份，然后启动控制面和节点。非 Windows 保留原构建路径。
 
@@ -50,9 +50,9 @@ Windows CLI 从 `.build` 读取构建产物，在 `%LOCALAPPDATA%/Tina/runtime/`
 
 ## 持久执行与连接恢复
 
-执行数据库与控制面库独立，以 TINJ application_id 标识归属，保存 command 与 outbox 两类记录。独占文件锁防止多个 tinad 同时拥有同一份日志。
+执行数据库与控制面库独立，以 TINJ application_id 标识归属，保存 command、outbox 和 workspace 记录。独占文件锁防止多个 tinad 同时拥有同一份日志。
 
-命令身份在创建会话或提交输入之前持久登记。outbox 中的消息保留稳定 ID，控制面持久确认后才删除；命令账本继续保留，用于后续去重。线协议的重复投递及确认规则见 [执行协议](execution-protocol.md#5-重复断连与恢复规则)。
+命令身份在创建会话或提交输入之前持久登记。outbox 中的消息保留稳定 ID，收到接收端持久确认的 ack 后才删除；命令账本继续保留，用于后续去重。当前控制面尚未接通执行事实接收与持久确认，相关可靠性由 runtime 模块测试验证。线协议的重复投递及确认规则见 [执行协议](execution-protocol.md#5-重复断连与恢复规则)。
 
 连接的生命周期独立于引擎活动：断连时暂存执行事实，重连后补传。服务重启后，缺少终态的旧命令记录为 unknown，并保留待核查容量；对账机制见 [重复、断连与恢复规则](execution-protocol.md#5-重复断连与恢复规则)。
 
@@ -60,15 +60,15 @@ Windows CLI 从 `.build` 读取构建产物，在 `%LOCALAPPDATA%/Tina/runtime/`
 
 ## 任务工作区与交付
 
-带 workspace 的 Worker 派发以 config.cwd 指定已授权 Git 仓库根目录。tinad 在执行账本中先保存工作区资源，再在仓库 `.tina/worktrees/` 下按项目和任务的稳定散列创建 detached worktree，记录初始 HEAD。资源记录和实际目录、Git 公共目录均须匹配；缺失或被重定向的旧工作区明确拒绝，不覆盖既有文件。
+带 workspace 的底层派发以 config.cwd 指定已授权 Git 仓库根目录。tinad 在执行账本中先保存工作区资源，再在仓库 `.tina/worktrees/` 下按项目和 workspace ID 的稳定散列创建 detached worktree，记录初始 HEAD。资源记录和实际目录、Git 公共目录均须匹配；缺失或被重定向的已有工作区明确拒绝，不覆盖既有文件。Thread 保存后独立准备 worktree 的流程尚未接通。
 
-每次 Run 使用独立 `.tina/deliveries/` 子目录保存输出，实际 worktree 和输出目录追加到引擎输入。后续重做使用同一个 worktree，可在新会话继续，也可按原生能力恢复。任务工作区与未确认执行的容量约束独立于进程是否仍在线。
+每次底层执行使用按 runId 区分的 `.tina/deliveries/` 子目录保存输出，实际 worktree 和输出目录追加到引擎输入。相同项目和 workspace ID 可复用已有 worktree；会话能否恢复仍取决于真实原生句柄。工作区与未确认执行的容量约束独立于进程是否仍在线。
 
-依赖准备属于 Worker 在实际工作区中的按需执行步骤。Router 的建议随任务背景进入输入，Worker 结合仓库已有约定和验证需要决定复用或安装，准备与验证工具进程沿用同一监管与事实回传路径。tinad 不为每个 worktree 固定运行包安装命令，不要求专用项目配置；各任务保留自己的安装布局，本地源码链接必须指向本工作区，可使用包管理器共享缓存。
+runtime 不为每个 worktree 固定运行包安装命令；环境准备由实际执行者结合仓库约定处理。当前工作区派发仍附带旧交付目录、验证文件和结构化报告提示词，后续统一执行链路会替换这些内部约束，不据此增加首版 Thread 的交付界面要求。
 
 引擎及工具清理确认后，tinad 使用临时 Git index 收集相对初始 HEAD 的累计 diff，包含新增、删除、已提交与未提交改动，不改变执行者原 index。`.tina` 输出目录不进入补丁。仅收集本次输出目录中的普通 UTF-8 txt/log/md/json、PNG/JPEG；拒绝链接和错误图片类型。diff 与文件合计不超过 2 MiB、最多 16 个文件，采集问题以 Delivery.diagnostic 明示。
 
-Delivery 作为执行事实与原始模型 output 分开，保存在命令与 outbox 中，随 Result 可靠回传。repository 保留原 dispatch.config.cwd 标识供控制面对照，cwd 记录实际任务目录；本机路径授权和 Git 归属按规范化路径验证。无法确认停止时保留交付不完整诊断，既不采集稳定快照，也不解锁未知执行。
+Delivery 作为执行事实与原始模型 output 分开，保存在命令与 outbox 中，随 Result 回传。repository 保留原 dispatch.config.cwd 标识供接收端对照，cwd 记录实际工作目录；本机路径授权和 Git 归属按规范化路径验证。无法确认停止时保留交付不完整诊断，既不采集稳定快照，也不解锁未知执行。当前产品没有 Delivery 查询或展示入口。
 
 Git 可执行文件可通过本机 `TINA_GIT_BIN` 绝对路径指定。Windows 默认优先使用标准 Git for Windows 的 `Git/cmd/git.exe`，否则从 PATH 查找；Git 命令以独立参数执行。
 
@@ -96,7 +96,9 @@ fake 提供可人工控制的会话和 scripted 演示模式。每个会话独�
 
 dsh 适配模块直接驱动原生 stdio JSON-RPC，每个会话使用独立引擎进程。本机配置的 dsh.command 是可执行文件与独立参数数组，可设置 profile/provider/model/home；控制面请求不能替换可执行文件或凭据。
 
-原生事件确认会话后，适配器发布真实句柄。恢复调用 session/resume，同时核对原持久目录与工作目录。初始化时使用缺少必要参数的请求检查方法是否存在，该请求不创建会话或发送输入：0.2.0-rc.2 缺少该方法，句柄记录 resume=false；0.2.2-rc.1 提供该方法。
+节点启动时调用各驱动的 Probe，把 available、version、capabilities 和 diagnostic 放入引擎登记。dsh 未配置命令或找不到启动程序时报告不可用；Probe 成功只证明启动程序等基本条件，并说明认证与模型访问仍需在实际执行时验证，不能把配置保存或节点上线当作完整引擎执行验收。
+
+原生事件确认会话后，适配器发布真实句柄。恢复调用 session/resume，同时核对原持久目录与工作目录。初始化时使用缺少必要参数的请求检查方法是否存在，该请求不创建会话或发送输入；方法缺失时，真实句柄记录 resume=false，后续恢复明确拒绝。
 
 dsh 适配器发布 process 取消能力：先尝试原生 shutdown，再用公共进程监管确认引擎及工具退出。历史保留，运行实例被释放，续跑需要恢复原生会话。交互回复等操作按会话实际能力开放。
 

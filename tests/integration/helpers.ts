@@ -1,0 +1,140 @@
+import assert from 'node:assert/strict';
+import { spawn, type ChildProcess } from 'node:child_process';
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { createServer } from 'node:net';
+import path from 'node:path';
+import type { TestContext } from 'node:test';
+import { fileURLToPath } from 'node:url';
+
+export const ROOT = fileURLToPath(new URL('../..', import.meta.url));
+const EXE = process.platform === 'win32' ? '.exe' : '';
+
+export interface RunningProcess {
+  child: ChildProcess;
+  log: () => string;
+  failure: () => Error | undefined;
+  closed: Promise<void>;
+}
+
+export async function stop(process: RunningProcess): Promise<void> {
+  if (process.child.exitCode === null && process.child.signalCode === null && !process.failure()) process.child.kill();
+  let timeout: ReturnType<typeof setTimeout> | undefined;
+  try {
+    await Promise.race([
+      process.closed,
+      new Promise<never>((_, reject) => {
+        timeout = setTimeout(
+          () => reject(new Error(`Process ${process.child.pid} did not stop: ${process.log()}`)),
+          10000,
+        );
+      }),
+    ]);
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+export async function freePort(): Promise<number> {
+  const server = createServer();
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const address = server.address();
+  assert.ok(address && typeof address === 'object');
+  const port = address.port;
+  await new Promise<void>((resolve) => server.close(() => resolve()));
+  return port;
+}
+
+export async function waitFor<T>(
+  probe: () => Promise<T | undefined>,
+  label: string | (() => string),
+  timeoutMs = 12000,
+): Promise<T> {
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    const value = await probe();
+    if (value !== undefined) return value;
+    if (Date.now() > deadline) throw new Error(`Timed out: ${typeof label === 'function' ? label() : label}`);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+}
+
+export async function response(base: string, endpoint: string, body?: unknown, method = 'POST'): Promise<Response> {
+  return fetch(
+    base + endpoint,
+    body === undefined
+      ? { signal: AbortSignal.timeout(3000) }
+      : {
+          method,
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify(body),
+          signal: AbortSignal.timeout(3000),
+        },
+  );
+}
+
+export async function json<T>(base: string, endpoint: string, body?: unknown, method = 'POST'): Promise<T> {
+  const result = await response(base, endpoint, body, method);
+  assert.ok(result.ok, `${endpoint}: ${result.status} ${await result.clone().text()}`);
+  return result.json() as Promise<T>;
+}
+
+export function fixture(t: TestContext, label: string) {
+  const parent = path.resolve(ROOT, '.build');
+  mkdirSync(parent, { recursive: true });
+  const directory = mkdtempSync(path.join(parent, label + '-'));
+  const processes: RunningProcess[] = [];
+  t.after(async () => {
+    await Promise.all(processes.map(stop));
+    assert.equal(path.dirname(path.resolve(directory)), parent);
+    rmSync(directory, { recursive: true, force: true });
+  });
+  const launch = (executable: string, args: string[]): RunningProcess => {
+    const child = spawn(executable, args, { cwd: ROOT, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+    let log = '';
+    let failure: Error | undefined;
+    child.on('error', (error) => {
+      failure = error;
+    });
+    child.stdout?.on('data', (chunk: Buffer) => {
+      log += chunk.toString('utf8');
+    });
+    child.stderr?.on('data', (chunk: Buffer) => {
+      log += chunk.toString('utf8');
+    });
+    const process = {
+      child,
+      log: () => log,
+      failure: () => failure,
+      closed: new Promise<void>((resolve) => child.once('close', () => resolve())),
+    };
+    processes.push(process);
+    return process;
+  };
+  return {
+    directory,
+    launch,
+    binary: (name: string) => path.join(ROOT, '.build', name + EXE),
+    async startControl(port: number, filename = path.join(directory, 'control.db')) {
+      const base = `http://127.0.0.1:${port}`;
+      const process = launch(path.join(ROOT, '.build', 'control-plane' + EXE), [
+        '-addr',
+        `127.0.0.1:${port}`,
+        '-db',
+        filename,
+      ]);
+      await waitFor(
+        async () => {
+          if (process.failure()) throw process.failure();
+          if (process.child.exitCode !== null) throw new Error(process.log());
+          try {
+            return (await fetch(base + '/health', { signal: AbortSignal.timeout(1000) })).ok ? true : undefined;
+          } catch {
+            return undefined;
+          }
+        },
+        () => 'Control plane did not start: ' + process.log(),
+      );
+      return { ...process, base };
+    },
+  };
+}

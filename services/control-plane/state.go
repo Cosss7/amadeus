@@ -74,14 +74,14 @@ type Snapshot struct {
 	Nodes   []NodeView `json:"nodes"`
 }
 type NodeView struct {
-	ID         string                 `json:"id"`
-	Name       string                 `json:"name"`
-	Version    string                 `json:"version"`
-	Online     bool                   `json:"online"`
-	LastSeenAt time.Time              `json:"lastSeenAt"`
-	Ready      bool                   `json:"ready"`
-	Agents     []p.AgentRegistration  `json:"agents"`
-	Engines    []p.EngineRegistration `json:"engines"`
+	ID         string                   `json:"id"`
+	Name       string                   `json:"name"`
+	Version    string                   `json:"version"`
+	Online     bool                     `json:"online"`
+	LastSeenAt time.Time                `json:"lastSeenAt"`
+	Ready      bool                     `json:"ready"`
+	Projects   []p.ProjectAuthorization `json:"projects"`
+	Engines    []p.EngineRegistration   `json:"engines"`
 }
 
 func (h *Hub) Snapshot() Snapshot {
@@ -89,10 +89,10 @@ func (h *Hub) Snapshot() Snapshot {
 	defer h.mu.Unlock()
 	s := Snapshot{Version: version, Now: h.now(), Nodes: []NodeView{}}
 	for _, n := range h.nodes {
-		view := NodeView{ID: n.ID, Name: n.Name, Version: n.Version, Online: n.Online, LastSeenAt: n.LastSeenAt, Agents: []p.AgentRegistration{}, Engines: []p.EngineRegistration{}}
+		view := NodeView{ID: n.ID, Name: n.Name, Version: n.Version, Online: n.Online, LastSeenAt: n.LastSeenAt, Projects: []p.ProjectAuthorization{}, Engines: []p.EngineRegistration{}}
 		if n.Registration != nil {
-			view.Agents = n.Registration.Agents
-			view.Engines = n.Registration.Engines
+			view.Projects = append(view.Projects, n.Registration.Projects...)
+			view.Engines = append(view.Engines, n.Registration.Engines...)
 		}
 		view.Ready = n.Online && h.peers[n.ID] != nil
 		s.Nodes = append(s.Nodes, view)

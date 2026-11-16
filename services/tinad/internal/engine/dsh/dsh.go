@@ -44,7 +44,10 @@ func (d *Driver) Probe(ctx context.Context, config p.SessionConfig) (engine.Prob
 	if configErr := validateConfig(config); configErr != nil {
 		return engine.Probe{Diagnostic: configErr.Error(), Capabilities: caps}, nil
 	}
-	return engine.Probe{Available: err == nil, Version: "stdio-v1", Diagnostic: fmt.Sprint(err), Capabilities: caps}, nil
+	if err != nil {
+		return engine.Probe{Version: "stdio-v1", Diagnostic: err.Error(), Capabilities: caps}, nil
+	}
+	return engine.Probe{Available: true, Version: "stdio-v1", Diagnostic: "launch program is available; authentication and model access are verified during execution", Capabilities: caps}, nil
 }
 func (d *Driver) Create(ctx context.Context, o engine.OpenOptions) (engine.Session, error) {
 	return d.open(ctx, o, nil)

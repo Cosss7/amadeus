@@ -7,7 +7,7 @@ import (
 	"strings"
 )
 
-const Version = 2
+const Version = 3
 
 // WorkspaceRequest selects a durable task workspace on the authorized repository.
 type WorkspaceRequest struct {

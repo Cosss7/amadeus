@@ -1,19 +1,17 @@
 import { randomBytes, randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, writeFileSync, renameSync, rmSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  realpathSync,
+  statSync,
+  writeFileSync,
+  renameSync,
+  rmSync,
+} from 'node:fs';
 import path from 'node:path';
 import { hostname } from 'node:os';
 
-export interface Agent {
-  id: string;
-  projectId: string;
-  name: string;
-  role: string;
-  engineId: string;
-  nodeId: string;
-  cwd: string;
-  model?: string;
-  options?: Record<string, unknown>;
-}
 export interface LocalConfig {
   nodeId: string;
   name: string;
@@ -22,7 +20,7 @@ export interface LocalConfig {
   database: string;
   maxConcurrent: number;
   roots: string[];
-  agents: Array<{ id: string; projectId: string; role: string; engineId: string }>;
+  projects: Array<{ id: string; repository: string }>;
   autoProjects?: boolean;
   stopping?: boolean;
   dsh?: { command: string[]; profile: string; provider: string; model: string; home?: string };
@@ -48,13 +46,15 @@ export function prepareConfig(filename: string, base: string, workDir: string, e
         database: path.join(path.dirname(filename), path.basename(filename, '.json') + '.db'),
         maxConcurrent: 4,
         roots: [workDir],
-        agents: [],
+        projects: [],
         autoProjects: true,
       };
   config.url = base.replace(/^http/, 'ws') + '/ws/tinad';
   config.stopping = false;
+  if (!Array.isArray(config.projects)) throw new Error('Node configuration requires a projects list');
   const dshBin = process.env.TINA_DSH_BIN;
-  if (dshBin)
+  if (engine === 'fake') delete config.dsh;
+  else if (dshBin)
     config.dsh = {
       command: [process.execPath, path.resolve(dshBin)],
       profile: process.env.TINA_DSH_PROFILE || 'sdk-minimal',
@@ -67,7 +67,26 @@ export function prepareConfig(filename: string, base: string, workDir: string, e
   saveConfig(filename, config);
   return config;
 }
-export async function synchronizeProjects(filename: string, base: string, engine?: string): Promise<void> {
+function authorizedRepository(repository: string, roots: string[]): boolean {
+  try {
+    if (!path.isAbsolute(repository) || !statSync(repository).isDirectory()) return false;
+    const resolved = realpathSync(repository);
+    return roots.some((root) => {
+      try {
+        const relative = path.relative(realpathSync(root), resolved);
+        return (
+          relative === '' || (relative !== '..' && !relative.startsWith('..' + path.sep) && !path.isAbsolute(relative))
+        );
+      } catch {
+        return false;
+      }
+    });
+  } catch {
+    return false;
+  }
+}
+
+export async function synchronizeProjects(filename: string, base: string): Promise<void> {
   const config = JSON.parse(readFileSync(filename, 'utf8')) as LocalConfig;
   if (!config.autoProjects || config.stopping) return;
   const request = async <T>(endpoint: string, init?: RequestInit): Promise<T> => {
@@ -79,36 +98,16 @@ export async function synchronizeProjects(filename: string, base: string, engine
     if (!response.ok) throw new Error(`Local enrollment failed (${response.status}): ${await response.text()}`);
     return (await response.json()) as T;
   };
-  const state = await request<{ projects: Array<{ id: string }> }>('/api/state');
-  const grants: LocalConfig['agents'] = [];
-  for (const project of state.projects) {
-    const agents = await request<Agent[]>(`/api/projects/${encodeURIComponent(project.id)}/agents`);
-    for (let agent of agents) {
-      if (agent.nodeId && agent.nodeId !== config.nodeId) continue;
-      const selectedEngine = engine || agent.engineId;
-      if (selectedEngine !== 'fake' && (selectedEngine !== 'dsh' || !config.dsh)) continue;
-      if (!agent.nodeId || agent.engineId !== selectedEngine) {
-        agent = await request<Agent>(
-          `/api/projects/${encodeURIComponent(project.id)}/agents/${encodeURIComponent(agent.id)}`,
-          {
-            method: 'PUT',
-            body: JSON.stringify({
-              ...agent,
-              nodeId: config.nodeId,
-              cwd: agent.nodeId ? agent.cwd : config.roots[0],
-              engineId: selectedEngine,
-            }),
-          },
-        );
-      }
-      grants.push({ id: agent.id, projectId: project.id, role: agent.role, engineId: agent.engineId });
-    }
-  }
-  if (JSON.stringify(config.agents) !== JSON.stringify(grants)) {
-    // A shutdown or a manual configuration edit may have arrived during HTTP I/O.
-    const latest = JSON.parse(readFileSync(filename, 'utf8')) as LocalConfig;
-    if (latest.stopping || !latest.autoProjects || latest.nodeId !== config.nodeId) return;
-    latest.agents = grants;
+  const state = await request<{ projects: Array<{ id: string; nodeId: string; repository: string }> }>('/api/state');
+  // A shutdown or a manual authorization edit may have arrived during HTTP I/O.
+  const latest = JSON.parse(readFileSync(filename, 'utf8')) as LocalConfig;
+  if (latest.stopping || !latest.autoProjects || latest.nodeId !== config.nodeId) return;
+  const grants = state.projects
+    .filter((project) => project.nodeId === latest.nodeId && authorizedRepository(project.repository, latest.roots))
+    .map(({ id, repository }) => ({ id, repository }))
+    .sort((left, right) => left.id.localeCompare(right.id));
+  if (JSON.stringify(latest.projects) !== JSON.stringify(grants)) {
+    latest.projects = grants;
     saveConfig(filename, latest);
   }
 }

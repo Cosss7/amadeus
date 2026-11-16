@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -55,17 +56,12 @@ func main() {
 		}
 	}
 	registry := &engine.Registry{}
-	fakeDriver := fake.NewScripted()
-	if err := registry.Register(fakeDriver); err != nil {
-		log.Fatal(err)
-	}
-	engines := []p.EngineRegistration{{ID: "fake", Version: "scripted-v1", Capabilities: fakeDriver.Definition().Capabilities}}
-	if len(config.Dsh.Command) > 0 {
-		driver := &dsh.Driver{Options: config.Dsh}
+	var engines []p.EngineRegistration
+	for _, driver := range []engine.Driver{fake.NewScripted(), &dsh.Driver{Options: config.Dsh}} {
 		if err := registry.Register(driver); err != nil {
 			log.Fatal(err)
 		}
-		engines = append(engines, p.EngineRegistration{ID: "dsh", Version: "stdio-v1", Capabilities: driver.Definition().Capabilities})
+		engines = append(engines, probeEngine(context.Background(), driver))
 	}
 	node, err := runtime.New(config.Config, registry, engines)
 	if err != nil {
@@ -89,7 +85,9 @@ func main() {
 			}
 			seen = string(data)
 			var next fileConfig
-			if err := json.Unmarshal(data, &next); err != nil {
+			decoder := json.NewDecoder(bytes.NewReader(data))
+			decoder.DisallowUnknownFields()
+			if err := decoder.Decode(&next); err != nil {
 				log.Printf("Read updated authorization: %v", err)
 				continue
 			}
@@ -101,7 +99,7 @@ func main() {
 				log.Printf("Node identity, connection or engine launch changes require a restart")
 				continue
 			}
-			if err := node.UpdateAuthorization(next.Roots, next.Agents); err != nil {
+			if err := node.UpdateAuthorization(next.Roots, next.Projects); err != nil {
 				log.Printf("Update local authorization: %v", err)
 			}
 		}
@@ -138,4 +136,16 @@ func main() {
 		log.Printf("tinad stopped: %v", runErr)
 		os.Exit(1)
 	}
+}
+
+func probeEngine(ctx context.Context, driver engine.Driver) p.EngineRegistration {
+	definition := driver.Definition()
+	probe, err := driver.Probe(ctx, p.SessionConfig{EngineID: definition.ID, Cwd: "."})
+	registration := p.EngineRegistration{ID: definition.ID, Version: probe.Version, Capabilities: probe.Capabilities, Available: probe.Available, Diagnostic: probe.Diagnostic}
+	if err != nil {
+		registration.Available = false
+		registration.Diagnostic = err.Error()
+		registration.Capabilities = definition.Capabilities
+	}
+	return registration
 }

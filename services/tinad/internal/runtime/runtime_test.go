@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
@@ -20,7 +21,7 @@ import (
 
 func testConfig(t *testing.T) Config {
 	directory := t.TempDir()
-	return Config{NodeID: "node", Name: "local", Database: filepath.Join(directory, "journal.db"), MaxConcurrent: 2, Roots: []string{directory}, Agents: []p.AgentRegistration{{ID: "agent", ProjectID: "project", Role: "worker", EngineID: "fake"}}}
+	return Config{NodeID: "node", Name: "local", Database: filepath.Join(directory, "journal.db"), MaxConcurrent: 2, Roots: []string{directory}, Projects: []p.ProjectAuthorization{{ID: "project", Repository: directory}}}
 }
 func testRuntime(t *testing.T, config Config) *Runtime {
 	t.Helper()
@@ -29,7 +30,7 @@ func testRuntime(t *testing.T, config Config) *Runtime {
 	if err := registry.Register(driver); err != nil {
 		t.Fatal(err)
 	}
-	r, err := New(config, registry, []p.EngineRegistration{{ID: "fake", Capabilities: driver.Definition().Capabilities}})
+	r, err := New(config, registry, []p.EngineRegistration{{ID: "fake", Available: true, Capabilities: driver.Definition().Capabilities}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -136,7 +137,7 @@ func TestCancellationDuringOpenNeverSubmitsInput(t *testing.T) {
 	if err := registry.Register(driver); err != nil {
 		t.Fatal(err)
 	}
-	r, err := New(config, registry, []p.EngineRegistration{{ID: "fake", Capabilities: driver.Definition().Capabilities}})
+	r, err := New(config, registry, []p.EngineRegistration{{ID: "fake", Available: true, Capabilities: driver.Definition().Capabilities}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -180,7 +181,7 @@ func TestUnprovenStopRemainsUnknownInsteadOfSynthesizingCancellation(t *testing.
 	if err := registry.Register(driver); err != nil {
 		t.Fatal(err)
 	}
-	r, err := New(config, registry, []p.EngineRegistration{{ID: "fake", Capabilities: driver.Definition().Capabilities}})
+	r, err := New(config, registry, []p.EngineRegistration{{ID: "fake", Available: true, Capabilities: driver.Definition().Capabilities}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -275,18 +276,31 @@ func TestInterruptedAdmissionBecomesUnknownInsteadOfBeingExecuted(t *testing.T) 
 		t.Fatal("uncertain command executed again")
 	}
 }
-func TestLocalPolicyRejectsWrongAgentAndEscapingDirectory(t *testing.T) {
-	for _, kind := range []string{"agent", "directory"} {
+func TestLocalPolicyRequiresAuthorizedProjectRepositoryAndEngine(t *testing.T) {
+	for _, kind := range []string{"node", "project", "sibling repository", "outside roots", "engine"} {
 		t.Run(kind, func(t *testing.T) {
 			config := testConfig(t)
+			d := testDispatch(config)
+			switch kind {
+			case "node":
+				d.Execution.NodeID = "other-node"
+			case "project":
+				d.Execution.ProjectID = "not-granted"
+			case "sibling repository":
+				for _, name := range []string{"project", "sibling"} {
+					if err := os.Mkdir(filepath.Join(config.Roots[0], name), 0700); err != nil {
+						t.Fatal(err)
+					}
+				}
+				config.Projects[0].Repository = filepath.Join(config.Roots[0], "project")
+				d.Config.Cwd = filepath.Join(config.Roots[0], "sibling")
+			case "outside roots":
+				config.Roots = []string{t.TempDir()}
+			case "engine":
+				d.Config.EngineID = "not-registered"
+			}
 			r := testRuntime(t, config)
 			defer r.Close()
-			d := testDispatch(config)
-			if kind == "agent" {
-				d.Execution.AgentID = "not-granted"
-			} else {
-				d.Config.Cwd = t.TempDir()
-			}
 			if err := r.Handle(context.Background(), &d); err != nil {
 				t.Fatal(err)
 			}
@@ -295,6 +309,27 @@ func TestLocalPolicyRejectsWrongAgentAndEscapingDirectory(t *testing.T) {
 				t.Fatal(rec)
 			}
 		})
+	}
+}
+
+func TestProjectAuthorizationAllowsIndependentRegisteredAgents(t *testing.T) {
+	config := testConfig(t)
+	r := testRuntime(t, config)
+	defer r.Close()
+	for _, agentID := range []string{"registered-dsh", "registered-helper"} {
+		d := testDispatch(config)
+		d.CommandID = agentID
+		d.Execution.AgentID = agentID
+		d.Execution.SessionID = "session-" + agentID
+		d.Execution.ActivityID = "activity-" + agentID
+		d.Execution.RunID = "run-" + agentID
+		if err := r.Handle(context.Background(), &d); err != nil {
+			t.Fatal(err)
+		}
+		completed := waitCommand(t, r, d.CommandID, func(rec record) bool { return rec.Result != nil })
+		if completed.Result.State != p.Completed || completed.Receipt.Admission != p.Accepted {
+			t.Fatal("registered Agent identity was treated as a local authorization grant", completed)
+		}
 	}
 }
 func TestUnacknowledgedResultIsReplayedAfterDisconnect(t *testing.T) {

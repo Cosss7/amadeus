@@ -24,7 +24,7 @@ func deliveryRuntime(t *testing.T, config Config) (*Runtime, *fake.Driver) {
 	if err := registry.Register(driver); err != nil {
 		t.Fatal(err)
 	}
-	r, err := New(config, registry, []p.EngineRegistration{{ID: "fake", Capabilities: driver.Definition().Capabilities}})
+	r, err := New(config, registry, []p.EngineRegistration{{ID: "fake", Available: true, Capabilities: driver.Definition().Capabilities}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -163,7 +163,7 @@ func TestUnprovenCleanupKeepsTerminalFactAndBlocksWorkspaceReuse(t *testing.T) {
 			if err := registry.Register(driver); err != nil {
 				t.Fatal(err)
 			}
-			r, err := New(config, registry, []p.EngineRegistration{{ID: "fake", Capabilities: driver.Definition().Capabilities}})
+			r, err := New(config, registry, []p.EngineRegistration{{ID: "fake", Available: true, Capabilities: driver.Definition().Capabilities}})
 			if err != nil {
 				t.Fatal(err)
 			}

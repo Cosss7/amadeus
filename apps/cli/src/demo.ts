@@ -12,7 +12,6 @@ const configPath = path.join(directory, 'tinad.json');
 const db = process.env.TINA_CONTROL_DB || path.join(directory, 'control-plane.db');
 const port = process.env.TINA_PORT || '7801';
 const base = `http://127.0.0.1:${port}`;
-const projectId = process.env.TINA_PROJECT || 'proj-website';
 let log = '';
 let failure: Error | undefined;
 const child = spawn(
@@ -26,10 +25,12 @@ const child = spawn(
     db,
     '--node-config',
     configPath,
+    '--work-dir',
+    root,
     '--engine',
     'fake',
   ],
-  { cwd: root, stdio: ['ignore', 'pipe', 'pipe'] },
+  { cwd: root, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] },
 );
 child.on('error', (error) => {
   failure = error;
@@ -61,9 +62,6 @@ async function wait<T>(probe: () => Promise<T | undefined>): Promise<T> {
     await new Promise((resolve) => setTimeout(resolve, 50));
   }
 }
-async function board(): Promise<any> {
-  return await request('/api/board?project=' + encodeURIComponent(projectId));
-}
 try {
   await wait(async () => {
     try {
@@ -72,28 +70,27 @@ try {
       return undefined;
     }
   });
-  const demand = await request('/api/cards', {
-    projectId,
-    title: '网站改版',
-    description: '验证控制面、Router、Worker 和人终审闭环',
+  await request('/api/agents', {
+    name: 'dsh',
+    engineId: 'dsh',
+    model: 'deepseek-flash',
+    options: { reasoningEffort: 'off', maxTokens: 4096 },
   });
-  await request('/api/plans', { projectId, taskId: demand.id });
-  const approval = await wait(async () => (await board()).approvals.find((item: any) => item.taskId === demand.id));
-  const decision = await request(`/api/plans/${approval.id}/decide`, { projectId, decision: 'approved' });
-  for (const task of decision.tasks) {
-    await request(`/api/tasks/${task.id}/dispatch`, { projectId });
-    const card = await wait(async () =>
-      (await board()).cards.find((item: any) => item.id === task.id && item.status === 'review'),
-    );
-    if (card.latestReport?.state === 'done')
-      await request(`/api/tasks/${task.id}/review`, {
-        projectId,
-        reportId: card.latestReport.id,
-        decision: 'approved',
-      });
-  }
-  console.log(JSON.stringify(await board(), null, 2));
-  console.log('完整闭环完成；项目数据库：' + db);
+  await request('/api/agents', {
+    name: 'helper',
+    engineId: 'dsh',
+    model: 'deepseek-flash',
+    options: { reasoningEffort: 'off', maxTokens: 8192 },
+  });
+  const project = await request('/api/projects', { name: 'Tina 本地项目', repository: root });
+  const state = await wait(async () => {
+    const state = await request('/api/state');
+    return state.nodes.some((node: any) => node.ready && node.projects.some((item: any) => item.id === project.id))
+      ? state
+      : undefined;
+  });
+  console.log(JSON.stringify({ projects: state.projects, agents: await request('/api/agents'), nodes: state.nodes }));
+  console.log('Agent 注册与项目配置演示完成；控制面数据库：' + db);
 } catch (error) {
   console.error(String(error) + '\n' + log);
   process.exitCode = 1;

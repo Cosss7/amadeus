@@ -1,6 +1,6 @@
 [
   {
-    "version": 2,
+    "version": 3,
     "id": "register-1",
     "type": "register",
     "payload": {
@@ -8,15 +8,14 @@
       "name": "laptop",
       "version": "dev",
       "maxConcurrent": 2,
-      "engines": [{ "id": "fake", "capabilities": { "resume": true, "interrupt": "turn", "respond": false } }],
-      "agents": [
-        { "id": "router-1", "projectId": "project-1", "role": "router", "engineId": "fake" },
-        { "id": "worker-1", "projectId": "project-1", "role": "worker", "engineId": "fake" }
-      ]
+      "engines": [
+        { "id": "fake", "available": true, "capabilities": { "resume": true, "interrupt": "turn", "respond": false } }
+      ],
+      "projects": [{ "id": "project-1", "repository": "/work/tina" }]
     }
   },
   {
-    "version": 2,
+    "version": 3,
     "id": "dispatch-router-1",
     "type": "dispatch",
     "payload": {
@@ -34,7 +33,7 @@
     }
   },
   {
-    "version": 2,
+    "version": 3,
     "id": "result-router-1",
     "type": "result",
     "payload": {
@@ -55,7 +54,7 @@
     }
   },
   {
-    "version": 2,
+    "version": 3,
     "id": "dispatch-worker-1",
     "type": "dispatch",
     "payload": {
@@ -73,7 +72,7 @@
     }
   },
   {
-    "version": 2,
+    "version": 3,
     "id": "result-worker-1",
     "type": "result",
     "payload": {

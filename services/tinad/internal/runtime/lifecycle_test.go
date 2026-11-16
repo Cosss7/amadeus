@@ -8,6 +8,54 @@ import (
 	p "github.com/Cosss7/tina/packages/protocol"
 )
 
+func TestRepeatedEmptyAuthorizationUpdatesDoNotReconnect(t *testing.T) {
+	for _, state := range []string{"initially empty", "after revocation"} {
+		t.Run(state, func(t *testing.T) {
+			config := testConfig(t)
+			if state == "initially empty" {
+				config.Projects = []p.ProjectAuthorization{}
+			}
+			r := testRuntime(t, config)
+			defer r.Close()
+			if state == "after revocation" {
+				if err := r.UpdateAuthorization(config.Roots, []p.ProjectAuthorization{}); err != nil {
+					t.Fatal(err)
+				}
+				select {
+				case <-r.reconnect:
+				default:
+					t.Fatal("revoking project authorization did not request registration refresh")
+				}
+			}
+			for _, projects := range [][]p.ProjectAuthorization{{}, nil, {}} {
+				if err := r.UpdateAuthorization(config.Roots, projects); err != nil {
+					t.Fatal(err)
+				}
+				select {
+				case <-r.reconnect:
+					t.Fatal("unchanged empty authorization requested a reconnect")
+				default:
+				}
+				encoded, err := p.Encode("registration", r.registration)
+				if err != nil {
+					t.Fatal(err)
+				}
+				var wire struct {
+					Payload struct {
+						Projects json.RawMessage `json:"projects"`
+					} `json:"payload"`
+				}
+				if err := json.Unmarshal(encoded, &wire); err != nil {
+					t.Fatal(err)
+				}
+				if string(wire.Payload.Projects) != "[]" {
+					t.Fatal("empty project registration must be a JSON array", string(encoded))
+				}
+			}
+		})
+	}
+}
+
 func TestJournalOwnershipAndAuthorizationReloadDoNotRestartWork(t *testing.T) {
 	config := testConfig(t)
 	r := testRuntime(t, config)

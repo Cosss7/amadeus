@@ -243,27 +243,11 @@ test(
     const a = env.launch(await freePort(), true, 'first');
     const b = env.launch(await freePort(), true, 'second');
     await Promise.all([ready(a), ready(b)]);
-    const project = await request(a.base, '/api/projects', { name: 'shutdown preserves this project' });
-    const agents = await request(a.base, '/api/projects/proj-website/agents');
-    const router = agents.find((item: any) => item.role === 'router');
-    await request(
-      a.base,
-      '/api/projects/proj-website/agents/' + router.id,
-      { ...router, options: { delayMs: -1 } },
-      'PUT',
-    );
-    const demand = await request(a.base, '/api/cards', {
-      projectId: 'proj-website',
-      title: 'stop during an active managed execution',
+    const project = await request(a.base, '/api/projects', {
+      name: 'shutdown preserves this project',
+      repository: ROOT,
     });
-    const queued = await request(a.base, '/api/plans', { projectId: 'proj-website', taskId: demand.id });
-    await eventually(
-      async () =>
-        (await request(a.base, `/api/runs/${queued.run.id}?project=proj-website`)).run.state === 'running'
-          ? true
-          : undefined,
-      () => a.log(),
-    );
+    const agent = await request(a.base, '/api/agents', { name: 'dsh', engineId: 'dsh', model: 'preserved-model' });
 
     const result = await down(a.base);
     assert.equal(result.code, 0, result.stderr);
@@ -281,15 +265,7 @@ test(
       (await request(restarted.base, '/api/state')).projects.some((item: any) => item.id === project.id),
       true,
     );
-    const restoredRun = await eventually(
-      async () => {
-        const detail = await request(restarted.base, `/api/runs/${queued.run.id}?project=proj-website`);
-        return detail.run.state === 'cancelled' ? detail.run : undefined;
-      },
-      () => 'active execution did not retain its shutdown result: ' + restarted.log(),
-    );
-    assert.equal(restoredRun.stop.activityStopped, true);
-    assert.ok(['exited', 'not_applicable'].includes(restoredRun.stop.workload));
+    assert.deepEqual(await request(restarted.base, '/api/agents'), [agent]);
     assert.equal((await down(restarted.base)).code, 0);
     await stopped(restarted);
   },

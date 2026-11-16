@@ -1,21 +1,23 @@
-# 执行协议 v2
+# 执行协议 v3
 
 > 修改控制面与 tinad 的消息、重放、对账或适配调用前读取本文。
 > 数据边界见 [架构](architecture.md)，操作语义见 [适配契约](engine-adapter-contract.md)。
 
 本协议只传递控制面与 tinad 之间的执行请求和事实。项目业务由 [控制面](control-plane.md) 维护，本机执行资源由 [tinad](tinad.md) 管理。
 
+当前 2A 阶段的控制面使用节点登记与心跳，尚未接通工作派发、执行事实持久接收或 Thread 协作入口。下文保留的执行消息、取消和对账规则用于底层 runtime 与适配器，已有模块测试覆盖；它们不表示当前产品已能发起引擎工作。
+
 ## 1. 数据边界
 
 | 所有者 | 对象与最小关联 |
 |---|---|
-| 控制面 | Project、项目成员与 Agent 配置/绑定；Task 及依赖；Plan 与 Approval；Run 与派发命令；Report；产品 Event；Router 显式记忆 |
+| 控制面 | 用户注册的独立 Agent 配置；项目仓库与执行位置；节点身份及其最近登记信息 |
 | tinad | 本机引擎和可用能力；Session、原生 Handle、执行 Instance、Activity；命令回执和待确认执行事实 |
 | 引擎 | 原生上下文、转录与可恢复历史；tinad 使用其真实句柄 |
 
-Task 可有多次 Run；一次 Run 对应一个业务尝试与一份最终报告。命令、活动、会话均有独立 ID。控制面保存业务对象及与执行的关联，tinad 不保存另一份权威 Task/Approval/Report，也不解析计划或报告来修改项目。
+命令、活动、会话和执行尝试均有独立 ID。tinad 保存执行账本与事实，不持有控制面业务库，也不解析模型输出来修改项目。Thread、Post、参与者和新工作队列的控制面模型将在后续阶段接通。
 
-`Execution` 为所有执行命令、回执和事实提供六个必填关联：`projectId`、`runId`、`agentId`、`nodeId`、`sessionId`、`activityId`。授权来自经过认证的绑定和本机策略，不能把消息中的 ID 当作授权证明。注册报告已有身份及可用性，不创建项目，也不擅自修改成员角色。
+`Execution` 为所有执行命令、回执和事实提供六个必填关联：`projectId`、`runId`、`agentId`、`nodeId`、`sessionId`、`activityId`。节点本机授权按项目和仓库匹配，不维护注册 Agent 名单。派发的 config.cwd 必须与 projectId 对应的授权仓库指向同一真实目录，并满足 roots 及节点引擎检查，不能仅凭 ID 或同一父目录取得授权。登记报告已有身份、项目授权及引擎探测结果，不创建项目或改写用户注册配置。
 
 `SessionHandle` 包含 `engineId`、`sessionId`、`nativeId`，可带非敏感 `metadata`。`instanceId` 标识本次运行时实例；释放运行时后恢复可沿用会话和原生句柄，但会产生新的执行实例。Run、进程 PID 和引擎品牌都不能充当持久会话身份。
 
@@ -27,25 +29,25 @@ Task 可有多次 Run；一次 Run 对应一个业务尝试与一份最终报告
 
 ```json
 {
-  "version": 2,
-  "id": "dispatch-worker-1",
+  "version": 3,
+  "id": "dispatch-1",
   "type": "dispatch",
   "payload": {
-    "commandId": "command-worker-1",
+    "commandId": "command-1",
     "execution": {
-      "projectId": "project-1", "runId": "run-worker-1",
-      "agentId": "worker-1", "nodeId": "node-1",
-      "sessionId": "session-worker-1", "activityId": "activity-worker-1"
+      "projectId": "project-1", "runId": "run-1",
+      "agentId": "agent-1", "nodeId": "node-1",
+      "sessionId": "session-1", "activityId": "activity-1"
     },
     "config": {"engineId": "fake", "cwd": "/work/tina"},
-    "input": "执行已批准的任务并返回报告。"
+    "input": "检查当前仓库并返回结果。"
   }
 }
 ```
 
 `id` 是这条消息的稳定回传/去重身份，补传保留原值；`commandId` 是操作的幂等身份。同一命令的回执、进度和结果使用各自的消息 ID，均关联原命令 ID。取消和交互回复使用新的命令 ID，并指向已有活动。
 
-仅接收和发送 v2，拒绝其他版本、未知消息、未知字段、空身份、空/null payload 及尾随第二个 JSON 值；字段采用下述大小写。新增字段或消息时升级协议版本，控制面与 tinad 同步更新，不保留历史协议读取或指纹升级逻辑。`options` 和交互 `answer` 是显式开放的 JSON；普通字符串、整数、布尔值不携带引擎 SDK 对象。
+仅接收和发送 v3，拒绝其他版本、未知消息、未知字段、空身份、空/null payload 及尾随第二个 JSON 值；字段采用下述大小写。新增字段或消息时升级协议版本，控制面与 tinad 同步更新，不保留历史协议读取或指纹升级逻辑。`options` 和交互 `answer` 是显式开放的 JSON；普通字符串、整数、布尔值不携带引擎 SDK 对象。
 
 ## 3. 消息目录
 
@@ -53,12 +55,12 @@ Task 可有多次 Run；一次 Run 对应一个业务尝试与一份最终报告
 
 | type | 方向 | payload |
 |---|---|---|
-| `register` | N → CP | `nodeId/name/version/maxConcurrent`，`engines[]` 的 `id/version?/capabilities`，`agents[]` 的 `id/projectId/role/engineId/configRef?`；role 为 router 或 worker。凭据不随注册广播 |
+| `register` | N → CP | `nodeId/name/version/maxConcurrent`，`engines[]` 的 `id/version?/capabilities/available/diagnostic?`，`projects[]` 的 `id/repository`。项目 ID 不重复，凭据不随登记广播 |
 | `heartbeat` | N → CP | `nodeId`；连接时效由接收端记录，只改变可用性 |
 | `dispatch` | CP → N | `commandId/execution/config/input`，可选 `resume`、`workspace{id}`；config 包含 `engineId/cwd` 和可选 `model/systemPrompt/options`，由 tinad 校验本机授权 |
 | `input` | CP → N | `commandId/execution/instanceId/text`；向明确的现存实例提交下一活动，不能重叠执行或暗中创建新实例 |
 | `cancel` | CP → N | `commandId/execution/reason`，可选 `instanceId`；已知实例必须指定，尚未启动时可按已登记的活动撤销 |
-| `respond` | CP → N | `commandId/execution/instanceId/requestId/answer`；回答引擎授权/提问，与项目计划审批分开 |
+| `respond` | CP → N | `commandId/execution/instanceId/requestId/answer`；回答引擎授权或提问，由实际会话能力决定是否可用 |
 | `receipt` | N → CP | `commandId/execution/admission`，可选 `instanceId/failure/stop`；见第 4 节 |
 | `event` | N → CP | `execution/instanceId/commandId/seq/occurredAt/kind` 和对应载荷；见下文 |
 | `result` | N → CP | 同样的关联、序号与时间，`state`，可选 `output/failure/usage/handle/stop/delivery` |
@@ -67,6 +69,8 @@ Task 可有多次 Run；一次 Run 对应一个业务尝试与一份最终报告
 | `reconcile.response` | N → CP | `nodeId/observations[]`；每项含上述游标、`state` 和可选 `result` |
 
 事件 kind 与载荷：`session.opened` 可带真实 `handle`，无持久句柄时不编造；`activity.started` 无附加载荷；`message` 带 `text`；`tool.call/tool.result` 带 `tool`；`usage` 带非负 `inputTokens/outputTokens`；`interaction.request` 带 `interaction{requestId,kind,prompt}`；`stop` 带停止证据。每条只能带与 kind 对应的载荷。`interaction.kind` 为 `approval` 或 `question`。工具调用至少包含 `callId/name`，结果至少包含 `callId`，可带 `input/output/isError`。
+
+引擎的 available 与 diagnostic 来自驱动 Probe。dsh 的探测只证明启动程序等基本条件；认证和模型访问仍需实际执行验证。节点在线、注册配置已保存和引擎可立即完成工作是不同事实。
 
 每个执行实例的 event 与 result 共用从 1 开始、严格递增的 `seq`，跨活动不重置；重放保留原序号、消息 ID 和时间。接收端按节点、实例、序号去重并核验活动关联，不能把 `occurredAt` 当作跨机器排序依据。对账游标按活动记录最近事实，可存在序号间隔。尚未 ack 的可重放消息由 [tinad 的执行日志](tinad.md#持久执行与连接恢复) 持久保留。
 
@@ -79,9 +83,9 @@ Task 可有多次 Run；一次 Run 对应一个业务尝试与一份最终报告
 | `rejected` | 明确未接受，必须给出 `failure{code,message}` |
 | `unknown` | 接受与否无法证明，必须给出原因，等待对账 |
 
-`activity.started` 才是开始事实，`result` 才是活动终态。每个活动最多一个终态。`state` 为 `completed/failed/cancelled`；failed 必须保留失败原因。`output` 是原始模型输出，可以是计划或报告的 JSON 文本；由控制面解析校验，执行完成不等于业务报告通过，也不等于卡片终审完成。
+`activity.started` 才是开始事实，`result` 才是活动终态。每个活动最多一个终态。`state` 为 `completed/failed/cancelled`；failed 必须保留失败原因。`output` 是原始模型输出，协议不要求计划或报告格式，也不据此修改业务状态。模型输出转为正式 Post 的流程尚未接通。
 
-`workspace{id}` 为本项目稳定的任务工作区身份，config.cwd 仍指已授权仓库；实际 worktree 由 tinad 选择。`delivery{workspaceId,repository,cwd,baseRevision,diff,artifacts,diagnostic?}` 是 tinad 在停止确认后采集的交付快照，与原始 output 分离。repository 保留 dispatch.config.cwd 原始标识，控制面同时核对它与 workspaceId；cwd 是实际任务工作目录。每个 artifact 含 name、mediaType、data（base64 文件字节），支持 text/plain、image/png、image/jpeg，总文件字节与 diff 不超过 2 MiB。没有 diagnostic 的完整快照必须有确认停止的证据；不完整快照明确说明原因。
+`workspace{id}` 为项目下稳定的工作区身份，config.cwd 仍指已授权仓库；实际 worktree 由 tinad 选择。`delivery{workspaceId,repository,cwd,baseRevision,diff,artifacts,diagnostic?}` 是 tinad 在停止确认后采集的交付快照，与原始 output 分离。repository 保留 dispatch.config.cwd 原始标识供接收端核对，cwd 是实际工作目录。每个 artifact 含 name、mediaType、data（base64 文件字节），支持 text/plain、image/png、image/jpeg，总文件字节与 diff 不超过 2 MiB。没有 diagnostic 的完整快照必须有确认停止的证据；不完整快照明确说明原因。保留这些底层字段不引入首版 diff 或附件界面。
 
 `StopEvidence` 分别表达 `mode`（none/turn/process）、`requested`、`activityStopped`、`sessionUsable`、`root` 和 `workload`，可带诊断 `detail`。root/workload 为 `live/unproven/exited/not_applicable`。`requested` 表示已向目标发出请求，不证明停止。`not_applicable` 只用于确实没有对应受管进程的情况，不能用于掩盖观测缺失。
 
@@ -99,7 +103,7 @@ Task 可有多次 Run；一次 Run 对应一个业务尝试与一份最终报告
 | 同一 commandId、不同请求 | 拒绝身份冲突，不覆盖先前执行；重试业务尝试使用新的 Run 和命令 |
 | 引擎可能已接受但回执丢失 | 保留 unknown/待确认并对账；恢复传输不等于允许重新执行命令 |
 | 旧 activity/instance 的取消迟到 | 只查询或处理原目标，不能取消新活动或新实例 |
-| 控制面重启/tinad 离线 | 项目历史可用，运行记录等待对账；不推定引擎停止，不自动重跑 |
+| 执行连接断开或执行服务重启 | 未确认事实持久保留，未知结果等待核实；不推定引擎停止，不自动重跑 |
 | 对账没有相关记录 | 返回 unknown，不能把“没有本地记录”当作未执行证明 |
 | 对账返回终态 | 必须附可校验的原 result，关联、状态和序号与快照一致，再按正常结果路径去重落库 |
 | 恢复历史缺失、工作环境不匹配或能力不支持 | 明确拒绝；新建会话需要独立决定，不能冒充原生恢复 |
@@ -112,41 +116,22 @@ Task 可有多次 Run；一次 Run 对应一个业务尝试与一份最终报告
 
 ## 7. 完整业务路径与样例
 
-可机器读取的 v2 消息见 [`flow.json`](../packages/protocol/testdata/flow.json)，包含注册与 Router/Worker dispatch/result。业务 API 和计划审批规则见 [控制面项目服务](control-plane.md)。
+当前接通的路径是先在控制面登记节点身份，再由 tinad 使用私有 token 建立连接、发送 register 并持续发送 heartbeat。register 中的引擎探测与项目授权供当前配置页面判断环境条件；它不创建工作会话，也不触发执行。
+
+[`flow.json`](../packages/protocol/testdata/flow.json) 提供 v3 注册及两组 dispatch/result 的编解码测试样例，不代表当前产品业务流程。以下时序说明底层消息的关联与持久确认规则，新的控制面派发与事实接收尚未接入。
 
 ```mermaid
 sequenceDiagram
-  participant U as 用户与看板
-  participant CP as 控制面
-  participant TR as Router 所在 tinad
-  participant R as Router 引擎
-  participant TW as Worker 所在 tinad
-  participant W as Worker 引擎
-  U->>CP: 创建需求并请求计划
-  CP->>CP: 保存业务记录与执行请求
-  CP->>TR: 派发 Router 请求及上下文
-  TR->>R: 创建或恢复会话，提交输入
-  R-->>TR: 计划建议与执行结果
-  TR-->>CP: 回传事实
-  CP->>CP: 校验并保存待批计划
-  CP-->>U: 展示计划
-  U->>CP: 批准
-  CP->>CP: 创建任务，检查依赖，建立 Run
-  CP->>TW: 派发 Worker 请求
-  TW->>W: 提交任务
-  TW-->>CP: 投递与执行启动事实
-  W-->>TW: 执行事件、报告与终态
-  TW-->>CP: 回传并等待确认
-  CP->>CP: 去重、落库、推导评审中
-  U->>CP: 终审
-  CP-->>U: 已完成
+  participant C as 执行协议调用方
+  participant N as tinad runtime
+  participant E as 引擎会话
+  C->>N: dispatch（稳定 commandId）
+  N->>N: 持久登记命令与接纳回执
+  N->>E: 创建或恢复会话，提交输入
+  E-->>N: 接受、活动开始与终态证据
+  N->>N: 持久保存执行事实与 outbox
+  N-->>C: receipt / event / result
+  C->>C: 校验关联、去重并持久保存
+  C->>N: ack（原 messageId）
+  N->>N: 删除已确认的 outbox 消息
 ```
-
-| 顺序 | 控制面的业务工作 | 通过 tinad 的执行消息 |
-|---|---|---|
-| 1 | 创建项目、成员和需求卡，保存上下文 | 无建卡 RPC；register 只报告 Router/Worker 可用性 |
-| 2 | 建立 Router Run 与幂等派发记录 | dispatch → receipt → activity.started → result（计划建议） |
-| 3 | 校验计划与依赖，保存待批计划；人批准后创建子任务 | 无批准 RPC |
-| 4 | 建立 Worker Run，检查授权与依赖 | dispatch → receipt → activity.started → result（报告文本） |
-| 5 | 校验报告，去重落库，推导评审中；人终审 | 无终审 RPC；持久保存执行事实后 ack |
-| 6 | 若执行中请求取消，保存取消请求 | cancel → receipt；获得停止证据才 result(cancelled)，未知则 reconcile |

@@ -29,7 +29,6 @@ func main() {
 		defaultDB = ".tina/control-plane.db"
 	}
 	dbPath := flag.String("db", defaultDB, "Control-plane database path (:memory: for tests)")
-	seedDemo := flag.Bool("seed-demo", true, "Initialize demo projects when the project store is empty")
 	enrollConfig := flag.String("enroll-config", "", "Enroll node identity from a private tinad JSON configuration and exit")
 	flag.Parse()
 	projects, err := project.Open(*dbPath)
@@ -50,16 +49,11 @@ func main() {
 		if err := json.Unmarshal(data, &config); err != nil {
 			log.Fatal(err)
 		}
-		if err := projects.EnrollNode(context.Background(), config.NodeID, config.Name, strings.TrimSpace(config.Token)); err != nil {
+		if err := projects.EnrollNode(context.Background(), config.NodeID, config.Name, strings.TrimSpace(config.Token), false); err != nil {
 			log.Fatal(err)
 		}
 		log.Printf("Enrolled node %s", config.NodeID)
 		return
-	}
-	if *seedDemo {
-		if err := projects.SeedDemo(context.Background()); err != nil {
-			log.Fatalf("Initialize projects: %v", err)
-		}
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()

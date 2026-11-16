@@ -22,14 +22,14 @@ import (
 func newID() string { return rand.Text() }
 
 type Config struct {
-	NodeID        string                `json:"nodeId"`
-	Name          string                `json:"name"`
-	URL           string                `json:"url"`
-	Token         string                `json:"token"`
-	Database      string                `json:"database"`
-	MaxConcurrent int                   `json:"maxConcurrent"`
-	Roots         []string              `json:"roots"`
-	Agents        []p.AgentRegistration `json:"agents"`
+	NodeID        string                   `json:"nodeId"`
+	Name          string                   `json:"name"`
+	URL           string                   `json:"url"`
+	Token         string                   `json:"token"`
+	Database      string                   `json:"database"`
+	MaxConcurrent int                      `json:"maxConcurrent"`
+	Roots         []string                 `json:"roots"`
+	Projects      []p.ProjectAuthorization `json:"projects"`
 }
 type Runtime struct {
 	config         Config
@@ -53,8 +53,8 @@ type Runtime struct {
 
 func New(config Config, registry *engine.Registry, engines []p.EngineRegistration) (*Runtime, error) {
 	config.Roots = append([]string(nil), config.Roots...)
-	config.Agents = append([]p.AgentRegistration(nil), config.Agents...)
-	registration := p.Register{NodeID: config.NodeID, Name: config.Name, Version: "dev", MaxConcurrent: config.MaxConcurrent, Agents: config.Agents, Engines: engines}
+	config.Projects = append([]p.ProjectAuthorization{}, config.Projects...)
+	registration := p.Register{NodeID: config.NodeID, Name: config.Name, Version: "dev", MaxConcurrent: config.MaxConcurrent, Projects: config.Projects, Engines: engines}
 	if err := registration.Validate(); err != nil {
 		return nil, err
 	}
@@ -138,19 +138,6 @@ func (r *Runtime) allow(d p.Dispatch) error {
 	if d.Execution.NodeID != r.config.NodeID {
 		return fmt.Errorf("dispatch belongs to another node")
 	}
-	allowed := false
-	for _, agent := range r.config.Agents {
-		if agent.ID == d.Execution.AgentID && agent.ProjectID == d.Execution.ProjectID && agent.EngineID == d.Config.EngineID {
-			if d.Workspace != nil && agent.Role != "worker" {
-				return fmt.Errorf("task workspaces require a Worker binding")
-			}
-			allowed = true
-			break
-		}
-	}
-	if !allowed {
-		return fmt.Errorf("Agent/project/engine binding is not locally authorized")
-	}
 	absolute, err := filepath.Abs(d.Config.Cwd)
 	if err != nil {
 		return err
@@ -162,6 +149,45 @@ func (r *Runtime) allow(d p.Dispatch) error {
 	info, err := os.Stat(absolute)
 	if err != nil || !info.IsDir() {
 		return fmt.Errorf("working directory is unavailable")
+	}
+	allowed := false
+	for _, project := range r.config.Projects {
+		if project.ID != d.Execution.ProjectID {
+			continue
+		}
+		repository, err := filepath.Abs(project.Repository)
+		if err != nil {
+			return err
+		}
+		repository, err = filepath.EvalSymlinks(repository)
+		if err != nil {
+			return fmt.Errorf("authorized project repository is unavailable: %w", err)
+		}
+		repositoryInfo, err := os.Stat(repository)
+		if err != nil || !repositoryInfo.IsDir() {
+			return fmt.Errorf("authorized project repository is unavailable")
+		}
+		if !os.SameFile(info, repositoryInfo) {
+			return fmt.Errorf("working directory does not match the authorized project repository")
+		}
+		allowed = true
+		break
+	}
+	if !allowed {
+		return fmt.Errorf("project is not locally authorized")
+	}
+	engineAvailable := false
+	for _, registered := range r.registration.Engines {
+		if registered.ID == d.Config.EngineID {
+			if !registered.Available {
+				return fmt.Errorf("engine %q is unavailable: %s", registered.ID, registered.Diagnostic)
+			}
+			engineAvailable = true
+			break
+		}
+	}
+	if !engineAvailable {
+		return fmt.Errorf("engine %q is not registered on this node", d.Config.EngineID)
 	}
 	for _, root := range r.config.Roots {
 		rel, err := filepath.Rel(root, absolute)
@@ -719,7 +745,7 @@ func (r *Runtime) reconcile(request p.ReconcileRequest) error {
 func (r *Runtime) quiesce() error {
 	r.mu.Lock()
 	r.closed = true
-	r.registration.Agents = []p.AgentRegistration{}
+	r.registration.Projects = []p.ProjectAuthorization{}
 	select {
 	case r.reconnect <- struct{}{}:
 	default:
@@ -778,7 +804,7 @@ func (r *Runtime) Flush(ctx context.Context) error {
 	}
 }
 
-func (r *Runtime) UpdateAuthorization(roots []string, agents []p.AgentRegistration) error {
+func (r *Runtime) UpdateAuthorization(roots []string, projects []p.ProjectAuthorization) error {
 	canonical := make([]string, len(roots))
 	if len(roots) == 0 {
 		return fmt.Errorf("at least one local root is required")
@@ -804,15 +830,15 @@ func (r *Runtime) UpdateAuthorization(roots []string, agents []p.AgentRegistrati
 		return engine.ErrClosed
 	}
 	registration := r.registration
-	registration.Agents = append([]p.AgentRegistration(nil), agents...)
+	registration.Projects = append([]p.ProjectAuthorization{}, projects...)
 	if err := registration.Validate(); err != nil {
 		return err
 	}
-	if reflect.DeepEqual(r.config.Roots, canonical) && reflect.DeepEqual(r.config.Agents, agents) {
+	if reflect.DeepEqual(r.config.Roots, canonical) && reflect.DeepEqual(r.config.Projects, registration.Projects) {
 		return nil
 	}
 	r.config.Roots = canonical
-	r.config.Agents = append([]p.AgentRegistration(nil), agents...)
+	r.config.Projects = append([]p.ProjectAuthorization{}, projects...)
 	r.registration = registration
 	select {
 	case r.reconnect <- struct{}{}:

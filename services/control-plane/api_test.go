@@ -9,21 +9,25 @@ import (
 	"strings"
 	"testing"
 	"testing/fstest"
+	"time"
 
+	p "github.com/Cosss7/tina/packages/protocol"
 	"github.com/Cosss7/tina/services/control-plane/internal/project"
+	"github.com/coder/websocket"
 )
 
 func testAPI(t *testing.T) (*project.Service, *httptest.Server) {
 	t.Helper()
-	s, err := project.Open(":memory:")
+	store, err := project.Open(":memory:")
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { s.Close() })
-	server := httptest.NewServer(newHandler(s, NewHub(), fstest.MapFS{"index.html": {Data: []byte("test")}}))
+	t.Cleanup(func() { store.Close() })
+	server := httptest.NewServer(newHandler(store, NewHub(), fstest.MapFS{"index.html": {Data: []byte("test")}}))
 	t.Cleanup(server.Close)
-	return s, server
+	return store, server
 }
+
 func call(t *testing.T, server *httptest.Server, method, path, body string, status int, target any) {
 	t.Helper()
 	request, err := http.NewRequest(method, server.URL+path, strings.NewReader(body))
@@ -41,7 +45,7 @@ func call(t *testing.T, server *httptest.Server, method, path, body string, stat
 		t.Fatal(err)
 	}
 	if response.StatusCode != status {
-		t.Fatalf("%s %s: status=%d wanted=%d body=%s", method, path, response.StatusCode, status, data)
+		t.Fatalf("%s %s: got %d, want %d: %s", method, path, response.StatusCode, status, data)
 	}
 	if target != nil {
 		if err := json.Unmarshal(data, target); err != nil {
@@ -50,167 +54,108 @@ func call(t *testing.T, server *httptest.Server, method, path, body string, stat
 	}
 }
 
-func TestProjectAPIRemainsAvailableWithoutAnyNode(t *testing.T) {
-	store, server := testAPI(t)
-	var p project.Project
-	call(t, server, "POST", "/api/projects", `{"name":"离线项目"}`, 201, &p)
-	var agents []project.Agent
-	call(t, server, "GET", "/api/projects/"+p.ID+"/agents", "", 200, &agents)
-	if len(agents) != 2 || agents[0].NodeID != "" {
-		t.Fatal(agents)
+func TestRegistryAPIRejectsInvalidWritesWithoutChangingRecords(t *testing.T) {
+	_, server := testAPI(t)
+	var agent project.RegisteredAgent
+	call(t, server, "POST", "/api/agents", `{"name":"dsh","engineId":"dsh","model":"model-a"}`, 201, &agent)
+	for _, body := range []string{
+		`{"name":"helper","engineId":"dsh","ownerId":"other"}`,
+		`{"name":"helper","engineId":"dsh","options":{"maxTokens":-1}}`,
+		`{"name":"helper","engineId":"dsh"} {}`,
+		`{"name":"helper","engineId":"dsh","options":[]}`,
+	} {
+		call(t, server, "POST", "/api/agents", body, 400, nil)
 	}
-	var task project.Task
-	call(t, server, "POST", "/api/cards", `{"projectId":"`+p.ID+`","title":"需求"}`, 201, &task)
-	var queued project.Queued
-	call(t, server, "POST", "/api/plans", `{"projectId":"`+p.ID+`","taskId":"`+task.ID+`"}`, 202, &queued)
-	if queued.Run.State != "queued" || queued.Run.StartedAt != nil {
-		t.Fatal(queued)
+	var errorBody struct {
+		Error struct{ Code, Message string }
 	}
-	call(t, server, "POST", "/api/plans", `{"projectId":"`+p.ID+`","taskId":"`+task.ID+`"}`, 409, nil)
-	var jobs []project.Job
-	call(t, server, "GET", "/api/queue?project="+p.ID, "", 200, &jobs)
-	if len(jobs) != 1 || jobs[0].CommandID != queued.Run.CommandID {
-		t.Fatal(jobs)
+	call(t, server, "POST", "/api/agents", `{"name":"dsh","engineId":"fake"}`, 409, &errorBody)
+	if errorBody.Error.Message == "" || errorBody.Error.Code != "conflict" {
+		t.Fatal(errorBody)
 	}
-	// Supply an observed outcome through the trusted internal boundary. The public
-	// API must have no unauthenticated endpoint that can manufacture engine results.
-	plan := `{"summary":"计划","cards":[{"key":"c1","title":"任务","acceptance":["验收通过"],"deps":[]}]}`
-	if err := store.RecordOutcome(context.Background(), queued.Run.ID, plan, ""); err != nil {
-		t.Fatal(err)
+	call(t, server, "PUT", "/api/agents/"+agent.ID, `{"model":"changed"}`, 405, nil)
+	call(t, server, "DELETE", "/api/agents/"+agent.ID, "", 405, nil)
+	var saved []project.RegisteredAgent
+	call(t, server, "GET", "/api/agents", "", 200, &saved)
+	if len(saved) != 1 || saved[0].ID != agent.ID || saved[0].Model != "model-a" {
+		t.Fatal(saved)
 	}
-	var board project.Board
-	call(t, server, "GET", "/api/board?project="+p.ID, "", 200, &board)
-	var decision project.Decision
-	call(t, server, "POST", "/api/plans/"+board.Approvals[0].ID+"/decide", `{"projectId":"`+p.ID+`","decision":"approved"}`, 200, &decision)
-	call(t, server, "POST", "/api/tasks/"+decision.Tasks[0].ID+"/dispatch", `{"projectId":"`+p.ID+`"}`, 202, &queued)
-	if err := store.RecordOutcome(context.Background(), queued.Run.ID, `{"state":"blocked","summary":"缺少 API key","blockers":["权限不足"]}`, ""); err != nil {
-		t.Fatal(err)
-	}
-	var detail project.RunDetail
-	call(t, server, "GET", "/api/runs/"+queued.Run.ID+"?project="+p.ID, "", 200, &detail)
-	call(t, server, "POST", "/api/tasks/"+decision.Tasks[0].ID+"/review", `{"projectId":"`+p.ID+`","reportId":"`+detail.Report.ID+`","decision":"approved","note":"确认交付范围"}`, 200, &task)
-	if task.Status != "done" {
-		t.Fatal(task)
-	}
+	call(t, server, "GET", "/api/board", "", 404, nil)
+	call(t, server, "GET", "/", "", 200, nil)
 }
 
-func TestNodeRegistrationCannotCreateOrReassignProjects(t *testing.T) {
+func TestNodeConnectionRequiresEnrollmentAndUsesProjectAuthorization(t *testing.T) {
 	store, server := testAPI(t)
-	if err := store.SeedDemo(context.Background()); err != nil {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	token := strings.Repeat("t", 32)
+	if err := store.EnrollNode(ctx, "node", "Local", token, true); err != nil {
 		t.Fatal(err)
 	}
-	call(t, server, "GET", "/ws/node", "", 404, nil)
-	call(t, server, "GET", "/ws/tinad", "", 401, nil)
-	// Legacy registration is gone; unauthenticated nodes cannot enter execution.
-	var state struct {
-		Projects []map[string]any `json:"projects"`
+	created, err := store.CreateProject(ctx, project.ProjectInput{Name: "A", Repository: "/repo"})
+	if err != nil {
+		t.Fatal(err)
 	}
-	call(t, server, "GET", "/api/state", "", 200, &state)
-	if len(state.Projects) != 2 {
-		t.Fatal(state)
+	url := strings.Replace(server.URL, "http", "ws", 1) + "/ws/tinad"
+	if conn, response, err := websocket.Dial(ctx, url, nil); err == nil {
+		conn.CloseNow()
+		t.Fatal("accepted unauthenticated connection")
+	} else if response == nil || response.StatusCode != 401 {
+		t.Fatal(response, err)
 	}
-	for _, p := range state.Projects {
-		if p["id"] == "injected" || p["homeNodeId"] != nil {
-			t.Fatal(p)
+	connect := func() *websocket.Conn {
+		t.Helper()
+		conn, _, err := websocket.Dial(ctx, url, &websocket.DialOptions{HTTPHeader: http.Header{"Authorization": {"Bearer " + token}, "X-Tina-Node": {"node"}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { conn.CloseNow() })
+		return conn
+	}
+	write := func(conn *websocket.Conn, message p.Message) {
+		t.Helper()
+		data, err := p.Encode("frame", message)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := conn.Write(ctx, websocket.MessageText, data); err != nil {
+			t.Fatal(err)
 		}
 	}
-	call(t, server, "GET", "/api/board?project=injected", "", 404, nil)
-}
-
-func TestReviewAPIRequiresTheCurrentReportAndRevisionFeedback(t *testing.T) {
-	store, server := testAPI(t)
-	ctx := context.Background()
-	p, err := store.CreateProject(ctx, "p", "项目", "human")
-	if err != nil {
-		t.Fatal(err)
+	registration := p.Register{NodeID: "node", Name: "Local", Version: "test", MaxConcurrent: 1, Projects: []p.ProjectAuthorization{{ID: created.ID, Repository: created.Repository}}, Engines: []p.EngineRegistration{{ID: "dsh", Available: true, Capabilities: p.Capabilities{Interrupt: p.InterruptNone}}}}
+	conn := connect()
+	write(conn, registration)
+	var state struct {
+		Snapshot
+		LocalNodeID string `json:"localNodeId"`
 	}
-	demand, err := store.CreateDemand(ctx, p.ID, "需求", "描述", "human")
-	if err != nil {
-		t.Fatal(err)
+	for {
+		call(t, server, "GET", "/api/state", "", 200, &state)
+		if len(state.Nodes) == 1 && state.Nodes[0].Ready {
+			break
+		}
+		select {
+		case <-ctx.Done():
+			t.Fatal("node did not register")
+		case <-time.After(5 * time.Millisecond):
+		}
 	}
-	router, err := store.RequestPlan(ctx, p.ID, demand.ID, "human")
-	if err != nil {
-		t.Fatal(err)
+	if state.LocalNodeID != "node" || len(state.Nodes[0].Projects) != 1 {
+		t.Fatal(state)
 	}
-	if err := store.RecordOutcome(ctx, router.Run.ID, `{"summary":"计划","cards":[{"key":"a","title":"实现","acceptance":["验证通过"],"deps":[]}]}`, ""); err != nil {
-		t.Fatal(err)
+	var engines []engineView
+	call(t, server, "GET", "/api/engines", "", 200, &engines)
+	if len(engines) != 2 || !engines[0].Available {
+		t.Fatal(engines)
 	}
-	board, err := store.Board(ctx, p.ID)
-	if err != nil {
-		t.Fatal(err)
+	bad := connect()
+	registration.Projects[0].Repository = "/another"
+	write(bad, registration)
+	if _, _, err := bad.Read(ctx); err == nil {
+		t.Fatal("accepted wrong repository authorization")
 	}
-	planPath := "/api/plans/" + board.Approvals[0].ID + "/decide"
-	call(t, server, "POST", planPath, `{"projectId":"p","decision":"rejected","note":" "}`, 400, nil)
-	call(t, server, "POST", planPath, `{"projectId":"p","decision":"rejected","note":"补充验收步骤"}`, 200, nil)
-	router, err = store.RequestPlan(ctx, p.ID, demand.ID, "human")
-	if err != nil {
-		t.Fatal(err)
+	write(conn, p.Heartbeat{NodeID: "another"})
+	if _, _, err := conn.Read(ctx); err == nil {
+		t.Fatal("accepted heartbeat for another node")
 	}
-	if err := store.RecordOutcome(ctx, router.Run.ID, `{"summary":"修订计划","cards":[{"key":"a","title":"实现","acceptance":["验证通过"],"deps":[]}]}`, ""); err != nil {
-		t.Fatal(err)
-	}
-	board, err = store.Board(ctx, p.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	decision, err := store.DecidePlan(ctx, p.ID, board.Approvals[0].ID, "approved", "", "human")
-	if err != nil {
-		t.Fatal(err)
-	}
-	task := decision.Tasks[0]
-	first, err := store.Dispatch(ctx, p.ID, task.ID, "human")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := store.RecordOutcome(ctx, first.Run.ID, `{"state":"done","summary":"首次交付"}`, ""); err != nil {
-		t.Fatal(err)
-	}
-	prior, err := store.InspectRun(ctx, p.ID, first.Run.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	reviewPath := "/api/tasks/" + task.ID + "/review"
-	call(t, server, "POST", reviewPath, `{"projectId":"p","decision":"approved"}`, 400, nil)
-	call(t, server, "POST", reviewPath, `{"projectId":"p","reportId":"another-report","decision":"approved"}`, 409, nil)
-	call(t, server, "POST", reviewPath, `{"projectId":"p","reportId":"`+prior.Report.ID+`","decision":"rejected"}`, 400, nil)
-	call(t, server, "POST", reviewPath, `{"projectId":"p","reportId":"`+prior.Report.ID+`","decision":"rejected","note":"补充空态处理"}`, 200, &task)
-	if task.Status != "todo" {
-		t.Fatal("rejected card did not return to todo", task)
-	}
-	call(t, server, "GET", "/api/board?project=p", "", 200, &board)
-	if board.Cards[1].LatestReview == nil || !strings.Contains(string(board.Cards[1].LatestReview.Payload), "补充空态处理") {
-		t.Fatal("board omitted revision feedback", board)
-	}
-	second, err := store.Dispatch(ctx, p.ID, task.ID, "human")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := store.RecordOutcome(ctx, second.Run.ID, `{"state":"done","summary":"修订交付"}`, ""); err != nil {
-		t.Fatal(err)
-	}
-	current, err := store.InspectRun(ctx, p.ID, second.Run.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	call(t, server, "POST", reviewPath, `{"projectId":"p","reportId":"`+prior.Report.ID+`","decision":"approved"}`, 409, nil)
-	call(t, server, "POST", reviewPath, `{"projectId":"p","reportId":"`+current.Report.ID+`","decision":"approved"}`, 200, &task)
-	if task.Status != "done" {
-		t.Fatal(task)
-	}
-}
-
-func TestAPIRejectsMalformedInputAndCrossProjectMutations(t *testing.T) {
-	_, server := testAPI(t)
-	for _, body := range []string{"null", "[]", "{} {}", `{"name":""}`, `{"name":"p"`} {
-		call(t, server, "POST", "/api/projects", body, 400, nil)
-	}
-	var p, q project.Project
-	call(t, server, "POST", "/api/projects", `{"name":"p"}`, 201, &p)
-	call(t, server, "POST", "/api/projects", `{"name":"q"}`, 201, &q)
-	var task project.Task
-	call(t, server, "POST", "/api/cards", `{"projectId":"`+p.ID+`","title":"需求"}`, 201, &task)
-	call(t, server, "POST", "/api/plans", `{"projectId":"`+q.ID+`","taskId":"`+task.ID+`"}`, 404, nil)
-	call(t, server, "POST", "/api/tasks/"+task.ID+"/dispatch", `{"projectId":"`+q.ID+`"}`, 404, nil)
-	call(t, server, "POST", "/api/cards", `{"projectId":"missing","title":"需求"}`, 404, nil)
-	call(t, server, "POST", "/api/projects", `{"name":"`+strings.Repeat("x", 1<<20)+`"}`, 400, nil)
 }

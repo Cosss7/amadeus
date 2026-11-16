@@ -240,7 +240,7 @@ async function main(): Promise<void> {
       const enrollment = await fetch(options.base + '/api/nodes/enroll', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ nodeId: config.nodeId, name: config.name, token: config.token }),
+        body: JSON.stringify({ nodeId: config.nodeId, name: config.name, token: config.token, local: true }),
       });
       if (stopping) {
         await enrollment.body?.cancel();
@@ -249,7 +249,7 @@ async function main(): Promise<void> {
       if (!enrollment.ok) throw new Error(`Node enrollment failed (${enrollment.status}): ${await enrollment.text()}`);
       await enrollment.body?.cancel();
       if (stopping) return;
-      await synchronizeProjects(options.nodeConfig, options.base, options.engine);
+      await synchronizeProjects(options.nodeConfig, options.base);
       if (stopping) return;
       const node = start(nodeBinary!, ['-config', options.nodeConfig], 'tinad');
       nodeChild = node;
@@ -259,7 +259,7 @@ async function main(): Promise<void> {
       timer = setInterval(() => {
         if (synchronizing || stopping) return;
         synchronizing = true;
-        void synchronizeProjects(options.nodeConfig, options.base, options.engine)
+        void synchronizeProjects(options.nodeConfig, options.base)
           .catch((error: unknown) => {
             if (!stopping) console.error('[tina] Local project authorization: ' + String(error));
           })

@@ -12,7 +12,7 @@
 
 ## 需求描述
 
-删除三个旧 TypeScript 包及其专用测试和场景配置，删除 H0 导入实现、启动参数和 migration 建表。执行协议仅接受当前 v2，命令指纹和同一消息 ID 的事实直接按当前编码比较，删除旧版本读取与规范化逻辑。
+删除三个旧 TypeScript 包及其专用测试和场景配置，删除 H0 导入实现、启动参数和 migration 建表。执行协议仅接受当前版本，命令指纹和同一消息 ID 的事实直接按当前编码比较，删除旧版本读取与规范化逻辑。本阶段验收时协议为 v2；后续 2A 的节点授权改造升为 v3。
 
 将 control-plane、demo、execution、offline、shutdown、startup、thread、web 八份 Go/CLI 系统测试迁至 `tests/integration/`，修正相对路径并纳入 TypeScript 检查。更新 pnpm 工作区与锁文件，文档说明随实际实现更新。
 
@@ -22,7 +22,7 @@
 
 1. 构建和测试不再引用三个旧 TypeScript 包，工作区与锁文件不再包含它们。
 2. H0 导入实现和启动入口、migration 建表、旧数据导入测试均已删除；数据库归属及当前格式检查仍通过测试。
-3. 协议拒绝 v1 和其他非当前版本；当前版本的字段校验、workspace/delivery 编解码仍通过测试。
+3. 协议拒绝非当前版本；当前版本的字段校验、workspace/delivery 编解码仍通过测试。
 4. 八份系统测试在新目录运行通过，TypeScript 检查覆盖新目录，Node 测试入口自动发现它们。
 5. 当前版本的重放、冲突、取消与恢复测试通过，清理兼容分支不破坏这些行为。
 6. `pnpm format`、`pnpm run format:check`、`pnpm verify` 和 `git diff --check` 通过。
