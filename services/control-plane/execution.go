@@ -91,13 +91,16 @@ func (a *API) serveExecution(w http.ResponseWriter, request *http.Request) {
 		return
 	}
 	peer := &executionPeer{registration: *registration, conn: conn, cancel: cancel}
-	a.hub.attachExecution(peer)
-	defer a.hub.dropExecution(peer)
+	if err := a.attachNodeExecution(ctx, peer); err != nil {
+		log.Printf("Node %s execution recovery: %v", nodeID, err)
+		return
+	}
+	defer a.detachNodeExecution(peer)
 	writerDone := make(chan struct{})
 	go func() {
 		defer close(writerDone)
-		if err := a.dispatchWorkspaces(ctx, peer); err != nil && ctx.Err() == nil {
-			log.Printf("Node %s workspace connection: %v", nodeID, err)
+		if err := a.dispatchRequests(ctx, peer); err != nil && ctx.Err() == nil {
+			log.Printf("Node %s request connection: %v", nodeID, err)
 		}
 		cancel()
 		conn.CloseNow()
@@ -131,6 +134,15 @@ func (a *API) serveExecution(w http.ResponseWriter, request *http.Request) {
 			if err := writeExecution(ctx, conn, "ack-"+frame.ID, p.Ack{NodeID: nodeID, MessageID: frame.ID}); err != nil {
 				return
 			}
+		case *p.Receipt, *p.Event, *p.Result:
+			if err := a.projects.AcceptExecutionFact(ctx, nodeID, frame.ID, message); err != nil {
+				log.Printf("Node %s execution fact rejected: %v", nodeID, err)
+				conn.Close(websocket.StatusPolicyViolation, "Execution fact does not match a persisted command")
+				return
+			}
+			if err := writeExecution(ctx, conn, "ack-"+frame.ID, p.Ack{NodeID: nodeID, MessageID: frame.ID}); err != nil {
+				return
+			}
 		default:
 			conn.Close(websocket.StatusPolicyViolation, "Unexpected execution fact")
 			return
@@ -148,7 +160,7 @@ func writeExecution(ctx context.Context, conn *websocket.Conn, id string, messag
 	return conn.Write(writeCtx, websocket.MessageText, data)
 }
 
-func (a *API) dispatchWorkspaces(ctx context.Context, peer *executionPeer) error {
+func (a *API) dispatchRequests(ctx context.Context, peer *executionPeer) error {
 	ticker := time.NewTicker(250 * time.Millisecond)
 	defer ticker.Stop()
 	sent := map[string]time.Time{}
@@ -181,6 +193,9 @@ func (a *API) dispatchWorkspaces(ctx context.Context, peer *executionPeer) error
 				pending[request.CommandID] = time.Now()
 			}
 			sent = pending
+			if err := a.dispatchRuns(ctx, peer); err != nil {
+				return err
+			}
 		}
 		select {
 		case <-ctx.Done():

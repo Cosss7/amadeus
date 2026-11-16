@@ -516,6 +516,21 @@ function ThreadPage({
                 {post.work?.state === 'queued' && (
                   <p className="post-work status">{post.work.participantName} 等待处理</p>
                 )}
+                {post.work && ['dispatching', 'running', 'awaiting_post'].includes(post.work.state) && (
+                  <p className="post-work status">{post.work.participantName} 正在处理</p>
+                )}
+                {post.work?.state === 'unknown' && (
+                  <p className="post-work status">{post.work.participantName} 执行状态待核实</p>
+                )}
+                {post.work?.state === 'failed' && (
+                  <p className="post-work error" role="alert">
+                    {post.work.participantName} 工作失败
+                    {post.work.failure?.message ? `：${post.work.failure.message}` : ''}
+                  </p>
+                )}
+                {post.work?.state === 'cancelled' && (
+                  <p className="post-work status">{post.work.participantName} 已停止</p>
+                )}
               </article>
             ))}
           </section>

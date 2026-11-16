@@ -11,12 +11,26 @@ import (
 const offlineAfter = 3 * time.Second
 
 type Node struct {
+	executionMu       sync.Mutex
 	ID, Name, Version string
 	LastSeenAt        time.Time
 	Online            bool
 	generation        uint64
 	Registration      *p.Register
 }
+
+func (h *Hub) lockNodeExecution(id string) func() {
+	h.mu.Lock()
+	node := h.nodes[id]
+	if node == nil {
+		node = &Node{ID: id}
+		h.nodes[id] = node
+	}
+	h.mu.Unlock()
+	node.executionMu.Lock()
+	return node.executionMu.Unlock
+}
+
 type Hub struct {
 	mu    sync.Mutex
 	nodes map[string]*Node

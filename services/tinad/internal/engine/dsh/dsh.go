@@ -57,14 +57,14 @@ func (d *Driver) Resume(ctx context.Context, h p.SessionHandle, o engine.OpenOpt
 }
 func (d *Driver) open(ctx context.Context, o engine.OpenOptions, resume *p.SessionHandle) (engine.Session, error) {
 	if err := o.Validate(); err != nil {
-		return nil, err
+		return nil, engine.BeforeOpen(err)
 	}
 	if err := validateConfig(o.Config); err != nil {
-		return nil, err
+		return nil, engine.BeforeOpen(err)
 	}
 	cwd, err := filepath.Abs(o.Config.Cwd)
 	if err != nil {
-		return nil, err
+		return nil, engine.BeforeOpen(err)
 	}
 	o.Config.Cwd = cwd
 	home := d.Options.Home
@@ -74,16 +74,16 @@ func (d *Driver) open(ctx context.Context, o engine.OpenOptions, resume *p.Sessi
 	if home == "" {
 		userHome, err := os.UserHomeDir()
 		if err != nil {
-			return nil, err
+			return nil, engine.BeforeOpen(err)
 		}
 		home = filepath.Join(userHome, ".dsh")
 	}
 	home, err = filepath.Abs(home)
 	if err != nil {
-		return nil, err
+		return nil, engine.BeforeOpen(err)
 	}
 	if len(d.Options.Command) == 0 {
-		return nil, engine.ErrUnavailable
+		return nil, engine.BeforeOpen(engine.ErrUnavailable)
 	}
 	args := append([]string(nil), d.Options.Command[1:]...)
 	if d.Options.Profile != "" {
@@ -95,13 +95,13 @@ func (d *Driver) open(ctx context.Context, o engine.OpenOptions, resume *p.Sessi
 	cmd.Env = append(cmd.Env, "DSH_HOME="+home)
 	stdinRead, stdin, err := os.Pipe()
 	if err != nil {
-		return nil, err
+		return nil, engine.BeforeOpen(err)
 	}
 	stdout, stdoutWrite, err := os.Pipe()
 	if err != nil {
 		stdinRead.Close()
 		stdin.Close()
-		return nil, err
+		return nil, engine.BeforeOpen(err)
 	}
 	stderr, stderrWrite, err := os.Pipe()
 	if err != nil {
@@ -109,7 +109,7 @@ func (d *Driver) open(ctx context.Context, o engine.OpenOptions, resume *p.Sessi
 		stdin.Close()
 		stdout.Close()
 		stdoutWrite.Close()
-		return nil, err
+		return nil, engine.BeforeOpen(err)
 	}
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = stdinRead, stdoutWrite, stderrWrite
 	scope, err := process.Start(cmd)
@@ -129,11 +129,8 @@ func (d *Driver) open(ctx context.Context, o engine.OpenOptions, resume *p.Sessi
 	cleanup := func(cause error) (engine.Session, error) {
 		cleanupCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 		defer cancel()
-		_, closeErr := s.Close(cleanupCtx)
-		if closeErr != nil {
-			return nil, errors.Join(engine.ErrUncertain, cause, closeErr)
-		}
-		return nil, errors.Join(cause, closeErr)
+		proof, closeErr := s.Close(cleanupCtx)
+		return nil, engine.FailedOpen(errors.Join(cause, closeErr), s.Info(), proof)
 	}
 	model := o.Config.Model
 	if model == "" {
@@ -201,6 +198,7 @@ type Session struct {
 	closed          bool
 	stopping        bool
 	resumeSupported bool
+	opened          bool
 	stdin           *os.File
 	commands        map[string]p.Receipt
 	fingerprints    map[string]string
@@ -264,6 +262,9 @@ func (s *Session) Submit(ctx context.Context, in p.Input) (p.Receipt, error) {
 	s.usage = p.Usage{}
 	s.fingerprints[in.CommandID] = string(fingerprint)
 	s.commands[in.CommandID] = p.Receipt{CommandID: in.CommandID, Execution: in.Execution, InstanceID: in.InstanceID, Admission: p.Admitted}
+	if s.info.Handle != nil && !s.opened {
+		s.publishOpened()
+	}
 	s.mu.Unlock()
 	var reply struct {
 		MessageID string `json:"messageId"`
@@ -286,6 +287,14 @@ func (s *Session) Submit(ctx context.Context, in p.Input) (p.Receipt, error) {
 func (s *Session) event(kind p.EventKind) *p.Event {
 	s.seq++
 	return &p.Event{Execution: s.active.Execution, InstanceID: s.info.InstanceID, CommandID: s.active.CommandID, Seq: s.seq, OccurredAt: time.Now().UTC(), Kind: kind}
+}
+
+// Called only with s.mu held, after the native identity has been confirmed.
+func (s *Session) publishOpened() {
+	s.opened = true
+	event := s.event(p.SessionOpened)
+	event.Handle = s.info.Handle
+	s.updates <- engine.Update{Event: event}
 }
 func (s *Session) finish(state p.TerminalState, failure *p.Failure, stop *p.StopEvidence) {
 	if s.active == nil {
@@ -342,6 +351,9 @@ func (s *Session) onEvent(params json.RawMessage) {
 	switch notification.Event.Type {
 	case "turn/start":
 		s.setHandle(s.home)
+		if !s.opened {
+			s.publishOpened()
+		}
 		s.updates <- engine.Update{Event: s.event(p.ActivityStarted)}
 	case "assistant/message":
 		if text.Len() > 0 {

@@ -46,6 +46,10 @@ func TestSDKFixture(t *testing.T) {
 		nativePath := filepath.Join(fixture, request.Params.SessionID+".history")
 		switch request.Method {
 		case "initialize":
+			if stringsContain(os.Args, "--initialize-fails") {
+				delete(response, "result")
+				response["error"] = map[string]any{"message": "fixture initialization rejected"}
+			}
 		case "session/resume":
 			if len(os.Args) > 0 && stringsContain(os.Args, "--old-sdk") {
 				delete(response, "result")
@@ -209,5 +213,21 @@ func TestNativeSessionIdentityResumeAndProcessCancel(t *testing.T) {
 	missing.NativeID = "missing-history"
 	if _, err := registry.Resume(ctx, missing, options); err == nil {
 		t.Fatal("missing history silently became a new session")
+	}
+}
+
+func TestConstructorFailureRetainsActualProcessStopEvidence(t *testing.T) {
+	directory := t.TempDir()
+	driver := &Driver{Options: Options{Command: []string{os.Args[0], "-test.run=TestSDKFixture", "--", "--sdk-fixture", directory, "--initialize-fails"}, Home: directory}}
+	var registry engine.Registry
+	if err := registry.Register(driver); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	_, err := registry.Open(ctx, engine.OpenOptions{SessionID: "failed-open", Config: p.SessionConfig{EngineID: "dsh", Cwd: directory}})
+	var opened *engine.OpenError
+	if !errors.As(err, &opened) || opened.Stop == nil || !opened.Stop.ConfirmsStop() || opened.InstanceID == "" || opened.Handle != nil || opened.Stop.Root != p.ExitExited || opened.Stop.Workload != p.ExitExited {
+		t.Fatal("initialization failure discarded observed subprocess cleanup", opened, err)
 	}
 }

@@ -259,8 +259,8 @@ func TestDeliveryWorktreeAndSnapshotsSurviveRestartAndRework(t *testing.T) {
 	if first.Result.Delivery == nil || first.Result.Delivery.Diagnostic != "" || !strings.Contains(first.Result.Delivery.Diff, "+first attempt") || first.Result.Output != `{"state":"done","summary":"first attempt"}` {
 		t.Fatalf("bad delivery: %+v", first.Result)
 	}
-	if !strings.Contains(driver.History(first.Result.Handle.NativeID)[0], output) {
-		t.Fatal("worker did not receive the output directory")
+	if driver.History(first.Result.Handle.NativeID)[0] != d.Input {
+		t.Fatal("workspace setup changed the frozen engine input")
 	}
 	if err := r.Handle(context.Background(), &d); err != nil {
 		t.Fatal(err)

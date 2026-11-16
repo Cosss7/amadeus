@@ -26,6 +26,7 @@ type record struct {
 	Execution       p.Execution         `json:"execution"`
 	Fingerprint     string              `json:"fingerprint"`
 	Receipt         p.Receipt           `json:"receipt"`
+	Handle          *p.SessionHandle    `json:"handle,omitempty"`
 	LastSeq         uint64              `json:"lastSeq"`
 	Started         bool                `json:"started"`
 	Result          *p.Result           `json:"result,omitempty"`
@@ -87,7 +88,7 @@ func openJournal(filename string) (*journal, error) {
 		db.Close()
 		return nil, err
 	}
-	if !((application == 0 && version == 0 && tables == 0) || (application == 0x54494e4a && version == 2)) {
+	if !((application == 0 && version == 0 && tables == 0) || (application == 0x54494e4a && version == 3)) {
 		db.Close()
 		return nil, fmt.Errorf("database does not belong to tinad")
 	}
@@ -106,7 +107,7 @@ create table if not exists outbox (id text primary key,frame blob not null);
 create table if not exists workspace (id text primary key,body text not null);
 create table if not exists workspace_command (id text primary key,body text not null);
 pragma application_id=1414090314;
-pragma user_version=2;`); err != nil {
+pragma user_version=3;`); err != nil {
 		tx.Rollback()
 		db.Close()
 		return nil, err

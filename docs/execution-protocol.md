@@ -5,7 +5,7 @@
 
 本协议只传递控制面与 tinad 之间的执行请求和事实。项目业务由 [控制面](control-plane.md) 维护，本机执行资源由 [tinad](tinad.md) 管理。
 
-当前控制面已接通 Thread/Post、参与者逻辑绑定、工作排队及独立工作区准备；跨机器连接处理节点登记、心跳、工作区准备请求和持久结果确认，尚未接通 Agent 工作派发或执行事实持久接收。下文保留的模型执行消息、取消和对账规则用于底层 runtime 与适配器，已有模块测试覆盖；它们不表示当前产品已能发起引擎工作。
+当前控制面已接通工作区准备、Agent 派发及 Receipt/Event/Result 持久确认，正常模型输出保存为待发布结果。已发送的未决执行在重连后保持占用，完整核实由 3B-3 接通；取消和交互回复的产品入口仍在后续阶段验收。
 
 ## 1. 数据边界
 
@@ -15,7 +15,7 @@
 | tinad | 本机引擎和可用能力；稳定 worktree 与准备命令；Session、原生 Handle、执行 Instance、Activity；命令回执和待确认事实 |
 | 引擎 | 原生上下文、转录与可恢复历史；tinad 使用其真实句柄 |
 
-命令、活动、会话和执行尝试均有独立 ID。tinad 保存执行账本与事实，不持有控制面业务库，也不解析模型输出来修改项目。控制面已持久保存 Thread、Post、参与者、逻辑 Session 与 Work，后续将通过明确的 Run/Activity 关联接回真实执行。
+命令、活动、会话和执行尝试均有独立 ID。tinad 保存执行账本与事实，不持有控制面业务库，也不解析模型输出来修改项目。控制面保存 Thread、Post、参与者、Session、Work 和 Run，派发使用稳定命令与 Activity，execution.agentId 指参与者 ID，注册配置 ID 另由控制面保存。
 
 `Execution` 为所有执行命令、回执和事实提供六个必填关联：`projectId`、`runId`、`agentId`、`nodeId`、`sessionId`、`activityId`。节点本机授权按项目和仓库匹配，不维护注册 Agent 名单。派发的 config.cwd 必须与 projectId 对应的授权仓库指向同一真实目录，并满足 roots 及节点引擎检查，不能仅凭 ID 或同一父目录取得授权。登记报告已有身份、项目授权及引擎探测结果，不创建项目或改写用户注册配置。
 
@@ -122,9 +122,9 @@
 
 ## 7. 完整业务路径与样例
 
-当前接通的路径是先在控制面登记节点身份，再由 tinad 使用私有 token 建立连接、发送 register 并持续发送 heartbeat。Thread 保存后，控制面根据当前节点项目授权发送独立 workspace.prepare，节点持久准备并回传 workspace.prepared；控制面保存后 ack。register 本身不创建工作会话，也不触发模型执行。
+节点使用已登记的私有 token 建立连接，发送 register 并持续发送 heartbeat。Thread 保存后独立准备工作区；节点授权和引擎可用时，控制面领取队首 Work、冻结背景、持久标记发送，再派发 Dispatch。节点创建或恢复会话并输入，回传的 Receipt/Event/Result 经控制面校验和事务提交后才 ack。正常结果保存在内部等待 3C 发布，不提前释放 Thread。
 
-[`flow.json`](../packages/protocol/testdata/flow.json) 提供当前版本注册及两组 dispatch/result 的编解码测试样例，不代表当前产品业务流程。工作区准备另有协议及进程测试。以下时序说明底层模型消息的关联与持久确认规则，新的控制面模型派发与事实接收尚未接入。
+[`flow.json`](../packages/protocol/testdata/flow.json) 提供当前版本注册及两组 dispatch/result 的编解码样例；Thread 工作区和实际派发另有进程验收。以下时序说明执行关联与持久确认规则。
 
 ```mermaid
 sequenceDiagram

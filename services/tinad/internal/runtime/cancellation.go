@@ -14,12 +14,14 @@ import (
 func (r *Runtime) input(ctx context.Context, input p.Input) error {
 	r.mu.Lock()
 	session := r.sessions[input.Execution.SessionID]
-	config := r.sessionConfigs[input.Execution.SessionID]
+	configuration := r.sessionConfigs[input.Execution.SessionID]
 	r.mu.Unlock()
 	if session == nil || session.Info().InstanceID != input.InstanceID {
 		return engine.ErrStaleActivity
 	}
-	return r.dispatch(ctx, p.Dispatch{CommandID: input.CommandID, Execution: input.Execution, Config: config, Input: input.Text, Resume: session.Info().Handle})
+	config := configuration.Config
+	config.Cwd = configuration.Repository
+	return r.dispatch(ctx, p.Dispatch{CommandID: input.CommandID, Execution: input.Execution, Config: config, Input: input.Text, Resume: session.Info().Handle, Workspace: configuration.Workspace})
 }
 func (r *Runtime) cancelUnsubmittedLocked(rec *record, proof *p.StopEvidence) {
 	if rec.Result != nil {
@@ -34,7 +36,7 @@ func (r *Runtime) cancelUnsubmittedLocked(rec *record, proof *p.StopEvidence) {
 	}
 	rec.Receipt.InstanceID = instance
 	rec.LastSeq++
-	rec.Result = &p.Result{Execution: rec.Execution, InstanceID: instance, CommandID: rec.CommandID, Seq: rec.LastSeq, OccurredAt: time.Now().UTC(), State: p.Cancelled, Stop: proof}
+	rec.Result = &p.Result{Execution: rec.Execution, InstanceID: instance, CommandID: rec.CommandID, Seq: rec.LastSeq, OccurredAt: time.Now().UTC(), State: p.Cancelled, Stop: proof, Handle: rec.Handle}
 	if err := r.journal.put(*rec, rec.Result); err != nil {
 		log.Printf("persist unsubmitted cancellation: %v", err)
 		return

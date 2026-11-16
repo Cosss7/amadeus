@@ -33,6 +33,7 @@ type stubSession struct {
 	info    engine.SessionInfo
 	updates chan engine.Update
 	closed  bool
+	stop    *p.StopEvidence
 }
 
 func (s *stubSession) Info() engine.SessionInfo { return s.info }
@@ -42,6 +43,9 @@ func (*stubSession) Submit(context.Context, p.Input) (p.Receipt, error) {
 func (s *stubSession) Updates() <-chan engine.Update { return s.updates }
 func (s *stubSession) Close(context.Context) (p.StopEvidence, error) {
 	s.closed = true
+	if s.stop != nil {
+		return *s.stop, nil
+	}
 	return p.StopEvidence{Mode: p.InterruptProcess, ActivityStopped: true, Root: p.ExitNotApplicable, Workload: p.ExitNotApplicable}, nil
 }
 
@@ -146,5 +150,21 @@ func TestUnavailableAndUnsupportedAreExplicit(t *testing.T) {
 	d.probe.Available = false
 	if _, err := registry.Open(context.Background(), options); !errors.Is(err, engine.ErrUnavailable) {
 		t.Fatal(err)
+	}
+}
+
+func TestRejectedConstructorKeepsUnprovenCleanupEvenWithoutCloseError(t *testing.T) {
+	d, s, options := stub()
+	s.info.SessionID = "unrelated-session"
+	s.info.InstanceID = "opened-instance"
+	s.stop = &p.StopEvidence{Mode: p.InterruptProcess, Root: p.ExitLive, Workload: p.ExitUnproven}
+	var registry engine.Registry
+	if err := registry.Register(d); err != nil {
+		t.Fatal(err)
+	}
+	_, err := registry.Open(context.Background(), options)
+	var opened *engine.OpenError
+	if !errors.Is(err, engine.ErrUncertain) || !errors.As(err, &opened) || opened.Stop == nil || opened.Stop.ConfirmsStop() || opened.InstanceID != "opened-instance" || !s.closed {
+		t.Fatal("constructor discarded missing stop evidence", opened, err)
 	}
 }

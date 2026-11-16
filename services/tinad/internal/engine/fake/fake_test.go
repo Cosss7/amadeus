@@ -55,15 +55,23 @@ func submit(t *testing.T, s *fake.Session, in p.Input) p.Receipt {
 }
 func update(t *testing.T, s *fake.Session) engine.Update {
 	t.Helper()
-	select {
-	case u := <-s.Updates():
-		if err := u.Validate(); err != nil {
-			t.Fatal(err)
+	for {
+		select {
+		case u := <-s.Updates():
+			if err := u.Validate(); err != nil {
+				t.Fatal(err)
+			}
+			if u.Event != nil && u.Event.Kind == p.SessionOpened {
+				if u.Event.Handle == nil || u.Event.Handle.NativeID != s.Info().Handle.NativeID {
+					t.Fatal("session opened with unrelated native identity", u)
+				}
+				continue
+			}
+			return u
+		case <-time.After(time.Second):
+			t.Fatal("missing execution update")
+			return engine.Update{}
 		}
-		return u
-	case <-time.After(time.Second):
-		t.Fatal("missing execution update")
-		return engine.Update{}
 	}
 }
 func empty(t *testing.T, s *fake.Session) {
@@ -272,7 +280,7 @@ func TestCompletionCancelRaceHasOneTerminalResult(t *testing.T) {
 	for i := 0; i < 100; i++ {
 		in := input(s, fmt.Sprint(i))
 		submit(t, s, in)
-		update(t, s)
+		started := update(t, s)
 		var wg sync.WaitGroup
 		wg.Add(2)
 		go func() {
@@ -289,7 +297,7 @@ func TestCompletionCancelRaceHasOneTerminalResult(t *testing.T) {
 		}()
 		wg.Wait()
 		r := update(t, s).Result
-		if r == nil || (r.State != p.Completed && r.State != p.Cancelled) || r.Seq != uint64(2*i+2) {
+		if r == nil || (r.State != p.Completed && r.State != p.Cancelled) || r.Seq != started.Event.Seq+1 {
 			t.Fatalf("bad terminal result: %+v", r)
 		}
 		empty(t, s)

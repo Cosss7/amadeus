@@ -1,0 +1,238 @@
+import assert from 'node:assert/strict';
+import { randomBytes, randomUUID } from 'node:crypto';
+import { writeFileSync } from 'node:fs';
+import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import type { TestContext } from 'node:test';
+import { initializeRepository } from './git.ts';
+import { fixture, freePort, json, waitFor, type RunningProcess } from './helpers.ts';
+
+export interface NativeHandle {
+  engineId: string;
+  sessionId: string;
+  nativeId: string;
+  metadata?: Record<string, string>;
+}
+export interface Execution {
+  projectId: string;
+  runId: string;
+  agentId: string;
+  nodeId: string;
+  sessionId: string;
+  activityId: string;
+}
+export interface Dispatch {
+  commandId: string;
+  execution: Execution;
+  config: { engineId: string; cwd: string; model?: string; options?: Record<string, unknown> };
+  input: string;
+  resume?: NativeHandle;
+  workspace: { id: string };
+}
+export interface Result {
+  execution: Execution;
+  instanceId: string;
+  commandId: string;
+  seq: number;
+  state: string;
+  output?: string;
+  handle?: NativeHandle;
+  failure?: { code: string; message: string };
+}
+export interface Run {
+  id: string;
+  workId: string;
+  threadId: string;
+  registeredAgentId: string;
+  dispatch: Dispatch;
+  backgroundFrom: number;
+  backgroundThrough: number;
+  state: string;
+  sent: boolean;
+  instanceId?: string;
+  lastSeq: number;
+  inputAccepted: boolean;
+  started: boolean;
+  needsReconcile: boolean;
+  nodeHeld: boolean;
+  threadHeld: boolean;
+  result?: Result;
+  cleanup?: { activityStopped: boolean; root: string; workload: string; sessionUsable: boolean };
+  failure?: { code: string; message: string };
+}
+export interface Session {
+  id: string;
+  threadId: string;
+  registeredAgentId: string;
+  handle?: NativeHandle;
+  lastPostSequence?: number;
+  mayExist?: boolean;
+}
+export interface Work {
+  id: string;
+  postId: string;
+  threadId: string;
+  sequence: number;
+  participantId: string;
+  participantName: string;
+  sessionId: string;
+  state: string;
+  failure?: { code: string; message: string };
+}
+export interface Post {
+  id: string;
+  sequence: number;
+  author: { kind: string; id: string; name: string };
+  body: string;
+  work?: Work;
+}
+export interface Detail {
+  thread: { id: string; title: string; projectId: string };
+  posts: Post[];
+  participants: Array<{ id: string; name: string; sessionId: string; registeredAgentId: string }>;
+  workspace: { id: string; state: string; cwd?: string; baseRevision?: string };
+}
+export interface InputSnapshot {
+  project: { id: string; repository: string };
+  workingDirectory: string;
+  thread: { id: string };
+  participant: { id: string; sessionId: string; name: string };
+  triggerPost: Post;
+  posts: Post[];
+}
+export interface NodeCommand {
+  commandId: string;
+  execution: Execution;
+  fingerprint: string;
+  receipt: { instanceId?: string; admission: string };
+  handle?: NativeHandle;
+  result?: Result;
+  observedResult?: Result;
+  workspace?: { cwd: string; id: string };
+  started: boolean;
+}
+interface State {
+  nodes: Array<{ id: string; ready: boolean; projects: Array<{ id: string }> }>;
+}
+
+export function readBodies<T>(filename: string, table: 'execution_run' | 'session' | 'command'): T[] {
+  const database = new DatabaseSync(filename, { readOnly: true });
+  try {
+    return database
+      .prepare(`select body from ${table} order by rowid`)
+      .all()
+      .map((row) => {
+        const body = row.body;
+        assert.ok(typeof body === 'string' || body instanceof Uint8Array, '数据库记录必须是 JSON 文本或 UTF-8 字节');
+        return JSON.parse(typeof body === 'string' ? body : Buffer.from(body).toString('utf8')) as T;
+      });
+  } finally {
+    database.close();
+  }
+}
+
+export function assertRunning(process: RunningProcess): void {
+  if (process.failure()) throw process.failure();
+  if (process.child.exitCode !== null || process.child.signalCode !== null) throw new Error(process.log());
+}
+
+export async function executionFixture(t: TestContext, label: string, maxConcurrent = 1) {
+  const env = fixture(t, label);
+  const repository = path.join(env.directory, 'repository');
+  const head = initializeRepository(repository);
+  const port = await freePort();
+  const controlDatabase = path.join(env.directory, 'control.db');
+  const control = await env.startControl(port, controlDatabase);
+  const nodeId = 'execution-' + randomUUID();
+  const token = randomBytes(32).toString('hex');
+  await json(control.base, '/api/nodes/enroll', { nodeId, name: 'Execution fixture', token });
+  const project = await json<{ id: string }>(control.base, '/api/projects', {
+    name: '执行验收项目',
+    repository,
+    nodeId,
+  });
+  const configPath = path.join(env.directory, 'tinad.json');
+  const nodeDatabase = path.join(env.directory, 'tinad.db');
+  writeFileSync(
+    configPath,
+    JSON.stringify({
+      nodeId,
+      name: 'Execution fixture',
+      token,
+      url: `ws://127.0.0.1:${port}/ws/tinad`,
+      database: nodeDatabase,
+      maxConcurrent,
+      roots: [env.directory],
+      projects: [{ id: project.id, repository }],
+    }),
+  );
+  const runs = () => readBodies<Run>(controlDatabase, 'execution_run');
+  const sessions = () => readBodies<Session>(controlDatabase, 'session');
+  const commands = () => readBodies<NodeCommand>(nodeDatabase, 'command');
+  const startNode = async () => {
+    const node = env.launch(env.binary('tinad'), ['-config', configPath]);
+    await waitFor(
+      async () => {
+        assertRunning(node);
+        const state = await json<State>(control.base, '/api/state');
+        return state.nodes.some(
+          (item) => item.id === nodeId && item.ready && item.projects.some((grant) => grant.id === project.id),
+        )
+          ? true
+          : undefined;
+      },
+      () => 'Execution node did not register: ' + node.log(),
+    );
+    return node;
+  };
+  const agent = (name: string, model?: string) =>
+    json<{ id: string; name: string }>(control.base, '/api/agents', {
+      name,
+      engineId: 'fake',
+      ...(model ? { model } : {}),
+    });
+  const createThread = (title: string, body: string) =>
+    json<Detail>(control.base, '/api/threads', { clientId: randomUUID(), title, projectId: project.id, body });
+  const post = (threadId: string, body: string) =>
+    json<Post>(control.base, `/api/threads/${threadId}/posts`, { clientId: randomUUID(), body });
+  const detail = (threadId: string) => json<Detail>(control.base, `/api/threads/${threadId}`);
+  const waitRun = (workId: string, predicate: (run: Run) => boolean, node: RunningProcess) =>
+    waitFor(
+      async () => {
+        assertRunning(node);
+        return runs().find((run) => run.workId === workId && predicate(run));
+      },
+      () => `Execution ${workId} did not reach expected state: ${JSON.stringify(runs())}\n${node.log()}`,
+      20000,
+    );
+  return {
+    ...env,
+    repository,
+    head,
+    port,
+    control,
+    project,
+    nodeId,
+    configPath,
+    controlDatabase,
+    nodeDatabase,
+    startNode,
+    agent,
+    createThread,
+    post,
+    detail,
+    runs,
+    sessions,
+    commands,
+    waitRun,
+  };
+}
+
+export function work(post: Post): Work {
+  assert.ok(post.work, '实际提及必须关联工作');
+  return post.work;
+}
+
+export function snapshot(run: Run): InputSnapshot {
+  return JSON.parse(run.dispatch.input) as InputSnapshot;
+}

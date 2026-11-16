@@ -47,13 +47,13 @@ func (*Driver) Probe(ctx context.Context, _ protocol.SessionConfig) (engine.Prob
 
 func (d *Driver) Create(ctx context.Context, options engine.OpenOptions) (engine.Session, error) {
 	if err := ctx.Err(); err != nil {
-		return nil, err
+		return nil, engine.BeforeOpen(err)
 	}
 	if err := options.Validate(); err != nil {
-		return nil, err
+		return nil, engine.BeforeOpen(err)
 	}
 	if options.Config.EngineID != "fake" {
-		return nil, engine.ErrUnavailable
+		return nil, engine.BeforeOpen(engine.ErrUnavailable)
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -68,20 +68,20 @@ func (d *Driver) Create(ctx context.Context, options engine.OpenOptions) (engine
 
 func (d *Driver) Resume(ctx context.Context, handle protocol.SessionHandle, options engine.OpenOptions) (engine.Session, error) {
 	if err := ctx.Err(); err != nil {
-		return nil, err
+		return nil, engine.BeforeOpen(err)
 	}
 	if err := handle.Validate(); err != nil {
-		return nil, err
+		return nil, engine.BeforeOpen(err)
 	}
 	if err := options.Validate(); err != nil {
-		return nil, err
+		return nil, engine.BeforeOpen(err)
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	stored := d.histories[handle.NativeID]
 	if options.Config.EngineID != "fake" || handle.EngineID != "fake" || handle.SessionID != options.SessionID || stored == nil ||
 		stored.sessionID != options.SessionID || stored.cwd != options.Config.Cwd {
-		return nil, engine.ErrResumeRejected
+		return nil, engine.BeforeOpen(engine.ErrResumeRejected)
 	}
 	if d.live[options.SessionID] {
 		return nil, engine.ErrConflict
@@ -100,7 +100,7 @@ func (d *Driver) openLocked(options engine.OpenOptions, nativeID string) *Sessio
 			Handle:       &protocol.SessionHandle{EngineID: "fake", SessionID: options.SessionID, NativeID: nativeID},
 		},
 		updates: make(chan engine.Update, 64), commands: make(map[string]command),
-		activities: make(map[string]bool),
+		activities: make(map[string]bool), done: make(chan struct{}),
 	}
 }
 
@@ -134,6 +134,8 @@ type Session struct {
 	active     *protocol.Input
 	seq        uint64
 	closed     bool
+	opened     bool
+	done       chan struct{}
 }
 
 func (s *Session) Info() engine.SessionInfo {
@@ -179,12 +181,21 @@ func (s *Session) Submit(ctx context.Context, input protocol.Input) (protocol.Re
 		receipt.Admission = protocol.Rejected
 		receipt.Failure = &protocol.Failure{Code: "busy", Message: "another activity is running"}
 	} else {
-		if len(s.updates) == cap(s.updates) {
+		needed := 1
+		if !s.opened {
+			needed++
+		}
+		if cap(s.updates)-len(s.updates) < needed {
 			return protocol.Receipt{}, fmt.Errorf("fake update stream must be drained")
 		}
 		s.active = &input
 		s.activities[input.Execution.ActivityID] = true
 		s.driver.record(s.info.Handle.NativeID, input.Text)
+		if !s.opened {
+			s.opened = true
+			s.seq++
+			s.updates <- engine.Update{Event: &protocol.Event{Execution: input.Execution, InstanceID: s.info.InstanceID, CommandID: input.CommandID, Seq: s.seq, OccurredAt: time.Now().UTC(), Kind: protocol.SessionOpened, Handle: s.Info().Handle}}
+		}
 		s.seq++
 		s.updates <- engine.Update{Event: &protocol.Event{
 			Execution: input.Execution, InstanceID: s.info.InstanceID, CommandID: input.CommandID,
@@ -205,11 +216,26 @@ func (s *Session) Complete(activityID, output string) error {
 	if s.active == nil || s.active.Execution.ActivityID != activityID {
 		return engine.ErrStaleActivity
 	}
-	if err := s.finishLocked(protocol.Completed, output, nil); err != nil {
+	if err := s.finishLocked(protocol.Completed, output, nil, nil); err != nil {
 		return err
 	}
 	s.driver.record(s.info.Handle.NativeID, output)
 	return nil
+}
+
+func (s *Session) Fail(activityID string, failure protocol.Failure) error {
+	if err := failure.Validate(); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return engine.ErrClosed
+	}
+	if s.active == nil || s.active.Execution.ActivityID != activityID {
+		return engine.ErrStaleActivity
+	}
+	return s.finishLocked(protocol.Failed, "", &failure, nil)
 }
 
 func (s *Session) Interrupt(ctx context.Context, activityID string) (protocol.StopEvidence, error) {
@@ -230,7 +256,7 @@ func (s *Session) Interrupt(ctx context.Context, activityID string) (protocol.St
 		return protocol.StopEvidence{}, engine.ErrStaleActivity
 	}
 	stop.Requested = true
-	if err := s.finishLocked(protocol.Cancelled, "", &stop); err != nil {
+	if err := s.finishLocked(protocol.Cancelled, "", nil, &stop); err != nil {
 		return protocol.StopEvidence{}, err
 	}
 	return stop, nil
@@ -249,11 +275,12 @@ func (s *Session) Close(ctx context.Context) (protocol.StopEvidence, error) {
 	}
 	if s.active != nil {
 		stop.Requested = true
-		if err := s.finishLocked(protocol.Cancelled, "", &stop); err != nil {
+		if err := s.finishLocked(protocol.Cancelled, "", nil, &stop); err != nil {
 			return protocol.StopEvidence{}, err
 		}
 	}
 	s.closed = true
+	close(s.done)
 	close(s.updates)
 	s.driver.mu.Lock()
 	delete(s.driver.live, s.info.SessionID)
@@ -261,14 +288,14 @@ func (s *Session) Close(ctx context.Context) (protocol.StopEvidence, error) {
 	return stop, nil
 }
 
-func (s *Session) finishLocked(state protocol.TerminalState, output string, stop *protocol.StopEvidence) error {
+func (s *Session) finishLocked(state protocol.TerminalState, output string, failure *protocol.Failure, stop *protocol.StopEvidence) error {
 	if len(s.updates) == cap(s.updates) {
 		return fmt.Errorf("fake update stream must be drained")
 	}
 	s.seq++
 	result := &protocol.Result{
 		Execution: s.active.Execution, InstanceID: s.info.InstanceID, CommandID: s.active.CommandID,
-		Seq: s.seq, OccurredAt: time.Now().UTC(), State: state, Output: output, Stop: stop,
+		Seq: s.seq, OccurredAt: time.Now().UTC(), State: state, Output: output, Failure: failure, Stop: stop,
 		Handle: s.Info().Handle,
 	}
 	s.updates <- engine.Update{Result: result}

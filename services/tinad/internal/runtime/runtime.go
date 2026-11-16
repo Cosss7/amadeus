@@ -31,6 +31,12 @@ type Config struct {
 	Roots         []string                 `json:"roots"`
 	Projects      []p.ProjectAuthorization `json:"projects"`
 }
+type sessionConfiguration struct {
+	Config     p.SessionConfig
+	Repository string
+	Workspace  *p.WorkspaceRequest
+}
+
 type Runtime struct {
 	config         Config
 	registry       *engine.Registry
@@ -45,7 +51,7 @@ type Runtime struct {
 	cancel         context.CancelFunc
 	closed         bool
 	cancelTasks    map[string]bool
-	sessionConfigs map[string]p.SessionConfig
+	sessionConfigs map[string]sessionConfiguration
 	reconnect      chan struct{}
 	shutdownOnce   sync.Once
 	shutdownErr    error
@@ -117,7 +123,7 @@ func New(config Config, registry *engine.Registry, engines []p.EngineRegistratio
 			active[rec.CommandID] = true
 		}
 	}
-	return &Runtime{config: config, registry: registry, registration: registration, journal: j, sessions: map[string]engine.Session{}, active: active, wake: make(chan struct{}, 1), reconnect: make(chan struct{}, 1), ctx: lifetime, cancel: cancel, cancelTasks: map[string]bool{}, sessionConfigs: map[string]p.SessionConfig{}, workspaceTasks: map[string]bool{}, workspaceLocks: map[string]*sync.Mutex{}}, nil
+	return &Runtime{config: config, registry: registry, registration: registration, journal: j, sessions: map[string]engine.Session{}, active: active, wake: make(chan struct{}, 1), reconnect: make(chan struct{}, 1), ctx: lifetime, cancel: cancel, cancelTasks: map[string]bool{}, sessionConfigs: map[string]sessionConfiguration{}, workspaceTasks: map[string]bool{}, workspaceLocks: map[string]*sync.Mutex{}}, nil
 }
 func (r *Runtime) notify() {
 	select {
@@ -320,6 +326,7 @@ func (r *Runtime) execute(ctx context.Context, d p.Dispatch) {
 	cached := r.sessions[d.Execution.SessionID]
 	cachedConfig := r.sessionConfigs[d.Execution.SessionID]
 	r.mu.Unlock()
+	repository := d.Config.Cwd
 	if d.Workspace != nil {
 		prepared, err := r.prepareWorkspace(ctx, d)
 		if err != nil {
@@ -332,7 +339,7 @@ func (r *Runtime) execute(ctx context.Context, d p.Dispatch) {
 	var session engine.Session
 	var err error
 	reused := false
-	if d.Resume != nil && cached != nil && cached.Info().Handle != nil && cached.Info().Handle.NativeID == d.Resume.NativeID && reflect.DeepEqual(cachedConfig, d.Config) {
+	if d.Resume != nil && cached != nil && cached.Info().Handle != nil && cached.Info().Handle.NativeID == d.Resume.NativeID && reflect.DeepEqual(cachedConfig.Config, d.Config) {
 		session = cached
 		reused = true
 	} else {
@@ -369,10 +376,11 @@ func (r *Runtime) execute(ctx context.Context, d p.Dispatch) {
 		return
 	}
 	r.sessions[d.Execution.SessionID] = session
-	r.sessionConfigs[d.Execution.SessionID] = d.Config
+	r.sessionConfigs[d.Execution.SessionID] = sessionConfiguration{Config: d.Config, Repository: repository, Workspace: d.Workspace}
 	rec, _, err := r.journal.get(d.CommandID)
 	if err == nil {
 		rec.Receipt.InstanceID = session.Info().InstanceID
+		rec.Handle = session.Info().Handle
 	}
 	if err == nil && rec.CancelRequested {
 		r.mu.Unlock()
@@ -431,10 +439,6 @@ func (r *Runtime) prepareWorkspace(ctx context.Context, d p.Dispatch) (p.Dispatc
 	if err != nil {
 		return d, err
 	}
-	output, err := workspace.OutputDir(resource, d.Execution.RunID)
-	if err != nil {
-		return d, err
-	}
 	r.mu.Lock()
 	rec, _, readErr := r.journal.get(d.CommandID)
 	err = readErr
@@ -447,7 +451,6 @@ func (r *Runtime) prepareWorkspace(ctx context.Context, d p.Dispatch) (p.Dispatc
 		return d, err
 	}
 	d.Config.Cwd = resource.Cwd
-	d.Input += "\n\n本任务在独立 Git worktree 中执行：" + resource.Cwd + "\n请实际完成任务并验证改动。终端优先使用 MSYS2 Bash C:/msys64/usr/bin/bash.exe（Windows）；需要 PowerShell 时仅使用 pwsh.exe。遵循仓库 AGENTS.md 的命令与验证要求。交付目录：" + output + "\n将验证命令和实际结果写入 validation.txt；UI 任务另提供 desktop.png 和 mobile.png。可交付 UTF-8 txt/log/md/json 与 PNG/JPEG 文件，单次总量不超过 2 MiB。系统会采集累计 Git diff 及该目录文件，请不要把 .tina 输出目录加入 Git，不要修改其他工作区。最后仍按要求返回结构化报告。"
 	return d, nil
 }
 func (r *Runtime) refuse(commandID, code string, cause error) {
@@ -462,13 +465,30 @@ func (r *Runtime) refuse(commandID, code string, cause error) {
 	if errors.Is(cause, engine.ErrUncertain) {
 		rec.Receipt.Admission = p.Unknown
 	}
-	if rec.CancelRequested && rec.Receipt.Admission == p.Rejected {
-		r.cancelUnsubmittedLocked(&rec, nil)
-		return
+	if code == "engine_open" {
+		rec.Receipt.Admission = p.Unknown
+		var opened *engine.OpenError
+		if errors.As(cause, &opened) {
+			if opened.Stop != nil && opened.Stop.Validate() == nil {
+				rec.Receipt.Stop = opened.Stop
+				if opened.Stop.ConfirmsStop() {
+					rec.Receipt.Admission = p.Rejected
+				}
+			}
+			rec.Receipt.InstanceID = opened.InstanceID
+			if opened.Handle != nil && opened.Handle.Validate() == nil && opened.Handle.SessionID == rec.Execution.SessionID {
+				rec.Handle = opened.Handle
+			}
+		}
 	}
 	rec.Receipt.Failure = &p.Failure{Code: code, Message: cause.Error()}
+	if rec.CancelRequested && rec.Receipt.Admission == p.Rejected {
+		r.cancelUnsubmittedLocked(&rec, rec.Receipt.Stop)
+		return
+	}
 	if err := r.journal.put(rec, rec.Receipt); err != nil {
 		log.Printf("persist refusal: %v", err)
+		return
 	}
 	if rec.Receipt.Admission == p.Rejected {
 		delete(r.active, commandID)
@@ -519,12 +539,18 @@ func (r *Runtime) collect(session engine.Session) {
 			}
 			if update.Event != nil {
 				rec.LastSeq = seq
+				if update.Event.Kind == p.SessionOpened && update.Event.Handle != nil {
+					rec.Handle = update.Event.Handle
+				}
 				if update.Event.Kind == p.ActivityStarted {
 					rec.Started = true
 				}
 			} else {
 				rec.LastSeq = seq
 				rec.Result = update.Result
+				if update.Result.Handle != nil {
+					rec.Handle = update.Result.Handle
+				}
 			}
 			err = r.journal.put(rec, message)
 		}
@@ -560,15 +586,18 @@ func (r *Runtime) collect(session engine.Session) {
 			}
 			event := p.Event{Execution: update.Result.Execution, InstanceID: update.Result.InstanceID, CommandID: commandID, Seq: update.Result.Seq + 1, OccurredAt: time.Now().UTC(), Kind: p.StopReported, Stop: &proof}
 			r.mu.Lock()
+			cleanupDurable := rec.Cleanup != nil && rec.Cleanup.ConfirmsStop() || rec.Result != nil && rec.Result.Stop != nil && rec.Result.Stop.ConfirmsStop()
 			if latest, ok, err := r.journal.get(commandID); err == nil && ok {
 				event.Seq = latest.LastSeq + 1
 				latest.LastSeq = event.Seq
 				latest.Cleanup = &proof
 				if err := r.journal.put(latest, event); err != nil {
 					log.Printf("persist cleanup: %v", err)
+				} else {
+					cleanupDurable = true
 				}
 			}
-			if proof.ConfirmsStop() {
+			if proof.ConfirmsStop() && cleanupDurable {
 				if current := r.sessions[session.Info().SessionID]; current != nil && current.Info().InstanceID == session.Info().InstanceID {
 					delete(r.sessions, session.Info().SessionID)
 					delete(r.sessionConfigs, session.Info().SessionID)

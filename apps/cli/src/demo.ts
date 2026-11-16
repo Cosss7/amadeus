@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 import { saveConfig, type LocalConfig } from './local-node.ts';
 
@@ -126,6 +127,7 @@ try {
     model: 'deepseek-flash',
     options: { reasoningEffort: 'off', maxTokens: 8192 },
   });
+  await request('/api/agents', { name: 'fake', engineId: 'fake' });
   const project = await request('/api/projects', { name: 'Tina 演示项目', repository });
   const state = await wait(async () => {
     const state = await request('/api/state');
@@ -153,6 +155,42 @@ try {
     if (detail.workspace.state === 'failed') throw new Error(detail.workspace.failure.message);
     return detail.workspace.state === 'ready' ? detail : undefined;
   });
+  const executionCreated = await request('/api/threads', {
+    clientId: randomUUID(),
+    title: '验证一次真实的离线执行',
+    projectId: project.id,
+    body: '@fake 读取这条 Thread 的背景并给出普通回复。',
+  });
+  const executionThread = await wait(async () => {
+    const detail = await request(`/api/threads/${executionCreated.thread.id}`);
+    const work = detail.posts[0].work;
+    if (work.state === 'failed') throw new Error(work.failure?.message || 'Fake execution failed');
+    return work.state === 'awaiting_post' ? detail : undefined;
+  });
+  const executionEvidence = await wait(async () => {
+    const database = new DatabaseSync(db, { readOnly: true });
+    try {
+      const row = database
+        .prepare('select body from execution_run where work_id=? order by rowid desc limit 1')
+        .get(executionThread.posts[0].work.id);
+      if (!row) return undefined;
+      const run = JSON.parse(String(row.body));
+      return run.result && !run.nodeHeld
+        ? {
+            runId: run.id,
+            commandId: run.dispatch.commandId,
+            registeredAgentId: run.registeredAgentId,
+            input: run.dispatch.input,
+            output: run.result.output,
+            handle: run.result.handle,
+            threadHeld: run.threadHeld,
+            nodeHeld: run.nodeHeld,
+          }
+        : undefined;
+    } finally {
+      database.close();
+    }
+  });
   console.log(
     JSON.stringify({
       projects: state.projects,
@@ -161,6 +199,8 @@ try {
       threads: await request('/api/threads'),
       thread,
       queue: thread.posts.flatMap((post: any) => (post.work ? [post.work] : [])),
+      executionThread,
+      executionEvidence,
       workspaceEvidence: {
         repository,
         baseRevision,
@@ -169,7 +209,9 @@ try {
       },
     }),
   );
-  console.log('Thread 工作区已准备，邀请与接续已记录，工作已排队；控制面数据库：' + db);
+  console.log(
+    'Thread 工作区已准备，邀请与接续已排队；fake 已执行并保存结果，等待接通最终回复发布；控制面数据库：' + db,
+  );
 } catch (error) {
   console.error(String(error) + '\n' + log);
   process.exitCode = 1;

@@ -2,7 +2,7 @@
 
 配置或修改节点接入、执行资源、引擎和本机权限时读取本文。系统边界见 [架构入口](architecture.md)；消息定义见 [执行协议](execution-protocol.md)，引擎操作语义见 [适配契约](engine-adapter-contract.md)。
 
-tinad 管理本机引擎、项目仓库授权与执行资源，不持有项目业务库。当前控制面已接通 Thread/Post、参与者逻辑绑定、工作排队及工作区独立准备；与 tinad 之间接通节点登记、心跳、引擎可用性和工作区持久请求及结果。本文中的模型派发、原生会话、取消和恢复仍是已保留并由模块测试验证的底层机制，尚未接回新工作链路。
+tinad 管理本机引擎、项目仓库授权与执行资源，不持有项目业务库。当前控制面已接通 Thread/Post、工作区、派发、会话绑定与执行事实持久确认。正常模型结果保存在控制面等待发布，完整故障核实按 3B-3 接入；取消与交互回复的产品入口仍在后续阶段验收。
 
 ## 内部结构
 
@@ -19,7 +19,7 @@ flowchart TB
   PROC --> DSH
 ```
 
-连接层实现登记、心跳、命令接收和事实回传；当前控制面使用登记、心跳及独立工作区准备。执行管理检查本机授权与容量，选择会话实例并记录命令；注册表按引擎类型选择工厂，公共进程监管负责 tinad 持有的进程与工具工作负载。
+连接层实现登记、心跳、工作区准备、派发与事实回传。执行管理检查本机授权与容量，选择会话实例并记录命令；注册表按引擎类型选择工厂，公共进程监管负责 tinad 持有的进程与工具工作负载。
 
 工厂、会话和原生句柄的职责及复用规则见 [适配契约的注册与复用](engine-adapter-contract.md#2-注册与复用)。
 
@@ -50,9 +50,9 @@ Windows CLI 从 `.build` 读取构建产物，在 `%LOCALAPPDATA%/Tina/runtime/`
 
 ## 持久执行与连接恢复
 
-执行数据库与控制面库独立，以 TINJ application_id 和 user_version=2 标识当前格式，保存 command、outbox、workspace 和 workspace_command 记录，不提供旧库升级。独占文件锁防止多个 tinad 同时拥有同一份日志。
+执行数据库与控制面库独立，以 TINJ application_id 和 user_version=3 标识当前格式，保存 command、outbox、workspace 和 workspace_command 记录，不提供旧库升级。独占文件锁防止多个 tinad 同时拥有同一份日志。
 
-命令身份在创建会话或提交输入之前持久登记。outbox 中的消息保留稳定 ID，收到接收端持久确认的 ack 后才删除；命令账本继续保留，用于后续去重。独立工作区结果已接通控制面持久确认，模型执行事实仍由 runtime 模块测试验证。线协议的重复投递及确认规则见 [执行协议](execution-protocol.md#5-重复断连与恢复规则)。
+命令身份在创建会话或提交输入之前持久登记。已确认的原生句柄先保存到命令记录，再提交输入；adapter 发布 SessionOpened 时继续持久保存并回传。outbox 中的消息收到控制面持久确认的 ack 后才删除，命令账本继续用于去重。同一事实被重新封装为不同消息时，控制面仍按事实身份去重。线协议的规则见 [执行协议](execution-protocol.md#5-重复断连与恢复规则)。
 
 连接的生命周期独立于引擎活动：断连时暂存执行事实，重连后补传。服务重启后，缺少终态的旧命令记录为 unknown，并保留待核查容量；对账机制见 [重复、断连与恢复规则](execution-protocol.md#5-重复断连与恢复规则)。
 
@@ -64,11 +64,11 @@ Windows CLI 从 `.build` 读取构建产物，在 `%LOCALAPPDATA%/Tina/runtime/`
 
 同一资源的准备串行核实；不同工作区可独立准备。workspace.prepared 保存 ready 的 cwd/baseRevision，或 failed 的明确原因，与稳定 outbox 消息一并持久保存。失败原因按准备步骤解释需要检查的环境，完整命令与底层错误保存在本机 workspace_command 的 diagnostic，不直接作为页面提示。相同命令重投返回原结果；失败后新命令沿用原资源重试。关闭中断的准备保持 pending，重投后核实原资源。资源记录和实际目录、Git 公共目录均须匹配；缺失或被重定向的已准备工作区明确拒绝，不覆盖既有文件。
 
-带 workspace 的底层模型派发以 config.cwd 指定已授权 Git 仓库根目录，并复用上述资源准备函数；模型工作入口尚未接回 Thread。
+Thread 每轮使用完整 Dispatch，config.cwd 指定授权仓库，workspace 选择稳定工作区；节点映射实际 worktree 后打开或恢复会话。已释放实例使用 Resume 句柄，旧 Input 路径也保留原仓库、工作区与实际配置的区别，不把 worktree 误作项目授权仓库。
 
-每次底层执行使用按 runId 区分的 `.tina/deliveries/` 子目录保存输出，实际 worktree 和输出目录追加到引擎输入。相同项目和 workspace ID 可复用已有 worktree；会话能否恢复仍取决于真实原生句柄。工作区与未确认执行的容量约束独立于进程是否仍在线。
+底层快照仍可从按 runId 区分的 `.tina/deliveries/` 子目录采集文件，但不会要求 Agent 写入该目录。相同项目和 workspace ID 复用既有 worktree；会话能否恢复取决于真实句柄。工作区与未确认执行的容量约束独立于进程是否仍在线。
 
-runtime 不为每个 worktree 固定运行包安装命令；环境准备由实际执行者结合仓库约定处理。当前工作区派发仍附带旧交付目录、验证文件和结构化报告提示词，后续统一执行链路会替换这些内部约束，不据此增加首版 Thread 的交付界面要求。
+控制面保存的冻结输入与实际 Submit 文本一致，runtime 不追加旧报告、验证文件或截图要求。环境准备由执行者结合仓库约定处理，不为每个 worktree 固定运行包安装命令；首版没有交付详情界面。
 
 引擎及工具清理确认后，tinad 使用临时 Git index 收集相对初始 HEAD 的累计 diff，包含新增、删除、已提交与未提交改动，不改变执行者原 index。`.tina` 输出目录不进入补丁。仅收集本次输出目录中的普通 UTF-8 txt/log/md/json、PNG/JPEG；拒绝链接和错误图片类型。diff 与文件合计不超过 2 MiB、最多 16 个文件，采集问题以 Delivery.diagnostic 明示。
 
@@ -94,7 +94,7 @@ CLI up 为每次启动保存 `.tina/instances/` 下的私有实例身份和本�
 
 ### fake
 
-fake 提供可人工控制的会话和 scripted 演示模式。每个会话独立维护状态，支持 turn 中断和同一 Driver 内的原生句柄恢复；新 Driver 不持有旧的内存历史。fake 没有 OS 子进程，对应进程证据为 not_applicable。
+fake 提供可人工控制的会话和 scripted 演示模式，默认返回普通 Thread 文本。离线验收通过 model=test/slow、test/fail-once、test/wait 选择慢结果、同一原生会话首轮失败和持续运行场景，不增加调试 HTTP。每个会话独立，支持同一 Driver 内的句柄恢复；新 Driver 不持有旧历史。fake 没有 OS 子进程，停止证据中的进程项为 not_applicable。
 
 ### dsh
 

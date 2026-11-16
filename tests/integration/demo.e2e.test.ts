@@ -4,7 +4,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { fixture, freePort, ROOT } from './helpers.ts';
 
-test('一条命令保存配置与普通交流，并记录多参与者邀请、接续及排队身份', async (t) => {
+test('一条命令演示配置、排队及真实 fake 执行，结果待发布且不伪造 Agent Post', async (t) => {
   const env = fixture(t, 'demo');
   const result = spawnSync(process.execPath, ['apps/cli/src/demo.ts'], {
     cwd: ROOT,
@@ -20,8 +20,13 @@ test('一条命令保存配置与普通交流，并记录多参与者邀请、�
   assert.equal(result.status, 0, result.stdout + '\n' + result.stderr);
   const output = JSON.parse(result.stdout.trim().split('\n')[0]!);
   assert.equal(output.projects.length, 1);
-  assert.deepEqual(output.agents.map((agent: { name: string }) => agent.name).sort(), ['dsh', 'helper']);
-  assert.ok(output.agents.every((agent: { engineId: string }) => agent.engineId === 'dsh'));
+  assert.deepEqual(output.agents.map((agent: { name: string }) => agent.name).sort(), ['dsh', 'fake', 'helper']);
+  assert.ok(
+    output.agents
+      .filter((agent: { name: string }) => agent.name !== 'fake')
+      .every((agent: { engineId: string }) => agent.engineId === 'dsh'),
+  );
+  assert.equal(output.agents.find((agent: { name: string }) => agent.name === 'fake').engineId, 'fake');
   assert.equal(output.agents.find((agent: { name: string }) => agent.name === 'dsh').options.maxTokens, 4096);
   assert.equal(output.agents.find((agent: { name: string }) => agent.name === 'helper').options.maxTokens, 8192);
   assert.ok(
@@ -30,8 +35,8 @@ test('一条命令保存配置与普通交流，并记录多参与者邀请、�
         node.ready && node.projects.some((project) => project.id === output.projects[0].id),
     ),
   );
-  assert.equal(output.threads.length, 1);
-  assert.equal(output.thread.thread.id, output.threads[0].id);
+  assert.equal(output.threads.length, 2);
+  assert.ok(output.threads.some((thread: { id: string }) => thread.id === output.thread.thread.id));
   assert.equal(output.thread.thread.projectId, output.projects[0].id);
   assert.equal(output.thread.posts.length, 6);
   assert.deepEqual(
@@ -62,7 +67,10 @@ test('一条命令保存配置与普通交流，并记录多参与者邀请、�
   assert.equal(output.queue[2].sessionId, output.queue[0].sessionId);
   assert.ok(output.queue[0].participantName.startsWith('dsh-'));
   assert.ok(output.queue[3].participantName.startsWith('helper-'));
-  assert.equal(output.threads[0].lastPost.id, output.thread.posts.at(-1).id);
+  assert.equal(
+    output.threads.find((thread: { id: string }) => thread.id === output.thread.thread.id).lastPost.id,
+    output.thread.posts.at(-1).id,
+  );
   assert.notEqual(path.resolve(output.projects[0].repository), path.resolve(ROOT));
   assert.ok(path.resolve(output.projects[0].repository).startsWith(path.resolve(ROOT, '.build') + path.sep));
   assert.equal(output.thread.workspace.state, 'ready');
@@ -71,5 +79,25 @@ test('一条命令保存配置与普通交流，并记录多参与者邀请、�
   assert.equal(output.thread.workspace.baseRevision, output.workspaceEvidence.baseRevision);
   assert.equal(output.workspaceEvidence.worktreeRevision, output.workspaceEvidence.baseRevision);
   assert.equal(output.workspaceEvidence.content, '# Tina workspace demo\n');
-  assert.match(result.stdout, /Thread 工作区已准备，邀请与接续已记录，工作已排队/);
+  assert.notEqual(output.executionThread.thread.id, output.thread.thread.id);
+  assert.equal(output.executionThread.posts.length, 1);
+  assert.equal(output.executionThread.posts[0].author.kind, 'user');
+  assert.equal(output.executionThread.posts[0].work.state, 'awaiting_post');
+  assert.equal(output.executionThread.workspace.state, 'ready');
+  assert.notEqual(output.executionThread.workspace.cwd, output.thread.workspace.cwd);
+  assert.ok(output.executionEvidence.output.trim());
+  assert.ok(output.executionEvidence.handle.nativeId);
+  assert.equal(output.executionEvidence.handle.sessionId, output.executionThread.posts[0].work.sessionId);
+  assert.equal(output.executionEvidence.handle.engineId, 'fake');
+  assert.equal(
+    output.executionEvidence.registeredAgentId,
+    output.agents.find((agent: { name: string }) => agent.name === 'fake').id,
+  );
+  assert.equal(output.executionEvidence.threadHeld, true);
+  assert.equal(output.executionEvidence.nodeHeld, false);
+  const snapshot = JSON.parse(output.executionEvidence.input);
+  assert.equal(snapshot.thread.id, output.executionThread.thread.id);
+  assert.equal(snapshot.triggerPost.id, output.executionThread.posts[0].id);
+  assert.equal(snapshot.workingDirectory, output.executionThread.workspace.cwd);
+  assert.match(result.stdout, /fake 已执行并保存结果，等待接通最终回复发布/);
 });

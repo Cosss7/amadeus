@@ -58,10 +58,10 @@ func (r *Registry) Open(ctx context.Context, options OpenOptions) (Session, erro
 
 func (r *Registry) Resume(ctx context.Context, handle protocol.SessionHandle, options OpenOptions) (Session, error) {
 	if err := handle.Validate(); err != nil {
-		return nil, err
+		return nil, BeforeOpen(err)
 	}
 	if handle.EngineID != options.Config.EngineID || handle.SessionID != options.SessionID {
-		return nil, fmt.Errorf("%w: handle does not match requested session", ErrResumeRejected)
+		return nil, BeforeOpen(fmt.Errorf("%w: handle does not match requested session", ErrResumeRejected))
 	}
 	driver, caps, err := r.resolve(ctx, options)
 	if err != nil {
@@ -69,7 +69,7 @@ func (r *Registry) Resume(ctx context.Context, handle protocol.SessionHandle, op
 	}
 	resumer, ok := driver.(Resumer)
 	if !ok || !caps.Resume {
-		return nil, ErrUnsupported
+		return nil, BeforeOpen(ErrUnsupported)
 	}
 	session, err := resumer.Resume(ctx, handle, options)
 	if err != nil {
@@ -80,36 +80,36 @@ func (r *Registry) Resume(ctx context.Context, handle protocol.SessionHandle, op
 
 func (r *Registry) resolve(ctx context.Context, options OpenOptions) (Driver, protocol.Capabilities, error) {
 	if err := ctx.Err(); err != nil {
-		return nil, protocol.Capabilities{}, err
+		return nil, protocol.Capabilities{}, BeforeOpen(err)
 	}
 	if err := options.Validate(); err != nil {
-		return nil, protocol.Capabilities{}, err
+		return nil, protocol.Capabilities{}, BeforeOpen(err)
 	}
 	r.mu.RLock()
 	driver := r.drivers[options.Config.EngineID]
 	r.mu.RUnlock()
 	if driver == nil {
-		return nil, protocol.Capabilities{}, fmt.Errorf("%w: %s", ErrUnavailable, options.Config.EngineID)
+		return nil, protocol.Capabilities{}, BeforeOpen(fmt.Errorf("%w: %s", ErrUnavailable, options.Config.EngineID))
 	}
 	probe, err := driver.Probe(ctx, options.Config)
 	if err != nil {
 		return nil, protocol.Capabilities{}, err
 	}
 	if !probe.Available {
-		return nil, protocol.Capabilities{}, fmt.Errorf("%w: %s", ErrUnavailable, probe.Diagnostic)
+		return nil, protocol.Capabilities{}, BeforeOpen(fmt.Errorf("%w: %s", ErrUnavailable, probe.Diagnostic))
 	}
 	if err := probe.Capabilities.Validate(); err != nil {
-		return nil, protocol.Capabilities{}, err
+		return nil, protocol.Capabilities{}, BeforeOpen(err)
 	}
 	if !probe.Capabilities.Narrows(driver.Definition().Capabilities) {
-		return nil, protocol.Capabilities{}, fmt.Errorf("probe widened declared capabilities")
+		return nil, protocol.Capabilities{}, BeforeOpen(fmt.Errorf("probe widened declared capabilities"))
 	}
 	return driver, probe.Capabilities, nil
 }
 
 func checkedSession(session Session, options OpenOptions, caps protocol.Capabilities, resumed *protocol.SessionHandle) (Session, error) {
 	if nilValue(session) {
-		return nil, fmt.Errorf("driver returned no session")
+		return nil, errors.Join(ErrUncertain, fmt.Errorf("driver returned no session"))
 	}
 	err := validateSession(session, options, caps)
 	if err == nil && resumed != nil {
@@ -122,10 +122,13 @@ func checkedSession(session Session, options OpenOptions, caps protocol.Capabili
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		defer cancel()
 		stop, closeErr := session.Close(ctx)
-		if closeErr == nil && !stop.ConfirmsStop() {
-			closeErr = fmt.Errorf("invalid session cleanup was not confirmed")
+		info := session.Info()
+		if resumed != nil {
+			info.Handle = resumed
+		} else if info.Handle != nil && (info.Handle.Validate() != nil || info.Handle.SessionID != options.SessionID || info.Handle.EngineID != options.Config.EngineID) {
+			info.Handle = nil
 		}
-		return nil, errors.Join(err, closeErr)
+		return nil, FailedOpen(errors.Join(err, closeErr), info, stop)
 	}
 	return session, nil
 }
