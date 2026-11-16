@@ -41,6 +41,59 @@ type NodeIdentity struct {
 	Local bool   `json:"local"`
 }
 
+type Author struct {
+	Kind string `json:"kind"`
+	ID   string `json:"id"`
+	Name string `json:"name"`
+}
+
+type Post struct {
+	ID        string `json:"id"`
+	ThreadID  string `json:"threadId"`
+	Sequence  int64  `json:"sequence"`
+	Author    Author `json:"author"`
+	Body      string `json:"body"`
+	CreatedAt string `json:"createdAt"`
+}
+
+type Thread struct {
+	ID        string `json:"id"`
+	ProjectID string `json:"projectId"`
+	Title     string `json:"title"`
+	CreatedAt string `json:"createdAt"`
+}
+
+type PostPreview struct {
+	ID        string `json:"id"`
+	Excerpt   string `json:"excerpt"`
+	Author    Author `json:"author"`
+	CreatedAt string `json:"createdAt"`
+}
+
+type ThreadSummary struct {
+	Thread
+	ProjectName string      `json:"projectName"`
+	LastPost    PostPreview `json:"lastPost"`
+}
+
+type ThreadDetail struct {
+	Thread  Thread  `json:"thread"`
+	Project Project `json:"project"`
+	Posts   []Post  `json:"posts"`
+}
+
+type CreateThreadInput struct {
+	ClientID  string `json:"clientId"`
+	Title     string `json:"title"`
+	ProjectID string `json:"projectId"`
+	Body      string `json:"body"`
+}
+
+type CreatePostInput struct {
+	ClientID string `json:"clientId"`
+	Body     string `json:"body"`
+}
+
 type Error struct{ Code, Message string }
 
 func (e *Error) Error() string           { return e.Message }

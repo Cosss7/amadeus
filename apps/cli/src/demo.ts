@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { mkdirSync, mkdtempSync, readFileSync } from 'node:fs';
 import path from 'node:path';
@@ -89,8 +90,26 @@ try {
       ? state
       : undefined;
   });
-  console.log(JSON.stringify({ projects: state.projects, agents: await request('/api/agents'), nodes: state.nodes }));
-  console.log('Agent 注册与项目配置演示完成；控制面数据库：' + db);
+  const created = await request('/api/threads', {
+    clientId: randomUUID(),
+    title: '记录项目协作背景',
+    projectId: project.id,
+    body: '先记录这一轮工作背景。\n\n- 明确要解决的问题\n- 持续补充交流',
+  });
+  await request(`/api/threads/${created.thread.id}/posts`, {
+    clientId: randomUUID(),
+    body: '补充：下次打开这条 Thread 时，可以沿用这些背景继续交流。',
+  });
+  console.log(
+    JSON.stringify({
+      projects: state.projects,
+      agents: await request('/api/agents'),
+      nodes: state.nodes,
+      threads: await request('/api/threads'),
+      thread: await request(`/api/threads/${created.thread.id}`),
+    }),
+  );
+  console.log('Thread 创建与普通发帖演示完成；控制面数据库：' + db);
 } catch (error) {
   console.error(String(error) + '\n' + log);
   process.exitCode = 1;

@@ -7,6 +7,8 @@ require (
 	modernc.org/sqlite v1.39.1
 )
 
+require github.com/yuin/goldmark v1.8.7
+
 require (
 	github.com/Cosss7/tina/packages/protocol v0.0.0
 	github.com/dustin/go-humanize v1.0.1 // indirect

@@ -1,14 +1,14 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { api, type AgentView, type EngineView, type ProjectView, type StateView } from './api.ts';
+import { ThreadPages } from './Threads.tsx';
+import { currentRoute, type Route } from './thread-route.ts';
 
-type Page = 'projects' | 'agents';
 interface Directory {
   state: StateView;
   engines: EngineView[];
   agents: AgentView[];
 }
 
-const currentPage = (): Page => (window.location.hash === '#agents' ? 'agents' : 'projects');
 const errorMessage = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 function Environment({ engine }: { engine: EngineView | undefined }) {
@@ -338,13 +338,13 @@ function Agents({ agents, engines }: { agents: AgentView[]; engines: EngineView[
 }
 
 export function App() {
-  const [page, setPage] = useState<Page>(currentPage);
+  const [route, setRoute] = useState<Route>(currentRoute);
   const [directory, setDirectory] = useState<Directory | null>(null);
   const [connectionError, setConnectionError] = useState('');
   const revision = useRef(0);
 
   useEffect(() => {
-    const changePage = () => setPage(currentPage());
+    const changePage = () => setRoute(currentRoute());
     window.addEventListener('hashchange', changePage);
     return () => window.removeEventListener('hashchange', changePage);
   }, []);
@@ -407,17 +407,23 @@ export function App() {
     );
   };
 
+  const settingsPage = route.kind === 'projects' || route.kind === 'agents' ? route.kind : null;
+  const threadSection = route.kind === 'threads' || route.kind === 'newThread' || route.kind === 'thread';
+
   return (
     <div className="app">
       <header className="app-header">
-        <a href="#projects" className="brand">
+        <a href="#threads" className="brand">
           Tina
         </a>
         <nav aria-label="主导航">
-          <a href="#projects" aria-current={page === 'projects' ? 'page' : undefined}>
+          <a href="#threads" aria-current={threadSection ? 'page' : undefined}>
+            Threads
+          </a>
+          <a href="#projects" aria-current={settingsPage === 'projects' ? 'page' : undefined}>
             项目
           </a>
-          <a href="#agents" aria-current={page === 'agents' ? 'page' : undefined}>
+          <a href="#agents" aria-current={settingsPage === 'agents' ? 'page' : undefined}>
             Agent
           </a>
         </nav>
@@ -426,31 +432,36 @@ export function App() {
         </span>
       </header>
       <main>
-        <h1>{page === 'projects' ? '项目' : 'Agent'}</h1>
         {connectionError && (
           <p className="error connection-error" role="alert">
             {connectionError}
           </p>
         )}
-        {!directory ? (
-          <p className="empty" role="status">
-            正在读取配置…
-          </p>
-        ) : (
-          <div className="workspace">
-            <section className="collection" aria-label={page === 'projects' ? '项目列表' : '已注册 Agent'}>
-              {page === 'projects' ? (
-                <Projects state={directory.state} />
-              ) : (
-                <Agents agents={directory.agents} engines={directory.engines} />
-              )}
-            </section>
-            {page === 'projects' ? (
-              <ProjectForm state={directory.state} onCreated={projectCreated} />
+        <ThreadPages route={route} projects={directory?.state.projects ?? []} />
+        {settingsPage && (
+          <>
+            <h1>{settingsPage === 'projects' ? '项目' : 'Agent'}</h1>
+            {!directory ? (
+              <p className="empty" role="status">
+                正在读取配置…
+              </p>
             ) : (
-              <AgentForm engines={directory.engines} onCreated={agentCreated} />
+              <div className="workspace">
+                <section className="collection" aria-label={settingsPage === 'projects' ? '项目列表' : '已注册 Agent'}>
+                  {settingsPage === 'projects' ? (
+                    <Projects state={directory.state} />
+                  ) : (
+                    <Agents agents={directory.agents} engines={directory.engines} />
+                  )}
+                </section>
+                {settingsPage === 'projects' ? (
+                  <ProjectForm state={directory.state} onCreated={projectCreated} />
+                ) : (
+                  <AgentForm engines={directory.engines} onCreated={agentCreated} />
+                )}
+              </div>
             )}
-          </div>
+          </>
         )}
       </main>
     </div>

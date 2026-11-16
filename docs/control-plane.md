@@ -1,10 +1,10 @@
 # 控制面项目服务
 
-修改配置 API、项目数据和节点登记前读取本文。总体边界见 [架构入口](architecture.md)，跨机器消息见 [执行协议](execution-protocol.md)。
+修改配置与协作 API、项目数据和节点登记前读取本文。总体边界见 [架构入口](architecture.md)，跨机器消息见 [执行协议](execution-protocol.md)。
 
 ## 职责与业务记录
 
-当前已完成重构的 2A 子阶段：控制面维护用户注册 Agent、项目仓库和执行位置、节点身份与登记信息。Thread/Post、参与者及工作队列将在后续阶段实现。旧 Task、看板、计划、审批和报告业务已删除。
+控制面维护用户注册 Agent、项目、Thread/Post 和节点登记。当前接通普通交流；参与者、提及工作及 Agent 执行在后续阶段实现。旧 Task、看板、计划、审批和报告业务已删除。
 
 注册 Agent 归单用户 `local` 所有，可跨项目复用，保存独立 ID、唯一注册名、引擎、可选模型和引擎选项。首版只新增和读取，不提供修改、停用、删除接口。注册、引擎类型、节点和项目分别具有自己的身份。
 
@@ -12,11 +12,21 @@
 
 ## 数据与事务
 
-SQLite 启用 WAL、外键及 busy timeout，单连接顺序处理事务。数据库以 application_id=TINA、user_version=2 标识当前配置格式；仅接受空库或当前格式，不提供旧数据导入或结构升级。
+SQLite 启用 WAL、外键及 busy timeout，单连接顺序处理事务。数据库以 application_id=TINA、user_version=3 标识当前格式；仅接受空库或当前格式，不提供旧数据导入或结构升级。
 
-表为 `registered_agent`、`project`、`node_identity`。注册记录由 `(owner_id,name)` 唯一约束保证不被同名创建覆盖。关联字段与完整 JSON body 同事务保存，节点登记不写入用户注册配置。
+表为 `registered_agent`、`project`、`node_identity`、`thread`、`post`。注册记录由 `(owner_id,name)` 唯一约束保证不被同名创建覆盖。关联字段与完整 JSON body 同事务保存，节点登记不写入用户注册配置。
 
 控制面与 tinad 执行日志分别标识归属，不能交换使用。启动与路径见 [使用说明](../README.md)。
+
+## Thread 与 Post
+
+创建提交包含 clientId、标题、项目和首条正文。Thread 与首 Post 同事务保存；失败全部回滚，不占用提交身份。普通发帖同样要求 clientId，作者固定由控制面生成。
+
+Thread 创建按用户与 clientId 去重，普通发帖按 Thread、作者与 clientId 去重。成功操作重放复用已保存记录，内容冲突拒绝；新的 clientId 即使正文相同也创建新 Post。首 Post 与普通发帖分别使用各自的操作身份范围。
+
+Post 保留原始正文、作者、时间及 Thread 内递增 sequence。每条正式 Post 另有全局 publication_order，用于列表按最近发布顺序稳定排序。摘要折叠空白并截取前 120 个字符，详情按 Thread 内序号读取；详情读取使用一致的只读事务，不追加业务记录。
+
+正文中的实际协作提及在 2B 明确拒绝，不生成已接受工作的假象。CommonMark 代码、邮箱和转义中的普通 `@` 可保留，完整提及寻址与原子创建工作在 2C 接通。Web 安全呈现 Markdown 的段落、列表与代码，原始 HTML 不作为可执行内容。
 
 ## 节点身份与执行绑定
 
@@ -51,6 +61,10 @@ tinad 保留通用的持久命令、outbox、去重、停止证据和恢复机�
 | `POST /api/agents` | `{name,engineId,model?,options?}` 新增独立注册 |
 | `GET /api/projects` | 项目配置列表 |
 | `POST /api/projects` | `{name,repository,nodeId?}` 新增项目 |
+| `GET /api/threads` | Thread 列表及最后正式 Post 的摘要和时间 |
+| `POST /api/threads` | `{clientId,title,projectId,body}` 事务创建 Thread 与首 Post |
+| `GET /api/threads/{id}` | Thread、所属项目及按序排列的正式 Post |
+| `POST /api/threads/{id}/posts` | `{clientId,body}` 发布普通 Post，重复操作复用结果 |
 | `POST /api/nodes/enroll` | `{nodeId,name,token,local?}` 本机管理入口登记节点 |
 | `GET /ws/tinad` | 已登记节点的执行协议连接，目前处理登记与心跳 |
 

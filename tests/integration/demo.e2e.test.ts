@@ -4,7 +4,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { fixture, freePort, ROOT } from './helpers.ts';
 
-test('一条命令真实保存两份独立注册配置并授权本机项目', async (t) => {
+test('一条命令保存独立注册配置、授权项目并完成 Thread 普通交流', async (t) => {
   const env = fixture(t, 'demo');
   const result = spawnSync(process.execPath, ['apps/cli/src/demo.ts'], {
     cwd: ROOT,
@@ -30,5 +30,19 @@ test('一条命令真实保存两份独立注册配置并授权本机项目', as
         node.ready && node.projects.some((project) => project.id === output.projects[0].id),
     ),
   );
-  assert.match(result.stdout, /Agent 注册与项目配置演示完成/);
+  assert.equal(output.threads.length, 1);
+  assert.equal(output.thread.thread.id, output.threads[0].id);
+  assert.equal(output.thread.thread.projectId, output.projects[0].id);
+  assert.equal(output.thread.posts.length, 2);
+  assert.deepEqual(
+    output.thread.posts.map((post: { sequence: number }) => post.sequence),
+    [1, 2],
+  );
+  assert.ok(
+    output.thread.posts.every(
+      (post: { author: { kind: string; name: string } }) => post.author.kind === 'user' && post.author.name === '你',
+    ),
+  );
+  assert.equal(output.threads[0].lastPost.id, output.thread.posts[1].id);
+  assert.match(result.stdout, /Thread 创建与普通发帖演示完成/);
 });

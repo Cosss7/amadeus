@@ -69,6 +69,30 @@ func newHandler(projects *project.Service, hub *Hub, static fs.FS) http.Handler 
 		v, err := projects.CreateProject(r.Context(), input)
 		a.reply(w, v, err, 201)
 	})
+	mux.HandleFunc("GET /api/threads", func(w http.ResponseWriter, r *http.Request) {
+		v, err := projects.Threads(r.Context())
+		a.reply(w, v, err, 200)
+	})
+	mux.HandleFunc("POST /api/threads", func(w http.ResponseWriter, r *http.Request) {
+		var input project.CreateThreadInput
+		if !decodeBody(w, r, &input) {
+			return
+		}
+		v, err := projects.CreateThread(r.Context(), input)
+		a.reply(w, v, err, 201)
+	})
+	mux.HandleFunc("GET /api/threads/{id}", func(w http.ResponseWriter, r *http.Request) {
+		v, err := projects.Thread(r.Context(), r.PathValue("id"))
+		a.reply(w, v, err, 200)
+	})
+	mux.HandleFunc("POST /api/threads/{id}/posts", func(w http.ResponseWriter, r *http.Request) {
+		var input project.CreatePostInput
+		if !decodeBody(w, r, &input) {
+			return
+		}
+		v, err := projects.CreatePost(r.Context(), r.PathValue("id"), input)
+		a.reply(w, v, err, 201)
+	})
 	mux.HandleFunc("POST /api/nodes/enroll", a.enrollNode)
 	mux.HandleFunc("GET /ws/tinad", a.serveExecution)
 	mux.HandleFunc("GET /api/", func(w http.ResponseWriter, r *http.Request) { writeError(w, 404, "not_found", "API 不存在") })

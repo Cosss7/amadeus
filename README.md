@@ -2,7 +2,7 @@
 
 以 Thread 为核心的人机协作平台。产品目标和用户故事见 [产品愿景](docs/vision.md)，当前结构见 [架构入口](docs/architecture.md)。
 
-当前完成注册与项目配置基础阶段：可以创建和查看独立 Agent 配置、关联项目仓库与执行节点。Thread/Post、worktree 准备和 Agent 工作将在后续阶段接通。
+当前可以创建关联项目的 Thread，阅读和继续发布普通 Post，并管理独立 Agent 注册与项目执行配置。Agent 提及、worktree 准备和实际工作将在后续阶段接通。
 
 ## 本地运行
 
@@ -15,7 +15,9 @@ go -C services/tinad mod download
 pnpm start
 ```
 
-打开 <http://127.0.0.1:7801>，使用“项目”和“Agent”入口。全新环境没有预置项目或注册；可以先注册默认名 dsh，再以 helper 注册另一份独立配置。模型与支持的引擎选项可选，注册保存后只提供查看。
+打开 <http://127.0.0.1:7801>。全新环境没有预置数据，先到“项目”创建项目，再从 Thread 入口填写标题、所属项目和首条 Post。创建后可以从列表或直接链接重新进入，继续补充背景；正文支持段落、列表和代码块。
+
+实际 Agent 提及尚未接通，提交时会明确报错并保留输入；邮箱、代码中的普通 `@` 可发布。注册入口支持默认名 dsh，也可以用 helper 注册另一份独立配置。模型与引擎选项可选，保存后只提供查看。
 
 项目填写名称、执行机器上的仓库绝对路径和执行节点。节点留空时使用 CLI 登记的本机默认值；也可填写离线节点 ID。本机项目位于已配置 roots 内时，CLI 自动同步仓库授权。根外、链接越界和绑定其他节点的项目不会被本机自动授权。
 
@@ -32,7 +34,7 @@ pnpm stop --addr 127.0.0.1:7802
 
 ```sh
 pnpm build     # 构建前端、Go 控制面和 tinad
-pnpm demo      # 离线演示注册与项目配置；数据隔离在 .build
+pnpm demo      # 离线演示配置、Thread 创建和普通发帖；数据隔离在 .build
 pnpm format    # 格式化 Go、前端、脚本与配置
 pnpm test      # Go 与 Node 测试；先 build
 pnpm verify    # 格式、文档、构建、类型检查和离线测试
@@ -40,7 +42,7 @@ pnpm verify    # 格式、文档、构建、类型检查和离线测试
 
 Go/CLI 系统测试位于 `tests/integration/`，由 Node 自动发现。`pnpm verify` 自动构建，默认显示步骤与结果，失败时输出诊断；`pnpm verify --verbose` 显示完整日志。`pnpm run docs:check` 可单独检查文档。GitHub CI 暂停自动触发，保留手动运行；提交前检查见 [AGENTS.md](AGENTS.md)。
 
-默认 `.tina/control-plane.db` 保存用户注册与项目配置，`.tina/tinad.json` 保存节点私有配置，`.tina/tinad.db` 保存底层执行日志；同一格式下重启保留配置。当前只接受新格式，不提供旧库或旧配置升级。`.tina/instances/` 保存启动器私有身份，正常退出后移除。`pnpm clean` 只清理构建产物。
+默认 `.tina/control-plane.db` 保存用户注册、项目及 Thread/Post，`.tina/tinad.json` 保存节点私有配置，`.tina/tinad.db` 保存底层执行日志；同一格式下重启保留数据。当前只接受新格式，不提供旧库或旧配置升级。`.tina/instances/` 保存启动器私有身份，正常退出后移除。`pnpm clean` 只清理构建产物。
 
 Windows CLI 在 `%LOCALAPPDATA%/Tina/runtime/` 按仓库身份与二进制内容保存运行快照，避免运行镜像继承仓库 Low 完整性标签。启动入口与 tinad 检查实际执行身份，低完整性启动者收到诊断；可以用 `tinad.exe -check-environment` 单独检查。
 

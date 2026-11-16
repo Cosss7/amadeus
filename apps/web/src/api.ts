@@ -63,6 +63,46 @@ export interface ProjectInput {
   nodeId?: string;
 }
 
+export interface ThreadView {
+  id: string;
+  projectId: string;
+  title: string;
+  createdAt: string;
+}
+
+export interface PostAuthor {
+  kind: 'user';
+  id: 'local';
+  name: string;
+}
+
+export interface PostView {
+  id: string;
+  threadId: string;
+  sequence: number;
+  author: PostAuthor;
+  body: string;
+  createdAt: string;
+}
+
+export interface ThreadSummary extends ThreadView {
+  projectName: string;
+  lastPost: { id: string; excerpt: string; author: PostAuthor; createdAt: string };
+}
+
+export interface ThreadDetail {
+  thread: ThreadView;
+  project: ProjectView;
+  posts: PostView[];
+}
+
+export interface ThreadInput {
+  clientId: string;
+  title: string;
+  projectId: string;
+  body: string;
+}
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(path, {
     ...init,
@@ -85,4 +125,14 @@ export const api = {
     request<AgentView>('/api/agents', { method: 'POST', body: JSON.stringify(input) }),
   createProject: (input: ProjectInput) =>
     request<ProjectView>('/api/projects', { method: 'POST', body: JSON.stringify(input) }),
+  threads: (signal?: AbortSignal) => request<ThreadSummary[]>('/api/threads', signal ? { signal } : undefined),
+  createThread: (input: ThreadInput) =>
+    request<ThreadDetail>('/api/threads', { method: 'POST', body: JSON.stringify(input) }),
+  thread: (id: string, signal?: AbortSignal) =>
+    request<ThreadDetail>(`/api/threads/${encodeURIComponent(id)}`, signal ? { signal } : undefined),
+  createPost: (threadId: string, clientId: string, body: string) =>
+    request<PostView>(`/api/threads/${encodeURIComponent(threadId)}/posts`, {
+      method: 'POST',
+      body: JSON.stringify({ clientId, body }),
+    }),
 };
