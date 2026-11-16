@@ -104,6 +104,10 @@ dsh 适配模块直接驱动原生 stdio JSON-RPC，每个会话使用独立引�
 
 原生事件确认会话后，适配器发布真实句柄。恢复调用 session/resume，同时核对原持久目录与工作目录。初始化时使用缺少必要参数的请求检查方法是否存在，该请求不创建会话或发送输入；方法缺失时，真实句柄记录 resume=false，后续恢复明确拒绝。
 
+session/prompt 的 messageId 确认原生 Session 已创建并接纳输入，适配器随回执持久回传句柄。后台调用 session/wait 等待根会话及受管理子任务空闲；stdio 按顺序接收通知，在读到该响应时冻结最后根会话终态和助手文本。最后一条助手消息为空时清空旧文本，子会话与响应之后的通知不能覆盖本轮结果。等待失败或缺少可核实终态时保留 Unknown 与资源占用，不据查询错误重交输入或伪造结果。
+
+3D 使用官方发布 `dsh-v0.2.2-rc.1` 验证真实模型、三名参与者及两份独立注册配置，正常释放实例和节点重启后均沿用原生历史。结束边界对照该版本的 [session/wait 实现](https://github.com/deepseek-ai/deepseek-harness/blob/66491b05e3f05ad35bcdd4f6cd7ed26041d9e3db/packages/sdk/server/src/server.ts#L367)，不以首个 turn/end 代替整个工作结束。
+
 dsh 适配器发布 process 取消能力：先尝试原生 shutdown，再用公共进程监管确认引擎及工具退出。历史保留，运行实例被释放，续跑需要恢复原生会话。交互回复等操作按会话实际能力开放。
 
 sdk-minimal profile 的凭据服务与会话压缩配置由本机 dsh 管理。需要读取 DSH_HOME/.credentials.yaml 时，在对应 profile 的 cordis.patch.yml 配置 `@deepseek-ai/dsh-credentials-local`，或使用原生支持的环境变量认证。持久目录中的历史压缩格式需要与 profile 匹配。启动环境变量和配置示例见 [使用真实 dsh](../README.md#使用真实-dsh)。

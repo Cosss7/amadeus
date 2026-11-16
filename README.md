@@ -60,7 +60,7 @@ CLI 新配置默认 `autoProjects:true`，仅将既有 roots 内、绑定本机�
 
 ## 使用真实 dsh
 
-Thread 已接通引擎派发，真实 dsh 的完整协作验收安排在 3D。准备可用 profile、认证和持久目录，MSYS2 Bash 示例：
+Thread 已验证真实 dsh 的独立注册、多参与者、共享 worktree、最终回复及节点重启后的原生历史接续，验收版本为 `0.2.2-rc.1`。准备可用 profile、认证和持久目录，MSYS2 Bash 示例：
 
 ```sh
 TINA_ENGINE=dsh \

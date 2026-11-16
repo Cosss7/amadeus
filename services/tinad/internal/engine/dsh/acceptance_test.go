@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/json"
-	"errors"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -75,50 +74,27 @@ func TestRealDSHAcceptance(t *testing.T) {
 			}
 		}
 	}
-	submit("Remember this exact verification token: "+nonce+". Return ONLY JSON with state done, summary equal to that token, decisions [], artifacts [], blockers []. Do not use tools.", "first")
+	submit("Remember this exact verification token: "+nonce+". Reply with that token only. Do not use tools.", "first")
 	first := result()
 	if first.State != p.Completed || !strings.Contains(first.Output, nonce) || first.Handle == nil {
 		t.Fatalf("initial response state=%s output=%q failure=%+v", first.State, first.Output, first.Failure)
-	}
-	var report struct{ State, Summary string }
-	if json.Unmarshal([]byte(strings.Trim(strings.TrimSpace(first.Output), "`")), &report) != nil {
-		// Model code fences are accepted by the product parser, too.
-		start, end := strings.Index(first.Output, "{"), strings.LastIndex(first.Output, "}")
-		if start < 0 || end < start || json.Unmarshal([]byte(first.Output[start:end+1]), &report) != nil {
-			t.Fatal("not a structured report")
-		}
-	}
-	if report.State != "done" || report.Summary != nonce {
-		t.Fatal("report does not preserve the requested fact")
 	}
 	handle, instance := *first.Handle, session.Info().InstanceID
 	proof, err := session.Close(ctx)
 	if err != nil || !proof.ConfirmsStop() {
 		t.Fatal(proof, err)
 	}
-	legacy := os.Getenv("TINA_DSH_ACCEPTANCE_EXPECT_NO_RESUME") == "1"
 	session, err = registry.Resume(ctx, handle, open)
-	if legacy {
-		if !errors.Is(err, engine.ErrUnsupported) || handle.Metadata["resume"] != "false" {
-			t.Fatalf("legacy SDK claimed resume: %v %+v", err, handle)
-		}
-		open.SessionID += "-cancel"
-		session, err = registry.Open(ctx, open)
-		if err != nil {
-			t.Fatal(err)
-		}
-	} else {
-		if err != nil {
-			t.Fatal(err)
-		}
-		if session.Info().InstanceID == instance || session.Info().Handle.NativeID != handle.NativeID {
-			t.Fatal("resume did not retain native identity across process release")
-		}
-		submit("What was the verification token in our previous message? Return the exact token only. Do not use tools.", "second")
-		second := result()
-		if second.State != p.Completed || !strings.Contains(second.Output, nonce) {
-			t.Fatalf("native history not recalled: %+v", second)
-		}
+	if err != nil {
+		t.Fatal(err)
+	}
+	if session.Info().InstanceID == instance || session.Info().Handle.NativeID != handle.NativeID {
+		t.Fatal("resume did not retain native identity across process release")
+	}
+	submit("What was the verification token in our previous message? Return the exact token only. Do not use tools.", "second")
+	second := result()
+	if second.State != p.Completed || !strings.Contains(second.Output, nonce) {
+		t.Fatalf("native history not recalled: %+v", second)
 	}
 	marker := filepath.Join(cwd, ".tina-native-cancel-"+rand.Text())
 	tools := os.Getenv("TINA_DSH_ACCEPTANCE_TOOLS") == "1"
@@ -174,5 +150,5 @@ started:
 			t.Fatalf("native tool process survived cancellation: pid=%d live=%t error=%v", workloadPID, live, err)
 		}
 	}
-	t.Logf("real dsh: structured report; legacy=%t nativeTool=%t; process cancellation root=%s workload=%s", legacy, tools, proof.Root, proof.Workload)
+	t.Logf("real dsh: plain final output and persisted history; nativeTool=%t; process cancellation root=%s workload=%s", tools, proof.Root, proof.Workload)
 }

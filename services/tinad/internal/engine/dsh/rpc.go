@@ -20,15 +20,20 @@ type rpcReply struct {
 type rpc struct {
 	mu, writeMu sync.Mutex
 	next        int
-	pending     map[int]chan rpcReply
+	pending     map[int]rpcCall
 	stdin       io.Writer
 	done        chan struct{}
 	stderrDone  chan struct{}
 	tail        []string
 }
 
+type rpcCall struct {
+	reply   chan rpcReply
+	observe func(rpcReply)
+}
+
 func newRPC(stdin io.Writer, stdout, stderr io.Reader, onEvent func(json.RawMessage)) *rpc {
-	r := &rpc{stdin: stdin, pending: map[int]chan rpcReply{}, done: make(chan struct{}), stderrDone: make(chan struct{})}
+	r := &rpc{stdin: stdin, pending: map[int]rpcCall{}, done: make(chan struct{}), stderrDone: make(chan struct{})}
 	go func() {
 		defer close(r.stderrDone)
 		if closer, ok := stderr.(io.Closer); ok {
@@ -74,19 +79,28 @@ func newRPC(stdin io.Writer, stdout, stderr io.Reader, onEvent func(json.RawMess
 			pending := r.pending[message.ID]
 			delete(r.pending, message.ID)
 			r.mu.Unlock()
-			if pending != nil {
-				pending <- message.rpcReply
+			if pending.reply != nil {
+				if pending.observe != nil {
+					pending.observe(message.rpcReply)
+				}
+				pending.reply <- message.rpcReply
 			}
 		}
 	}()
 	return r
 }
 func (r *rpc) call(ctx context.Context, method string, params any, result any) error {
+	return r.callObserved(ctx, method, params, result, nil)
+}
+
+// observe runs at the response's exact position in the incoming stream. It may
+// consume already received facts, but must not make another blocking RPC call.
+func (r *rpc) callObserved(ctx context.Context, method string, params any, result any, observe func(rpcReply)) error {
 	r.mu.Lock()
 	r.next++
 	id := r.next
 	reply := make(chan rpcReply, 1)
-	r.pending[id] = reply
+	r.pending[id] = rpcCall{reply: reply, observe: observe}
 	r.mu.Unlock()
 	defer func() { r.mu.Lock(); delete(r.pending, id); r.mu.Unlock() }()
 	data, err := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": id, "method": method, "params": params})

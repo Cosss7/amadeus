@@ -28,6 +28,7 @@ func TestSDKFixture(t *testing.T) {
 	}
 	scanner := bufio.NewScanner(os.Stdin)
 	encoder := json.NewEncoder(os.Stdout)
+	current := ""
 	for scanner.Scan() {
 		var request struct {
 			ID     int    `json:"id"`
@@ -73,6 +74,9 @@ func TestSDKFixture(t *testing.T) {
 				encoder.Encode(map[string]any{"method": "session.event", "params": map[string]any{"sessionId": request.Params.SessionID, "event": map[string]any{"type": kind, "data": body}}})
 			}
 			data("turn/start", map[string]any{})
+			if len(request.Params.ContentBlocks) > 0 {
+				current = request.Params.ContentBlocks[0].Text
+			}
 			if len(request.Params.ContentBlocks) > 0 && request.Params.ContentBlocks[0].Text == "crash" {
 				os.Exit(42)
 			}
@@ -80,8 +84,36 @@ func TestSDKFixture(t *testing.T) {
 				continue
 			}
 			data("assistant/message", map[string]any{"message": map[string]any{"content": []map[string]string{{"type": "text", "text": "native answer"}}}})
-			data("turn/end", map[string]any{"reason": map[string]string{"kind": "completed"}})
+			if current == "empty-last" {
+				data("assistant/message", map[string]any{"message": map[string]any{"content": []any{}}})
+			}
+			if current != "no-terminal" {
+				data("turn/end", map[string]any{"reason": map[string]string{"kind": "completed"}})
+			}
 			continue
+		case "session/wait":
+			if current == "hang" {
+				continue
+			}
+			if current == "wait-rejected" {
+				delete(response, "result")
+				response["error"] = map[string]any{"message": "native work could not be observed"}
+			}
+			if current == "multiple-turns" {
+				data := func(sessionID, kind string, body any) {
+					encoder.Encode(map[string]any{"method": "session.event", "params": map[string]any{"sessionId": sessionID, "event": map[string]any{"type": kind, "data": body}}})
+				}
+				data(request.Params.SessionID, "turn/start", map[string]any{})
+				data(request.Params.SessionID, "assistant/message", map[string]any{"message": map[string]any{"content": []map[string]string{{"type": "text", "text": "final root answer"}}}})
+				data(request.Params.SessionID, "turn/end", map[string]any{"reason": map[string]string{"kind": "completed"}})
+				data("native-child", "assistant/message", map[string]any{"message": map[string]any{"content": []map[string]string{{"type": "text", "text": "child answer"}}}})
+				data("native-child", "turn/end", map[string]any{"reason": map[string]string{"kind": "error"}})
+			}
+			if current == "after-wait-notification" {
+				encoder.Encode(response)
+				encoder.Encode(map[string]any{"method": "session.event", "params": map[string]any{"sessionId": request.Params.SessionID, "event": map[string]any{"type": "assistant/message", "data": map[string]any{"message": map[string]any{"content": []map[string]string{{"type": "text", "text": "outside the completed interval"}}}}}}})
+				continue
+			}
 		}
 		encoder.Encode(response)
 	}

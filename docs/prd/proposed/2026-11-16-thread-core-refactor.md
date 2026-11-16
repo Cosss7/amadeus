@@ -6,7 +6,7 @@
 
 ## 解决的问题
 
-重构开始时，Thread 依附 Task，派发由固定计划和审批流程驱动。目标是直接采用以 Thread 为核心的业务模型，并复用已实现的执行可靠性。第 1 阶段与第 2 阶段的 2A、2B、2C 已完成；第 3 阶段拆为 3A～3D，其中 3A 工作区准备、3B 可靠执行基础和 3C 最终回复发布均已验收。
+重构开始时，Thread 依附 Task，派发由固定计划和审批流程驱动。目标是直接采用以 Thread 为核心的业务模型，并复用已实现的执行可靠性。第 1、2 阶段及第 3 阶段的 3A～3D 均已验收，当前已验证真实 dsh 的多参与者、最终回复与原生历史接续。
 
 各阶段围绕以下边界推进：
 
@@ -83,9 +83,23 @@ Agent 主动 Post 需要显式的工具调用通道。拟采用薄的 Tina 发�
 
 阶段 1 所迁出的测试资产为 control-plane、demo、execution、offline、shutdown、startup、thread、web 八份系统测试；旧 config、service、closed-loop 和 migration 测试随旧实现删除。目录迁移不涉及业务数据迁移。
 
-第 1 阶段与第 2 阶段的 2A、2B、2C 均已完成并通过验收，范围与记录见 [清理旧执行实现与兼容分支](../implemented/2026-11-16-legacy-runtime-cleanup.md)、[注册与项目配置解耦](../implemented/2026-11-16-agent-project-configuration.md)、[Thread 与 Post 基础入口](../implemented/2026-11-16-thread-post-foundation.md)、[提及、参与者与工作记录](../implemented/2026-11-16-thread-mentions.md)。3A、3B、3C 已验收；3B 分三次交付执行记录、实际派发和断线重启核实，3C 完成最终回复发布、原会话校验修正及发布后的 FIFO 推进。Go fake 的进程与 Chrome 验收已形成完整协作闭环；3D 和第 4、5 阶段待实施，真实 dsh 会话与主动发帖工具仍须分别验收。
+第 1 阶段与第 2 阶段的 2A、2B、2C 均已完成并通过验收，范围与记录见 [清理旧执行实现与兼容分支](../implemented/2026-11-16-legacy-runtime-cleanup.md)、[注册与项目配置解耦](../implemented/2026-11-16-agent-project-configuration.md)、[Thread 与 Post 基础入口](../implemented/2026-11-16-thread-post-foundation.md)、[提及、参与者与工作记录](../implemented/2026-11-16-thread-mentions.md)。3A～3D 已验收；3B 分三次交付执行记录、实际派发和断线重启核实，3C 完成最终回复发布、原会话校验修正及发布后的 FIFO 推进，3D 完成真实 dsh 配置、参与者和原生恢复验证。第 4、5 阶段待实施，Agent 主动发帖工具、执行中的提问协作和产品停止操作尚未接通。
 
 当前五阶段计划与验收不包含独立执行详情、全部历史工作展示、原始日志浏览、代码 diff 或附件界面。是否加入这些能力需要先讨论其用户需求与范围。内部执行记录的持久化仍服务于已经确认的恢复与诊断行为。
+
+### 3D 验收记录
+
+2026-11-16 使用 dsh `0.2.2-rc.1`、sdk-minimal profile 与真实 deepseek-flash 模型，在隔离仓库、数据库和原生持久目录完成五次输入。两个用户注册均选择 dsh，引擎选项分别采用 maxTokens=1024、1536；同一注册名两次邀请产生 dsh-anna、dsh-bruce，另一份注册产生 helper-anna。三名参与者的逻辑及原生会话各自独立，持续共用同一 Thread worktree；helper 实际读取了第一名参与者通过工具写入的文件。
+
+控制面与 tinad 正常退出后，使用相同数据库和原生目录重新启动，分别提及原来的两名参与者。两者沿用原 Participant、Session、nativeId、metadata 和工作区，产生新的实例，并正确回忆各自的随机校验值；核对新冻结输入全文不包含对应旧值，确认答案来自原生历史。排队期间的普通 Post 纳入后续开工背景，已冻结输入保持不变，接续使用增量正式 Post。
+
+直接核对三份原生 JSONL：只有五条用户来源的实际输入，每条与对应 Dispatch.Input 完全相同；五轮最后根助手文本与 Result.Output、正式 Post.Body 逐字一致，作者与 FinalPostID 准确。原生 request/header 中的 provider、model、reasoningEffort、maxTokens 与对应注册及冻结配置一致，证明独立配置实际传到引擎。SDK 自身的 runtime-context 记录单独存在，不计作 Tina 重复输入。
+
+对照官方发布 tag 的协议，修正最后空助手文本回退和首个 turn/end 提前结算的问题：等待 session/wait，按响应在线序中的位置冻结根会话结果，忽略子会话及迟到响应；无法证明结束时保持 Unknown。离线协议进程覆盖多轮原生工作、最后空文本、子会话隔离、响应前后消息、等待失败及旧响应不能结束新 Activity。真实 opt-in 测试移除旧结构化报告与旧 SDK 分支。
+
+只读 Chrome 验证已有十一条 Post、三名参与者和五条真实最终回复，完成提示移除，列表摘要准确，320px、375px 无横向溢出，无页面运行异常。浏览器只发送 GET，前后业务表内容指纹一致；所有验收进程已停止。主动发帖工具及执行中协作按第 4 阶段继续，不以本次最终回复验收代替。
+
+`pnpm format`、`pnpm run format:check`、完整 `pnpm verify` 均通过。第 3 阶段完成；本方案与尚待完成的产品需求继续保留 proposed，第 4、5 阶段按已确认范围推进。
 
 ## 验收条件
 

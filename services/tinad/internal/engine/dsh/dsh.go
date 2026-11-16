@@ -193,15 +193,22 @@ type Session struct {
 	updates         chan engine.Update
 	active          *p.Input
 	output          string
+	terminal        *nativeTerminal
 	usage           p.Usage
 	seq             uint64
 	closed          bool
 	stopping        bool
 	resumeSupported bool
 	opened          bool
+	streamClosed    bool
 	stdin           *os.File
 	commands        map[string]p.Receipt
 	fingerprints    map[string]string
+}
+
+type nativeTerminal struct {
+	reason  string
+	failure *p.Failure
 }
 
 func (s *Session) Info() engine.SessionInfo {
@@ -241,6 +248,10 @@ func (s *Session) Submit(ctx context.Context, in p.Input) (p.Receipt, error) {
 		s.mu.Unlock()
 		return p.Receipt{}, engine.ErrClosed
 	}
+	if s.info.Uncertain {
+		s.mu.Unlock()
+		return p.Receipt{}, engine.ErrUncertain
+	}
 	if in.Execution.SessionID != s.info.SessionID || in.InstanceID != s.info.InstanceID {
 		s.mu.Unlock()
 		return p.Receipt{}, engine.ErrConflict
@@ -259,6 +270,7 @@ func (s *Session) Submit(ctx context.Context, in p.Input) (p.Receipt, error) {
 	}
 	s.active = &in
 	s.output = ""
+	s.terminal = nil
 	s.usage = p.Usage{}
 	s.fingerprints[in.CommandID] = string(fingerprint)
 	s.commands[in.CommandID] = p.Receipt{CommandID: in.CommandID, Execution: in.Execution, InstanceID: in.InstanceID, Admission: p.Admitted}
@@ -280,9 +292,72 @@ func (s *Session) Submit(ctx context.Context, in p.Input) (p.Receipt, error) {
 		receipt.Admission = p.Accepted
 	}
 	s.mu.Lock()
+	if receipt.Admission == p.Accepted {
+		// A queued message confirms that the SDK created this exact session even
+		// when its first turn has not started yet.
+		s.setHandle(s.home)
+		if s.active == &in && !s.closed && !s.streamClosed && !s.opened {
+			s.publishOpened()
+		}
+		receipt.Handle = s.info.Handle
+	}
 	s.commands[in.CommandID] = receipt
 	s.mu.Unlock()
+	// The call context only limits admission. Work, including managed native
+	// descendants and later root turns, continues until the SDK proves idle.
+	go s.wait(&in)
 	return receipt, nil
+}
+
+func (s *Session) wait(input *p.Input) {
+	var once sync.Once
+	complete := func(failed bool) {
+		once.Do(func() { s.completeWait(input, failed) })
+	}
+	err := s.rpc.callObserved(context.Background(), "session/wait", map[string]any{"sessionId": s.nativeID}, nil, func(reply rpcReply) {
+		// Freeze at the response boundary before the read loop admits any later
+		// notifications. No native call is made from this callback.
+		complete(reply.Error != nil)
+	})
+	if err == nil {
+		return
+	}
+	select {
+	case <-s.rpc.done:
+		// The process watcher owns actual exit evidence. A broken transport
+		// alone remains uncertain until that evidence becomes available.
+		return
+	default:
+	}
+	complete(true)
+}
+
+func (s *Session) completeWait(input *p.Input, failed bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed || s.stopping || s.streamClosed || s.active != input {
+		return
+	}
+	if failed || s.terminal == nil || s.terminal.reason == "" {
+		// A failed observation cannot prove that model work ended. Closing only
+		// the fact stream lets runtime persist Unknown while retaining resources.
+		s.info.Uncertain = true
+		s.closeUpdates()
+		return
+	}
+	if s.terminal.reason == "completed" {
+		s.finish(p.Completed, nil, nil)
+	} else {
+		s.finish(p.Failed, s.terminal.failure, nil)
+	}
+}
+
+// Called only with s.mu held. Native notifications may outlive a failed wait.
+func (s *Session) closeUpdates() {
+	if !s.streamClosed {
+		s.streamClosed = true
+		close(s.updates)
+	}
 }
 func (s *Session) event(kind p.EventKind) *p.Event {
 	s.seq++
@@ -297,7 +372,7 @@ func (s *Session) publishOpened() {
 	s.updates <- engine.Update{Event: event}
 }
 func (s *Session) finish(state p.TerminalState, failure *p.Failure, stop *p.StopEvidence) {
-	if s.active == nil {
+	if s.active == nil || s.streamClosed {
 		return
 	}
 	s.seq++
@@ -318,7 +393,7 @@ func (s *Session) onEvent(params json.RawMessage) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.closed || s.active == nil || notification.SessionID != s.nativeID {
+	if s.closed || s.streamClosed || s.active == nil || notification.SessionID != s.nativeID {
 		return
 	}
 	var data struct {
@@ -350,14 +425,15 @@ func (s *Session) onEvent(params json.RawMessage) {
 	}
 	switch notification.Event.Type {
 	case "turn/start":
+		s.terminal = nil
 		s.setHandle(s.home)
 		if !s.opened {
 			s.publishOpened()
 		}
 		s.updates <- engine.Update{Event: s.event(p.ActivityStarted)}
 	case "assistant/message":
+		s.output = text.String()
 		if text.Len() > 0 {
-			s.output = text.String()
 			event := s.event(p.MessageText)
 			event.Text = s.output
 			s.updates <- engine.Update{Event: event}
@@ -382,15 +458,11 @@ func (s *Session) onEvent(params json.RawMessage) {
 			s.updates <- engine.Update{Event: event}
 		}
 	case "turn/end":
-		if data.Reason.Kind == "completed" {
-			s.finish(p.Completed, nil, nil)
-		} else if !s.stopping {
-			failure := &p.Failure{Code: "native_" + data.Reason.Kind, Message: "dsh turn ended with reason " + data.Reason.Kind}
-			if data.Reason.Error != nil && data.Reason.Error.Message != "" {
-				failure.Message += ": " + data.Reason.Error.Message
-			}
-			s.finish(p.Failed, failure, nil)
+		failure := &p.Failure{Code: "native_" + data.Reason.Kind, Message: "dsh turn ended with reason " + data.Reason.Kind}
+		if data.Reason.Error != nil && data.Reason.Error.Message != "" {
+			failure.Message += ": " + data.Reason.Error.Message
 		}
+		s.terminal = &nativeTerminal{reason: data.Reason.Kind, failure: failure}
 	}
 }
 func (s *Session) watch() {
@@ -399,7 +471,7 @@ func (s *Session) watch() {
 	<-s.rpc.done
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.closed || s.stopping {
+	if s.closed || s.stopping || s.streamClosed {
 		return
 	}
 	if s.active != nil {
@@ -439,7 +511,7 @@ func (s *Session) Close(ctx context.Context) (p.StopEvidence, error) {
 			s.finish(p.Cancelled, nil, &proof)
 		}
 		s.closed = true
-		close(s.updates)
+		s.closeUpdates()
 	}
 	return proof, err
 }
