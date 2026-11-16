@@ -1,7 +1,7 @@
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
-import { mkdirSync, mkdtempSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { saveConfig, type LocalConfig } from './local-node.ts';
@@ -9,6 +9,49 @@ import { saveConfig, type LocalConfig } from './local-node.ts';
 const root = fileURLToPath(new URL('../../..', import.meta.url));
 mkdirSync(path.join(root, '.build'), { recursive: true });
 const directory = mkdtempSync(path.join(root, '.build', 'demo-'));
+const repository = path.join(directory, 'repository');
+mkdirSync(repository);
+function git(cwd: string, ...args: string[]): string {
+  let executable = process.env.TINA_GIT_BIN;
+  if (executable && !path.isAbsolute(executable)) throw new Error('TINA_GIT_BIN must be an absolute executable path');
+  if (!executable && process.platform === 'win32') {
+    const candidate = path.join(process.env.ProgramFiles || 'C:/Program Files', 'Git', 'cmd', 'git.exe');
+    if (existsSync(candidate)) executable = candidate;
+  }
+  return execFileSync(executable || 'git', ['-c', 'core.longpaths=true', '-C', cwd, ...args], {
+    encoding: 'utf8',
+    windowsHide: true,
+    timeout: 30000,
+    env: {
+      ...process.env,
+      GIT_DIR: undefined,
+      GIT_WORK_TREE: undefined,
+      GIT_INDEX_FILE: undefined,
+      GIT_TERMINAL_PROMPT: '0',
+    },
+  }).trim();
+}
+git(repository, 'init', '-q', '--template=');
+git(repository, 'config', 'core.autocrlf', 'false');
+const hooks = path.join(repository, '.git', 'disabled-hooks');
+mkdirSync(hooks, { recursive: true });
+git(repository, 'config', 'core.hooksPath', hooks);
+writeFileSync(path.join(repository, 'README.md'), '# Tina workspace demo\n');
+writeFileSync(path.join(repository, '.gitignore'), '.tina/\n');
+git(repository, 'add', '-f', 'README.md', '.gitignore');
+git(
+  repository,
+  '-c',
+  'user.name=Tina Demo',
+  '-c',
+  'user.email=demo@example.invalid',
+  '-c',
+  'commit.gpgsign=false',
+  'commit',
+  '-qm',
+  'Create isolated Git baseline for the Tina demo',
+);
+const baseRevision = git(repository, 'rev-parse', 'HEAD');
 const configPath = path.join(directory, 'tinad.json');
 const db = process.env.TINA_CONTROL_DB || path.join(directory, 'control-plane.db');
 const port = process.env.TINA_PORT || '7801';
@@ -27,7 +70,7 @@ const child = spawn(
     '--node-config',
     configPath,
     '--work-dir',
-    root,
+    repository,
     '--engine',
     'fake',
   ],
@@ -83,7 +126,7 @@ try {
     model: 'deepseek-flash',
     options: { reasoningEffort: 'off', maxTokens: 8192 },
   });
-  const project = await request('/api/projects', { name: 'Tina 本地项目', repository: root });
+  const project = await request('/api/projects', { name: 'Tina 演示项目', repository });
   const state = await wait(async () => {
     const state = await request('/api/state');
     return state.nodes.some((node: any) => node.ready && node.projects.some((item: any) => item.id === project.id))
@@ -105,7 +148,11 @@ try {
   await post('@dsh 分析这条 Thread 中记录的项目背景。');
   await post(`@${invited.work.participantName} 根据补充信息继续分析。`);
   await post('@helper 从另一个角度检查这些背景。');
-  const thread = await request(`/api/threads/${created.thread.id}`);
+  const thread = await wait(async () => {
+    const detail = await request(`/api/threads/${created.thread.id}`);
+    if (detail.workspace.state === 'failed') throw new Error(detail.workspace.failure.message);
+    return detail.workspace.state === 'ready' ? detail : undefined;
+  });
   console.log(
     JSON.stringify({
       projects: state.projects,
@@ -114,9 +161,15 @@ try {
       threads: await request('/api/threads'),
       thread,
       queue: thread.posts.flatMap((post: any) => (post.work ? [post.work] : [])),
+      workspaceEvidence: {
+        repository,
+        baseRevision,
+        worktreeRevision: git(thread.workspace.cwd, 'rev-parse', 'HEAD'),
+        content: readFileSync(path.join(thread.workspace.cwd, 'README.md'), 'utf8'),
+      },
     }),
   );
-  console.log('Thread 邀请与接续已记录，工作已排队；控制面数据库：' + db);
+  console.log('Thread 工作区已准备，邀请与接续已记录，工作已排队；控制面数据库：' + db);
 } catch (error) {
   console.error(String(error) + '\n' + log);
   process.exitCode = 1;

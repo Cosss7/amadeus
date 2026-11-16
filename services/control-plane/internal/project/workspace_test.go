@@ -1,0 +1,220 @@
+package project
+
+import (
+	"context"
+	"path/filepath"
+	"reflect"
+	"sync"
+	"testing"
+
+	p "github.com/Cosss7/tina/packages/protocol"
+)
+
+func workspaceResult(request p.PrepareWorkspace, state string) p.WorkspacePrepared {
+	result := p.WorkspacePrepared{CommandID: request.CommandID, NodeID: request.NodeID, ProjectID: request.ProjectID, WorkspaceID: request.WorkspaceID, Repository: request.Repository, State: state}
+	if state == "ready" {
+		result.Cwd, result.BaseRevision = "/repo/.tina/worktrees/stable", "0123456789012345678901234567890123456789"
+	} else {
+		result.Failure = &p.Failure{Code: "workspace_unavailable", Message: "not a Git repository"}
+	}
+	return result
+}
+
+func TestWorkspacePreparationIsDurableAndIndependentOfMentions(t *testing.T) {
+	ctx := context.Background()
+	filename := filepath.Join(t.TempDir(), "workspace.db")
+	s := testStore(t, filename)
+	project := threadProject(t, s)
+	input := threadInput(project, "ordinary-thread")
+	detail, err := s.CreateThread(ctx, input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := detail.Workspace
+	if w.ID != detail.Thread.ID || w.ThreadID != detail.Thread.ID || w.State != "queued" || w.NodeID != project.NodeID || w.Repository != project.Repository || len(detail.Participants) != 0 || detail.Posts[0].Work != nil {
+		t.Fatal("ordinary Thread did not reserve an independent workspace", detail)
+	}
+	registration := p.Register{NodeID: project.NodeID}
+	requests, err := s.PendingWorkspaceRequests(ctx, registration)
+	if err != nil || len(requests) != 0 {
+		t.Fatal("missing authorization should keep preparation pending", requests, err)
+	}
+	registration.Projects = []p.ProjectAuthorization{{ID: project.ID, Repository: "/other"}}
+	requests, err = s.PendingWorkspaceRequests(ctx, registration)
+	if err != nil || len(requests) != 0 {
+		t.Fatal("repository mismatch received preparation", requests, err)
+	}
+	registration.Projects[0].Repository = project.Repository
+	requests, err = s.PendingWorkspaceRequests(ctx, registration)
+	if err != nil || len(requests) != 1 || requests[0] != workspaceRequest(w) {
+		t.Fatal(requests, err)
+	}
+	request := requests[0]
+	result := workspaceResult(request, "ready")
+	requireCode(t, s.AcceptWorkspaceResult(ctx, project.NodeID, "result-1", result), "conflict")
+	if sent, err := s.MarkWorkspaceDispatched(ctx, request); err != nil || !sent {
+		t.Fatal(sent, err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	s = testStore(t, filename)
+	requests, err = s.PendingWorkspaceRequests(ctx, registration)
+	if err != nil || !reflect.DeepEqual(requests, []p.PrepareWorkspace{request}) {
+		t.Fatal("restart changed pending command", requests, err)
+	}
+	wrong := result
+	wrong.Repository = "/other"
+	requireCode(t, s.AcceptWorkspaceResult(ctx, project.NodeID, "wrong", wrong), "conflict")
+	requireCode(t, s.AcceptWorkspaceResult(ctx, "other-node", "wrong", result), "conflict")
+	if err := s.AcceptWorkspaceResult(ctx, project.NodeID, "result-1", result); err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := s.CreateThread(ctx, input)
+	if err != nil || loaded.Workspace.State != "ready" || loaded.Workspace.Cwd != result.Cwd || loaded.Workspace.BaseRevision != result.BaseRevision || len(loaded.Posts) != 1 {
+		t.Fatal("replay did not expose current resource", loaded, err)
+	}
+	if err := s.AcceptWorkspaceResult(ctx, project.NodeID, "result-1", result); err != nil {
+		t.Fatal("duplicate result was not accepted", err)
+	}
+	requireCode(t, s.AcceptWorkspaceResult(ctx, project.NodeID, "other-message", result), "conflict")
+	wrong = result
+	wrong.Cwd = "/other"
+	requireCode(t, s.AcceptWorkspaceResult(ctx, project.NodeID, "result-1", wrong), "conflict")
+	requests, err = s.PendingWorkspaceRequests(ctx, registration)
+	if err != nil || len(requests) != 0 {
+		t.Fatal("ready resource was dispatched again", requests, err)
+	}
+	if sent, err := s.MarkWorkspaceDispatched(ctx, request); err != nil || sent {
+		t.Fatal("late dispatch changed ready resource", sent, err)
+	}
+	unchanged, err := s.RetryWorkspace(ctx, detail.Thread.ID, RetryWorkspaceInput{CommandID: request.CommandID})
+	if err != nil || !reflect.DeepEqual(unchanged, loaded.Workspace) {
+		t.Fatal("retry replaced ready resource", unchanged, err)
+	}
+	list, err := s.Threads(ctx)
+	if err != nil || len(list) != 1 || list[0].LastPost.ID != detail.Posts[0].ID {
+		t.Fatal("preparation added formal Post", list, err)
+	}
+}
+
+func TestFailedWorkspaceRetryIsIdempotentAndPreservesCollaboration(t *testing.T) {
+	ctx := context.Background()
+	s := testStore(t, ":memory:")
+	project := threadProject(t, s)
+	if _, err := s.CreateAgent(ctx, AgentInput{Name: "helper", EngineID: "fake"}); err != nil {
+		t.Fatal(err)
+	}
+	input := threadInput(project, "invite")
+	input.Body = "@helper work"
+	detail, err := s.CreateThread(ctx, input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	original := workspaceRequest(detail.Workspace)
+	if _, err := s.MarkWorkspaceDispatched(ctx, original); err != nil {
+		t.Fatal(err)
+	}
+	failure := workspaceResult(original, "failed")
+	if err := s.AcceptWorkspaceResult(ctx, project.NodeID, "failed-1", failure); err != nil {
+		t.Fatal(err)
+	}
+	const retries = 8
+	var wg sync.WaitGroup
+	results := make(chan Workspace, retries)
+	errors := make(chan error, retries)
+	for range retries {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			value, err := s.RetryWorkspace(ctx, detail.Thread.ID, RetryWorkspaceInput{CommandID: original.CommandID})
+			results <- value
+			errors <- err
+		}()
+	}
+	wg.Wait()
+	close(results)
+	close(errors)
+	for err := range errors {
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	var retry Workspace
+	for value := range results {
+		if retry.ID == "" {
+			retry = value
+		}
+		if !reflect.DeepEqual(value, retry) || value.CommandID == original.CommandID || value.ID != original.WorkspaceID || value.State != "queued" || value.Failure != nil {
+			t.Fatal("concurrent retry created another request", value, retry)
+		}
+	}
+	if _, err := s.MarkWorkspaceDispatched(ctx, workspaceRequest(retry)); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.AcceptWorkspaceResult(ctx, project.NodeID, "failed-2", workspaceResult(workspaceRequest(retry), "failed")); err != nil {
+		t.Fatal(err)
+	}
+	stale, err := s.RetryWorkspace(ctx, detail.Thread.ID, RetryWorkspaceInput{CommandID: original.CommandID})
+	if err != nil || stale.CommandID != retry.CommandID || stale.State != "failed" {
+		t.Fatal("old retry replay created a third attempt", stale, err)
+	}
+	if err := s.AcceptWorkspaceResult(ctx, project.NodeID, "failed-1", failure); err != nil {
+		t.Fatal("old result replay was not acknowledged", err)
+	}
+	loaded, err := s.Thread(ctx, detail.Thread.ID)
+	if err != nil || !reflect.DeepEqual(loaded.Posts, detail.Posts) || !reflect.DeepEqual(loaded.Participants, detail.Participants) || loaded.Workspace.CommandID != retry.CommandID {
+		t.Fatal("failure altered collaboration or current attempt", loaded, err)
+	}
+	_, err = s.RetryWorkspace(ctx, detail.Thread.ID, RetryWorkspaceInput{CommandID: "unknown"})
+	requireCode(t, err, "conflict")
+	_, err = s.RetryWorkspace(ctx, detail.Thread.ID, RetryWorkspaceInput{})
+	requireCode(t, err, "invalid_argument")
+}
+
+func TestWorkspaceWritesAreAtomicWithCreationAndResult(t *testing.T) {
+	ctx := context.Background()
+	s := testStore(t, ":memory:")
+	project := threadProject(t, s)
+	if _, err := s.db.Exec("create trigger reject_workspace before insert on workspace begin select raise(abort,'injected preparation failure'); end"); err != nil {
+		t.Fatal(err)
+	}
+	input := threadInput(project, "retry")
+	if _, err := s.CreateThread(ctx, input); err == nil {
+		t.Fatal("workspace insert failure was ignored")
+	}
+	for _, table := range []string{"thread", "post", "workspace", "workspace_attempt"} {
+		var count int
+		if err := s.db.QueryRow("select count(*) from " + table).Scan(&count); err != nil || count != 0 {
+			t.Fatal("creation committed partially", table, count, err)
+		}
+	}
+	if _, err := s.db.Exec("drop trigger reject_workspace"); err != nil {
+		t.Fatal(err)
+	}
+	detail, err := s.CreateThread(ctx, input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := workspaceRequest(detail.Workspace)
+	if _, err := s.MarkWorkspaceDispatched(ctx, request); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec("create trigger reject_workspace_update before update on workspace begin select raise(abort,'injected result failure'); end"); err != nil {
+		t.Fatal(err)
+	}
+	result := workspaceResult(request, "ready")
+	if err := s.AcceptWorkspaceResult(ctx, project.NodeID, "result", result); err == nil {
+		t.Fatal("result persistence failure was ignored")
+	}
+	var committed int
+	if err := s.db.QueryRow("select count(*) from workspace_attempt where result is not null").Scan(&committed); err != nil || committed != 0 {
+		t.Fatal("fact committed before resource", committed, err)
+	}
+	if _, err := s.db.Exec("drop trigger reject_workspace_update"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.AcceptWorkspaceResult(ctx, project.NodeID, "result", result); err != nil {
+		t.Fatal("failed fact could not be retried", err)
+	}
+}

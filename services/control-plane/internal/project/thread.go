@@ -47,6 +47,9 @@ func (s *Service) CreateThread(ctx context.Context, input CreateThreadInput) (Th
 		if err != nil {
 			return err
 		}
+		if err := createWorkspace(ctx, tx, thread, project); err != nil {
+			return err
+		}
 		detail, err = threadDetail(ctx, tx, thread.ID)
 		return err
 	})
@@ -185,7 +188,11 @@ func threadDetail(ctx context.Context, q queryer, threadID string) (ThreadDetail
 		}
 	}
 	participants, err := many[Participant](ctx, q, "select body from participant where thread_id=? order by rowid", threadID)
-	return ThreadDetail{Thread: thread, Project: project, Posts: posts, Participants: participants}, err
+	if err != nil {
+		return detail, err
+	}
+	workspace, err := one[Workspace](ctx, q, "select body from workspace where thread_id=?", threadID)
+	return ThreadDetail{Thread: thread, Project: project, Posts: posts, Participants: participants, Workspace: workspace}, err
 }
 
 func (s *Service) Threads(ctx context.Context) ([]ThreadSummary, error) {

@@ -1,6 +1,10 @@
 package project
 
-import "encoding/json"
+import (
+	"encoding/json"
+
+	p "github.com/Cosss7/tina/packages/protocol"
+)
 
 const LocalUser = "local"
 
@@ -117,6 +121,26 @@ type ThreadDetail struct {
 	Project      Project       `json:"project"`
 	Posts        []Post        `json:"posts"`
 	Participants []Participant `json:"participants"`
+	Workspace    Workspace     `json:"workspace"`
+}
+
+type Workspace struct {
+	ID           string     `json:"id"`
+	ThreadID     string     `json:"threadId"`
+	ProjectID    string     `json:"projectId"`
+	NodeID       string     `json:"nodeId"`
+	Repository   string     `json:"repository"`
+	CommandID    string     `json:"commandId"`
+	State        string     `json:"state"`
+	Cwd          string     `json:"cwd,omitempty"`
+	BaseRevision string     `json:"baseRevision,omitempty"`
+	Failure      *p.Failure `json:"failure,omitempty"`
+	CreatedAt    string     `json:"createdAt"`
+	UpdatedAt    string     `json:"updatedAt"`
+}
+
+type RetryWorkspaceInput struct {
+	CommandID string `json:"commandId"`
 }
 
 type CreateThreadInput struct {

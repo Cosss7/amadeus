@@ -329,6 +329,24 @@ time {
 .post-work {
   margin: 14px 0 0;
 }
+.workspace-feedback {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  margin-top: 14px;
+}
+.workspace-feedback > .status {
+  min-width: 0;
+}
+.workspace-feedback button {
+  padding: 4px 9px;
+  font-size: 12px;
+}
+.workspace-feedback > .error {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
 .composer-actions {
   display: flex;
   justify-content: flex-end;

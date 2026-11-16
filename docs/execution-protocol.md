@@ -1,18 +1,18 @@
-# 执行协议 v3
+# 执行协议 v4
 
 > 修改控制面与 tinad 的消息、重放、对账或适配调用前读取本文。
 > 数据边界见 [架构](architecture.md)，操作语义见 [适配契约](engine-adapter-contract.md)。
 
 本协议只传递控制面与 tinad 之间的执行请求和事实。项目业务由 [控制面](control-plane.md) 维护，本机执行资源由 [tinad](tinad.md) 管理。
 
-当前控制面已接通 Thread/Post、参与者逻辑绑定和工作排队；跨机器连接使用节点登记与心跳，尚未接通新工作派发或执行事实持久接收。下文保留的执行消息、取消和对账规则用于底层 runtime 与适配器，已有模块测试覆盖；它们不表示当前产品已能发起引擎工作。
+当前控制面已接通 Thread/Post、参与者逻辑绑定、工作排队及独立工作区准备；跨机器连接处理节点登记、心跳、工作区准备请求和持久结果确认，尚未接通 Agent 工作派发或执行事实持久接收。下文保留的模型执行消息、取消和对账规则用于底层 runtime 与适配器，已有模块测试覆盖；它们不表示当前产品已能发起引擎工作。
 
 ## 1. 数据边界
 
 | 所有者 | 对象与最小关联 |
 |---|---|
-| 控制面 | 用户注册与项目配置；Thread/Post；参与者、逻辑 Session 与 queued Work；节点身份及最近登记信息 |
-| tinad | 本机引擎和可用能力；Session、原生 Handle、执行 Instance、Activity；命令回执和待确认执行事实 |
+| 控制面 | 用户注册与项目配置；Thread/Post；参与者、逻辑 Session 与 queued Work；工作区准备请求与结果；节点身份及最近登记信息 |
+| tinad | 本机引擎和可用能力；稳定 worktree 与准备命令；Session、原生 Handle、执行 Instance、Activity；命令回执和待确认事实 |
 | 引擎 | 原生上下文、转录与可恢复历史；tinad 使用其真实句柄 |
 
 命令、活动、会话和执行尝试均有独立 ID。tinad 保存执行账本与事实，不持有控制面业务库，也不解析模型输出来修改项目。控制面已持久保存 Thread、Post、参与者、逻辑 Session 与 Work，后续将通过明确的 Run/Activity 关联接回真实执行。
@@ -29,7 +29,7 @@
 
 ```json
 {
-  "version": 3,
+  "version": 4,
   "id": "dispatch-1",
   "type": "dispatch",
   "payload": {
@@ -47,7 +47,7 @@
 
 `id` 是这条消息的稳定回传/去重身份，补传保留原值；`commandId` 是操作的幂等身份。同一命令的回执、进度和结果使用各自的消息 ID，均关联原命令 ID。取消和交互回复使用新的命令 ID，并指向已有活动。
 
-仅接收和发送 v3，拒绝其他版本、未知消息、未知字段、空身份、空/null payload 及尾随第二个 JSON 值；字段采用下述大小写。新增字段或消息时升级协议版本，控制面与 tinad 同步更新，不保留历史协议读取或指纹升级逻辑。`options` 和交互 `answer` 是显式开放的 JSON；普通字符串、整数、布尔值不携带引擎 SDK 对象。
+仅接收和发送 v4，拒绝其他版本、未知消息、未知字段、空身份、空/null payload 及尾随第二个 JSON 值；字段采用下述大小写。新增字段或消息时升级协议版本，控制面与 tinad 同步更新，不保留历史协议读取或指纹升级逻辑。`options` 和交互 `answer` 是显式开放的 JSON；普通字符串、整数、布尔值不携带引擎 SDK 对象。
 
 ## 3. 消息目录
 
@@ -57,6 +57,8 @@
 |---|---|---|
 | `register` | N → CP | `nodeId/name/version/maxConcurrent`，`engines[]` 的 `id/version?/capabilities/available/diagnostic?`，`projects[]` 的 `id/repository`。项目 ID 不重复，凭据不随登记广播 |
 | `heartbeat` | N → CP | `nodeId`；连接时效由接收端记录，只改变可用性 |
+| `workspace.prepare` | CP → N | `commandId/nodeId/projectId/workspaceId/repository`，独立准备已授权仓库中的稳定 worktree，不创建引擎会话 |
+| `workspace.prepared` | N → CP | 同样五项关联和 `state`；ready 必须带 `cwd/baseRevision` 且无 failure，failed 必须带 `failure` 且无 cwd/baseRevision |
 | `dispatch` | CP → N | `commandId/execution/config/input`，可选 `resume`、`workspace{id}`；config 包含 `engineId/cwd` 和可选 `model/systemPrompt/options`，由 tinad 校验本机授权 |
 | `input` | CP → N | `commandId/execution/instanceId/text`；向明确的现存实例提交下一活动，不能重叠执行或暗中创建新实例 |
 | `cancel` | CP → N | `commandId/execution/reason`，可选 `instanceId`；已知实例必须指定，尚未启动时可按已登记的活动撤销 |
@@ -71,6 +73,8 @@
 事件 kind 与载荷：`session.opened` 可带真实 `handle`，无持久句柄时不编造；`activity.started` 无附加载荷；`message` 带 `text`；`tool.call/tool.result` 带 `tool`；`usage` 带非负 `inputTokens/outputTokens`；`interaction.request` 带 `interaction{requestId,kind,prompt}`；`stop` 带停止证据。每条只能带与 kind 对应的载荷。`interaction.kind` 为 `approval` 或 `question`。工具调用至少包含 `callId/name`，结果至少包含 `callId`，可带 `input/output/isError`。
 
 引擎的 available 与 diagnostic 来自驱动 Probe。dsh 的探测只证明启动程序等基本条件；认证和模型访问仍需实际执行验证。节点在线、注册配置已保存和引擎可立即完成工作是不同事实。
+
+工作区准备不包含 Execution、Run、Session、Activity 或 input。控制面以 Thread ID 作为 workspaceId，当前登记的项目仓库授权匹配后才发送，发送前持久标记该命令。节点持久保存命令，先保存确定的基准与路径再创建目录；准备结果与稳定消息 ID 一同保存进 outbox。控制面核对原命令所有关联，保存结果和资源状态后才 ack。重投同命令返回相同结果；失败后重试使用新 commandId 和原 workspaceId，不替换已有目录。该结果没有模型实例或事件序号。
 
 每个执行实例的 event 与 result 共用从 1 开始、严格递增的 `seq`，跨活动不重置；重放保留原序号、消息 ID 和时间。接收端按节点、实例、序号去重并核验活动关联，不能把 `occurredAt` 当作跨机器排序依据。对账游标按活动记录最近事实，可存在序号间隔。尚未 ack 的可重放消息由 [tinad 的执行日志](tinad.md#持久执行与连接恢复) 持久保留。
 
@@ -101,6 +105,8 @@
 |---|---|
 | 同一 commandId、相同完整请求 | 返回已登记回执/事实，不提交第二次输入；命令记录须先于外部副作用持久建立 |
 | 同一 commandId、不同请求 | 拒绝身份冲突，不覆盖先前执行；重试业务尝试使用新的 Run 和命令 |
+| 准备命令、结果或 ack 丢失 | 重投原准备命令或补传原结果；已确定结果复用稳定消息 ID，未结束准备核实持久资源后继续，不调用模型 |
+| 工作区准备明确失败后修复环境 | 新 commandId 重试原 workspaceId；旧结果可重复确认，不覆盖当前新尝试 |
 | 引擎可能已接受但回执丢失 | 保留 unknown/待确认并对账；恢复传输不等于允许重新执行命令 |
 | 旧 activity/instance 的取消迟到 | 只查询或处理原目标，不能取消新活动或新实例 |
 | 执行连接断开或执行服务重启 | 未确认事实持久保留，未知结果等待核实；不推定引擎停止，不自动重跑 |
@@ -116,9 +122,9 @@
 
 ## 7. 完整业务路径与样例
 
-当前接通的路径是先在控制面登记节点身份，再由 tinad 使用私有 token 建立连接、发送 register 并持续发送 heartbeat。register 中的引擎探测与项目授权供当前配置页面判断环境条件；它不创建工作会话，也不触发执行。
+当前接通的路径是先在控制面登记节点身份，再由 tinad 使用私有 token 建立连接、发送 register 并持续发送 heartbeat。Thread 保存后，控制面根据当前节点项目授权发送独立 workspace.prepare，节点持久准备并回传 workspace.prepared；控制面保存后 ack。register 本身不创建工作会话，也不触发模型执行。
 
-[`flow.json`](../packages/protocol/testdata/flow.json) 提供 v3 注册及两组 dispatch/result 的编解码测试样例，不代表当前产品业务流程。以下时序说明底层消息的关联与持久确认规则，新的控制面派发与事实接收尚未接入。
+[`flow.json`](../packages/protocol/testdata/flow.json) 提供当前版本注册及两组 dispatch/result 的编解码测试样例，不代表当前产品业务流程。工作区准备另有协议及进程测试。以下时序说明底层模型消息的关联与持久确认规则，新的控制面模型派发与事实接收尚未接入。
 
 ```mermaid
 sequenceDiagram

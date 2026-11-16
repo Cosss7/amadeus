@@ -116,25 +116,25 @@ func Plan(ctx context.Context, repository, projectID, id string) (Resource, erro
 	var err error
 	r.Repository, err = canonical(repository)
 	if err != nil {
-		return r, err
+		return r, preparationError("仓库无法访问，请检查执行机器上的仓库目录和访问权限", err)
 	}
 	prefix, err := git(ctx, r.Repository, nil, 8192, "rev-parse", "--show-prefix")
 	if err != nil {
-		return r, err
+		return r, preparationError("无法确认 Git 仓库，请检查项目目录及执行节点的 Git 环境", err)
 	}
 	if strings.TrimSpace(string(prefix)) != "" {
-		return r, fmt.Errorf("task workspace requires a Git repository root")
+		return r, preparationError("项目目录不是 Git 仓库根目录，请选择仓库根目录", fmt.Errorf("task workspace requires a Git repository root"))
 	}
 	base, err := git(ctx, r.Repository, nil, 128, "rev-parse", "HEAD")
 	if err != nil {
-		return r, err
+		return r, preparationError("无法读取仓库的当前提交，请检查是否已完成首次提交", err)
 	}
 	r.BaseRevision = strings.TrimSpace(string(base))
 	r.Cwd = filepath.Join(r.Repository, ".tina", "worktrees", r.Key)
 	if _, err := os.Lstat(r.Cwd); err == nil {
-		return r, fmt.Errorf("workspace path already exists without its resource record; refusing to overwrite it")
+		return r, preparationError("工作区目录已存在但缺少对应记录，请检查该目录后重试", fmt.Errorf("workspace path already exists without its resource record; refusing to overwrite it"))
 	} else if !os.IsNotExist(err) {
-		return r, err
+		return r, preparationError("无法检查工作区目录，请核对目录及访问权限", err)
 	}
 	return r, nil
 }
@@ -143,45 +143,48 @@ func Plan(ctx context.Context, repository, projectID, id string) (Resource, erro
 func Ensure(ctx context.Context, r Resource, repository string) (Resource, error) {
 	repo, err := canonical(repository)
 	if err != nil {
-		return r, err
+		return r, preparationError("仓库无法访问，请检查执行机器上的仓库目录和访问权限", err)
 	}
 	if !samePath(repo, r.Repository) || r.Key != Key(r.ProjectID, r.ID) || !samePath(r.Cwd, filepath.Join(repo, ".tina", "worktrees", r.Key)) {
-		return r, fmt.Errorf("task workspace is bound to a different repository")
+		return r, preparationError("已有工作区绑定了其他仓库，请恢复原仓库配置", fmt.Errorf("task workspace is bound to a different repository"))
 	}
 	if err := safeDirectory(repo, filepath.Join(repo, ".tina", "worktrees")); err != nil {
-		return r, err
+		return r, preparationError("工作区目录无法创建或路径已重定向，请检查目录及写入权限", err)
 	}
 	if _, err := os.Lstat(r.Cwd); os.IsNotExist(err) {
 		if r.Ready {
-			return r, fmt.Errorf("recorded task workspace is missing; refusing to replace previous work")
+			return r, preparationError("已有工作区目录已丢失，请检查并恢复原目录", fmt.Errorf("recorded task workspace is missing; refusing to replace previous work"))
 		}
 		if _, err = git(ctx, repo, nil, 8192, "worktree", "add", "--detach", r.Cwd, r.BaseRevision); err != nil {
-			return r, err
+			return r, preparationError("无法创建工作区，请检查仓库、目录写入权限和 Git 状态后重试", err)
 		}
 	} else if err != nil {
-		return r, err
+		return r, preparationError("无法访问已有工作区，请检查目录及访问权限", err)
 	}
 	actual, err := canonical(r.Cwd)
 	if err != nil || !samePath(actual, r.Cwd) {
-		return r, fmt.Errorf("task workspace path was redirected")
+		if err == nil {
+			err = fmt.Errorf("task workspace path was redirected")
+		}
+		return r, preparationError("已有工作区路径无法访问或已重定向，请恢复原目录", err)
 	}
 	prefix, err := git(ctx, r.Cwd, nil, 8192, "rev-parse", "--show-prefix")
 	if err != nil {
-		return r, err
+		return r, preparationError("无法读取已有 Git 工作区，请检查原目录及 Git 状态", err)
 	}
 	if strings.TrimSpace(string(prefix)) != "" {
-		return r, fmt.Errorf("task workspace is not the recorded Git worktree")
+		return r, preparationError("已有目录不是记录的 Git 工作区，请恢复原目录", fmt.Errorf("task workspace is not the recorded Git worktree"))
 	}
 	common, err := git(ctx, r.Cwd, nil, 8192, "rev-parse", "--path-format=absolute", "--git-common-dir")
 	if err != nil {
-		return r, err
+		return r, preparationError("无法核实已有工作区的仓库归属，请检查原目录及 Git 状态", err)
 	}
 	original, err := git(ctx, repo, nil, 8192, "rev-parse", "--path-format=absolute", "--git-common-dir")
 	if err != nil {
-		return r, err
+		return r, preparationError("无法核实项目仓库，请检查仓库目录及 Git 状态", err)
 	}
 	if !samePath(strings.TrimSpace(string(common)), strings.TrimSpace(string(original))) {
-		return r, fmt.Errorf("workspace belongs to a different Git repository")
+		return r, preparationError("已有工作区属于其他 Git 仓库，请恢复原目录", fmt.Errorf("workspace belongs to a different Git repository"))
 	}
 	r.Ready = true
 	return r, nil

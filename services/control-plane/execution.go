@@ -54,8 +54,8 @@ func (h *Hub) dropExecution(peer *executionPeer) bool {
 	return true
 }
 
-// This stage exposes node registration and liveness. Work dispatch is connected
-// when the Thread work model is implemented; unsolicited execution facts are rejected.
+// Workspace preparation is independent of engine execution. Execution facts
+// without a corresponding product request remain rejected.
 func (a *API) serveExecution(w http.ResponseWriter, request *http.Request) {
 	nodeID := request.Header.Get("X-Tina-Node")
 	authorization := request.Header.Get("Authorization")
@@ -93,6 +93,20 @@ func (a *API) serveExecution(w http.ResponseWriter, request *http.Request) {
 	peer := &executionPeer{registration: *registration, conn: conn, cancel: cancel}
 	a.hub.attachExecution(peer)
 	defer a.hub.dropExecution(peer)
+	writerDone := make(chan struct{})
+	go func() {
+		defer close(writerDone)
+		if err := a.dispatchWorkspaces(ctx, peer); err != nil && ctx.Err() == nil {
+			log.Printf("Node %s workspace connection: %v", nodeID, err)
+		}
+		cancel()
+		conn.CloseNow()
+	}()
+	defer func() {
+		cancel()
+		conn.CloseNow()
+		<-writerDone
+	}()
 	for {
 		_, data, err := conn.Read(ctx)
 		if err != nil {
@@ -102,11 +116,76 @@ func (a *API) serveExecution(w http.ResponseWriter, request *http.Request) {
 		if err != nil {
 			return
 		}
-		heartbeat, ok := frame.Message.(*p.Heartbeat)
-		if !ok || heartbeat.NodeID != nodeID {
-			conn.Close(websocket.StatusPolicyViolation, "Expected heartbeat for the authenticated node")
+		switch message := frame.Message.(type) {
+		case *p.Heartbeat:
+			if message.NodeID != nodeID {
+				return
+			}
+			a.hub.heartbeatGeneration(nodeID, peer.generation)
+		case *p.WorkspacePrepared:
+			if err := a.projects.AcceptWorkspaceResult(ctx, nodeID, frame.ID, *message); err != nil {
+				log.Printf("Node %s workspace result rejected: %v", nodeID, err)
+				conn.Close(websocket.StatusPolicyViolation, "Workspace result does not match a persisted request")
+				return
+			}
+			if err := writeExecution(ctx, conn, "ack-"+frame.ID, p.Ack{NodeID: nodeID, MessageID: frame.ID}); err != nil {
+				return
+			}
+		default:
+			conn.Close(websocket.StatusPolicyViolation, "Unexpected execution fact")
 			return
 		}
-		a.hub.heartbeatGeneration(nodeID, peer.generation)
+	}
+}
+
+func writeExecution(ctx context.Context, conn *websocket.Conn, id string, message p.Message) error {
+	data, err := p.Encode(id, message)
+	if err != nil {
+		return err
+	}
+	writeCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	return conn.Write(writeCtx, websocket.MessageText, data)
+}
+
+func (a *API) dispatchWorkspaces(ctx context.Context, peer *executionPeer) error {
+	ticker := time.NewTicker(250 * time.Millisecond)
+	defer ticker.Stop()
+	sent := map[string]time.Time{}
+	for {
+		a.hub.mu.Lock()
+		current := a.hub.peers[peer.registration.NodeID] == peer && a.hub.nodes[peer.registration.NodeID].Online
+		a.hub.mu.Unlock()
+		if current {
+			requests, err := a.projects.PendingWorkspaceRequests(ctx, peer.registration)
+			if err != nil {
+				return err
+			}
+			pending := map[string]time.Time{}
+			for _, request := range requests {
+				last := sent[request.CommandID]
+				pending[request.CommandID] = last
+				if !last.IsZero() && time.Since(last) < 5*time.Second {
+					continue
+				}
+				ready, err := a.projects.MarkWorkspaceDispatched(ctx, request)
+				if err != nil {
+					return err
+				}
+				if !ready {
+					continue
+				}
+				if err := writeExecution(ctx, peer.conn, request.CommandID, request); err != nil {
+					return err
+				}
+				pending[request.CommandID] = time.Now()
+			}
+			sent = pending
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-ticker.C:
+		}
 	}
 }

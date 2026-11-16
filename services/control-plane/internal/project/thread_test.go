@@ -355,7 +355,7 @@ func TestThreadModelUsesExpectedJSONFields(t *testing.T) {
 	if err := json.Unmarshal(encoded, &actual); err != nil {
 		t.Fatal(err)
 	}
-	if len(actual) != 4 || actual["thread"] == nil || actual["project"] == nil || actual["posts"] == nil || actual["participants"] == nil {
+	if len(actual) != 5 || actual["thread"] == nil || actual["project"] == nil || actual["posts"] == nil || actual["participants"] == nil || actual["workspace"] == nil {
 		t.Fatal(string(encoded))
 	}
 	post := actual["posts"].([]any)[0].(map[string]any)

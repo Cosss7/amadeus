@@ -6,13 +6,13 @@
 
 ## 解决的问题
 
-重构开始时，Thread 依附 Task，派发由固定计划和审批流程驱动。目标是直接采用以 Thread 为核心的业务模型，并复用已实现的执行可靠性。第 1 阶段已完成；第 2 阶段按讨论拆分为 2A、2B、2C，分别交付配置管理、Thread/Post 基础入口、提及与参与者工作记录。
+重构开始时，Thread 依附 Task，派发由固定计划和审批流程驱动。目标是直接采用以 Thread 为核心的业务模型，并复用已实现的执行可靠性。第 1 阶段与第 2 阶段的 2A、2B、2C 已完成；第 3 阶段拆为 3A～3D，其中 3A 已完成 Thread 工作区独立准备。
 
 各阶段围绕以下边界推进：
 
 - [存储结构](../../../services/control-plane/internal/project/store.go) 已保存用户注册、项目、Thread/Post、参与者、逻辑 Session 与排队 Work；后续按真实执行补充 Run/Activity 和原生句柄关联。
 - [配置入口](../../../services/control-plane/internal/project/service.go) 维护不可修改的用户注册及独立项目执行配置，旧 Task、计划、审批与项目 Agent 业务入口随之移除。
-- [节点连接](../../../services/control-plane/execution.go) 当前接通认证、项目仓库授权登记和心跳；新的工作派发与执行事实处理待后续阶段接通。
+- [节点连接](../../../services/control-plane/execution.go) 当前接通认证、项目仓库授权登记、心跳及独立工作区准备和结果持久确认；Agent 工作派发与执行事实处理待后续阶段接通。
 - [tinad 执行管理](../../../services/tinad/internal/runtime/runtime.go) 在结果回传后关闭会话运行实例，工作区快照采集也会关闭实例；后续接续必须处理真实原生会话恢复，不能更换会话冒充接续。
 - [本机配置同步](../../../apps/cli/src/local-node.ts) 仅维护既有 roots 内、绑定本机的项目仓库授权，不改写用户注册配置。
 
@@ -77,13 +77,13 @@ Agent 主动 Post 需要显式的工具调用通道。拟采用薄的 Tina 发�
 
 1. **清理历史实现与测试目录。** 将仍直接测试 Go/CLI 的八份系统测试迁到明确的集成测试目录；删除旧 TS node-runtime 源码、engine-port、engine-fake、旧实现测试、H0 导入及旧协议兼容分支。更新工作区依赖和测试发现路径。保留 Go fake 及当前启动、停止和进程监管实现。
 2. **重建业务模型和基础入口。** 2A 完成用户注册 Agent、项目仓库与执行位置、配置页面，以及提前处理的节点登记和项目授权解耦；同步清理受影响的旧业务入口、看板与审批页面。2B 完成 Thread 与首 Post 的事务创建、列表、详情、普通发帖及页面。2C 完成统一提及校验、参与者和逻辑会话绑定、原子创建待执行工作及提交幂等。三个子阶段分别验收和提交。
-3. **接通工作区与参与者会话。** 在 2A 的节点登记和授权基础上改造工作区准备协议；接通 Thread worktree 准备、失败重试、注册名邀请和临时名接续的真实执行、背景冻结及首版队列。用 Go fake 验证身份和排队，用真实 dsh 验证独立会话及原生恢复。
-4. **完成执行中的协作和结果发布。** 接通 Agent 主动发帖通道、最终回复自动 Post、同会话校验修正、提问、停止、取消、离线与重启核实。先完成拒绝与反馈的离线场景，再验证真实 dsh 的发帖与错误反馈，不以 fake 代替真实引擎接入验收。
+3. **接通工作区与参与者会话。** 拆为四步：3A [独立准备 Thread 工作区](../implemented/2026-11-16-thread-workspace.md)，3B [可靠派发与会话执行基础](2026-11-16-thread-execution-foundation.md)，3C [最终回复发布、修正与工作结算](2026-11-16-thread-result-publication.md)，3D 在新链路上进行真实 dsh 多参与者和原生恢复验收。3B 验证执行基础，3C 后才验收完整 fake FIFO 协作，3D 不另建纯验收需求，结果写入整体方案和相关需求。
+4. **完成执行中的协作。** 接通 Agent 主动发帖工具通道及工作中发布错误反馈、提问协作、停止、取消和完整离线重启场景。最终回复自动 Post 及其校验修正提前至 3C，使第 3 阶段的 Work 具备完整结束条件；未知执行先核实的可靠性基础随 3B 实现。真实 dsh 验证主动发帖与工作中错误反馈，不以 fake 代替真实引擎接入验收。
 5. **完成界面、演示与整体验收。** 在触发 Post 下落实等待、处理中和失败反馈，成功后移除临时状态，以正式回复呈现结果，完成 Post 浏览与协作操作；重写 Go fake 演示和集成测试场景，删除残留的旧卡片、计划、终审、报告提示词和无调用组件。README 与架构文档随最终实现更新。
 
 阶段 1 所迁出的测试资产为 control-plane、demo、execution、offline、shutdown、startup、thread、web 八份系统测试；旧 config、service、closed-loop 和 migration 测试随旧实现删除。目录迁移不涉及业务数据迁移。
 
-第 1 阶段与第 2 阶段的 2A、2B、2C 均已完成并通过验收，范围与记录见 [清理旧执行实现与兼容分支](../implemented/2026-11-16-legacy-runtime-cleanup.md)、[注册与项目配置解耦](../implemented/2026-11-16-agent-project-configuration.md)、[Thread 与 Post 基础入口](../implemented/2026-11-16-thread-post-foundation.md)、[提及、参与者与工作记录](../implemented/2026-11-16-thread-mentions.md)。第 3～5 阶段尚未实现，逻辑绑定和排队不代替原生执行验收。
+第 1 阶段与第 2 阶段的 2A、2B、2C 均已完成并通过验收，范围与记录见 [清理旧执行实现与兼容分支](../implemented/2026-11-16-legacy-runtime-cleanup.md)、[注册与项目配置解耦](../implemented/2026-11-16-agent-project-configuration.md)、[Thread 与 Post 基础入口](../implemented/2026-11-16-thread-post-foundation.md)、[提及、参与者与工作记录](../implemented/2026-11-16-thread-mentions.md)。3A 工作区准备也已验收；3B～3D 和第 4、5 阶段待实施，资源准备、逻辑绑定和排队不代替原生执行验收。
 
 当前五阶段计划与验收不包含独立执行详情、全部历史工作展示、原始日志浏览、代码 diff 或附件界面。是否加入这些能力需要先讨论其用户需求与范围。内部执行记录的持久化仍服务于已经确认的恢复与诊断行为。
 

@@ -4,7 +4,7 @@
 
 ## 职责与业务记录
 
-控制面维护用户注册 Agent、项目、Thread/Post、参与者、逻辑会话、排队工作和节点登记。当前接通提及寻址和持久排队，原生会话与实际 Agent 执行在后续阶段接通。旧 Task、看板、计划、审批和报告业务已删除。
+控制面维护用户注册 Agent、项目、Thread/Post、参与者、逻辑会话、排队工作、工作区准备和节点登记。当前接通提及寻址、持久排队及独立工作区准备，原生会话与实际 Agent 执行在后续阶段接通。旧 Task、看板、计划、审批和报告业务已删除。
 
 注册 Agent 归单用户 `local` 所有，可跨项目复用，保存独立 ID、唯一注册名、引擎、可选模型和引擎选项。首版只新增和读取，不提供修改、停用、删除接口。注册、引擎类型、节点和项目分别具有自己的身份。
 
@@ -12,15 +12,15 @@
 
 ## 数据与事务
 
-SQLite 启用 WAL、外键及 busy timeout，单连接顺序处理事务。数据库以 application_id=TINA、user_version=4 标识当前格式；仅接受空库或当前格式，不提供旧数据导入或结构升级。
+SQLite 启用 WAL、外键及 busy timeout，单连接顺序处理事务。数据库以 application_id=TINA、user_version=5 标识当前格式；仅接受空库或当前格式，不提供旧数据导入或结构升级。
 
-表为 `registered_agent`、`project`、`node_identity`、`thread`、`post`、`participant`、`session`、`work`。注册记录由 `(owner_id,name)` 唯一约束保证不被同名创建覆盖。关联字段与完整 JSON body 同事务保存，节点登记不写入用户注册配置。
+表为 `registered_agent`、`project`、`node_identity`、`thread`、`post`、`participant`、`session`、`work`、`workspace` 和 `workspace_attempt`。注册记录由 `(owner_id,name)` 唯一约束保证不被同名创建覆盖。关联字段与完整 JSON body 同事务保存，节点登记不写入用户注册配置。
 
 控制面与 tinad 执行日志分别标识归属，不能交换使用。启动与路径见 [使用说明](../README.md)。
 
 ## Thread 与 Post
 
-创建提交包含 clientId、标题、项目和首条正文。Thread 与首 Post 同事务保存；失败全部回滚，不占用提交身份。普通发帖同样要求 clientId，作者固定由控制面生成。
+创建提交包含 clientId、标题、项目和首条正文。Thread、首 Post、稳定工作区及首次准备请求同事务保存；失败全部回滚，不占用提交身份。普通发帖同样要求 clientId，作者固定由控制面生成。
 
 Thread 创建按用户与 clientId 去重，发帖按 Thread、作者种类、作者 ID 与 clientId 去重。成功操作重放复用已保存记录，内容冲突拒绝；新的 clientId 即使正文相同也创建新 Post。首 Post 与普通发帖分别使用各自的操作身份范围。
 
@@ -34,6 +34,14 @@ CommonMark 代码、邮箱和转义中的普通 `@` 不计作提及。正文允�
 
 用户发帖与内部 `PublishAgentPost` 共用发布内核。Agent 作者由当前 Thread 参与者生成，公共 HTTP 不接受指定作者；实际工具通道与校验错误反馈执行在后续阶段接通。Web 呈现 Markdown 的段落、列表与代码，原始 HTML 不作为可执行内容。
 
+## 独立工作区准备
+
+每条 Thread 以自身 ID 关联稳定工作区，包括没有提及的 Thread。准备状态为 queued、preparing、ready 或 failed；详情返回 workspace，记录当前命令、仓库、节点、实际 worktree、基准提交及失败原因。资源准备不启动引擎，不结算 queued Work，也不发布状态 Post。
+
+当前认证节点连接按本次登记的项目仓库授权领取请求，发送前持久标记 dispatched。授权尚未同步时保持 queued。连接断开后命令仍在库中，重连重投保留命令身份；结果必须匹配原命令、节点、项目、仓库和工作区。准备结果和资源状态同事务保存后才 ack，重复结果不覆盖新尝试。
+
+重试提交携带用户看到的失败 commandId，只为该次失败生成一项新请求；旧 commandId 重放返回当前状态，不能在后续尝试失败后再次创建请求。工作区身份继续沿用 Thread ID，既有目录和文件由节点核实复用。首 Post 下显示必要等待与失败反馈，失败才提供重试按钮；ready 后移除反馈，不展示内部身份或路径。
+
 ## 节点身份与执行绑定
 
 节点通过控制面主机的 `POST /api/nodes/enroll` 登记 ID、名称和私有 token；控制面仅保存 token 的 SHA-256 摘要。相同 ID 的不同 token 被拒绝。CLI 传 `local:true` 保存默认本机节点，手动 `-enroll-config` 不设置默认本机身份。
@@ -42,7 +50,7 @@ tinad 连接 `/ws/tinad`，携带 `Authorization: Bearer ...` 与 `X-Tina-Node`�
 
 CLI 只同步绑定本机且实际路径处于既有 roots 内的项目授权；其他节点、根外或链接越界的仓库不会被自动授权。tinad 的真实目录和 roots 检查见 [本机授权](tinad.md#本机授权与配置)。
 
-连接成功登记后处理同一节点的心跳。节点在线和 ready 取决于当前认证连接，控制面重启后恢复登记信息但保持离线，直到节点重连。迟到的旧连接不能下线或续活新连接。
+连接成功登记后处理同一节点的心跳及对应工作区结果。节点在线和 ready 取决于当前认证连接，控制面重启后恢复登记信息但保持离线，直到节点重连。迟到的旧连接不能下线或续活新连接。
 
 ## 配置合法性与可用性
 
@@ -52,7 +60,7 @@ CLI 只同步绑定本机且实际路径处于既有 roots 内的项目授权；
 
 ## 派发、事实与取消
 
-本阶段未接通新的工作派发和执行事实接收，WebSocket 只接收首帧登记与后续心跳，不确认未经请求的执行事实。旧任务派发、报告生成与取消 HTTP 入口已删除。
+当前 WebSocket 接通登记、心跳、独立工作区准备及其持久结果确认，尚未接通 Agent 工作派发和执行事实接收；不确认未经请求的事实。旧任务派发、报告生成与取消 HTTP 入口已删除。
 
 tinad 保留通用的持久命令、outbox、去重、停止证据和恢复机制及模块测试，见 [执行协议](execution-protocol.md) 与 [tinad](tinad.md)。第 3、4 阶段将按 Thread/Work 的新关联接回这些能力；配置和节点上线测试不代表执行闭环已经验收。
 
@@ -69,9 +77,10 @@ tinad 保留通用的持久命令、outbox、去重、停止证据和恢复机�
 | `POST /api/projects` | `{name,repository,nodeId?}` 新增项目 |
 | `GET /api/threads` | Thread 列表及最后正式 Post 的摘要和时间 |
 | `POST /api/threads` | `{clientId,title,projectId,body}` 事务创建 Thread 与首 Post |
-| `GET /api/threads/{id}` | Thread、项目、参与者目录及按序排列的 Post，触发 Post 带当前 Work |
+| `GET /api/threads/{id}` | Thread、项目、参与者目录、workspace 及按序排列的 Post，触发 Post 带当前 Work |
 | `POST /api/threads/{id}/posts` | `{clientId,body}` 发布 Post，提及时原子排队，重复操作复用结果 |
+| `POST /api/threads/{id}/workspace/retry` | `{commandId}` 重试该次失败准备，返回当前 workspace；重复提交复用后续请求 |
 | `POST /api/nodes/enroll` | `{nodeId,name,token,local?}` 本机管理入口登记节点 |
-| `GET /ws/tinad` | 已登记节点的执行协议连接，目前处理登记与心跳 |
+| `GET /ws/tinad` | 已登记节点的执行协议连接，处理登记、心跳及独立工作区准备 |
 
 写请求拒绝未知字段、非对象及多个 JSON 值，正文上限 1 MiB。错误使用 `{error:{code,message}}`，区分参数错误、名称冲突、记录不存在及内部错误。旧看板、卡片、计划、审批、Task Thread、报告和交付 API 不再提供。

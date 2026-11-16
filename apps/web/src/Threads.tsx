@@ -3,11 +3,13 @@ import Markdown from 'react-markdown';
 import {
   api,
   type AgentView,
+  type NodeView,
   type ParticipantView,
   type PostView,
   type ProjectView,
   type ThreadDetail,
   type ThreadSummary,
+  type WorkspaceView,
 } from './api.ts';
 import { currentRoute, threadURL, type Route } from './thread-route.ts';
 
@@ -29,6 +31,84 @@ interface NewThreadDraft extends PostDraft {
 }
 const emptyThreadDraft: NewThreadDraft = { ...emptyDraft, title: '', projectId: '' };
 type UpdateDraft = (update: (draft: PostDraft) => PostDraft) => void;
+
+function newerWorkspace(current: WorkspaceView, incoming: WorkspaceView, retriedCommandId?: string) {
+  // 控制面使用 UTC RFC3339Nano；补齐小数位，保留同一毫秒内的状态顺序。
+  const updatedAt = (workspace: WorkspaceView) =>
+    workspace.updatedAt.replace(
+      /(?:\.(\d+))?Z$/,
+      (_match, fraction: string | undefined) => `.${(fraction ?? '').padEnd(9, '0')}Z`,
+    );
+  if (current.commandId !== incoming.commandId) {
+    if (current.commandId === retriedCommandId) return incoming;
+    if (incoming.commandId === retriedCommandId) return current;
+    return updatedAt(incoming) > updatedAt(current) ? incoming : current;
+  }
+  const stage = { queued: 0, preparing: 1, ready: 2, failed: 2 };
+  if (stage[incoming.state] !== stage[current.state])
+    return stage[incoming.state] > stage[current.state] ? incoming : current;
+  return updatedAt(incoming) > updatedAt(current) ? incoming : current;
+}
+
+function WorkspaceFeedback({
+  workspace,
+  nodes,
+  onRetry,
+}: {
+  workspace: WorkspaceView;
+  nodes: NodeView[] | null;
+  onRetry: (commandId: string) => Promise<void>;
+}) {
+  const [retrying, setRetrying] = useState(false);
+  const [error, setError] = useState<{ commandId: string; message: string } | null>(null);
+  const submitting = useRef(false);
+  if (workspace.state === 'ready') return null;
+  const node = nodes?.find((item) => item.id === workspace.nodeId);
+  const offline = nodes !== null && !node?.online;
+  const failed = workspace.state === 'failed';
+  const feedback = failed
+    ? `工作区准备失败${workspace.failure?.message ? `：${workspace.failure.message}` : ''}`
+    : workspace.state === 'preparing'
+      ? offline
+        ? '执行节点离线，等待工作区准备结果'
+        : '正在准备工作区'
+      : offline
+        ? '执行节点离线，等待准备工作区'
+        : node && !node.ready
+          ? '等待执行节点就绪后准备工作区'
+          : '工作区等待准备';
+  const retry = async () => {
+    if (submitting.current || !failed) return;
+    submitting.current = true;
+    setRetrying(true);
+    setError(null);
+    try {
+      await onRetry(workspace.commandId);
+    } catch (cause) {
+      setError({ commandId: workspace.commandId, message: message(cause) });
+    } finally {
+      submitting.current = false;
+      setRetrying(false);
+    }
+  };
+  return (
+    <div className="workspace-feedback">
+      <span className={`status ${failed ? 'error' : ''}`} role={failed ? 'alert' : 'status'}>
+        {feedback}
+      </span>
+      {failed && (
+        <button type="button" disabled={retrying} onClick={() => void retry()}>
+          {retrying ? '正在重试…' : '重试准备'}
+        </button>
+      )}
+      {failed && error?.commandId === workspace.commandId && (
+        <p className="error" role="alert">
+          {error.message}
+        </p>
+      )}
+    </div>
+  );
+}
 
 function MentionPicker({
   agents,
@@ -285,11 +365,13 @@ function NewThread({
 function ThreadPage({
   id,
   agents,
+  nodes,
   draft,
   updateDraft,
 }: {
   id: string;
   agents: AgentView[];
+  nodes: NodeView[] | null;
   draft: PostDraft;
   updateDraft: UpdateDraft;
 }) {
@@ -318,7 +400,9 @@ function ThreadPage({
       try {
         const next = await api.thread(id, requestController.signal);
         if (alive && request === latestRequest && startedAtRevision === revision.current) {
-          setDetail(next);
+          setDetail((current) =>
+            current ? { ...next, workspace: newerWorkspace(current.workspace, next.workspace) } : next,
+          );
           setError('');
         }
       } catch (cause) {
@@ -383,6 +467,17 @@ function ThreadPage({
     }
   };
 
+  const retryWorkspace = async (commandId: string) => {
+    const workspace = await api.retryWorkspace(id, commandId);
+    if (active.current) {
+      revision.current++;
+      setDetail(
+        (current) => current && { ...current, workspace: newerWorkspace(current.workspace, workspace, commandId) },
+      );
+      refresh.current();
+    }
+  };
+
   return (
     <div className="thread-container">
       <a className="back-link" href="#threads">
@@ -406,7 +501,7 @@ function ThreadPage({
             <h1>{detail.thread.title}</h1>
           </header>
           <section className="post-list" aria-label="Posts">
-            {detail.posts.map((post: PostView) => (
+            {detail.posts.map((post: PostView, index) => (
               <article className="post" key={post.id} id={`post-${post.id}`}>
                 <header className="post-heading">
                   <strong>{post.author.name}</strong>
@@ -415,6 +510,9 @@ function ThreadPage({
                 <div className="post-body">
                   <Markdown skipHtml>{post.body}</Markdown>
                 </div>
+                {index === 0 && (
+                  <WorkspaceFeedback workspace={detail.workspace} nodes={nodes} onRetry={retryWorkspace} />
+                )}
                 {post.work?.state === 'queued' && (
                   <p className="post-work status">{post.work.participantName} 等待处理</p>
                 )}
@@ -479,10 +577,12 @@ export function ThreadPages({
   route,
   projects,
   agents,
+  nodes,
 }: {
   route: Route;
   projects: ProjectView[];
   agents: AgentView[];
+  nodes: NodeView[] | null;
 }) {
   const [newDraft, setNewDraft] = useState<NewThreadDraft>({ ...emptyThreadDraft });
   const [postDrafts, setPostDrafts] = useState<Record<string, PostDraft>>({});
@@ -506,6 +606,7 @@ export function ThreadPages({
         key={id}
         id={id}
         agents={agents}
+        nodes={nodes}
         draft={postDrafts[id] ?? emptyDraft}
         updateDraft={(update) => setPostDrafts((current) => ({ ...current, [id]: update(current[id] ?? emptyDraft) }))}
       />

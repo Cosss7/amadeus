@@ -87,22 +87,23 @@ func TestLanguageNeutralFlowFixture(t *testing.T) {
 }
 
 func TestDecodeRejectsMalformedOrUnsupportedFrames(t *testing.T) {
-	valid := `{"version":3,"id":"f","type":"heartbeat","payload":{"nodeId":"n"}}`
+	valid := `{"version":4,"id":"f","type":"heartbeat","payload":{"nodeId":"n"}}`
 	cases := map[string]string{
-		"future version":         `{"version":4,"id":"f","type":"heartbeat","payload":{"nodeId":"n"}}`,
-		"old version":            `{"version":1,"id":"f","type":"heartbeat","payload":{"nodeId":"n"}}`,
-		"previous version":       `{"version":2,"id":"f","type":"heartbeat","payload":{"nodeId":"n"}}`,
-		"missing version":        `{"id":"f","type":"heartbeat","payload":{"nodeId":"n"}}`,
-		"business RPC":           `{"version":3,"id":"f","type":"task.create","payload":{}}`,
-		"unknown envelope field": `{"version":3,"id":"f","type":"heartbeat","payload":{"nodeId":"n"},"secret":true}`,
-		"unknown payload field":  `{"version":3,"id":"f","type":"heartbeat","payload":{"nodeId":"n","homeNodeId":"n"}}`,
-		"old agent registration": `{"version":3,"id":"f","type":"register","payload":{"nodeId":"n","name":"node","version":"dev","maxConcurrent":1,"agents":[]}}`,
-		"null payload":           `{"version":3,"id":"f","type":"heartbeat","payload":null}`,
-		"missing payload":        `{"version":3,"id":"f","type":"heartbeat"}`,
-		"missing identity":       `{"version":3,"type":"heartbeat","payload":{"nodeId":"n"}}`,
-		"trailing value":         valid + `{}`,
-		"array":                  `[]`,
-		"empty":                  ``,
+		"future version":                `{"version":5,"id":"f","type":"heartbeat","payload":{"nodeId":"n"}}`,
+		"previous registration version": `{"version":3,"id":"f","type":"heartbeat","payload":{"nodeId":"n"}}`,
+		"old version":                   `{"version":1,"id":"f","type":"heartbeat","payload":{"nodeId":"n"}}`,
+		"previous version":              `{"version":2,"id":"f","type":"heartbeat","payload":{"nodeId":"n"}}`,
+		"missing version":               `{"id":"f","type":"heartbeat","payload":{"nodeId":"n"}}`,
+		"business RPC":                  `{"version":4,"id":"f","type":"task.create","payload":{}}`,
+		"unknown envelope field":        `{"version":4,"id":"f","type":"heartbeat","payload":{"nodeId":"n"},"secret":true}`,
+		"unknown payload field":         `{"version":4,"id":"f","type":"heartbeat","payload":{"nodeId":"n","homeNodeId":"n"}}`,
+		"old agent registration":        `{"version":4,"id":"f","type":"register","payload":{"nodeId":"n","name":"node","version":"dev","maxConcurrent":1,"agents":[]}}`,
+		"null payload":                  `{"version":4,"id":"f","type":"heartbeat","payload":null}`,
+		"missing payload":               `{"version":4,"id":"f","type":"heartbeat"}`,
+		"missing identity":              `{"version":4,"type":"heartbeat","payload":{"nodeId":"n"}}`,
+		"trailing value":                valid + `{}`,
+		"array":                         `[]`,
+		"empty":                         ``,
 	}
 	for name, data := range cases {
 		t.Run(name, func(t *testing.T) {

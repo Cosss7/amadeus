@@ -437,7 +437,12 @@ export function App() {
             {connectionError}
           </p>
         )}
-        <ThreadPages route={route} projects={directory?.state.projects ?? []} agents={directory?.agents ?? []} />
+        <ThreadPages
+          route={route}
+          projects={directory?.state.projects ?? []}
+          agents={directory?.agents ?? []}
+          nodes={directory?.state.nodes ?? null}
+        />
         {settingsPage && (
           <>
             <h1>{settingsPage === 'projects' ? '项目' : 'Agent'}</h1>

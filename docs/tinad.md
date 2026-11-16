@@ -2,7 +2,7 @@
 
 配置或修改节点接入、执行资源、引擎和本机权限时读取本文。系统边界见 [架构入口](architecture.md)；消息定义见 [执行协议](execution-protocol.md)，引擎操作语义见 [适配契约](engine-adapter-contract.md)。
 
-tinad 管理本机引擎、项目仓库授权与执行资源，不持有项目业务库。当前控制面已接通 Thread/Post、参与者逻辑绑定及工作排队；与 tinad 之间仍只接通节点登记、心跳和引擎可用性展示。本文中的派发、原生会话、工作区、取消和恢复描述已保留并由模块测试验证的底层机制，尚未接回新工作链路。
+tinad 管理本机引擎、项目仓库授权与执行资源，不持有项目业务库。当前控制面已接通 Thread/Post、参与者逻辑绑定、工作排队及工作区独立准备；与 tinad 之间接通节点登记、心跳、引擎可用性和工作区持久请求及结果。本文中的模型派发、原生会话、取消和恢复仍是已保留并由模块测试验证的底层机制，尚未接回新工作链路。
 
 ## 内部结构
 
@@ -19,7 +19,7 @@ flowchart TB
   PROC --> DSH
 ```
 
-连接层实现登记、心跳、命令接收和事实回传；当前控制面使用登记与心跳。执行管理检查本机授权与容量，选择会话实例并记录命令；注册表按引擎类型选择工厂，公共进程监管负责 tinad 持有的进程与工具工作负载。
+连接层实现登记、心跳、命令接收和事实回传；当前控制面使用登记、心跳及独立工作区准备。执行管理检查本机授权与容量，选择会话实例并记录命令；注册表按引擎类型选择工厂，公共进程监管负责 tinad 持有的进程与工具工作负载。
 
 工厂、会话和原生句柄的职责及复用规则见 [适配契约的注册与复用](engine-adapter-contract.md#2-注册与复用)。
 
@@ -50,9 +50,9 @@ Windows CLI 从 `.build` 读取构建产物，在 `%LOCALAPPDATA%/Tina/runtime/`
 
 ## 持久执行与连接恢复
 
-执行数据库与控制面库独立，以 TINJ application_id 标识归属，保存 command、outbox 和 workspace 记录。独占文件锁防止多个 tinad 同时拥有同一份日志。
+执行数据库与控制面库独立，以 TINJ application_id 和 user_version=2 标识当前格式，保存 command、outbox、workspace 和 workspace_command 记录，不提供旧库升级。独占文件锁防止多个 tinad 同时拥有同一份日志。
 
-命令身份在创建会话或提交输入之前持久登记。outbox 中的消息保留稳定 ID，收到接收端持久确认的 ack 后才删除；命令账本继续保留，用于后续去重。当前控制面尚未接通执行事实接收与持久确认，相关可靠性由 runtime 模块测试验证。线协议的重复投递及确认规则见 [执行协议](execution-protocol.md#5-重复断连与恢复规则)。
+命令身份在创建会话或提交输入之前持久登记。outbox 中的消息保留稳定 ID，收到接收端持久确认的 ack 后才删除；命令账本继续保留，用于后续去重。独立工作区结果已接通控制面持久确认，模型执行事实仍由 runtime 模块测试验证。线协议的重复投递及确认规则见 [执行协议](execution-protocol.md#5-重复断连与恢复规则)。
 
 连接的生命周期独立于引擎活动：断连时暂存执行事实，重连后补传。服务重启后，缺少终态的旧命令记录为 unknown，并保留待核查容量；对账机制见 [重复、断连与恢复规则](execution-protocol.md#5-重复断连与恢复规则)。
 
@@ -60,7 +60,11 @@ Windows CLI 从 `.build` 读取构建产物，在 `%LOCALAPPDATA%/Tina/runtime/`
 
 ## 任务工作区与交付
 
-带 workspace 的底层派发以 config.cwd 指定已授权 Git 仓库根目录。tinad 在执行账本中先保存工作区资源，再在仓库 `.tina/worktrees/` 下按项目和 workspace ID 的稳定散列创建 detached worktree，记录初始 HEAD。资源记录和实际目录、Git 公共目录均须匹配；缺失或被重定向的已有工作区明确拒绝，不覆盖既有文件。Thread 保存后独立准备 worktree 的流程尚未接通。
+独立 workspace.prepare 指定项目、节点、仓库和稳定 workspace ID；控制面使用 Thread ID 作为该身份。准备不要求 Engine、Session、Run 或输入，不占用模型执行容量。tinad 沿用项目仓库真实路径与 roots 授权，先保存命令，再固定准备时 HEAD 和工作区资源，最后在仓库 `.tina/worktrees/` 下按项目和 workspace ID 的稳定散列创建 detached worktree。
+
+同一资源的准备串行核实；不同工作区可独立准备。workspace.prepared 保存 ready 的 cwd/baseRevision，或 failed 的明确原因，与稳定 outbox 消息一并持久保存。失败原因按准备步骤解释需要检查的环境，完整命令与底层错误保存在本机 workspace_command 的 diagnostic，不直接作为页面提示。相同命令重投返回原结果；失败后新命令沿用原资源重试。关闭中断的准备保持 pending，重投后核实原资源。资源记录和实际目录、Git 公共目录均须匹配；缺失或被重定向的已准备工作区明确拒绝，不覆盖既有文件。
+
+带 workspace 的底层模型派发以 config.cwd 指定已授权 Git 仓库根目录，并复用上述资源准备函数；模型工作入口尚未接回 Thread。
 
 每次底层执行使用按 runId 区分的 `.tina/deliveries/` 子目录保存输出，实际 worktree 和输出目录追加到引擎输入。相同项目和 workspace ID 可复用已有 worktree；会话能否恢复仍取决于真实原生句柄。工作区与未确认执行的容量约束独立于进程是否仍在线。
 

@@ -3,10 +3,12 @@ package workspace
 import (
 	"bytes"
 	"context"
+	"errors"
 	"image"
 	"image/color"
 	"image/png"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -57,6 +59,23 @@ func write(t *testing.T, path, content string) {
 	t.Helper()
 	if err := os.WriteFile(path, []byte(content), 0600); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestPreparationErrorsKeepGitCauseAndUsefulUserMessage(t *testing.T) {
+	repo := t.TempDir()
+	if _, err := git(context.Background(), repo, nil, 8192, "init", "-q"); err != nil {
+		t.Fatal(err)
+	}
+	_, err := Plan(context.Background(), repo, "project", "thread")
+	var preparation *PreparationError
+	var exit *exec.ExitError
+	if !errors.As(err, &preparation) || !errors.As(err, &exit) || !strings.Contains(UserMessage(err), "首次提交") || !strings.Contains(err.Error(), "rev-parse HEAD") {
+		t.Fatal("preparation did not retain the original Git error and its user reason", err)
+	}
+	_, err = Plan(context.Background(), filepath.Join(repo, "missing"), "project", "thread")
+	if !errors.Is(err, os.ErrNotExist) || !strings.Contains(UserMessage(err), "无法访问") {
+		t.Fatal("repository access error lost its cause or reason", err)
 	}
 }
 

@@ -93,6 +93,14 @@ func newHandler(projects *project.Service, hub *Hub, static fs.FS) http.Handler 
 		v, err := projects.CreatePost(r.Context(), r.PathValue("id"), input)
 		a.reply(w, v, err, 201)
 	})
+	mux.HandleFunc("POST /api/threads/{id}/workspace/retry", func(w http.ResponseWriter, r *http.Request) {
+		var input project.RetryWorkspaceInput
+		if !decodeBody(w, r, &input) {
+			return
+		}
+		v, err := projects.RetryWorkspace(r.Context(), r.PathValue("id"), input)
+		a.reply(w, v, err, 200)
+	})
 	mux.HandleFunc("POST /api/nodes/enroll", a.enrollNode)
 	mux.HandleFunc("GET /ws/tinad", a.serveExecution)
 	mux.HandleFunc("GET /api/", func(w http.ResponseWriter, r *http.Request) { writeError(w, 404, "not_found", "API 不存在") })

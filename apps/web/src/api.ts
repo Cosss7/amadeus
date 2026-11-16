@@ -118,6 +118,22 @@ export interface ThreadDetail {
   project: ProjectView;
   posts: PostView[];
   participants: ParticipantView[];
+  workspace: WorkspaceView;
+}
+
+export interface WorkspaceView {
+  id: string;
+  threadId: string;
+  projectId: string;
+  nodeId: string;
+  repository: string;
+  commandId: string;
+  state: 'queued' | 'preparing' | 'ready' | 'failed';
+  cwd?: string;
+  baseRevision?: string;
+  failure?: { code: string; message: string };
+  createdAt: string;
+  updatedAt: string;
 }
 
 export interface ThreadInput {
@@ -158,5 +174,10 @@ export const api = {
     request<PostView>(`/api/threads/${encodeURIComponent(threadId)}/posts`, {
       method: 'POST',
       body: JSON.stringify({ clientId, body }),
+    }),
+  retryWorkspace: (threadId: string, commandId: string) =>
+    request<WorkspaceView>(`/api/threads/${encodeURIComponent(threadId)}/workspace/retry`, {
+      method: 'POST',
+      body: JSON.stringify({ commandId }),
     }),
 };

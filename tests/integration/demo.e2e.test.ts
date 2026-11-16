@@ -63,5 +63,13 @@ test('一条命令保存配置与普通交流，并记录多参与者邀请、�
   assert.ok(output.queue[0].participantName.startsWith('dsh-'));
   assert.ok(output.queue[3].participantName.startsWith('helper-'));
   assert.equal(output.threads[0].lastPost.id, output.thread.posts.at(-1).id);
-  assert.match(result.stdout, /Thread 邀请与接续已记录，工作已排队/);
+  assert.notEqual(path.resolve(output.projects[0].repository), path.resolve(ROOT));
+  assert.ok(path.resolve(output.projects[0].repository).startsWith(path.resolve(ROOT, '.build') + path.sep));
+  assert.equal(output.thread.workspace.state, 'ready');
+  assert.equal(output.thread.workspace.id, output.thread.thread.id);
+  assert.equal(output.thread.workspace.repository, output.projects[0].repository);
+  assert.equal(output.thread.workspace.baseRevision, output.workspaceEvidence.baseRevision);
+  assert.equal(output.workspaceEvidence.worktreeRevision, output.workspaceEvidence.baseRevision);
+  assert.equal(output.workspaceEvidence.content, '# Tina workspace demo\n');
+  assert.match(result.stdout, /Thread 工作区已准备，邀请与接续已记录，工作已排队/);
 });

@@ -31,6 +31,9 @@ type Frame struct {
 	Message Message
 }
 
+func (PrepareWorkspace) messageType() string  { return "workspace.prepare" }
+func (WorkspacePrepared) messageType() string { return "workspace.prepared" }
+
 type envelope struct {
 	Version int             `json:"version"`
 	ID      string          `json:"id"`
@@ -68,6 +71,10 @@ func Decode(data []byte) (Frame, error) {
 	}
 	var message Message
 	switch wire.Type {
+	case "workspace.prepare":
+		message = &PrepareWorkspace{}
+	case "workspace.prepared":
+		message = &WorkspacePrepared{}
 	case "register":
 		message = &Register{}
 	case "heartbeat":

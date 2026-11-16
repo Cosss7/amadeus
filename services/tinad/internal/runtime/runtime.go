@@ -49,6 +49,8 @@ type Runtime struct {
 	reconnect      chan struct{}
 	shutdownOnce   sync.Once
 	shutdownErr    error
+	workspaceTasks map[string]bool
+	workspaceLocks map[string]*sync.Mutex
 }
 
 func New(config Config, registry *engine.Registry, engines []p.EngineRegistration) (*Runtime, error) {
@@ -87,6 +89,17 @@ func New(config Config, registry *engine.Registry, engines []p.EngineRegistratio
 			return nil, fmt.Errorf("execution database belongs to another node")
 		}
 	}
+	workspaceCommands, err := j.workspaceCommands()
+	if err != nil {
+		j.close()
+		return nil, err
+	}
+	for _, command := range workspaceCommands {
+		if command.Request.NodeID != config.NodeID {
+			j.close()
+			return nil, fmt.Errorf("workspace commands belong to another node")
+		}
+	}
 	if err := j.recover(); err != nil {
 		j.close()
 		return nil, err
@@ -104,7 +117,7 @@ func New(config Config, registry *engine.Registry, engines []p.EngineRegistratio
 			active[rec.CommandID] = true
 		}
 	}
-	return &Runtime{config: config, registry: registry, registration: registration, journal: j, sessions: map[string]engine.Session{}, active: active, wake: make(chan struct{}, 1), reconnect: make(chan struct{}, 1), ctx: lifetime, cancel: cancel, cancelTasks: map[string]bool{}, sessionConfigs: map[string]p.SessionConfig{}}, nil
+	return &Runtime{config: config, registry: registry, registration: registration, journal: j, sessions: map[string]engine.Session{}, active: active, wake: make(chan struct{}, 1), reconnect: make(chan struct{}, 1), ctx: lifetime, cancel: cancel, cancelTasks: map[string]bool{}, sessionConfigs: map[string]p.SessionConfig{}, workspaceTasks: map[string]bool{}, workspaceLocks: map[string]*sync.Mutex{}}, nil
 }
 func (r *Runtime) notify() {
 	select {
@@ -117,6 +130,8 @@ func (r *Runtime) Handle(ctx context.Context, message p.Message) error {
 		return err
 	}
 	switch m := message.(type) {
+	case *p.PrepareWorkspace:
+		return r.prepareWorkspaceCommand(*m)
 	case *p.Dispatch:
 		return r.dispatch(ctx, *m)
 	case *p.Cancel:
@@ -135,59 +150,67 @@ func (r *Runtime) Handle(ctx context.Context, message p.Message) error {
 	}
 }
 func (r *Runtime) allow(d p.Dispatch) error {
-	if d.Execution.NodeID != r.config.NodeID {
-		return fmt.Errorf("dispatch belongs to another node")
-	}
-	absolute, err := filepath.Abs(d.Config.Cwd)
-	if err != nil {
+	if err := r.allowRepository(d.Execution.NodeID, d.Execution.ProjectID, d.Config.Cwd); err != nil {
 		return err
 	}
-	absolute, err = filepath.EvalSymlinks(absolute)
-	if err != nil {
-		return err
-	}
-	info, err := os.Stat(absolute)
-	if err != nil || !info.IsDir() {
-		return fmt.Errorf("working directory is unavailable")
-	}
-	allowed := false
-	for _, project := range r.config.Projects {
-		if project.ID != d.Execution.ProjectID {
-			continue
-		}
-		repository, err := filepath.Abs(project.Repository)
-		if err != nil {
-			return err
-		}
-		repository, err = filepath.EvalSymlinks(repository)
-		if err != nil {
-			return fmt.Errorf("authorized project repository is unavailable: %w", err)
-		}
-		repositoryInfo, err := os.Stat(repository)
-		if err != nil || !repositoryInfo.IsDir() {
-			return fmt.Errorf("authorized project repository is unavailable")
-		}
-		if !os.SameFile(info, repositoryInfo) {
-			return fmt.Errorf("working directory does not match the authorized project repository")
-		}
-		allowed = true
-		break
-	}
-	if !allowed {
-		return fmt.Errorf("project is not locally authorized")
-	}
-	engineAvailable := false
 	for _, registered := range r.registration.Engines {
 		if registered.ID == d.Config.EngineID {
 			if !registered.Available {
 				return fmt.Errorf("engine %q is unavailable: %s", registered.ID, registered.Diagnostic)
 			}
-			engineAvailable = true
-			break
+			return nil
 		}
 	}
-	if !engineAvailable {
-		return fmt.Errorf("engine %q is not registered on this node", d.Config.EngineID)
+	return fmt.Errorf("engine %q is not registered on this node", d.Config.EngineID)
+}
+
+func (r *Runtime) allowRepository(nodeID, projectID, repository string) error {
+	if nodeID != r.config.NodeID {
+		return &workspace.PreparationError{Message: "请求指向其他执行节点，请核对项目的执行位置", Cause: fmt.Errorf("dispatch belongs to another node")}
+	}
+	absolute, err := filepath.Abs(repository)
+	if err != nil {
+		return &workspace.PreparationError{Message: "仓库路径无效，请检查项目仓库配置", Cause: err}
+	}
+	absolute, err = filepath.EvalSymlinks(absolute)
+	if err != nil {
+		return &workspace.PreparationError{Message: "仓库无法访问，请检查执行机器上的目录和访问权限", Cause: err}
+	}
+	info, err := os.Stat(absolute)
+	if err != nil || !info.IsDir() {
+		if err == nil {
+			err = fmt.Errorf("working directory is not a directory")
+		}
+		return &workspace.PreparationError{Message: "仓库目录不可用，请检查目录和访问权限", Cause: err}
+	}
+	allowed := false
+	for _, project := range r.config.Projects {
+		if project.ID != projectID {
+			continue
+		}
+		repository, err := filepath.Abs(project.Repository)
+		if err != nil {
+			return &workspace.PreparationError{Message: "节点授权的仓库路径无效，请检查本机项目授权", Cause: err}
+		}
+		repository, err = filepath.EvalSymlinks(repository)
+		if err != nil {
+			return &workspace.PreparationError{Message: "节点授权的仓库无法访问，请检查本机目录和访问权限", Cause: err}
+		}
+		repositoryInfo, err := os.Stat(repository)
+		if err != nil || !repositoryInfo.IsDir() {
+			if err == nil {
+				err = fmt.Errorf("authorized project repository is not a directory")
+			}
+			return &workspace.PreparationError{Message: "节点授权的仓库目录不可用，请检查本机项目授权", Cause: err}
+		}
+		if !os.SameFile(info, repositoryInfo) {
+			return &workspace.PreparationError{Message: "项目仓库与节点授权目录不一致，请核对项目配置和本机授权", Cause: fmt.Errorf("working directory does not match the authorized project repository")}
+		}
+		allowed = true
+		break
+	}
+	if !allowed {
+		return &workspace.PreparationError{Message: "执行节点尚未授权该项目，请检查本机项目授权", Cause: fmt.Errorf("project is not locally authorized")}
 	}
 	for _, root := range r.config.Roots {
 		rel, err := filepath.Rel(root, absolute)
@@ -195,7 +218,7 @@ func (r *Runtime) allow(d p.Dispatch) error {
 			return nil
 		}
 	}
-	return fmt.Errorf("working directory is outside locally authorized roots")
+	return &workspace.PreparationError{Message: "仓库目录不在节点允许的范围内，请检查本机目录授权", Cause: fmt.Errorf("working directory is outside locally authorized roots")}
 }
 func (r *Runtime) dispatch(ctx context.Context, d p.Dispatch) error {
 	fingerprint, err := p.Encode("command", d)
@@ -204,6 +227,11 @@ func (r *Runtime) dispatch(ctx context.Context, d p.Dispatch) error {
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if _, exists, err := r.journal.getWorkspaceCommand(d.CommandID); err != nil {
+		return err
+	} else if exists {
+		return engine.ErrConflict
+	}
 	prior, exists, err := r.journal.get(d.CommandID)
 	if err != nil {
 		return err
@@ -399,26 +427,7 @@ func (r *Runtime) execute(ctx context.Context, d p.Dispatch) {
 }
 
 func (r *Runtime) prepareWorkspace(ctx context.Context, d p.Dispatch) (p.Dispatch, error) {
-	key := workspace.Key(d.Execution.ProjectID, d.Workspace.ID)
-	r.mu.Lock()
-	resource, exists, err := r.journal.getWorkspace(key)
-	r.mu.Unlock()
-	if err != nil {
-		return d, err
-	}
-	if !exists {
-		resource, err = workspace.Plan(ctx, d.Config.Cwd, d.Execution.ProjectID, d.Workspace.ID)
-		if err != nil {
-			return d, err
-		}
-		r.mu.Lock()
-		err = r.journal.putWorkspace(resource)
-		r.mu.Unlock()
-		if err != nil {
-			return d, err
-		}
-	}
-	resource, err = workspace.Ensure(ctx, resource, d.Config.Cwd)
+	resource, err := r.ensureWorkspace(ctx, d.Execution.ProjectID, d.Workspace.ID, d.Config.Cwd)
 	if err != nil {
 		return d, err
 	}
@@ -427,14 +436,11 @@ func (r *Runtime) prepareWorkspace(ctx context.Context, d p.Dispatch) (p.Dispatc
 		return d, err
 	}
 	r.mu.Lock()
-	err = r.journal.putWorkspace(resource)
+	rec, _, readErr := r.journal.get(d.CommandID)
+	err = readErr
 	if err == nil {
-		rec, _, readErr := r.journal.get(d.CommandID)
-		err = readErr
-		if err == nil {
-			rec.Workspace = &resource
-			err = r.journal.put(rec, rec.Receipt)
-		}
+		rec.Workspace = &resource
+		err = r.journal.put(rec, rec.Receipt)
 	}
 	r.mu.Unlock()
 	if err != nil {

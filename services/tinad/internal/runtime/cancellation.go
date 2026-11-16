@@ -55,6 +55,11 @@ func (r *Runtime) cancelCommand(command p.Cancel) error {
 	if r.closed {
 		return engine.ErrClosed
 	}
+	if _, exists, err := r.journal.getWorkspaceCommand(command.CommandID); err != nil {
+		return err
+	} else if exists {
+		return engine.ErrConflict
+	}
 	prior, exists, err := r.journal.get(command.CommandID)
 	if err != nil {
 		return err
