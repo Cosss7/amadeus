@@ -1,4 +1,4 @@
-module github.com/Cosss7/tina/services/control-plane
+module github.com/Cosss7/amadeus/services/control-plane
 
 go 1.24.0
 
@@ -10,7 +10,7 @@ require (
 require github.com/yuin/goldmark v1.8.7
 
 require (
-	github.com/Cosss7/tina/packages/protocol v0.0.0
+	github.com/Cosss7/amadeus/packages/protocol v0.0.0
 	github.com/dustin/go-humanize v1.0.1 // indirect
 	github.com/google/uuid v1.6.0 // indirect
 	github.com/mattn/go-isatty v0.0.20 // indirect
@@ -23,4 +23,4 @@ require (
 	modernc.org/memory v1.11.0 // indirect
 )
 
-replace github.com/Cosss7/tina/packages/protocol => ../../packages/protocol
+replace github.com/Cosss7/amadeus/packages/protocol => ../../packages/protocol

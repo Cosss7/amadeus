@@ -11,9 +11,9 @@ const root = fileURLToPath(new URL('../..', import.meta.url));
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 function chromeExecutable() {
-  const configured = process.env.TINA_CHROME_BIN;
+  const configured = process.env.AMADEUS_CHROME_BIN;
   if (configured && (!path.isAbsolute(configured) || !existsSync(configured) || !statSync(configured).isFile()))
-    throw new Error('TINA_CHROME_BIN must be an absolute path to an existing Chrome executable.');
+    throw new Error('AMADEUS_CHROME_BIN must be an absolute path to an existing Chrome executable.');
   if (configured) return configured;
   const candidates =
     process.platform === 'win32'
@@ -30,7 +30,7 @@ function chromeExecutable() {
               ),
             );
   const executable = candidates.find((candidate) => existsSync(candidate) && statSync(candidate).isFile());
-  if (!executable) throw new Error('Chrome was not found. Set TINA_CHROME_BIN to its absolute executable path.');
+  if (!executable) throw new Error('Chrome was not found. Set AMADEUS_CHROME_BIN to its absolute executable path.');
   return executable;
 }
 
@@ -49,7 +49,7 @@ async function freePort() {
 export async function runBrowserRegression(check) {
   const chromePath = chromeExecutable();
   const extension = process.platform === 'win32' ? '.exe' : '';
-  const sources = ['control-plane', 'tinad'].map((name) => path.join(root, '.build', name + extension));
+  const sources = ['control-plane', 'amadeusd'].map((name) => path.join(root, '.build', name + extension));
   for (const source of sources)
     if (!existsSync(source)) throw new Error(`Missing ${source}. Run pnpm build before pnpm test:browser.`);
   const { runtimeExecutables, checkRuntimeNode } = await import(
@@ -141,8 +141,8 @@ export async function runBrowserRegression(check) {
   const startNode = async () => {
     assert.ok(!node || hasExited(node), 'The previous owned node must stop before starting another.');
     nodeConfig.stopping = false;
-    saveConfig(path.join(directory, 'tinad.json'), nodeConfig);
-    node = launch('tinad-' + ++nodeStarts, nodeBinary, ['-config', path.join(directory, 'tinad.json')]);
+    saveConfig(path.join(directory, 'amadeusd.json'), nodeConfig);
+    node = launch('amadeusd-' + ++nodeStarts, nodeBinary, ['-config', path.join(directory, 'amadeusd.json')]);
     await wait(
       async () =>
         (await request(base, '/api/state')).nodes.some((entry) => entry.id === nodeConfig.nodeId && entry.ready),
@@ -153,7 +153,7 @@ export async function runBrowserRegression(check) {
     if (!node || hasExited(node)) return;
     node.expectedExit = true;
     nodeConfig.stopping = true;
-    saveConfig(path.join(directory, 'tinad.json'), nodeConfig);
+    saveConfig(path.join(directory, 'amadeusd.json'), nodeConfig);
     await waitForExit(node);
     await wait(
       async () => !(await request(base, '/api/state')).nodes.find((entry) => entry.id === nodeConfig.nodeId)?.online,
@@ -182,8 +182,8 @@ export async function runBrowserRegression(check) {
       nodeId,
       name: 'Browser regression',
       token,
-      url: base.replace(/^http/, 'ws') + '/ws/tinad',
-      database: path.join(directory, 'tinad.db'),
+      url: base.replace(/^http/, 'ws') + '/ws/amadeusd',
+      database: path.join(directory, 'amadeusd.db'),
       maxConcurrent: 1,
       roots: [directory],
       projects: [{ id: project.id, repository }],
@@ -351,11 +351,27 @@ export async function runBrowserRegression(check) {
           });
           await evaluate(`new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))`);
           const metrics = await evaluate(
-            `({ width: innerWidth, document: document.documentElement.scrollWidth, body: document.body.scrollWidth })`,
+            `({
+              width: innerWidth,
+              document: document.documentElement.scrollWidth,
+              body: document.body.scrollWidth,
+              navigation: [...document.querySelectorAll('.app-header nav a')].map(link => {
+                const range = document.createRange();
+                range.selectNodeContents(link);
+                return {
+                  label: link.textContent.trim(),
+                  lines: new Set([...range.getClientRects()].map(rect => Math.round(rect.top))).size,
+                };
+              }),
+            })`,
           );
           assert.ok(
             metrics.document <= metrics.width && metrics.body <= metrics.width,
             JSON.stringify({ name, ...metrics }),
+          );
+          assert.ok(
+            metrics.navigation.length > 0 && metrics.navigation.every((link) => link.lines === 1),
+            JSON.stringify({ name, width, navigation: metrics.navigation }),
           );
           await screenshot(name + '-' + width);
         }
@@ -369,7 +385,7 @@ export async function runBrowserRegression(check) {
             ...nodeConfig.projects.filter((grant) => grant.id !== authorizedProject.id),
             { id: authorizedProject.id, repository: authorizedProject.repository },
           ];
-          saveConfig(path.join(directory, 'tinad.json'), nodeConfig);
+          saveConfig(path.join(directory, 'amadeusd.json'), nodeConfig);
           await wait(
             async () =>
               (await request(base, '/api/state')).nodes
@@ -423,7 +439,7 @@ export async function runBrowserRegression(check) {
     }
     if (node && !hasExited(node)) {
       nodeConfig.stopping = true;
-      saveConfig(path.join(directory, 'tinad.json'), nodeConfig);
+      saveConfig(path.join(directory, 'amadeusd.json'), nodeConfig);
       try {
         await waitForExit(node, 8000);
       } catch {

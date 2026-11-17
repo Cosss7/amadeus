@@ -1,5 +1,5 @@
 {
-  "name": "tina",
+  "name": "amadeus",
   "private": true,
   "type": "module",
   "packageManager": "pnpm@12.11.2",
@@ -23,7 +23,7 @@
     "test:real:dsh": "pnpm build && node scripts/real-dsh/main.mjs",
     "verify": "node scripts/verify.mjs",
     "clean": "node scripts/tasks.mjs clean",
-    "tina": "node apps/cli/src/main.ts"
+    "amadeus": "node apps/cli/src/main.ts"
   },
   "devDependencies": {
     "@types/node": "^24.0.0",

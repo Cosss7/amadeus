@@ -6,7 +6,7 @@ import (
 	"errors"
 	"strings"
 
-	p "github.com/Cosss7/tina/packages/protocol"
+	p "github.com/Cosss7/amadeus/packages/protocol"
 )
 
 type feedbackInput struct {

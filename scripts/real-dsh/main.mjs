@@ -36,7 +36,7 @@ export async function main(argv, output = console.log) {
     }
     if (options.mode === 'list') {
       output(
-        JSON.stringify({ scenarios, unit: 'Tina engine inputs; tool loops can make additional model API requests' }),
+        JSON.stringify({ scenarios, unit: 'Amadeus engine inputs; tool loops can make additional model API requests' }),
       );
       return 0;
     }

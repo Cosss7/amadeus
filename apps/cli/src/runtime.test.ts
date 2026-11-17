@@ -7,10 +7,10 @@ import { runtimeExecutables, stageExecutable } from './runtime.ts';
 
 function fixture(t: { after: (cleanup: () => void) => void }): string {
   const parent = path.resolve(os.tmpdir());
-  const directory = mkdtempSync(path.join(parent, 'tina-runtime-test-'));
+  const directory = mkdtempSync(path.join(parent, 'amadeus-runtime-test-'));
   t.after(() => {
     assert.equal(path.dirname(path.resolve(directory)), parent);
-    assert.ok(path.basename(directory).startsWith('tina-runtime-test-'));
+    assert.ok(path.basename(directory).startsWith('amadeus-runtime-test-'));
     rmSync(directory, { recursive: true, force: true });
   });
   return directory;
@@ -22,7 +22,7 @@ test('runtime snapshots remain unchanged while build outputs and other repositor
   const other = path.join(directory, 'other');
   mkdirSync(repository);
   mkdirSync(other);
-  const source = path.join(repository, 'tinad.exe');
+  const source = path.join(repository, 'amadeusd.exe');
   const storage = path.join(directory, 'runtime');
   writeFileSync(source, 'first executable');
   const first = stageExecutable(repository, source, storage);
@@ -37,7 +37,7 @@ test('runtime snapshots remain unchanged while build outputs and other repositor
 
 test('an altered cached executable is rejected before it can be launched', (t) => {
   const directory = fixture(t);
-  const source = path.join(directory, 'tinad.exe');
+  const source = path.join(directory, 'amadeusd.exe');
   writeFileSync(source, 'expected executable');
   const executable = stageExecutable(directory, source, path.join(directory, 'runtime'));
   writeFileSync(executable, 'modified executable');
@@ -45,5 +45,5 @@ test('an altered cached executable is rejected before it can be launched', (t) =
 });
 
 test('non-Windows launch retains existing build paths', { skip: process.platform === 'win32' }, () => {
-  assert.deepEqual(runtimeExecutables('/repository', ['/repository/.build/tinad']), ['/repository/.build/tinad']);
+  assert.deepEqual(runtimeExecutables('/repository', ['/repository/.build/amadeusd']), ['/repository/.build/amadeusd']);
 });

@@ -5,7 +5,7 @@ import (
 	"encoding/json"
 	"testing"
 
-	"github.com/Cosss7/tina/services/control-plane/internal/project"
+	"github.com/Cosss7/amadeus/services/control-plane/internal/project"
 )
 
 func TestThreadAPITransactionsAndReadOnlyAuthors(t *testing.T) {

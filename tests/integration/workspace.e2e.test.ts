@@ -52,15 +52,15 @@ async function environment(t: TestContext, name: string, initialize = true) {
     nodeId,
   });
   await json(control.base, '/api/agents', { name: 'dsh', engineId: 'dsh' });
-  const config = path.join(env.directory, 'tinad.json');
-  const journal = path.join(env.directory, 'tinad.db');
+  const config = path.join(env.directory, 'amadeusd.json');
+  const journal = path.join(env.directory, 'amadeusd.db');
   writeFileSync(
     config,
     JSON.stringify({
       nodeId,
       name: 'Workspace fixture',
       token,
-      url: `ws://127.0.0.1:${port}/ws/tinad`,
+      url: `ws://127.0.0.1:${port}/ws/amadeusd`,
       database: journal,
       maxConcurrent: 2,
       roots: [env.directory],
@@ -77,7 +77,7 @@ async function environment(t: TestContext, name: string, initialize = true) {
         : undefined;
     }, 'node workspace authorization');
   const startNode = async () => {
-    const node = env.launch(env.binary('tinad'), ['-config', config]);
+    const node = env.launch(env.binary('amadeusd'), ['-config', config]);
     await waitFor(
       async () => {
         assertRunning(node);
@@ -88,7 +88,7 @@ async function environment(t: TestContext, name: string, initialize = true) {
           ? true
           : undefined;
       },
-      () => 'tinad startup: ' + node.log(),
+      () => 'amadeusd startup: ' + node.log(),
     );
     return node;
   };
@@ -121,7 +121,7 @@ function assertPrepared(detail: Detail, repository: string, head: string): strin
   assert.equal(detail.workspace.repository, repository);
   assert.equal(detail.workspace.baseRevision, head);
   assert.ok(detail.workspace.cwd);
-  assert.ok(path.relative(repository, detail.workspace.cwd).startsWith('.tina' + path.sep + 'worktrees' + path.sep));
+  assert.ok(path.relative(repository, detail.workspace.cwd).startsWith('.amadeus' + path.sep + 'worktrees' + path.sep));
   assert.equal(git(detail.workspace.cwd, 'rev-parse', 'HEAD'), head);
   return detail.workspace.cwd;
 }

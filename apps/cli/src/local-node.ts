@@ -49,21 +49,21 @@ export function prepareConfig(filename: string, base: string, workDir: string, e
         projects: [],
         autoProjects: true,
       };
-  config.url = base.replace(/^http/, 'ws') + '/ws/tinad';
+  config.url = base.replace(/^http/, 'ws') + '/ws/amadeusd';
   config.stopping = false;
   if (!Array.isArray(config.projects)) throw new Error('Node configuration requires a projects list');
-  const dshBin = process.env.TINA_DSH_BIN;
+  const dshBin = process.env.AMADEUS_DSH_BIN;
   if (engine === 'fake') delete config.dsh;
   else if (dshBin)
     config.dsh = {
       command: [process.execPath, path.resolve(dshBin)],
-      profile: process.env.TINA_DSH_PROFILE || 'sdk-minimal',
-      provider: process.env.TINA_DSH_PROVIDER || 'deepseek-official',
-      model: process.env.TINA_DSH_MODEL || 'deepseek-flash',
-      ...(process.env.TINA_DSH_HOME ? { home: process.env.TINA_DSH_HOME } : {}),
+      profile: process.env.AMADEUS_DSH_PROFILE || 'sdk-minimal',
+      provider: process.env.AMADEUS_DSH_PROVIDER || 'deepseek-official',
+      model: process.env.AMADEUS_DSH_MODEL || 'deepseek-flash',
+      ...(process.env.AMADEUS_DSH_HOME ? { home: process.env.AMADEUS_DSH_HOME } : {}),
     };
   if (engine === 'dsh' && !config.dsh)
-    throw new Error('dsh requires TINA_DSH_BIN or dsh.command in the private node configuration');
+    throw new Error('dsh requires AMADEUS_DSH_BIN or dsh.command in the private node configuration');
   saveConfig(filename, config);
   return config;
 }

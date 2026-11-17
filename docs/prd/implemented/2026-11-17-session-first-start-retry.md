@@ -28,7 +28,7 @@ BeforeOpen 使用引擎内部的显式未构造标记，节点保存为明确失
 
 ## 验收记录
 
-2026-11-17 完成。正式 [节点回归](../../../services/tinad/internal/runtime/preconstruction_test.go) 先确认容量、授权、关闭重启和工作区拒绝均会错误阻止首次开工，再验证恢复后真正创建及提交各一次。工具环境、Probe 不可用、Probe 直接返回错误及 opening 期间取消的明确未构造路径同样先红后绿，错误仍可追溯原原因。
+2026-11-17 完成。正式 [节点回归](../../../services/amadeusd/internal/runtime/preconstruction_test.go) 先确认容量、授权、关闭重启和工作区拒绝均会错误阻止首次开工，再验证恢复后真正创建及提交各一次。工具环境、Probe 不可用、Probe 直接返回错误及 opening 期间取消的明确未构造路径同样先红后绿，错误仍可追溯原原因。
 
 负向回归保留已有句柄、Unknown、原 Resume、较早真实历史及普通 FailedOpen 的约束；即使 FailedOpen 丢失全部身份并带无进程的停止证明，也不能冒充 BeforeOpen。既有 SessionNotCreated 与真实原生恢复测试继续通过。
 

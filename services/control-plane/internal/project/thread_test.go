@@ -315,7 +315,7 @@ func TestPreviousSchemaIsRejectedWithoutMigration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.Exec("pragma application_id=1414090305; pragma user_version=3; create table previous(value text); insert into previous values('old')"); err != nil {
+	if _, err := db.Exec("pragma application_id=1095582020; pragma user_version=3; create table previous(value text); insert into previous values('old')"); err != nil {
 		t.Fatal(err)
 	}
 	db.Close()

@@ -15,7 +15,7 @@ function binary(name: string): string {
   let executable = runtimeBinaries.get(name);
   if (!executable) {
     executable = runtimeExecutables(ROOT, [path.join(ROOT, '.build', name + EXE)])[0]!;
-    if (name === 'tinad') checkRuntimeNode(executable);
+    if (name === 'amadeusd') checkRuntimeNode(executable);
     runtimeBinaries.set(name, executable);
   }
   return executable;

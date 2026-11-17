@@ -1,9 +1,9 @@
 # 执行协议 v7
 
-> 修改控制面与 tinad 的消息、重放、对账或适配调用前读取本文。
+> 修改控制面与 amadeusd 的消息、重放、对账或适配调用前读取本文。
 > 数据边界见 [架构](architecture.md)，操作语义见 [适配契约](engine-adapter-contract.md)。
 
-本协议只传递控制面与 tinad 之间的执行请求和事实。项目业务由 [控制面](control-plane.md) 维护，本机执行资源由 [tinad](tinad.md) 管理。
+本协议只传递控制面与 amadeusd 之间的执行请求和事实。项目业务由 [控制面](control-plane.md) 维护，本机执行资源由 [amadeusd](amadeusd.md) 管理。
 
 当前控制面已接通工作区准备、Agent 派发、执行事实持久确认、断线重启核实、最终回复、活动发帖及当前工作停止。已发送的未决执行在重连后先核实，不重新提交输入；非法最终回复的修正是原 Work 下新的 Run/Activity，使用原会话句柄。交互回复消息保留底层能力，未增加对应产品入口。
 
@@ -12,10 +12,10 @@
 | 所有者 | 对象与最小关联 |
 |---|---|
 | 控制面 | 用户注册与项目配置；Thread/Post；参与者、逻辑 Session 与 queued Work；工作区准备请求与结果；节点身份及最近登记信息 |
-| tinad | 本机引擎和可用能力；稳定 worktree 与准备命令；Session、原生 Handle、执行 Instance、Activity；命令回执和待确认事实 |
-| 引擎 | 原生上下文、转录与可恢复历史；tinad 使用其真实句柄 |
+| amadeusd | 本机引擎和可用能力；稳定 worktree 与准备命令；Session、原生 Handle、执行 Instance、Activity；命令回执和待确认事实 |
+| 引擎 | 原生上下文、转录与可恢复历史；amadeusd 使用其真实句柄 |
 
-命令、活动、会话和执行尝试均有独立 ID。tinad 保存执行账本与事实，不持有控制面业务库，也不解析模型输出来修改项目。控制面保存 Thread、Post、参与者、Session、Work 和 Run，派发使用稳定命令与 Activity，execution.agentId 指参与者 ID，注册配置 ID 另由控制面保存。
+命令、活动、会话和执行尝试均有独立 ID。amadeusd 保存执行账本与事实，不持有控制面业务库，也不解析模型输出来修改项目。控制面保存 Thread、Post、参与者、Session、Work 和 Run，派发使用稳定命令与 Activity，execution.agentId 指参与者 ID，注册配置 ID 另由控制面保存。
 
 `Execution` 为所有执行命令、回执和事实提供六个必填关联：`projectId`、`runId`、`agentId`、`nodeId`、`sessionId`、`activityId`。节点本机授权按项目和仓库匹配，不维护注册 Agent 名单。派发的 config.cwd 必须与 projectId 对应的授权仓库指向同一真实目录，并满足 roots 及节点引擎检查，不能仅凭 ID 或同一父目录取得授权。登记报告已有身份、项目授权及引擎探测结果，不创建项目或改写用户注册配置。
 
@@ -39,7 +39,7 @@
       "agentId": "agent-1", "nodeId": "node-1",
       "sessionId": "session-1", "activityId": "activity-1"
     },
-    "config": {"engineId": "fake", "cwd": "/work/tina"},
+    "config": {"engineId": "fake", "cwd": "/work/amadeus"},
     "input": "检查当前仓库并返回结果。"
   }
 }
@@ -47,11 +47,11 @@
 
 `id` 是这条消息的稳定回传/去重身份，补传保留原值；`commandId` 是操作的幂等身份。同一命令的回执、进度和结果使用各自的消息 ID，均关联原命令 ID。取消和交互回复使用新的命令 ID，并指向已有活动。
 
-仅接收和发送 v7，拒绝其他版本、未知消息、未知字段、空身份、空/null payload 及尾随第二个 JSON 值；字段采用下述大小写。新增字段或消息时升级协议版本，控制面与 tinad 同步更新，不保留历史协议读取或指纹升级逻辑。`options` 和交互 `answer` 是显式开放的 JSON；普通字符串、整数、布尔值不携带引擎 SDK 对象。
+仅接收和发送 v7，拒绝其他版本、未知消息、未知字段、空身份、空/null payload 及尾随第二个 JSON 值；字段采用下述大小写。新增字段或消息时升级协议版本，控制面与 amadeusd 同步更新，不保留历史协议读取或指纹升级逻辑。`options` 和交互 `answer` 是显式开放的 JSON；普通字符串、整数、布尔值不携带引擎 SDK 对象。
 
 ## 3. 消息目录
 
-方向中的 CP 指控制面，N 指 tinad。每条均包含第 2 节的封装，Go 字段的 JSON 名称和校验以 `packages/protocol/messages.go`、`types.go` 为准。
+方向中的 CP 指控制面，N 指 amadeusd。每条均包含第 2 节的封装，Go 字段的 JSON 名称和校验以 `packages/protocol/messages.go`、`types.go` 为准。
 
 | type | 方向 | payload |
 |---|---|---|
@@ -59,7 +59,7 @@
 | `heartbeat` | N → CP | `nodeId`；连接时效由接收端记录，只改变可用性 |
 | `workspace.prepare` | CP → N | `commandId/nodeId/projectId/workspaceId/repository`，独立准备已授权仓库中的稳定 worktree，不创建引擎会话 |
 | `workspace.prepared` | N → CP | 同样五项关联和 `state`；ready 必须带 `cwd/baseRevision` 且无 failure，failed 必须带 `failure` 且无 cwd/baseRevision |
-| `dispatch` | CP → N | `commandId/execution/config/input`，可选 `resume`、`workspace{id}`；config 包含 `engineId/cwd` 和可选 `model/systemPrompt/options`，由 tinad 校验本机授权 |
+| `dispatch` | CP → N | `commandId/execution/config/input`，可选 `resume`、`workspace{id}`；config 包含 `engineId/cwd` 和可选 `model/systemPrompt/options`，由 amadeusd 校验本机授权 |
 | `input` | CP → N | `commandId/execution/instanceId/text`；向明确的现存实例提交下一活动，不能重叠执行或暗中创建新实例 |
 | `cancel` | CP → N | `commandId/execution/reason`，可选 `instanceId`；已知实例必须指定，尚未启动时可按已登记的活动撤销 |
 | `respond` | CP → N | `commandId/execution/instanceId/requestId/answer`；回答引擎授权或提问，由实际会话能力决定是否可用 |
@@ -78,20 +78,20 @@
 
 工作区准备不包含 Execution、Run、Session、Activity 或 input。控制面以 Thread ID 作为 workspaceId，当前登记的项目仓库授权匹配后才发送，发送前持久标记该命令。节点持久保存命令，先保存确定的基准与路径再创建目录；准备结果与稳定消息 ID 一同保存进 outbox。控制面核对原命令所有关联，保存结果和资源状态后才 ack。重投同命令返回相同结果；失败后重试使用新 commandId 和原 workspaceId，不替换已有目录。该结果没有模型实例或事件序号。
 
-每个执行实例的 event 与 result 共用从 1 开始、严格递增的 `seq`，跨活动不重置；重放保留原序号、消息 ID 和时间。接收端按节点、实例、序号去重并核验活动关联，不能把 `occurredAt` 当作跨机器排序依据。对账游标按活动记录最近事实，可存在序号间隔。尚未 ack 的可重放消息由 [tinad 的执行日志](tinad.md#持久执行与连接恢复) 持久保留。
+每个执行实例的 event 与 result 共用从 1 开始、严格递增的 `seq`，跨活动不重置；重放保留原序号、消息 ID 和时间。接收端按节点、实例、序号去重并核验活动关联，不能把 `occurredAt` 当作跨机器排序依据。对账游标按活动记录最近事实，可存在序号间隔。尚未 ack 的可重放消息由 [amadeusd 的执行日志](amadeusd.md#持久执行与连接恢复) 持久保留。
 
 ## 4. 接受、终态与取消
 
 | admission | 含义 |
 |---|---|
-| `admitted` | tinad 已接纳待确认，尚无引擎接受证据 |
+| `admitted` | amadeusd 已接纳待确认，尚无引擎接受证据 |
 | `accepted` | 引擎按其协议确认接受，必须携带 `instanceId`；尚不证明活动开始或完成 |
 | `rejected` | 明确未接受，必须给出 `failure{code,message}` |
 | `unknown` | 接受与否无法证明，必须给出原因，等待对账 |
 
 `activity.started` 才是开始事实，`result` 才是活动终态。每个活动最多一个终态。`state` 为 `completed/failed/cancelled`；failed 必须保留失败原因。`output` 是原始模型输出，协议不要求计划或报告格式。控制面将 completed 的完整最终输出通过统一规则发布为 Post；拒绝发布时持久保存错误并在原会话继续修正，不把逐字事件或工具日志拼成最终回复。原生终态不等于产品 Work 已结算。
 
-`workspace{id}` 为项目下稳定的工作区身份，config.cwd 仍指已授权仓库；实际 worktree 由 tinad 选择。`delivery{workspaceId,repository,cwd,baseRevision,diff,artifacts,diagnostic?}` 是 tinad 在停止确认后采集的交付快照，与原始 output 分离。repository 保留 dispatch.config.cwd 原始标识供接收端核对，cwd 是实际工作目录。每个 artifact 含 name、mediaType、data（base64 文件字节），支持 text/plain、image/png、image/jpeg，总文件字节与 diff 不超过 2 MiB。没有 diagnostic 的完整快照必须有确认停止的证据；不完整快照明确说明原因。保留这些底层字段不引入首版 diff 或附件界面。
+`workspace{id}` 为项目下稳定的工作区身份，config.cwd 仍指已授权仓库；实际 worktree 由 amadeusd 选择。`delivery{workspaceId,repository,cwd,baseRevision,diff,artifacts,diagnostic?}` 是 amadeusd 在停止确认后采集的交付快照，与原始 output 分离。repository 保留 dispatch.config.cwd 原始标识供接收端核对，cwd 是实际工作目录。每个 artifact 含 name、mediaType、data（base64 文件字节），支持 text/plain、image/png、image/jpeg，总文件字节与 diff 不超过 2 MiB。没有 diagnostic 的完整快照必须有确认停止的证据；不完整快照明确说明原因。保留这些底层字段不引入首版 diff 或附件界面。
 
 `StopEvidence` 分别表达 `mode`（none/turn/process）、`requested`、`activityStopped`、`sessionUsable`、`root` 和 `workload`，可带诊断 `detail`。root/workload 为 `live/unproven/exited/not_applicable`。`requested` 表示已向目标发出请求，不证明停止。`not_applicable` 只用于确实没有对应受管进程的情况，不能用于掩盖观测缺失。
 
@@ -133,7 +133,7 @@ requestId 关联当前连接发出的查询轮次。控制面仅用当前连接�
 
 ## 6. 内部 Go 适配接口
 
-执行消息在 tinad 内部被转换为工厂与会话调用。接口定义、能力收窄以及调用生命周期由 [适配契约](engine-adapter-contract.md#4-最小操作与可选能力) 维护；具体引擎的进程与历史管理见 [引擎接入](tinad.md#引擎接入)。
+执行消息在 amadeusd 内部被转换为工厂与会话调用。接口定义、能力收窄以及调用生命周期由 [适配契约](engine-adapter-contract.md#4-最小操作与可选能力) 维护；具体引擎的进程与历史管理见 [引擎接入](amadeusd.md#引擎接入)。
 
 ## 7. 完整业务路径与样例
 
@@ -144,7 +144,7 @@ requestId 关联当前连接发出的查询轮次。控制面仅用当前连接�
 ```mermaid
 sequenceDiagram
   participant C as 执行协议调用方
-  participant N as tinad runtime
+  participant N as amadeusd runtime
   participant E as 引擎会话
   C->>N: dispatch（稳定 commandId）
   N->>N: 持久登记命令与接纳回执

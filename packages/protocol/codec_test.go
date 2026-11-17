@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	p "github.com/Cosss7/tina/packages/protocol"
+	p "github.com/Cosss7/amadeus/packages/protocol"
 )
 
 func execution() p.Execution {
@@ -25,7 +25,7 @@ func TestMessageRoundTrips(t *testing.T) {
 	messages := []p.Message{
 		p.Register{NodeID: "node-1", Name: "laptop", Version: "dev", MaxConcurrent: 2,
 			Engines:  []p.EngineRegistration{{ID: "fake", Available: true, Capabilities: p.Capabilities{Interrupt: p.InterruptNone}}, {ID: "dsh", Diagnostic: "command is not configured", Capabilities: p.Capabilities{Interrupt: p.InterruptProcess}}},
-			Projects: []p.ProjectAuthorization{{ID: "project-1", Repository: "/work/tina"}}},
+			Projects: []p.ProjectAuthorization{{ID: "project-1", Repository: "/work/amadeus"}}},
 		p.Heartbeat{NodeID: "node-1"},
 		p.Dispatch{CommandID: "command-1", Execution: execution(), Config: p.SessionConfig{EngineID: "fake", Cwd: "/work"}, Input: "work"},
 		p.Input{CommandID: "command-2", Execution: execution(), InstanceID: "instance-1", Text: "continue"},
@@ -165,7 +165,7 @@ func TestCrossIdentityAndStateValidation(t *testing.T) {
 		"unproven terminal snapshot":     p.ReconcileResponse{NodeID: "node-1", RequestID: "reconcile-1", Observations: []p.Observation{{Cursor: p.Cursor{Execution: execution()}, State: "cancelled"}}},
 		"event with mixed payloads":      p.Event{Execution: execution(), InstanceID: "i", CommandID: "c", Seq: 1, OccurredAt: r.OccurredAt, Kind: p.MessageText, Text: "hi", Usage: &p.Usage{}},
 		"project without repository":     p.Register{NodeID: "n", Name: "n", Version: "dev", MaxConcurrent: 1, Projects: []p.ProjectAuthorization{{ID: "project"}}},
-		"duplicate project":              p.Register{NodeID: "n", Name: "n", Version: "dev", MaxConcurrent: 1, Projects: []p.ProjectAuthorization{{ID: "project", Repository: "/work/tina"}, {ID: "project", Repository: "/work/other"}}},
+		"duplicate project":              p.Register{NodeID: "n", Name: "n", Version: "dev", MaxConcurrent: 1, Projects: []p.ProjectAuthorization{{ID: "project", Repository: "/work/amadeus"}, {ID: "project", Repository: "/work/other"}}},
 	}
 	for name, message := range cases {
 		t.Run(name, func(t *testing.T) {

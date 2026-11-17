@@ -34,7 +34,7 @@
 
 2026-11-17 完成：
 
-- `pnpm format`、`pnpm run format:check` 通过。完整 `pnpm verify` 在设置 `TINA_ENGINE=dsh`、旧真实验收开关及无效配置/程序路径的哨兵环境下通过；各常规子进程统一使用隔离后的离线环境。
+- `pnpm format`、`pnpm run format:check` 通过。完整 `pnpm verify` 在设置 `AMADEUS_ENGINE=dsh`、旧真实验收开关及无效配置/程序路径的哨兵环境下通过；各常规子进程统一使用隔离后的离线环境。
 - 离线环境及任务/verify 编排的 11 条测试通过；真实入口的 19 条离线契约通过，覆盖无配置拒绝、清单/预检不启动引擎、配置等价与 Unicode 名字、原生证据绑定、工具反馈顺序和进程清理。
 - `pnpm test:browser` 的 6 组场景通过，检查 320px/375px 布局，保留 18 张截图，无页面异常，全部自启进程已停止。
 - `pnpm test:real:dsh --list` 和使用哨兵可执行程序的 `--check` 通过，确认预检未运行该程序。旧真实 Go 测试的有效断言已映射至三个真实主场景。

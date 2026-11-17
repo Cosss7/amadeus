@@ -80,9 +80,9 @@
 ## 按需阅读
 
 - 评估产品方向和用户故事时，读 [产品愿景](vision.md)。
-- 修改控制面、tinad、共享协议或引擎接入前，先读 [架构入口](architecture.md)，再按涉及的主题读取下级文档：
+- 修改控制面、amadeusd、共享协议或引擎接入前，先读 [架构入口](architecture.md)，再按涉及的主题读取下级文档：
   - 项目、任务、计划、审批、报告或派发决策：读 [控制面项目服务](control-plane.md)。
-  - 执行服务、引擎部署或本机授权：读 [tinad 执行服务](tinad.md)。
+  - 执行服务、引擎部署或本机授权：读 [amadeusd 执行服务](amadeusd.md)。
   - 引擎接入、能力声明、会话操作或资源释放：读 [引擎适配契约](engine-adapter-contract.md)。
   - 跨机器通信、消息、取消、恢复或对账：读 [执行协议](execution-protocol.md)。
 - 本地启动或配置时，读 [README](../README.md)。

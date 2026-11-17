@@ -6,7 +6,7 @@
 
 ## 解决的问题
 
-构建和启动已经使用 Go 控制面与 Go tinad，旧 TypeScript node-runtime、engine-port、engine-fake 仍被专用测试引用，当前 Go/CLI 的系统测试也放在旧运行时目录中。H0 数据导入、v1 协议读取及历史指纹升级增加了已不需要的维护范围。
+构建和启动已经使用 Go 控制面与 Go amadeusd，旧 TypeScript node-runtime、engine-port、engine-fake 仍被专用测试引用，当前 Go/CLI 的系统测试也放在旧运行时目录中。H0 数据导入、v1 协议读取及历史指纹升级增加了已不需要的维护范围。
 
 项目初期不考虑任何迁移兼容性，不保留旧数据。本阶段删除上述历史实现，为后续 Thread 业务模型重建准备清晰的代码与测试边界。
 

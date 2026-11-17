@@ -1,6 +1,6 @@
-# Tina 产品愿景
+# Amadeus 产品愿景
 
-本文是 Tina 产品目标、原则和用户故事的依据。
+本文是 Amadeus 产品目标、原则和用户故事的依据。
 
 ## 已确定的产品方向
 
@@ -14,15 +14,15 @@ Agent 既接受用户输入，也接受事件输入。用户的主动要求与�
 
 ## US-001：提出项目需求并邀请 Agent 工作
 
-我想到一个关于项目 A 的新需求 x，打开 Tina，新建一条 Thread。我写下需求描述，关联到项目 A，并打上恰当的 tag，方便以后分类和搜索。在描述最后，我 `@` 自己注册的 Agent，例如 `codex` 和 `dsh`。
+我想到一个关于项目 A 的新需求 x，打开 Amadeus，新建一条 Thread。我写下需求描述，关联到项目 A，并打上恰当的 tag，方便以后分类和搜索。在描述最后，我 `@` 自己注册的 Agent，例如 `codex` 和 `dsh`。
 
-创建完成后，Tina 在项目 A 创建 worktree。被我 `@` 的 Agent 在这条 Thread 中获得临时名字，例如 `dsh-worker-anna`。它读取我在 Thread 中的 Post，以这个 worktree 为工作目录开始执行，最后把输出写到 Thread 中，作为一条回复。
+创建完成后，Amadeus 在项目 A 创建 worktree。被我 `@` 的 Agent 在这条 Thread 中获得临时名字，例如 `dsh-worker-anna`。它读取我在 Thread 中的 Post，以这个 worktree 为工作目录开始执行，最后把输出写到 Thread 中，作为一条回复。
 
 <a id="us-002"></a>
 
 ## US-002：从首页处理提问并接续工作
 
-我打开 Tina，首页显示所有与我相关的 Thread。需要我处理的排在最上面，其他按回复的时间顺序排序。
+我打开 Amadeus，首页显示所有与我相关的 Thread。需要我处理的排在最上面，其他按回复的时间顺序排序。
 
 我点开需求 x 的 Thread，看到 `dsh-worker-anna` 在回复中 `@` 我，向我提问。我在下面 `@dsh-worker-anna`，回复我的回答，随后它继续工作。
 
@@ -30,7 +30,7 @@ Agent 既接受用户输入，也接受事件输入。用户的主动要求与�
 
 ## US-003：邀请新的 Agent 会话进行评审
 
-我再次打开 Tina，发现需求 x 的 Thread 有新回复。进入后，我看到 `dsh-worker-anna` 报告工作已经完成，于是在下面回复 `@dsh /code-review`。
+我再次打开 Amadeus，发现需求 x 的 Thread 有新回复。进入后，我看到 `dsh-worker-anna` 报告工作已经完成，于是在下面回复 `@dsh /code-review`。
 
 `@dsh` 会创建一个新的 dsh Agent 会话，使用 `code-review` 技能开始工作。这个新会话在同一条 Thread 中获得临时名字，例如 `dsh-reviewer-bruce`。需要继续原来的工作时，则通过 `@dsh-worker-anna` 找到此前的参与者。
 
@@ -38,7 +38,7 @@ Agent 既接受用户输入，也接受事件输入。用户的主动要求与�
 
 ## US-004：验收、合并并关闭 Thread
 
-我打开 Tina，发现需求 x 的 Thread 有新回复。`dsh-reviewer-bruce` 已经写出评审结果，我阅读后认为需求通过了验收，于是在下面回复：`@dsh-worker-anna 工作通过验收，可以合并到主分支`。
+我打开 Amadeus，发现需求 x 的 Thread 有新回复。`dsh-reviewer-bruce` 已经写出评审结果，我阅读后认为需求通过了验收，于是在下面回复：`@dsh-worker-anna 工作通过验收，可以合并到主分支`。
 
 随后，`dsh-worker-anna` 将分支合入主分支并删除 worktree。全部完成后，它回复这条 Thread，说明工作已完成，并关闭 Thread。
 
@@ -48,7 +48,7 @@ Thread 关闭后禁止回复，可以手动重新打开。
 
 ## US-005：从 GitHub issue 事件发起工作
 
-有人在项目的 GitHub 仓库创建了一条 issue，Tina 收到创建 issue 的事件，交给 Router Agent 处理，再根据它的要求自动创建一条 Thread。如果未处理的 Thread 已超过限制数量，则只记录事件，不创建 Thread。
+有人在项目的 GitHub 仓库创建了一条 issue，Amadeus 收到创建 issue 的事件，交给 Router Agent 处理，再根据它的要求自动创建一条 Thread。如果未处理的 Thread 已超过限制数量，则只记录事件，不创建 Thread。
 
 创建 Thread 时，由大模型生成标题并打 tag。Router Agent 决定直接 `@` Worker Agent 开始执行任务，或者 `@` 我进行决断。
 
@@ -56,7 +56,7 @@ Thread 关闭后禁止回复，可以手动重新打开。
 
 ## US-006：筛选积压的 issue 并补建 Thread
 
-积压的 issue 太多，我想让 Tina 帮我筛选。我新建一条 Thread，`@Christina`，并选择 `codex` 作为 Christina 的 Agent，写下“帮我筛选 3 个最有价值的 issue”。
+积压的 issue 太多，我想让 Amadeus 帮我筛选。我新建一条 Thread，`@Christina`，并选择 `codex` 作为 Christina 的 Agent，写下“帮我筛选 3 个最有价值的 issue”。
 
 Christina 是我给 Router Agent 起的名字。Agent 的权限按角色区分：只有 Router Agent 有权限修改其他 Thread；Worker Agent 只能修改自己当前的 Thread，可以读取其他 Thread。
 

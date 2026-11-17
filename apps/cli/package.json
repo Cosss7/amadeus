@@ -1,10 +1,10 @@
 {
-  "name": "@tina/cli",
+  "name": "@amadeus/cli",
   "version": "0.0.0",
   "private": true,
   "type": "module",
   "bin": {
-    "tina": "./src/main.ts"
+    "amadeus": "./src/main.ts"
   },
   "exports": {
     ".": "./src/main.ts"

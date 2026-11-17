@@ -8,7 +8,7 @@ import (
 	"errors"
 	"fmt"
 
-	p "github.com/Cosss7/tina/packages/protocol"
+	p "github.com/Cosss7/amadeus/packages/protocol"
 )
 
 type agentPostOperation struct {
@@ -18,9 +18,9 @@ type agentPostOperation struct {
 }
 
 const agentPostInstructions = `需要在工作中发布进展、问题或交接时，调用执行环境提供的发帖工具。
-TINA_POST_COMMAND 是 tinad 的绝对路径，TINA_INVOCATION_FILE 是当前活动的调用配置路径，由工具自动读取。不要修改调用配置或自行指定作者、Thread。
-Bash 示例："$TINA_POST_COMMAND" post --id progress-1 --body '进展正文'
-PowerShell 示例：& $env:TINA_POST_COMMAND post --id progress-1 --body '进展正文'
+AMADEUS_POST_COMMAND 是 amadeusd 的绝对路径，AMADEUS_INVOCATION_FILE 是当前活动的调用配置路径，由工具自动读取。不要修改调用配置或自行指定作者、Thread。
+Bash 示例："$AMADEUS_POST_COMMAND" post --id progress-1 --body '进展正文'
+PowerShell 示例：& $env:AMADEUS_POST_COMMAND post --id progress-1 --body '进展正文'
 每次独立发帖使用不同的 --id。同一次操作重试必须保持相同 --id 和正文；若校验被拒，按工具返回的具体错误修正正文，并使用新的 --id 重新发布。
 Post 最多包含一个实际提及，目标须来自 mentionTargets；不带提及则只记录交流，不触发新工作。发帖不会结束当前工作，提问后仍需正常结束本轮；用户之后可通过你的临时名字回答。
 本轮完整最终回复会自动发布，无需为同一份最终回复再次调用发帖工具。`

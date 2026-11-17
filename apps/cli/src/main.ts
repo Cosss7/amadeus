@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-/** Starts the Go control plane and the owner's locally authorized Go tinad. */
+/** Starts the Go control plane and the owner's locally authorized Go amadeusd. */
 import { spawn, type ChildProcess } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
@@ -11,7 +11,7 @@ import { checkRuntimeNode, runtimeExecutables } from './runtime.ts';
 const ROOT = fileURLToPath(new URL('../../..', import.meta.url));
 const EXE = process.platform === 'win32' ? '.exe' : '';
 const BIN = path.join(ROOT, '.build', `control-plane${EXE}`);
-const TINAD = path.join(ROOT, '.build', `tinad${EXE}`);
+const AMADEUSD = path.join(ROOT, '.build', `amadeusd${EXE}`);
 
 interface Options {
   addr: string;
@@ -42,11 +42,11 @@ function serviceBase(addr: string): string {
 
 function parseArgs(argv: string[]): Options {
   let addr = '127.0.0.1:7801';
-  let dbPath = process.env.TINA_CONTROL_DB || path.join(ROOT, '.tina', 'control-plane.db');
+  let dbPath = process.env.AMADEUS_CONTROL_DB || path.join(ROOT, '.amadeus', 'control-plane.db');
   let nodeConfig = '';
-  let workDir = process.env.TINA_WORK_DIR || ROOT;
+  let workDir = process.env.AMADEUS_WORK_DIR || ROOT;
   let withNode = true;
-  let engine = process.env.TINA_ENGINE;
+  let engine = process.env.AMADEUS_ENGINE;
   for (let index = 0; index < argv.length; index += 1) {
     const arg = argv[index];
     if (arg === '--no-node') {
@@ -80,11 +80,11 @@ function parseArgs(argv: string[]): Options {
   const base = serviceBase(addr);
   dbPath = dbPath === ':memory:' ? dbPath : path.resolve(dbPath);
   if (!nodeConfig) {
-    const directory = dbPath === ':memory:' ? path.join(ROOT, '.tina') : path.dirname(dbPath);
+    const directory = dbPath === ':memory:' ? path.join(ROOT, '.amadeus') : path.dirname(dbPath);
     const name =
       dbPath === ':memory:' || path.basename(dbPath) === 'control-plane.db'
-        ? 'tinad.json'
-        : path.basename(dbPath, path.extname(dbPath)) + '.tinad.json';
+        ? 'amadeusd.json'
+        : path.basename(dbPath, path.extname(dbPath)) + '.amadeusd.json';
     nodeConfig = path.join(directory, name);
   }
   return {
@@ -101,7 +101,7 @@ function parseArgs(argv: string[]): Options {
 function parseDownArgs(argv: string[]): string {
   if (argv.length === 0) return serviceBase('127.0.0.1:7801');
   if (argv.length === 2 && argv[0] === '--addr' && argv[1]) return serviceBase(argv[1]);
-  throw new Error('Usage: tina down [--addr 127.0.0.1:7801]');
+  throw new Error('Usage: amadeus down [--addr 127.0.0.1:7801]');
 }
 
 function childExited(child: ChildProcess): boolean {
@@ -126,17 +126,19 @@ async function main(): Promise<void> {
   if (process.argv[2] === 'down') {
     const base = parseDownArgs(process.argv.slice(3));
     const result = await stopInstance(ROOT, base);
-    console.log(result === 'stopped' ? `[tina] Stopped Tina at ${base}.` : `[tina] Tina is not running at ${base}.`);
+    console.log(
+      result === 'stopped' ? `[amadeus] Stopped Amadeus at ${base}.` : `[amadeus] Amadeus is not running at ${base}.`,
+    );
     return;
   }
   if (process.argv[2] !== 'up') {
     console.log(
-      'Usage: tina up [--addr 127.0.0.1:7801] [--db .tina/control-plane.db] [--no-node] [--engine fake|dsh] [--node-config FILE] [--work-dir DIR]\n       tina down [--addr 127.0.0.1:7801]',
+      'Usage: amadeus up [--addr 127.0.0.1:7801] [--db .amadeus/control-plane.db] [--no-node] [--engine fake|dsh] [--node-config FILE] [--work-dir DIR]\n       amadeus down [--addr 127.0.0.1:7801]',
     );
     process.exit(process.argv[2] === undefined || process.argv[2] === '--help' ? 0 : 1);
   }
   const options = parseArgs(process.argv.slice(3));
-  for (const binary of options.withNode ? [BIN, TINAD] : [BIN])
+  for (const binary of options.withNode ? [BIN, AMADEUSD] : [BIN])
     if (!existsSync(binary)) throw new Error(`${binary} is missing. Run pnpm build first.`);
   try {
     const existing = await fetch(options.base + '/health', { signal: AbortSignal.timeout(500) });
@@ -145,7 +147,7 @@ async function main(): Promise<void> {
   } catch (error) {
     if (error instanceof Error && error.message.startsWith('Control plane is already')) throw error;
   }
-  const executables = runtimeExecutables(ROOT, options.withNode ? [BIN, TINAD] : [BIN]);
+  const executables = runtimeExecutables(ROOT, options.withNode ? [BIN, AMADEUSD] : [BIN]);
   const controlBinary = executables[0]!;
   const nodeBinary = options.withNode ? executables[1]! : undefined;
   if (nodeBinary) checkRuntimeNode(nodeBinary);
@@ -168,7 +170,7 @@ async function main(): Promise<void> {
           saveConfig(options.nodeConfig, config);
           if (nodeChild) await waitForExit(nodeChild, 15_000);
         } catch (error) {
-          console.error('[tina] Could not request tinad shutdown: ' + String(error));
+          console.error('[amadeus] Could not request amadeusd shutdown: ' + String(error));
         }
       }
       const exited = await Promise.all(
@@ -177,19 +179,19 @@ async function main(): Promise<void> {
           try {
             child.kill();
           } catch (error) {
-            console.error(`[tina] Could not stop owned process ${child.pid}: ${String(error)}`);
+            console.error(`[amadeus] Could not stop owned process ${child.pid}: ${String(error)}`);
           }
           return waitForExit(child, 5000);
         }),
       );
       if (exited.some((confirmed) => !confirmed)) {
-        console.error('[tina] Owned processes have not all exited; the instance record is retained.');
+        console.error('[amadeus] Owned processes have not all exited; the instance record is retained.');
         process.exit(1);
       }
       try {
         await instanceControl?.close();
       } catch (error) {
-        console.error('[tina] Could not confirm instance cleanup: ' + String(error));
+        console.error('[amadeus] Could not confirm instance cleanup: ' + String(error));
         process.exit(1);
       }
       process.exit(code);
@@ -202,7 +204,7 @@ async function main(): Promise<void> {
     child.stdout?.on('data', (chunk: Buffer) => process.stdout.write(`[${prefix}] ${chunk.toString('utf8')}`));
     child.stderr?.on('data', (chunk: Buffer) => process.stderr.write(`[${prefix}] ${chunk.toString('utf8')}`));
     child.on('error', (error) => {
-      console.error(`[tina] Failed to spawn ${binary}: ${error.message}`);
+      console.error(`[amadeus] Failed to spawn ${binary}: ${error.message}`);
       void stop(1);
     });
     return child;
@@ -217,7 +219,7 @@ async function main(): Promise<void> {
     const control = start(controlBinary, ['-addr', options.addr, '-db', options.dbPath], 'Control Plane');
     control.on('exit', (code) => {
       if (!stopping) {
-        console.error('[tina] Control plane stopped');
+        console.error('[amadeus] Control plane stopped');
         void stop(code ?? 1);
       }
     });
@@ -251,7 +253,7 @@ async function main(): Promise<void> {
       if (stopping) return;
       await synchronizeProjects(options.nodeConfig, options.base);
       if (stopping) return;
-      const node = start(nodeBinary!, ['-config', options.nodeConfig], 'tinad');
+      const node = start(nodeBinary!, ['-config', options.nodeConfig], 'amadeusd');
       nodeChild = node;
       node.on('exit', (code) => {
         if (!stopping) void stop(code ?? 1);
@@ -261,7 +263,7 @@ async function main(): Promise<void> {
         synchronizing = true;
         void synchronizeProjects(options.nodeConfig, options.base)
           .catch((error: unknown) => {
-            if (!stopping) console.error('[tina] Local project authorization: ' + String(error));
+            if (!stopping) console.error('[amadeus] Local project authorization: ' + String(error));
           })
           .finally(() => {
             synchronizing = false;
@@ -269,15 +271,15 @@ async function main(): Promise<void> {
       }, 1500);
     }
     console.log(
-      `\nTina: ${options.base}\nProject database: ${options.dbPath}\nLocal tinad: ${options.withNode ? options.nodeConfig : 'disabled'}\nPress Ctrl+C to stop.\n`,
+      `\nAmadeus: ${options.base}\nProject database: ${options.dbPath}\nLocal amadeusd: ${options.withNode ? options.nodeConfig : 'disabled'}\nPress Ctrl+C to stop.\n`,
     );
   } catch (error) {
-    console.error('[tina] ' + String(error));
+    console.error('[amadeus] ' + String(error));
     await stop(1);
   }
 }
 
 main().catch((error: unknown) => {
-  console.error('[tina] ' + String(error));
+  console.error('[amadeus] ' + String(error));
   process.exit(1);
 });

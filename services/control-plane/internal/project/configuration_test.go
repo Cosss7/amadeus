@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	p "github.com/Cosss7/tina/packages/protocol"
+	p "github.com/Cosss7/amadeus/packages/protocol"
 )
 
 func testStore(t *testing.T, filename string) *Service {

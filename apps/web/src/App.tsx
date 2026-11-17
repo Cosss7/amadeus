@@ -414,7 +414,7 @@ export function App() {
     <div className="app">
       <header className="app-header">
         <a href="#threads" className="brand">
-          Tina
+          Amadeus
         </a>
         <nav aria-label="主导航">
           <a href="#threads" aria-current={threadSection ? 'page' : undefined}>

@@ -5,12 +5,12 @@ import (
 	"reflect"
 	"testing"
 
-	p "github.com/Cosss7/tina/packages/protocol"
+	p "github.com/Cosss7/amadeus/packages/protocol"
 )
 
 func TestWorkspacePreparationIsIndependentOfModelExecution(t *testing.T) {
 	request := p.PrepareWorkspace{CommandID: "prepare-1", NodeID: "node", ProjectID: "project", WorkspaceID: "thread", Repository: "/repo"}
-	ready := p.WorkspacePrepared{CommandID: request.CommandID, NodeID: request.NodeID, ProjectID: request.ProjectID, WorkspaceID: request.WorkspaceID, Repository: request.Repository, State: "ready", Cwd: "/repo/.tina/worktrees/thread", BaseRevision: "revision"}
+	ready := p.WorkspacePrepared{CommandID: request.CommandID, NodeID: request.NodeID, ProjectID: request.ProjectID, WorkspaceID: request.WorkspaceID, Repository: request.Repository, State: "ready", Cwd: "/repo/.amadeus/worktrees/thread", BaseRevision: "revision"}
 	failed := ready
 	failed.State = "failed"
 	failed.Cwd = ""

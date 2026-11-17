@@ -11,8 +11,8 @@ test('一条命令演示同注册独立邀请、接续、交接、主动发帖�
     windowsHide: true,
     env: {
       ...process.env,
-      TINA_PORT: String(await freePort()),
-      TINA_CONTROL_DB: path.join(env.directory, 'control.db'),
+      AMADEUS_PORT: String(await freePort()),
+      AMADEUS_CONTROL_DB: path.join(env.directory, 'control.db'),
     },
     encoding: 'utf8',
     timeout: 35000,
@@ -89,7 +89,7 @@ test('一条命令演示同注册独立邀请、接续、交接、主动发帖�
   assert.equal(output.thread.workspace.repository, output.projects[0].repository);
   assert.equal(output.thread.workspace.baseRevision, output.workspaceEvidence.baseRevision);
   assert.equal(output.workspaceEvidence.worktreeRevision, output.workspaceEvidence.baseRevision);
-  assert.equal(output.workspaceEvidence.content, '# Tina workspace demo\n');
+  assert.equal(output.workspaceEvidence.content, '# Amadeus workspace demo\n');
   assert.notEqual(output.executionThread.thread.id, output.thread.thread.id);
   assert.equal(output.executionThread.posts.length, 6);
   assert.equal(output.executionThread.participants.length, 2);

@@ -16,7 +16,7 @@ import (
 )
 
 const schemaVersion = 10
-const applicationID = 0x54494e41
+const applicationID = 0x414d4144
 const schema = `
 create table if not exists project (id text primary key, name text not null, body text not null);
 create table if not exists registered_agent (
@@ -111,7 +111,7 @@ func Open(filename string) (*Service, error) {
 		return fail(err)
 	}
 	if !((application == 0 && version == 0 && tables == 0) || (application == applicationID && version == schemaVersion)) {
-		return fail(fmt.Errorf("database is not a current Tina configuration store; create a new database"))
+		return fail(fmt.Errorf("database is not a current Amadeus configuration store; create a new database"))
 	}
 	if _, err := db.Exec("pragma journal_mode=WAL"); err != nil {
 		return fail(err)
@@ -124,7 +124,7 @@ func Open(filename string) (*Service, error) {
 	if _, err := tx.Exec(schema); err != nil {
 		return fail(err)
 	}
-	if _, err := tx.Exec("pragma application_id=1414090305; pragma user_version=10;"); err != nil {
+	if _, err := tx.Exec("pragma application_id=1095582020; pragma user_version=10;"); err != nil {
 		return fail(err)
 	}
 	if err := tx.Commit(); err != nil {

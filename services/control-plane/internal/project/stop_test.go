@@ -7,7 +7,7 @@ import (
 	"sync"
 	"testing"
 
-	p "github.com/Cosss7/tina/packages/protocol"
+	p "github.com/Cosss7/amadeus/packages/protocol"
 )
 
 func stopWork(t *testing.T, s *Service, run Run) WorkStop {

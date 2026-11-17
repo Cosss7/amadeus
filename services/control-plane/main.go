@@ -14,7 +14,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/Cosss7/tina/services/control-plane/internal/project"
+	"github.com/Cosss7/amadeus/services/control-plane/internal/project"
 )
 
 const version = "0.1.0"
@@ -24,12 +24,12 @@ var webFS embed.FS
 
 func main() {
 	addr := flag.String("addr", "127.0.0.1:7801", "Listen address")
-	defaultDB := os.Getenv("TINA_CONTROL_DB")
+	defaultDB := os.Getenv("AMADEUS_CONTROL_DB")
 	if defaultDB == "" {
-		defaultDB = ".tina/control-plane.db"
+		defaultDB = ".amadeus/control-plane.db"
 	}
 	dbPath := flag.String("db", defaultDB, "Control-plane database path (:memory: for tests)")
-	enrollConfig := flag.String("enroll-config", "", "Enroll node identity from a private tinad JSON configuration and exit")
+	enrollConfig := flag.String("enroll-config", "", "Enroll node identity from a private amadeusd JSON configuration and exit")
 	flag.Parse()
 	projects, err := project.Open(*dbPath)
 	if err != nil {

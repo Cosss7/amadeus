@@ -39,7 +39,7 @@ function addressKey(base: string): string {
 
 export function instanceFile(root: string, base: string): string {
   const key = createHash('sha256').update(addressKey(base)).digest('hex');
-  return path.join(root, '.tina', 'instances', key + '.json');
+  return path.join(root, '.amadeus', 'instances', key + '.json');
 }
 
 function readInstance(root: string, base: string): InstanceRecord | undefined {
@@ -47,11 +47,12 @@ function readInstance(root: string, base: string): InstanceRecord | undefined {
   let raw: unknown;
   try {
     const stat = lstatSync(filename);
-    if (!stat.isFile() || stat.isSymbolicLink()) throw new Error('Local Tina instance record must be a regular file.');
+    if (!stat.isFile() || stat.isSymbolicLink())
+      throw new Error('Local Amadeus instance record must be a regular file.');
     raw = JSON.parse(readFileSync(filename, 'utf8'));
   } catch (error) {
     if (error && typeof error === 'object' && 'code' in error && error.code === 'ENOENT') return undefined;
-    throw new Error(`Cannot read the local Tina instance record: ${filename}`);
+    throw new Error(`Cannot read the local Amadeus instance record: ${filename}`);
   }
   const record = raw as Partial<InstanceRecord> | null;
   let address: URL;
@@ -75,7 +76,7 @@ function readInstance(root: string, base: string): InstanceRecord | undefined {
     )
       throw new Error('Invalid record');
   } catch {
-    throw new Error(`Invalid local Tina instance record: ${filename}`);
+    throw new Error(`Invalid local Amadeus instance record: ${filename}`);
   }
   return record as InstanceRecord;
 }
@@ -92,17 +93,17 @@ function processExists(pid: number): boolean {
 async function request(record: InstanceRecord, action: 'status' | 'stop'): Promise<void> {
   const response = await fetch(record.address + '/' + action, {
     method: action === 'stop' ? 'POST' : 'GET',
-    headers: { authorization: 'Bearer ' + record.token, 'x-tina-instance': record.id },
+    headers: { authorization: 'Bearer ' + record.token, 'x-amadeus-instance': record.id },
     signal: AbortSignal.timeout(1000),
     redirect: 'error',
   });
   if (!response.ok) {
     await response.body?.cancel();
-    throw new Error('Local Tina launcher rejected the instance credentials.');
+    throw new Error('Local Amadeus launcher rejected the instance credentials.');
   }
   const payload = (await response.json()) as { id?: string; state?: string };
   if (payload.id !== record.id || !['running', 'stopping'].includes(payload.state ?? ''))
-    throw new Error('Local Tina launcher identity does not match the instance record.');
+    throw new Error('Local Amadeus launcher identity does not match the instance record.');
 }
 
 async function serviceIsReachable(base: string): Promise<boolean> {
@@ -135,7 +136,7 @@ async function withInstanceLock<T>(root: string, base: string, operation: () => 
       if (!(error && typeof error === 'object' && 'code' in error && error.code === 'EEXIST')) throw error;
       if (Date.now() >= deadline)
         throw new Error(
-          `The Tina instance registry is locked: ${filename}. If a launcher crashed, inspect its state before manually removing this lock.`,
+          `The Amadeus instance registry is locked: ${filename}. If a launcher crashed, inspect its state before manually removing this lock.`,
         );
       await new Promise((resolve) => setTimeout(resolve, 25));
     }
@@ -153,7 +154,7 @@ async function removeOwnedRecord(root: string, base: string, id: string): Promis
   await withInstanceLock(root, base, () => {
     const record = readInstance(root, base);
     if (record?.id === id) unlinkSync(instanceFile(root, base));
-    else if (record) throw new Error('Local Tina instance ownership changed during shutdown.');
+    else if (record) throw new Error('Local Amadeus instance ownership changed during shutdown.');
   });
 }
 
@@ -170,7 +171,7 @@ export async function startInstanceControl(
     incoming.resume();
     response.setHeader('connection', 'close');
     response.setHeader('content-type', 'application/json');
-    if (incoming.headers.authorization !== 'Bearer ' + token || incoming.headers['x-tina-instance'] !== id) {
+    if (incoming.headers.authorization !== 'Bearer ' + token || incoming.headers['x-amadeus-instance'] !== id) {
       response.writeHead(403).end(JSON.stringify({ error: 'Invalid instance credentials' }));
       return;
     }
@@ -187,7 +188,7 @@ export async function startInstanceControl(
       stopRequested = true;
       setImmediate(() => {
         void onStop().catch((error: unknown) => {
-          console.error('[tina] Instance shutdown failed: ' + String(error));
+          console.error('[amadeus] Instance shutdown failed: ' + String(error));
         });
       });
     }
@@ -210,7 +211,7 @@ export async function startInstanceControl(
   const address = server.address();
   if (!address || typeof address === 'string') {
     await closeServer();
-    throw new Error('Cannot determine the local Tina stop address.');
+    throw new Error('Cannot determine the local Amadeus stop address.');
   }
   const record: InstanceRecord = {
     version: 1,
@@ -238,7 +239,9 @@ export async function startInstanceControl(
           `The instance record for ${base} names a live process, but its launcher cannot be authenticated. Refusing to replace the record.`,
         );
       }
-      throw new Error(`A Tina launcher is already registered for ${base}; use tina down --addr ${new URL(base).host}.`);
+      throw new Error(
+        `An Amadeus launcher is already registered for ${base}; use amadeus down --addr ${new URL(base).host}.`,
+      );
     }
   } catch (error) {
     await closeServer();
@@ -258,7 +261,7 @@ export async function stopInstance(root: string, base: string, timeoutMs = 30_00
   if (!record) {
     if (await serviceIsReachable(base))
       throw new Error(
-        `A service is running at ${base}, but this checkout has no authenticated stop record. Stop its original launcher; an older tina up may need Ctrl+C.`,
+        `A service is running at ${base}, but this checkout has no authenticated stop record. Stop its original launcher; an older amadeus up may need Ctrl+C.`,
       );
     return 'not-running';
   }
@@ -272,13 +275,13 @@ export async function stopInstance(root: string, base: string, timeoutMs = 30_00
     const current = readInstance(root, base);
     if (current?.id === record.id)
       throw new Error(
-        `The registered Tina launcher at ${base} is unavailable or does not match its record; child-process cleanup cannot be confirmed.`,
+        `The registered Amadeus launcher at ${base} is unavailable or does not match its record; child-process cleanup cannot be confirmed.`,
       );
     while (Date.now() < deadline) {
       if (!processExists(record.pid)) return 'stopped';
       await new Promise((resolve) => setTimeout(resolve, 100));
     }
-    throw new Error(`Timed out waiting for the Tina launcher to exit at ${base}; cleanup has not been confirmed.`);
+    throw new Error(`Timed out waiting for the Amadeus launcher to exit at ${base}; cleanup has not been confirmed.`);
   }
   try {
     await request(record, 'stop');
@@ -291,9 +294,9 @@ export async function stopInstance(root: string, base: string, timeoutMs = 30_00
     if ((!current || current.id !== record.id) && !processExists(record.pid)) return 'stopped';
     if (current?.id === record.id && !processExists(record.pid))
       throw new Error(
-        `The Tina launcher exited without confirming cleanup at ${base}; its instance record has been retained.`,
+        `The Amadeus launcher exited without confirming cleanup at ${base}; its instance record has been retained.`,
       );
     await new Promise((resolve) => setTimeout(resolve, 100));
   }
-  throw new Error(`Timed out waiting for Tina to stop at ${base}; cleanup has not been confirmed.`);
+  throw new Error(`Timed out waiting for Amadeus to stop at ${base}; cleanup has not been confirmed.`);
 }

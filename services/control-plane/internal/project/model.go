@@ -3,7 +3,7 @@ package project
 import (
 	"encoding/json"
 
-	p "github.com/Cosss7/tina/packages/protocol"
+	p "github.com/Cosss7/amadeus/packages/protocol"
 )
 
 const LocalUser = "local"

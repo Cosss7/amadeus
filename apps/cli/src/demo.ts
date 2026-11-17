@@ -13,8 +13,9 @@ const directory = mkdtempSync(path.join(root, '.build', 'demo-'));
 const repository = path.join(directory, 'repository');
 mkdirSync(repository);
 function git(cwd: string, ...args: string[]): string {
-  let executable = process.env.TINA_GIT_BIN;
-  if (executable && !path.isAbsolute(executable)) throw new Error('TINA_GIT_BIN must be an absolute executable path');
+  let executable = process.env.AMADEUS_GIT_BIN;
+  if (executable && !path.isAbsolute(executable))
+    throw new Error('AMADEUS_GIT_BIN must be an absolute executable path');
   if (!executable && process.platform === 'win32') {
     const candidate = path.join(process.env.ProgramFiles || 'C:/Program Files', 'Git', 'cmd', 'git.exe');
     if (existsSync(candidate)) executable = candidate;
@@ -37,25 +38,25 @@ git(repository, 'config', 'core.autocrlf', 'false');
 const hooks = path.join(repository, '.git', 'disabled-hooks');
 mkdirSync(hooks, { recursive: true });
 git(repository, 'config', 'core.hooksPath', hooks);
-writeFileSync(path.join(repository, 'README.md'), '# Tina workspace demo\n');
-writeFileSync(path.join(repository, '.gitignore'), '.tina/\n');
+writeFileSync(path.join(repository, 'README.md'), '# Amadeus workspace demo\n');
+writeFileSync(path.join(repository, '.gitignore'), '.amadeus/\n');
 git(repository, 'add', '-f', 'README.md', '.gitignore');
 git(
   repository,
   '-c',
-  'user.name=Tina Demo',
+  'user.name=Amadeus Demo',
   '-c',
   'user.email=demo@example.invalid',
   '-c',
   'commit.gpgsign=false',
   'commit',
   '-qm',
-  'Create isolated Git baseline for the Tina demo',
+  'Create isolated Git baseline for the Amadeus demo',
 );
 const baseRevision = git(repository, 'rev-parse', 'HEAD');
-const configPath = path.join(directory, 'tinad.json');
-const db = process.env.TINA_CONTROL_DB || path.join(directory, 'control-plane.db');
-const port = process.env.TINA_PORT || '7801';
+const configPath = path.join(directory, 'amadeusd.json');
+const db = process.env.AMADEUS_CONTROL_DB || path.join(directory, 'control-plane.db');
+const port = process.env.AMADEUS_PORT || '7801';
 const base = `http://127.0.0.1:${port}`;
 let log = '';
 let failure: Error | undefined;
@@ -143,7 +144,7 @@ try {
   await request('/api/agents', { name: 'post-helper', engineId: 'fake' });
   await request('/api/agents', { name: 'waiter', engineId: 'fake', model: 'test/wait' });
   const registeredBeforeInvitations = await request('/api/agents');
-  const project = await request('/api/projects', { name: 'Tina 演示项目', repository });
+  const project = await request('/api/projects', { name: 'Amadeus 演示项目', repository });
   const state = await wait(async () => {
     const state = await request('/api/state');
     return state.nodes.some((node: any) => node.ready && node.projects.some((item: any) => item.id === project.id))

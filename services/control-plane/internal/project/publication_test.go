@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	p "github.com/Cosss7/tina/packages/protocol"
+	p "github.com/Cosss7/amadeus/packages/protocol"
 )
 
 func final(run Run, body string) p.Result {

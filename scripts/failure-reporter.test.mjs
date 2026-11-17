@@ -9,10 +9,10 @@ const reporter = new URL('./failure-reporter.mjs', import.meta.url).href;
 
 function runFixture(t, files) {
   const parent = path.resolve(tmpdir());
-  const directory = mkdtempSync(path.join(parent, 'tina-failure-reporter-'));
+  const directory = mkdtempSync(path.join(parent, 'amadeus-failure-reporter-'));
   t.after(() => {
     assert.equal(path.dirname(directory), parent);
-    assert.ok(path.basename(directory).startsWith('tina-failure-reporter-'));
+    assert.ok(path.basename(directory).startsWith('amadeus-failure-reporter-'));
     rmSync(directory, { recursive: true, force: true });
   });
   const names = Object.entries(files).map(([name, source]) => {

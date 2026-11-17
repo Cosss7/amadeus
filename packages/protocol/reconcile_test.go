@@ -3,7 +3,7 @@ package protocol_test
 import (
 	"testing"
 
-	p "github.com/Cosss7/tina/packages/protocol"
+	p "github.com/Cosss7/amadeus/packages/protocol"
 )
 
 func TestReconciliationRequiresCurrentRequestIdentityAndMatchingHandles(t *testing.T) {

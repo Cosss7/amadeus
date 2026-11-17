@@ -6,7 +6,7 @@ import (
 	"encoding/json"
 	"strings"
 
-	p "github.com/Cosss7/tina/packages/protocol"
+	p "github.com/Cosss7/amadeus/packages/protocol"
 )
 
 func workspaceRequest(workspace Workspace) p.PrepareWorkspace {

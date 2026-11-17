@@ -105,8 +105,8 @@ export class Harness {
     mkdirSync(directory, { recursive: true, mode: 0o700 });
     this.repository = path.join(directory, 'repository');
     this.controlDatabase = path.join(directory, 'control.db');
-    this.nodeDatabase = path.join(directory, 'tinad.db');
-    this.configPath = path.join(directory, 'tinad.json');
+    this.nodeDatabase = path.join(directory, 'amadeusd.db');
+    this.configPath = path.join(directory, 'amadeusd.json');
     this.token = randomBytes(32).toString('hex');
     this.nodeId = 'real-dsh-' + randomUUID();
     this.processes = [];
@@ -217,7 +217,7 @@ export class Harness {
     this.localConfig.stopping = false;
     saveConfig(this.configPath, this.localConfig);
     this.node = launchProcess(
-      `tinad-${this.processes.length}`,
+      `amadeusd-${this.processes.length}`,
       this.executables[1],
       ['-config', this.configPath],
       this.root,
@@ -232,7 +232,7 @@ export class Harness {
             node.id === this.nodeId && node.ready && node.projects.some((project) => project.id === this.project.id),
         );
       },
-      'tinad readiness',
+      'amadeusd readiness',
       15000,
     );
   }
@@ -257,12 +257,12 @@ export class Harness {
     mkdirSync(hooks, { recursive: true });
     git('config', 'core.hooksPath', hooks);
     git('config', 'core.autocrlf', 'false');
-    writeFileSync(path.join(this.repository, '.gitignore'), '.tina/\n');
+    writeFileSync(path.join(this.repository, '.gitignore'), '.amadeus/\n');
     writeFileSync(path.join(this.repository, 'README.md'), '# Isolated real dsh acceptance\n');
     git('add', '-f', '.gitignore', 'README.md');
     git(
       '-c',
-      'user.name=Tina Acceptance',
+      'user.name=Amadeus Acceptance',
       '-c',
       'user.email=acceptance@example.invalid',
       '-c',
@@ -275,7 +275,7 @@ export class Harness {
     const extension = process.platform === 'win32' ? '.exe' : '';
     this.executables = runtimeExecutables(
       this.root,
-      ['control-plane', 'tinad'].map((name) => path.join(this.root, '.build', name + extension)),
+      ['control-plane', 'amadeusd'].map((name) => path.join(this.root, '.build', name + extension)),
     );
     checkRuntimeNode(this.executables[1]);
     const server = createServer();
@@ -300,7 +300,7 @@ export class Harness {
       nodeId: this.nodeId,
       name: 'Manual real dsh acceptance',
       token: this.token,
-      url: this.base.replace('http:', 'ws:') + '/ws/tinad',
+      url: this.base.replace('http:', 'ws:') + '/ws/amadeusd',
       database: this.nodeDatabase,
       maxConcurrent: 1,
       roots: [this.directory],

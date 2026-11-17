@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	p "github.com/Cosss7/tina/packages/protocol"
+	p "github.com/Cosss7/amadeus/packages/protocol"
 )
 
 func activePost(run Run, requestID, body string) p.AgentPostRequest {
@@ -265,7 +265,7 @@ func TestToolInstructionsAndMentionTargetsAreFrozenWithInput(t *testing.T) {
 	if err := json.Unmarshal([]byte(run.Dispatch.Input), &input); err != nil {
 		t.Fatal(err)
 	}
-	if instructions := input.Tools["post"]["instructions"]; !strings.Contains(instructions, "TINA_POST_COMMAND") || !strings.Contains(instructions, "TINA_INVOCATION_FILE") || !strings.Contains(instructions, "--id") || !strings.Contains(instructions, "$env:") {
+	if instructions := input.Tools["post"]["instructions"]; !strings.Contains(instructions, "AMADEUS_POST_COMMAND") || !strings.Contains(instructions, "AMADEUS_INVOCATION_FILE") || !strings.Contains(instructions, "--id") || !strings.Contains(instructions, "$env:") {
 		t.Fatal(input)
 	}
 	if !reflect.DeepEqual(input.MentionTargets, []mentionTarget{{Kind: "registered_agent", Name: "helper"}, {Kind: "participant", Name: detail.Participants[0].Name}}) {

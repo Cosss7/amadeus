@@ -6,10 +6,10 @@ import { formatGoFailures } from './go-test-failures.mjs';
 import { offlineEnvironment } from './offline-environment.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
-const goModules = ['services/control-plane', 'packages/protocol', 'services/tinad'];
+const goModules = ['services/control-plane', 'packages/protocol', 'services/amadeusd'];
 
 function run(command, args, { capture = false, quiet = false, env = process.env } = {}) {
-  if (!quiet) console.log(`[tina] ${command} ${args.join(' ')}`);
+  if (!quiet) console.log(`[amadeus] ${command} ${args.join(' ')}`);
   return new Promise((resolve, reject) => {
     const child = spawn(command, args, {
       cwd: root,
@@ -49,7 +49,7 @@ async function removeOutput(name) {
   if (!relative || relative === '..' || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) {
     throw new Error(`Output must be inside the repository: ${target}`);
   }
-  console.log(`[tina] Remove ${target}`);
+  console.log(`[amadeus] Remove ${target}`);
   await rm(target, { recursive: true, force: true });
 }
 
@@ -63,7 +63,7 @@ async function build() {
   await buildWeb();
   await mkdir(path.join(root, '.build'), { recursive: true });
   const extension = (await run('go', ['env', 'GOEXE'], { capture: true })).trim();
-  for (const name of ['control-plane', 'tinad']) {
+  for (const name of ['control-plane', 'amadeusd']) {
     await run('go', ['-C', `services/${name}`, 'build', '-o', path.join(root, '.build', name + extension), '.']);
   }
 }
@@ -113,6 +113,6 @@ try {
   }
   await task(quiet, nodeTest ? process.argv.slice(3) : []);
 } catch (error) {
-  if (!error.reported) console.error(`[tina] ${error.message}`);
+  if (!error.reported) console.error(`[amadeus] ${error.message}`);
   process.exitCode = error.exitCode ?? 1;
 }

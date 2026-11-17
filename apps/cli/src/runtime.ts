@@ -26,7 +26,7 @@ export function stageExecutable(repository: string, source: string, storage: str
   const validate = () => {
     const stat = lstatSync(destination);
     if (!stat.isFile() || stat.isSymbolicLink() || digest(readFileSync(destination)) !== contentKey)
-      throw new Error(`Tina runtime executable differs from its content identity: ${destination}`);
+      throw new Error(`Amadeus runtime executable differs from its content identity: ${destination}`);
   };
   mkdirSync(directory, { recursive: true });
   if (existsSync(destination)) {
@@ -62,13 +62,13 @@ function checkWindowsLauncher(): void {
       stdio: ['ignore', 'pipe', 'pipe'],
     });
   } catch (cause) {
-    throw new Error('Cannot determine the Windows integrity level of the Tina launcher.', { cause });
+    throw new Error('Cannot determine the Windows integrity level of the Amadeus launcher.', { cause });
   }
   const identity = groups.match(/S-1-16-(\d+)/);
-  if (!identity) throw new Error('The Windows integrity level of the Tina launcher is missing.');
+  if (!identity) throw new Error('The Windows integrity level of the Amadeus launcher is missing.');
   if (Number(identity[1]) < 8192)
     throw new Error(
-      `Tina launcher has Windows Low integrity (${identity[0]}). Start tina up from a normal user terminal; the launcher cannot raise its own integrity level.`,
+      `Amadeus launcher has Windows Low integrity (${identity[0]}). Start amadeus up from a normal user terminal; the launcher cannot raise its own integrity level.`,
     );
 }
 
@@ -78,12 +78,12 @@ export function runtimeExecutables(repository: string, sources: readonly string[
   const local = process.env.LOCALAPPDATA;
   if (!local || !path.isAbsolute(local))
     throw new Error('Windows LOCALAPPDATA must identify an absolute user directory.');
-  const storage = path.join(local, 'Tina', 'runtime');
+  const storage = path.join(local, 'Amadeus', 'runtime');
   try {
     return sources.map((source) => stageExecutable(repository, source, storage));
   } catch (cause) {
     const detail = cause instanceof Error ? cause.message : String(cause);
-    throw new Error('Cannot prepare Tina executables in the local user runtime directory: ' + detail, { cause });
+    throw new Error('Cannot prepare Amadeus executables in the local user runtime directory: ' + detail, { cause });
   }
 }
 
@@ -97,6 +97,8 @@ export function checkRuntimeNode(binary: string): void {
     });
   } catch (cause) {
     const diagnostic = cause && typeof cause === 'object' && 'stderr' in cause ? String(cause.stderr).trim() : '';
-    throw new Error(`Tina runtime execution identity check failed${diagnostic ? ': ' + diagnostic : '.'}`, { cause });
+    throw new Error(`Amadeus runtime execution identity check failed${diagnostic ? ': ' + diagnostic : '.'}`, {
+      cause,
+    });
   }
 }

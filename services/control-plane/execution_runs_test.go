@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	p "github.com/Cosss7/tina/packages/protocol"
-	"github.com/Cosss7/tina/services/control-plane/internal/project"
+	p "github.com/Cosss7/amadeus/packages/protocol"
+	"github.com/Cosss7/amadeus/services/control-plane/internal/project"
 	"github.com/coder/websocket"
 )
 
@@ -49,7 +49,7 @@ func TestExecutionConnectionPublishesOnceAndAdvancesFIFOAfterStop(t *testing.T) 
 	if _, err := store.CreatePost(ctx, thread.Thread.ID, project.CreatePostInput{ClientID: "background", Body: "排队期间补充背景"}); err != nil {
 		t.Fatal(err)
 	}
-	conn, _, err := websocket.Dial(ctx, strings.Replace(server.URL, "http", "ws", 1)+"/ws/tinad", &websocket.DialOptions{HTTPHeader: http.Header{"Authorization": {"Bearer " + token}, "X-Tina-Node": {"node"}}})
+	conn, _, err := websocket.Dial(ctx, strings.Replace(server.URL, "http", "ws", 1)+"/ws/amadeusd", &websocket.DialOptions{HTTPHeader: http.Header{"Authorization": {"Bearer " + token}, "X-Amadeus-Node": {"node"}}})
 	if err != nil {
 		t.Fatal(err)
 	}

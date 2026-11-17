@@ -158,7 +158,7 @@ vite.config.ts.timestamp-*
 .build/
 apps/web/dist/
 services/control-plane/web/
-.tina/
+.amadeus/
 
 # 本地临时文件
 .tmp/

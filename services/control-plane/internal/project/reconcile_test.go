@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	p "github.com/Cosss7/tina/packages/protocol"
+	p "github.com/Cosss7/amadeus/packages/protocol"
 )
 
 func responseFor(run Run, request, state string, seq uint64) p.ReconcileResponse {

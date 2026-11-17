@@ -6,7 +6,7 @@ import (
 	"database/sql"
 	"fmt"
 
-	p "github.com/Cosss7/tina/packages/protocol"
+	p "github.com/Cosss7/amadeus/packages/protocol"
 )
 
 func storeFact(ctx context.Context, tx *sql.Tx, nodeID, messageID, key string, body []byte) (bool, error) {

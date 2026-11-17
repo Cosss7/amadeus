@@ -11,7 +11,7 @@ import (
 	"net"
 	"net/http"
 
-	"github.com/Cosss7/tina/services/control-plane/internal/project"
+	"github.com/Cosss7/amadeus/services/control-plane/internal/project"
 )
 
 type API struct {
@@ -119,7 +119,7 @@ func newHandler(projects *project.Service, hub *Hub, static fs.FS) http.Handler 
 		work, err := projects.StopWork(r.Context(), r.PathValue("id"), r.PathValue("workId"))
 		a.reply(w, work, err, 200)
 	})
-	mux.HandleFunc("GET /ws/tinad", a.serveExecution)
+	mux.HandleFunc("GET /ws/amadeusd", a.serveExecution)
 	mux.HandleFunc("GET /api/", func(w http.ResponseWriter, r *http.Request) { writeError(w, 404, "not_found", "API 不存在") })
 	mux.Handle("GET /", http.FileServerFS(static))
 	return mux

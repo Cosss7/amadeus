@@ -9,7 +9,7 @@ import (
 	"errors"
 	"strings"
 
-	p "github.com/Cosss7/tina/packages/protocol"
+	p "github.com/Cosss7/amadeus/packages/protocol"
 )
 
 func (s *Service) EnrollNode(ctx context.Context, nodeID, name, token string, local bool) error {

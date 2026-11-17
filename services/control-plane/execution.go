@@ -8,7 +8,7 @@ import (
 	"sync"
 	"time"
 
-	p "github.com/Cosss7/tina/packages/protocol"
+	p "github.com/Cosss7/amadeus/packages/protocol"
 	"github.com/coder/websocket"
 )
 
@@ -64,7 +64,7 @@ func (h *Hub) dropExecution(peer *executionPeer) bool {
 // Workspace preparation is independent of engine execution. Execution facts
 // without a corresponding product request remain rejected.
 func (a *API) serveExecution(w http.ResponseWriter, request *http.Request) {
-	nodeID := request.Header.Get("X-Tina-Node")
+	nodeID := request.Header.Get("X-Amadeus-Node")
 	authorization := request.Header.Get("Authorization")
 	if !strings.HasPrefix(authorization, "Bearer ") || !a.projects.AuthenticateNode(request.Context(), nodeID, strings.TrimPrefix(authorization, "Bearer ")) {
 		writeError(w, 401, "unauthorized_node", "需要有效的节点登记凭据")

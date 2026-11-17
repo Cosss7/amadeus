@@ -1,4 +1,4 @@
-// Package protocol defines the versioned control-plane/tinad execution contract.
+// Package protocol defines the versioned control-plane/amadeusd execution contract.
 package protocol
 
 import (
@@ -20,7 +20,7 @@ type DeliveryArtifact struct {
 	Data      []byte `json:"data"`
 }
 
-// Delivery is a tinad-observed immutable snapshot, separate from model output.
+// Delivery is an amadeusd-observed immutable snapshot, separate from model output.
 type Delivery struct {
 	WorkspaceID  string             `json:"workspaceId"`
 	Repository   string             `json:"repository"`

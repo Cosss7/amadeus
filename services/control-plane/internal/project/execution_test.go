@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	p "github.com/Cosss7/tina/packages/protocol"
+	p "github.com/Cosss7/amadeus/packages/protocol"
 )
 
 func executionProject(t *testing.T, s *Service) (Project, p.Register) {
@@ -35,7 +35,7 @@ func executionThread(t *testing.T, s *Service, project Project, clientID string)
 		t.Fatal(err)
 	}
 	result := workspaceResult(request, "ready")
-	result.Cwd = "/repo/.tina/" + detail.Thread.ID
+	result.Cwd = "/repo/.amadeus/" + detail.Thread.ID
 	if err := s.AcceptWorkspaceResult(context.Background(), project.NodeID, "workspace-"+clientID, result); err != nil {
 		t.Fatal(err)
 	}
@@ -170,7 +170,7 @@ func TestFrozenBackgroundAndNativeSessionBindingSurviveRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	run := claim(t, s, registration)
-	if run.BackgroundFrom != 1 || run.BackgroundThrough != ordinary.Sequence || !strings.Contains(run.Dispatch.Input, "排队期间补充背景") || !strings.Contains(run.Dispatch.Input, `"workingDirectory":"/repo/.tina/`) {
+	if run.BackgroundFrom != 1 || run.BackgroundThrough != ordinary.Sequence || !strings.Contains(run.Dispatch.Input, "排队期间补充背景") || !strings.Contains(run.Dispatch.Input, `"workingDirectory":"/repo/.amadeus/`) {
 		t.Fatal(run)
 	}
 	if _, err := s.CreatePost(context.Background(), detail.Thread.ID, CreatePostInput{ClientID: "late", Body: "启动后补充"}); err != nil {

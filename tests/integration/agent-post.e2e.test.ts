@@ -51,8 +51,8 @@ test('真实发帖工具发布进展、当场修正非法提及、排队交接�
   const node = await env.startNode();
   const started = await env.waitRun(original.id, (run) => run.started && !run.result, node);
   const input = snapshot(started);
-  assert.match(input.tools?.post.instructions ?? '', /TINA_POST_COMMAND/);
-  assert.match(input.tools?.post.instructions ?? '', /TINA_INVOCATION_FILE/);
+  assert.match(input.tools?.post.instructions ?? '', /AMADEUS_POST_COMMAND/);
+  assert.match(input.tools?.post.instructions ?? '', /AMADEUS_INVOCATION_FILE/);
   assert.deepEqual(input.mentionTargets, [
     { kind: 'registered_agent', name: 'runner' },
     { kind: 'registered_agent', name: 'helper' },

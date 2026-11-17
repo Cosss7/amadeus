@@ -202,7 +202,7 @@ async function cleanup(owner: Owner): Promise<void> {
     const metadata = JSON.parse(readFileSync(instanceFile(ROOT, owner.base), 'utf8')) as InstanceRecord;
     await fetch(metadata.address + '/stop', {
       method: 'POST',
-      headers: { authorization: `Bearer ${metadata.token}`, 'x-tina-instance': metadata.id },
+      headers: { authorization: `Bearer ${metadata.token}`, 'x-amadeus-instance': metadata.id },
       signal: AbortSignal.timeout(1000),
     });
   } catch {
@@ -279,12 +279,12 @@ test(
     const owner = env.launch(await freePort(), false);
     await ready(owner, false);
     const metadata = await record(owner);
-    assert.equal(existsSync(owner.config), false, 'no-node should not require a tinad config');
+    assert.equal(existsSync(owner.config), false, 'no-node should not require an amadeusd config');
     const noCredentials = await fetch(metadata.address + '/stop', { method: 'POST' });
     assert.ok([401, 403].includes(noCredentials.status), 'stop requires the private instance credentials');
     const wrongInstance = await fetch(metadata.address + '/stop', {
       method: 'POST',
-      headers: { authorization: `Bearer ${metadata.token}`, 'x-tina-instance': randomUUID() },
+      headers: { authorization: `Bearer ${metadata.token}`, 'x-amadeus-instance': randomUUID() },
     });
     assert.ok([401, 403].includes(wrongInstance.status), 'a different instance identity cannot stop this owner');
     assert.equal(await online(owner.base), true);
@@ -385,7 +385,7 @@ test(
     assert.equal(metadata.pid, winner.child.pid, 'the instance record must belong to the surviving launcher');
     assert.notEqual(metadata.id, stale.id);
     const status = await fetch(metadata.address + '/status', {
-      headers: { authorization: `Bearer ${metadata.token}`, 'x-tina-instance': metadata.id },
+      headers: { authorization: `Bearer ${metadata.token}`, 'x-amadeus-instance': metadata.id },
       signal: AbortSignal.timeout(1000),
     });
     assert.equal(status.status, 200);

@@ -7,13 +7,13 @@ import (
 	"sync"
 	"testing"
 
-	p "github.com/Cosss7/tina/packages/protocol"
+	p "github.com/Cosss7/amadeus/packages/protocol"
 )
 
 func workspaceResult(request p.PrepareWorkspace, state string) p.WorkspacePrepared {
 	result := p.WorkspacePrepared{CommandID: request.CommandID, NodeID: request.NodeID, ProjectID: request.ProjectID, WorkspaceID: request.WorkspaceID, Repository: request.Repository, State: state}
 	if state == "ready" {
-		result.Cwd, result.BaseRevision = "/repo/.tina/worktrees/stable", "0123456789012345678901234567890123456789"
+		result.Cwd, result.BaseRevision = "/repo/.amadeus/worktrees/stable", "0123456789012345678901234567890123456789"
 	} else {
 		result.Failure = &p.Failure{Code: "workspace_unavailable", Message: "not a Git repository"}
 	}

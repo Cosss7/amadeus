@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	p "github.com/Cosss7/tina/packages/protocol"
-	"github.com/Cosss7/tina/services/control-plane/internal/project"
+	p "github.com/Cosss7/amadeus/packages/protocol"
+	"github.com/Cosss7/amadeus/services/control-plane/internal/project"
 	"github.com/coder/websocket"
 )
 
@@ -115,13 +115,13 @@ func TestConnectionRecoveryRejectsStaleSnapshotsAndReplaysCommittedResults(t *te
 	if _, err := store.MarkWorkspaceDispatched(ctx, prepare); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.AcceptWorkspaceResult(ctx, "node", "prepared", p.WorkspacePrepared{CommandID: prepare.CommandID, NodeID: "node", ProjectID: created.ID, WorkspaceID: prepare.WorkspaceID, Repository: "/repo", State: "ready", Cwd: "/repo/.tina/worktree", BaseRevision: "revision"}); err != nil {
+	if err := store.AcceptWorkspaceResult(ctx, "node", "prepared", p.WorkspacePrepared{CommandID: prepare.CommandID, NodeID: "node", ProjectID: created.ID, WorkspaceID: prepare.WorkspaceID, Repository: "/repo", State: "ready", Cwd: "/repo/.amadeus/worktree", BaseRevision: "revision"}); err != nil {
 		t.Fatal(err)
 	}
 	registration := p.Register{NodeID: "node", Name: "Local", Version: "test", MaxConcurrent: 1, Projects: []p.ProjectAuthorization{{ID: created.ID, Repository: "/repo"}}, Engines: []p.EngineRegistration{{ID: "fake", Available: true, Capabilities: p.Capabilities{Resume: true, Interrupt: p.InterruptTurn}}}}
 	connect := func() *recoveryWire {
 		t.Helper()
-		conn, _, err := websocket.Dial(ctx, strings.Replace(server.URL, "http", "ws", 1)+"/ws/tinad", &websocket.DialOptions{HTTPHeader: http.Header{"Authorization": {"Bearer " + token}, "X-Tina-Node": {"node"}}})
+		conn, _, err := websocket.Dial(ctx, strings.Replace(server.URL, "http", "ws", 1)+"/ws/amadeusd", &websocket.DialOptions{HTTPHeader: http.Header{"Authorization": {"Bearer " + token}, "X-Amadeus-Node": {"node"}}})
 		if err != nil {
 			t.Fatal(err)
 		}

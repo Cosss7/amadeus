@@ -7,10 +7,10 @@ import { test } from 'node:test';
 
 function fixture(t) {
   const parent = path.resolve(tmpdir());
-  const root = mkdtempSync(path.join(parent, 'tina-tasks-'));
+  const root = mkdtempSync(path.join(parent, 'amadeus-tasks-'));
   t.after(() => {
     assert.equal(path.dirname(root), parent);
-    assert.ok(path.basename(root).startsWith('tina-tasks-'));
+    assert.ok(path.basename(root).startsWith('amadeus-tasks-'));
     rmSync(root, { recursive: true, force: true });
   });
   mkdirSync(path.join(root, 'scripts'));
@@ -63,28 +63,28 @@ await writeFile(new URL('./dist/assets/app.js', import.meta.url), 'new asset');
 });
 
 const realSentinels = {
-  TINA_ENGINE: 'dsh',
-  TINA_DSH_ACCEPTANCE_CONFIG: 'offline-test://must-not-open-acceptance-config',
-  TINA_DSH_ACCEPTANCE_TOOLS: '1',
-  TINA_DSH_BIN: 'offline-test://must-not-launch-dsh',
-  TINA_REAL_DSH_CONFIG: 'offline-test://must-not-open-real-runner-config',
-  TINA_OFFLINE_SENTINEL: 'ordinary-environment-preserved',
+  AMADEUS_ENGINE: 'dsh',
+  AMADEUS_DSH_ACCEPTANCE_CONFIG: 'offline-test://must-not-open-acceptance-config',
+  AMADEUS_DSH_ACCEPTANCE_TOOLS: '1',
+  AMADEUS_DSH_BIN: 'offline-test://must-not-launch-dsh',
+  AMADEUS_REAL_DSH_CONFIG: 'offline-test://must-not-open-real-runner-config',
+  AMADEUS_OFFLINE_SENTINEL: 'ordinary-environment-preserved',
 };
 
 test('Go test tasks pass only offline engine settings into each controlled module', (t) => {
   const { write, run } = fixture(t);
-  for (const directory of ['services/control-plane', 'packages/protocol', 'services/tinad']) {
+  for (const directory of ['services/control-plane', 'packages/protocol', 'services/amadeusd']) {
     write(directory + '/go.mod', 'module example.test/offline\n\ngo 1.24.0\n');
     write(
       directory + '/offline_test.go',
       `package offline
 import ("os"; "strings"; "testing")
 func TestOfflineEnvironment(t *testing.T) {
-  if os.Getenv("TINA_ENGINE") != "fake" { t.Errorf("real engine leaked into Go test child") }
-  for _, key := range []string{"TINA_DSH_ACCEPTANCE_CONFIG", "TINA_DSH_ACCEPTANCE_TOOLS", "TINA_DSH_BIN", "TINA_REAL_DSH_CONFIG"} {
+  if os.Getenv("AMADEUS_ENGINE") != "fake" { t.Errorf("real engine leaked into Go test child") }
+  for _, key := range []string{"AMADEUS_DSH_ACCEPTANCE_CONFIG", "AMADEUS_DSH_ACCEPTANCE_TOOLS", "AMADEUS_DSH_BIN", "AMADEUS_REAL_DSH_CONFIG"} {
     if _, set := os.LookupEnv(key); set { t.Errorf("real acceptance switch leaked: %s", key) }
   }
-  if os.Getenv("TINA_OFFLINE_SENTINEL") != "ordinary-environment-preserved" { t.Error("ordinary environment was lost") }
+  if os.Getenv("AMADEUS_OFFLINE_SENTINEL") != "ordinary-environment-preserved" { t.Error("ordinary environment was lost") }
   if !strings.HasSuffix(os.Getenv("PATH"), ${JSON.stringify(process.env.PATH ?? '')}) { t.Error("ordinary PATH was lost") }
 }
 `,
@@ -94,7 +94,7 @@ func TestOfflineEnvironment(t *testing.T) {
     environment: { ...realSentinels, GOWORK: 'off', GOPROXY: 'off', GOSUMDB: 'off', GOTOOLCHAIN: 'local' },
   });
   assert.equal(result.status, 0, result.stdout + result.stderr);
-  for (const directory of ['services/control-plane', 'packages/protocol', 'services/tinad']) {
+  for (const directory of ['services/control-plane', 'packages/protocol', 'services/amadeusd']) {
     assert.ok(result.stdout.includes('-C ' + directory + ' test'), result.stdout);
   }
 });
@@ -107,11 +107,11 @@ test('Node test task isolates inherited real switches and forwards targeted test
     `import assert from 'node:assert/strict';
 import { test } from 'node:test';
 test('offline environment case', () => {
-  assert.equal(process.env.TINA_ENGINE, 'fake');
-  for (const name of ['TINA_DSH_ACCEPTANCE_CONFIG', 'TINA_DSH_ACCEPTANCE_TOOLS', 'TINA_DSH_BIN', 'TINA_REAL_DSH_CONFIG']) {
+  assert.equal(process.env.AMADEUS_ENGINE, 'fake');
+  for (const name of ['AMADEUS_DSH_ACCEPTANCE_CONFIG', 'AMADEUS_DSH_ACCEPTANCE_TOOLS', 'AMADEUS_DSH_BIN', 'AMADEUS_REAL_DSH_CONFIG']) {
     assert.equal(process.env[name], undefined, name);
   }
-  assert.equal(process.env.TINA_OFFLINE_SENTINEL, 'ordinary-environment-preserved');
+  assert.equal(process.env.AMADEUS_OFFLINE_SENTINEL, 'ordinary-environment-preserved');
   assert.equal(process.env.PATH, ${JSON.stringify(process.env.PATH)});
 });
 test('unselected case', () => assert.fail('test name filter was not forwarded'));
@@ -130,7 +130,7 @@ test('clean removes only build outputs, preserves project data, and can run twic
   for (const name of ['.build/control-plane', 'services/control-plane/web/index.html', 'apps/web/dist/index.html']) {
     write(name, 'build output');
   }
-  const preserved = ['.tina/control-plane.db', 'services/control-plane/main.go', 'apps/web/src/main.tsx'];
+  const preserved = ['.amadeus/control-plane.db', 'services/control-plane/main.go', 'apps/web/src/main.tsx'];
   for (const name of preserved) write(name, 'preserve');
 
   for (let attempt = 0; attempt < 2; attempt++) {

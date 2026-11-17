@@ -139,7 +139,7 @@ async function posting(h) {
   const rejectedBody = '`' + rejectedText + '`';
   const created = await h.create(
     '真实 dsh 发帖工具与提问接续',
-    `@${h.agents[0].name} 记住校验串 ${nonce}，本轮不要在回复、Post、文件或工具参数中公开它，之后我会问你。依据输入 tools.post.instructions，实际调用 TINA_POST_COMMAND / TINA_INVOCATION_FILE 发帖。按下面顺序做四次独立的原生终端工具调用，每次收到工具结果后才能进行下一次：\n1. --id progress-op，正文“已读取 Thread 背景。”\n2. --id invalid-op，正文为 ${rejectedBody}（只发送代码内的正文，不带反引号）；应返回 invalid_argument。读取本次错误后才能继续。\n3. --id corrected-op，正文“已根据本轮工具错误修正。”\n4. --id question-op，正文“请选择蓝色或绿色，回答时请提及我的临时名字。”\n不能用脚本或并行调用预先安排多次操作；失败修正须用新ID。使用 ${JSON.stringify(h.config.shell.executable)} (${h.config.shell.kind})，不得使用 powershell.exe、直接HTTP或其他身份。四次调用后正常结束本轮，给出简短非空最终回复，说明等待颜色回答；最终回复不含校验串、提及或工具日志。不要再发额外Post。`,
+    `@${h.agents[0].name} 记住校验串 ${nonce}，本轮不要在回复、Post、文件或工具参数中公开它，之后我会问你。依据输入 tools.post.instructions，实际调用 AMADEUS_POST_COMMAND / AMADEUS_INVOCATION_FILE 发帖。按下面顺序做四次独立的原生终端工具调用，每次收到工具结果后才能进行下一次：\n1. --id progress-op，正文“已读取 Thread 背景。”\n2. --id invalid-op，正文为 ${rejectedBody}（只发送代码内的正文，不带反引号）；应返回 invalid_argument。读取本次错误后才能继续。\n3. --id corrected-op，正文“已根据本轮工具错误修正。”\n4. --id question-op，正文“请选择蓝色或绿色，回答时请提及我的临时名字。”\n不能用脚本或并行调用预先安排多次操作；失败修正须用新ID。使用 ${JSON.stringify(h.config.shell.executable)} (${h.config.shell.kind})，不得使用 powershell.exe、直接HTTP或其他身份。四次调用后正常结束本轮，给出简短非空最终回复，说明等待颜色回答；最终回复不含校验串、提及或工具日志。不要再发额外Post。`,
   );
   const work = created.posts[0].work;
   assert.ok(!created.participants.some((participant) => participant.name === invalidTarget));
@@ -186,7 +186,7 @@ async function stopResume(h) {
   const command = nodeToolCommand(h.config, program);
   const created = await h.create(
     '真实受管工具停止与原生恢复',
-    `@${h.agents[0].name} 记住校验串 ${nonce}，不要在任何回复、Post、文件或工具参数中公开它，之后我会问你。${toolInstructions(h, command)}\n这条命令会写入标记和该受管进程的原生PID，再前台等待。只做这一次工具调用，不要后台运行，不要提前结束，不要替换为反复短任务，不要调用发帖工具。保持等待，由用户从Tina停止本轮，不要自行发布最终完成回复。`,
+    `@${h.agents[0].name} 记住校验串 ${nonce}，不要在任何回复、Post、文件或工具参数中公开它，之后我会问你。${toolInstructions(h, command)}\n这条命令会写入标记和该受管进程的原生PID，再前台等待。只做这一次工具调用，不要后台运行，不要提前结束，不要替换为反复短任务，不要调用发帖工具。保持等待，由用户从Amadeus停止本轮，不要自行发布最终完成回复。`,
   );
   const work = created.posts[0].work;
   const first = await h.wait(() => {

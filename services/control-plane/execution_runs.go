@@ -6,8 +6,8 @@ import (
 	"log"
 	"time"
 
-	p "github.com/Cosss7/tina/packages/protocol"
-	"github.com/Cosss7/tina/services/control-plane/internal/project"
+	p "github.com/Cosss7/amadeus/packages/protocol"
+	"github.com/Cosss7/amadeus/services/control-plane/internal/project"
 )
 
 func (a *API) attachNodeExecution(ctx context.Context, peer *executionPeer) error {

@@ -5,7 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 
-	p "github.com/Cosss7/tina/packages/protocol"
+	p "github.com/Cosss7/amadeus/packages/protocol"
 )
 
 func setCanStop(ctx context.Context, q queryer, work *Work) error {

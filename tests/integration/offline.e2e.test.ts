@@ -14,7 +14,7 @@ test('无项目的节点可上线，掉线后三秒内标记离线且配置仍�
   const port = await freePort();
   const control = await env.startControl(port);
   assert.deepEqual((await json<State>(control.base, '/api/state')).projects, []);
-  const filename = path.join(env.directory, 'tinad.json');
+  const filename = path.join(env.directory, 'amadeusd.json');
   const nodeId = 'e2e-node';
   const token = 'offline-test-private-token-with-32-characters';
   writeFileSync(
@@ -23,7 +23,7 @@ test('无项目的节点可上线，掉线后三秒内标记离线且配置仍�
       nodeId,
       name: '端到端节点',
       token,
-      url: `ws://127.0.0.1:${port}/ws/tinad`,
+      url: `ws://127.0.0.1:${port}/ws/amadeusd`,
       database: path.join(env.directory, 'journal.db'),
       maxConcurrent: 2,
       roots: [env.directory],
@@ -31,7 +31,7 @@ test('无项目的节点可上线，掉线后三秒内标记离线且配置仍�
     }),
   );
   await json(control.base, '/api/nodes/enroll', { nodeId, name: '端到端节点', token });
-  const node = env.launch(env.binary('tinad'), ['-config', filename]);
+  const node = env.launch(env.binary('amadeusd'), ['-config', filename]);
   const online = await waitFor(async () => {
     if (node.failure()) throw node.failure();
     if (node.child.exitCode !== null) throw new Error(node.log());

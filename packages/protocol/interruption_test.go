@@ -4,7 +4,7 @@ import (
 	"testing"
 	"time"
 
-	p "github.com/Cosss7/tina/packages/protocol"
+	p "github.com/Cosss7/amadeus/packages/protocol"
 )
 
 func TestSessionNotCreatedRequiresExplicitContradictionFreeEvidence(t *testing.T) {

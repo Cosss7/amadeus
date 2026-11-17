@@ -14,10 +14,10 @@ const association = (...ids) =>
 
 function fixture(t, vision = story('US-001'), files = {}) {
   const temporaryRoot = resolve(tmpdir());
-  const root = mkdtempSync(join(temporaryRoot, 'tina-doc-check-'));
+  const root = mkdtempSync(join(temporaryRoot, 'amadeus-doc-check-'));
   t.after(() => {
     assert.equal(dirname(root), temporaryRoot);
-    assert.ok(basename(root).startsWith('tina-doc-check-'));
+    assert.ok(basename(root).startsWith('amadeus-doc-check-'));
     rmSync(root, { recursive: true, force: true });
   });
   const initialization = spawnSync('git', ['init', '--quiet'], { cwd: root, encoding: 'utf8' });

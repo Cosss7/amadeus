@@ -21,7 +21,7 @@ const root = fileURLToPath(new URL('../..', import.meta.url));
 const entry = path.join(root, 'scripts', 'real-dsh', 'main.mjs');
 
 function fixture(t) {
-  const directory = mkdtempSync(path.join(os.tmpdir(), 'tina-real-dsh-contract-'));
+  const directory = mkdtempSync(path.join(os.tmpdir(), 'amadeus-real-dsh-contract-'));
   t.after(() => {
     assert.ok(path.resolve(directory).startsWith(path.resolve(os.tmpdir()) + path.sep));
     rmSync(directory, { recursive: true, force: true });
@@ -50,8 +50,8 @@ test('real entry requires explicit configuration even with inherited legacy opt-
     windowsHide: true,
     env: {
       ...process.env,
-      TINA_DSH_ACCEPTANCE_CONFIG: '/must-not-read-private-config',
-      TINA_DSH_ACCEPTANCE_TOOLS: '1',
+      AMADEUS_DSH_ACCEPTANCE_CONFIG: '/must-not-read-private-config',
+      AMADEUS_DSH_ACCEPTANCE_TOOLS: '1',
     },
   });
   assert.equal(result.status, 2);
@@ -61,7 +61,7 @@ test('real entry requires explicit configuration even with inherited legacy opt-
   assert.doesNotMatch(result.stdout, /ENOENT|must-not-read-private-config/);
 });
 
-test('listing has no live dependency and describes Tina input counts', () => {
+test('listing has no live dependency and describes Amadeus input counts', () => {
   const result = spawnSync(process.execPath, [entry, '--list'], { encoding: 'utf8', windowsHide: true });
   assert.equal(result.status, 0, result.stderr);
   const output = JSON.parse(result.stdout);
@@ -158,7 +158,7 @@ test('preflight checks files without launching the configured program or reading
   mkdirSync(path.join(env.home, '.credentials.yaml'));
   mkdirSync(path.join(env.directory, '.build'));
   const extension = process.platform === 'win32' ? '.exe' : '';
-  for (const name of ['control-plane', 'tinad'])
+  for (const name of ['control-plane', 'amadeusd'])
     writeFileSync(path.join(env.directory, '.build', name + extension), 'not executed');
   const result = preflight(validateConfiguration(env.config), env.directory);
   assert.equal(result.status, 'ready', JSON.stringify(result));
@@ -366,7 +366,10 @@ test('native evidence checks actual adapter defaults when options are omitted', 
 });
 
 test('posting evidence requires the actual tool error before the next correction call', () => {
-  const call = (id) => ({ type: 'tool/call', data: { callId: id, arguments: { command: `tinad post --id ${id}` } } });
+  const call = (id) => ({
+    type: 'tool/call',
+    data: { callId: id, arguments: { command: `amadeusd post --id ${id}` } },
+  });
   const result = {
     type: 'tool/result',
     data: {
@@ -382,7 +385,7 @@ test('posting evidence requires the actual tool error before the next correction
   };
   const span = [call('progress-op'), call('invalid-op'), result, assistant, call('corrected-op'), call('question-op')];
   const operations = [
-    { request: { body: '@tina-missing-target continue' }, result: { failure: { code: 'invalid_argument' } } },
+    { request: { body: '@amadeus-missing-target continue' }, result: { failure: { code: 'invalid_argument' } } },
   ];
   verifyPostingFeedback(span, operations);
   assert.throws(() => verifyPostingFeedback([span[0], span[1], span[4], result, span[5]], operations), /return before/);

@@ -141,7 +141,7 @@ export function preflight(config, root) {
     issues.push('dsh.home directory does not exist');
   }
   const extension = process.platform === 'win32' ? '.exe' : '';
-  for (const name of ['control-plane', 'tinad']) {
+  for (const name of ['control-plane', 'amadeusd']) {
     try {
       if (!statSync(path.join(root, '.build', name + extension)).isFile()) issues.push(`Build ${name} first`);
     } catch {
@@ -149,7 +149,7 @@ export function preflight(config, root) {
     }
   }
   const windowsGit = path.join(process.env.ProgramFiles || 'C:/Program Files', 'Git', 'cmd', 'git.exe');
-  const git = resolveExecutable(process.env.TINA_GIT_BIN || (process.platform === 'win32' ? windowsGit : 'git'));
+  const git = resolveExecutable(process.env.AMADEUS_GIT_BIN || (process.platform === 'win32' ? windowsGit : 'git'));
   if (!git) issues.push('Git executable was not found');
   return { status: issues.length ? 'not-ready' : 'ready', issues, git };
 }

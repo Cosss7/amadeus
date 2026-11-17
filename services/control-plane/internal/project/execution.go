@@ -8,7 +8,7 @@ import (
 	"fmt"
 	"reflect"
 
-	p "github.com/Cosss7/tina/packages/protocol"
+	p "github.com/Cosss7/amadeus/packages/protocol"
 )
 
 func (s *Service) Run(ctx context.Context, runID string) (Run, error) {

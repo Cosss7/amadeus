@@ -227,15 +227,15 @@ export async function executionFixture(t: TestContext, label: string, maxConcurr
     repository,
     nodeId,
   });
-  const configPath = path.join(env.directory, 'tinad.json');
-  const nodeDatabase = path.join(env.directory, 'tinad.db');
+  const configPath = path.join(env.directory, 'amadeusd.json');
+  const nodeDatabase = path.join(env.directory, 'amadeusd.db');
   writeFileSync(
     configPath,
     JSON.stringify({
       nodeId,
       name: 'Execution fixture',
       token,
-      url: `ws://127.0.0.1:${port}/ws/tinad`,
+      url: `ws://127.0.0.1:${port}/ws/amadeusd`,
       database: nodeDatabase,
       maxConcurrent,
       roots: [env.directory],
@@ -249,7 +249,7 @@ export async function executionFixture(t: TestContext, label: string, maxConcurr
   const nodePosts = () => readBodies<NodeAgentPost>(nodeDatabase, 'agent_post');
   const stops = () => readBodies<WorkStop>(controlDatabase, 'work_stop');
   const startNode = async () => {
-    const node = env.launch(env.binary('tinad'), ['-config', configPath]);
+    const node = env.launch(env.binary('amadeusd'), ['-config', configPath]);
     await waitFor(
       async () => {
         assertRunning(node);

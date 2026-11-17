@@ -3,8 +3,9 @@ import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 
 export function git(directory: string, ...args: string[]): string {
-  let executable = process.env.TINA_GIT_BIN;
-  if (executable && !path.isAbsolute(executable)) throw new Error('TINA_GIT_BIN must be an absolute executable path');
+  let executable = process.env.AMADEUS_GIT_BIN;
+  if (executable && !path.isAbsolute(executable))
+    throw new Error('AMADEUS_GIT_BIN must be an absolute executable path');
   if (!executable && process.platform === 'win32') {
     const candidate = path.join(process.env.ProgramFiles || 'C:/Program Files', 'Git', 'cmd', 'git.exe');
     if (existsSync(candidate)) executable = candidate;
@@ -26,14 +27,14 @@ export function git(directory: string, ...args: string[]): string {
 export function initializeRepository(directory: string): string {
   mkdirSync(directory, { recursive: true });
   git(directory, 'init', '-q', '--template=');
-  git(directory, 'config', 'user.name', 'Tina Test');
-  git(directory, 'config', 'user.email', 'tina-test@example.invalid');
+  git(directory, 'config', 'user.name', 'Amadeus Test');
+  git(directory, 'config', 'user.email', 'amadeus-test@example.invalid');
   git(directory, 'config', 'core.autocrlf', 'false');
   const hooks = path.join(directory, '.git', 'disabled-hooks');
   mkdirSync(hooks, { recursive: true });
   git(directory, 'config', 'core.hooksPath', hooks);
   writeFileSync(path.join(directory, 'tracked.txt'), 'committed baseline\n');
-  writeFileSync(path.join(directory, '.gitignore'), '.tina/\n');
+  writeFileSync(path.join(directory, '.gitignore'), '.amadeus/\n');
   git(directory, 'add', '-f', 'tracked.txt', '.gitignore');
   git(
     directory,

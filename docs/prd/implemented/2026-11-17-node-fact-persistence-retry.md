@@ -28,8 +28,8 @@
 
 ## 验收记录
 
-2026-11-17 完成。正式 [Go 回归](../../../services/tinad/internal/runtime/terminal_persistence_test.go) 先复现原实现的两种保存故障，再验证自动补存、Submit/Create/Resume 计数、首次快照保留、正常关闭排空、持续故障报错与重启边界。停止先放行后新实例开工时，旧终态不关闭新实例或采集其工作区；turn 取消复用原实例、事件通道背压及关闭阶段新清理证明写入失败均通过。
+2026-11-17 完成。正式 [Go 回归](../../../services/amadeusd/internal/runtime/terminal_persistence_test.go) 先复现原实现的两种保存故障，再验证自动补存、Submit/Create/Resume 计数、首次快照保留、正常关闭排空、持续故障报错与重启边界。停止先放行后新实例开工时，旧终态不关闭新实例或采集其工作区；turn 取消复用原实例、事件通道背压及关闭阶段新清理证明写入失败均通过。
 
 [进程验收](../../../tests/integration/fact-persistence.e2e.test.ts) 的三例均先确认旧实现失败。修复后两个保存故障解除即自动发布原回复且只保留一个原命令，下一项按 FIFO 完成；持续故障时私有 stopping 触发有界退出，日志明确报告未保存事实且退出码非零，不伪造最终 Post 或完成。
 
-`services/tinad` 全模块、三个真实进程场景、`pnpm format`、`pnpm run format:check` 及完整 `pnpm verify` 全部通过。沿用线协议 v7、节点库格式 6，未增加迁移兼容。
+`services/amadeusd` 全模块、三个真实进程场景、`pnpm format`、`pnpm run format:check` 及完整 `pnpm verify` 全部通过。沿用线协议 v7、节点库格式 6，未增加迁移兼容。

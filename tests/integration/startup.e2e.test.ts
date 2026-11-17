@@ -15,7 +15,7 @@ test('统一启动与新项目授权不改注册配置，不扩大 roots，重�
   const env = fixture(t, 'startup');
   const port = await freePort();
   const base = `http://127.0.0.1:${port}`;
-  const configPath = path.join(env.directory, 'tinad.json');
+  const configPath = path.join(env.directory, 'amadeusd.json');
   const repository = path.resolve(ROOT);
   const start = () =>
     env.launch(process.execPath, [

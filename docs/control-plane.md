@@ -12,11 +12,11 @@
 
 ## 数据与事务
 
-SQLite 启用 WAL、外键及 busy timeout，单连接顺序处理事务。数据库以 application_id=TINA、user_version=10 标识当前格式；仅接受空库或当前格式，不提供旧数据导入或结构升级。
+SQLite 启用 WAL、外键及 busy timeout，单连接顺序处理事务。数据库以 application_id=AMAD、user_version=10 标识当前格式；仅接受空库或当前格式，不提供旧数据导入或结构升级。
 
 表为 `registered_agent`、`project`、`node_identity`、`thread`、`post`、`participant`、`session`、`work`、`work_stop`、`workspace`、`workspace_attempt`、`execution_run`、`execution_fact`、`execution_message` 和 `agent_post_operation`。注册记录由 `(owner_id,name)` 唯一约束保证不被同名创建覆盖。关联字段与完整 JSON body 同事务保存，节点登记不写入用户注册配置。
 
-控制面与 tinad 执行日志分别标识归属，不能交换使用。启动与路径见 [使用说明](../README.md)。
+控制面与 amadeusd 执行日志分别标识归属，不能交换使用。启动与路径见 [使用说明](../README.md)。
 
 ## Thread 与 Post
 
@@ -48,9 +48,9 @@ CommonMark 代码、邮箱和转义中的普通 `@` 不计作提及。正文允�
 
 节点通过控制面主机的 `POST /api/nodes/enroll` 登记 ID、名称和私有 token；控制面仅保存 token 的 SHA-256 摘要。相同 ID 的不同 token 被拒绝。CLI 传 `local:true` 保存默认本机节点，手动 `-enroll-config` 不设置默认本机身份。
 
-tinad 连接 `/ws/tinad`，携带 `Authorization: Bearer ...` 与 `X-Tina-Node`。首帧上报身份、引擎 Probe 结果和 `projects:[{id,repository}]`。每项项目授权必须与控制面已有项目的节点和仓库标识一致；节点登记不创建项目、不注册或修改 Agent。
+amadeusd 连接 `/ws/amadeusd`，携带 `Authorization: Bearer ...` 与 `X-Amadeus-Node`。首帧上报身份、引擎 Probe 结果和 `projects:[{id,repository}]`。每项项目授权必须与控制面已有项目的节点和仓库标识一致；节点登记不创建项目、不注册或修改 Agent。
 
-CLI 只同步绑定本机且实际路径处于既有 roots 内的项目授权；其他节点、根外或链接越界的仓库不会被自动授权。tinad 的真实目录和 roots 检查见 [本机授权](tinad.md#本机授权与配置)。
+CLI 只同步绑定本机且实际路径处于既有 roots 内的项目授权；其他节点、根外或链接越界的仓库不会被自动授权。amadeusd 的真实目录和 roots 检查见 [本机授权](amadeusd.md#本机授权与配置)。
 
 连接成功登记后处理同一节点的心跳及对应工作区结果。节点在线和 ready 取决于当前认证连接，控制面重启后恢复登记信息但保持离线，直到节点重连。迟到的旧连接不能下线或续活新连接。
 
@@ -92,7 +92,7 @@ WebSocket 接通登记、心跳、独立工作区准备、Agent 派发、Receipt
 
 迟到的真实 completed 仍按原 Run 发布最终 Post，可将已停止 Work 结算为完成，但不覆盖后续 Run 或解除其占用。取消结果通过显式 SessionNotCreated 及无句柄、无接纳、无既存会话等证据，证明本次尚未创建并解除该次派发的保守存在标记；接纳阶段实例名不能作为证明。明确未创建的拒绝按派发规则核对，已存在的原生会话继续使用原句柄。
 
-详情中的 canStop 从该 Work 的实际占用及停止记录派生。Web 在原触发 Post 旁显示取消、停止、已停止或停止待确认；节点离线时显示等待连接后停止。queued 根据已有节点、工作区和前序工作状态说明等待原因，缺少确切信息时显示等待处理。已发布正文、文件和其他排队项保留，不新增执行详情或历史工作列表。可靠性规则见 [执行协议](execution-protocol.md) 与 [tinad](tinad.md)。
+详情中的 canStop 从该 Work 的实际占用及停止记录派生。Web 在原触发 Post 旁显示取消、停止、已停止或停止待确认；节点离线时显示等待连接后停止。queued 根据已有节点、工作区和前序工作状态说明等待原因，缺少确切信息时显示等待处理。已发布正文、文件和其他排队项保留，不新增执行详情或历史工作列表。可靠性规则见 [执行协议](execution-protocol.md) 与 [amadeusd](amadeusd.md)。
 
 ## HTTP API
 
@@ -113,6 +113,6 @@ WebSocket 接通登记、心跳、独立工作区准备、Agent 派发、Receipt
 | `POST /api/threads/{id}/works/{workId}/cancel` | `{}` 事务取消仍为 queued 且无占用的单项 Work，重复取消返回原状态；已领取返回冲突 |
 | `POST /api/threads/{id}/works/{workId}/stop` | `{}` 持久停止当前 Work，返回含 stopId/canStop 的当前 Work；跨 Thread 拒绝，重复操作复用原停止身份 |
 | `POST /api/nodes/enroll` | `{nodeId,name,token,local?}` 本机管理入口登记节点 |
-| `GET /ws/tinad` | 已登记节点的执行协议连接，处理工作区准备、派发和持久执行事实 |
+| `GET /ws/amadeusd` | 已登记节点的执行协议连接，处理工作区准备、派发和持久执行事实 |
 
 写请求拒绝未知字段、非对象及多个 JSON 值，正文上限 1 MiB。错误使用 `{error:{code,message}}`，区分参数错误、名称冲突、记录不存在及内部错误。旧看板、卡片、计划、审批、Task Thread、报告和交付 API 不再提供。

@@ -3,13 +3,13 @@ package protocol_test
 import (
 	"testing"
 
-	p "github.com/Cosss7/tina/packages/protocol"
+	p "github.com/Cosss7/amadeus/packages/protocol"
 )
 
 func TestDeliveryAndWorkspaceRoundTrip(t *testing.T) {
 	r := result()
 	r.Stop = &p.StopEvidence{Mode: p.InterruptNone, ActivityStopped: true, Root: p.ExitNotApplicable, Workload: p.ExitNotApplicable}
-	r.Delivery = &p.Delivery{WorkspaceID: "task", Repository: "/repo", Cwd: "/repo/.tina/worktrees/task", BaseRevision: "abc", Diff: "diff", Artifacts: []p.DeliveryArtifact{{Name: "validation.txt", MediaType: "text/plain", Data: []byte("ok")}}}
+	r.Delivery = &p.Delivery{WorkspaceID: "task", Repository: "/repo", Cwd: "/repo/.amadeus/worktrees/task", BaseRevision: "abc", Diff: "diff", Artifacts: []p.DeliveryArtifact{{Name: "validation.txt", MediaType: "text/plain", Data: []byte("ok")}}}
 	encoded, err := p.Encode("result", r)
 	if err != nil {
 		t.Fatal(err)

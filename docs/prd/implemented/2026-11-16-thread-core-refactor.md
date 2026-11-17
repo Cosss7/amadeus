@@ -13,7 +13,7 @@
 - [存储结构](../../../services/control-plane/internal/project/store.go) 已保存用户注册、项目、Thread/Post、参与者、逻辑 Session、Work 及内部 Run/Activity、输入快照、事实事务和原生句柄关联；已接通实际派发、故障核实、最终回复发布、同会话修正和工作结算。
 - [配置入口](../../../services/control-plane/internal/project/service.go) 维护不可修改的用户注册及独立项目执行配置，旧 Task、计划、审批与项目 Agent 业务入口随之移除。
 - [节点连接](../../../services/control-plane/execution.go) 已接通认证、项目仓库授权登记、心跳、独立工作区准备、Agent 派发、执行事实持久确认和断线重启核实。
-- [tinad 执行管理](../../../services/tinad/internal/runtime/runtime.go) 在结果回传后关闭会话运行实例，工作区快照采集也会关闭实例；后续接续必须处理真实原生会话恢复，不能更换会话冒充接续。
+- [amadeusd 执行管理](../../../services/amadeusd/internal/runtime/runtime.go) 在结果回传后关闭会话运行实例，工作区快照采集也会关闭实例；后续接续必须处理真实原生会话恢复，不能更换会话冒充接续。
 - [本机配置同步](../../../apps/cli/src/local-node.ts) 仅维护既有 roots 内、绑定本机的项目仓库授权，不改写用户注册配置。
 
 不考虑任何数据、数据库结构、HTTP API、执行协议或配置的迁移兼容性。直接替换旧模型和入口，删除导入、旧协议读取、双套业务及历史配置升级逻辑。
@@ -22,7 +22,7 @@
 
 ### 组件边界
 
-继续使用 Go 控制面、Go tinad 和现有 Web/CLI。控制面维护用户注册、项目、Thread、Post、参与者和工作队列；tinad 管理本机工作区、引擎会话、输入和执行事实。
+继续使用 Go 控制面、Go amadeusd 和现有 Web/CLI。控制面维护用户注册、项目、Thread、Post、参与者和工作队列；amadeusd 管理本机工作区、引擎会话、输入和执行事实。
 
 引擎实现与节点身份、机器授权、进程监管、持久回传、去重、取消和未知结果核实继续作为通用执行能力使用。旧 plan/report/discussion 控制面业务已移除，新的统一工作链路已接通。
 
@@ -55,7 +55,7 @@ Work、Run 等执行记录用于派发、去重、恢复与排错，不据此新
 
 ### 工作区与会话协议
 
-Thread 保存后的工作区准备独立于模型执行。增加对应的持久请求与准备结果关联，以 Thread 的稳定工作区身份调用 tinad。失败和重试不重新创建 Thread，也不替换已存在的工作区。
+Thread 保存后的工作区准备独立于模型执行。增加对应的持久请求与准备结果关联，以 Thread 的稳定工作区身份调用 amadeusd。失败和重试不重新创建 Thread，也不替换已存在的工作区。
 
 节点登记报告身份、可用引擎和机器授权，用户注册配置由控制面维护；登记与启动同步不创建、改写注册配置。派发保留 Thread、参与者、工作、Run、会话与实例之间的明确关联。
 
@@ -63,7 +63,7 @@ Thread 保存后的工作区准备独立于模型执行。增加对应的持久�
 
 ### 统一发布与错误反馈
 
-Agent 主动 Post 使用薄的 Tina 发帖 CLI，由执行环境提供当前参与者的调用身份，交由控制面执行统一发布事务，并将成功或校验错误返回原工具调用。4A 已用真实 dsh 验证该通道；普通助手文本或工具日志不作为主动 Post。
+Agent 主动 Post 使用薄的 Amadeus 发帖 CLI，由执行环境提供当前参与者的调用身份，交由控制面执行统一发布事务，并将成功或校验错误返回原工具调用。4A 已用真实 dsh 验证该通道；普通助手文本或工具日志不作为主动 Post。
 
 引擎本轮正常结束时，最终回复由控制面走同一发布入口。合法回复落为正式 Post，并按提及派生下一项工作；非法回复保存拒绝结果，生成对原会话的校验反馈输入，不落正式 Post、不触发被提及对象。
 
@@ -91,9 +91,9 @@ Agent 主动 Post 使用薄的 Tina 发帖 CLI，由执行环境提供当前参�
 
 2026-11-16 使用 dsh `0.2.2-rc.1`、sdk-minimal profile 与真实 deepseek-flash 模型，在隔离仓库、数据库和原生持久目录完成五次输入。两个用户注册均选择 dsh，引擎选项分别采用 maxTokens=1024、1536；同一注册名两次邀请产生 dsh-anna、dsh-bruce，另一份注册产生 helper-anna。三名参与者的逻辑及原生会话各自独立，持续共用同一 Thread worktree；helper 实际读取了第一名参与者通过工具写入的文件。
 
-控制面与 tinad 正常退出后，使用相同数据库和原生目录重新启动，分别提及原来的两名参与者。两者沿用原 Participant、Session、nativeId、metadata 和工作区，产生新的实例，并正确回忆各自的随机校验值；核对新冻结输入全文不包含对应旧值，确认答案来自原生历史。排队期间的普通 Post 纳入后续开工背景，已冻结输入保持不变，接续使用增量正式 Post。
+控制面与 amadeusd 正常退出后，使用相同数据库和原生目录重新启动，分别提及原来的两名参与者。两者沿用原 Participant、Session、nativeId、metadata 和工作区，产生新的实例，并正确回忆各自的随机校验值；核对新冻结输入全文不包含对应旧值，确认答案来自原生历史。排队期间的普通 Post 纳入后续开工背景，已冻结输入保持不变，接续使用增量正式 Post。
 
-直接核对三份原生 JSONL：只有五条用户来源的实际输入，每条与对应 Dispatch.Input 完全相同；五轮最后根助手文本与 Result.Output、正式 Post.Body 逐字一致，作者与 FinalPostID 准确。原生 request/header 中的 provider、model、reasoningEffort、maxTokens 与对应注册及冻结配置一致，证明独立配置实际传到引擎。SDK 自身的 runtime-context 记录单独存在，不计作 Tina 重复输入。
+直接核对三份原生 JSONL：只有五条用户来源的实际输入，每条与对应 Dispatch.Input 完全相同；五轮最后根助手文本与 Result.Output、正式 Post.Body 逐字一致，作者与 FinalPostID 准确。原生 request/header 中的 provider、model、reasoningEffort、maxTokens 与对应注册及冻结配置一致，证明独立配置实际传到引擎。SDK 自身的 runtime-context 记录单独存在，不计作 Amadeus 重复输入。
 
 对照官方发布 tag 的协议，修正最后空助手文本回退和首个 turn/end 提前结算的问题：等待 session/wait，按响应在线序中的位置冻结根会话结果，忽略子会话及迟到响应；无法证明结束时保持 Unknown。离线协议进程覆盖多轮原生工作、最后空文本、子会话隔离、响应前后消息、等待失败及旧响应不能结束新 Activity。真实 opt-in 测试移除旧结构化报告与旧 SDK 分支。
 
@@ -127,7 +127,7 @@ Chrome 验证原 Post 旁的取消与停止、进展和草稿保留、停止确�
 
 ## 验收条件
 
-1. build、start、demo 和 verify 的实际入口只使用新的控制面业务与 Go tinad，不再依赖三个旧 TS 包、H0 导入、旧协议读取或旧配置升级。
+1. build、start、demo 和 verify 的实际入口只使用新的控制面业务与 Go amadeusd，不再依赖三个旧 TS 包、H0 导入、旧协议读取或旧配置升级。
 2. 用户注册的多个 dsh Agent 配置独立；启动、项目创建与节点重连不改写注册配置。用户可以创建和查看注册，首版没有修改、停用或删除行为。
 3. 同一个已注册 dsh 多次参与 Thread 时，产生不同临时名和真实工作会话；后续临时名始终接续原绑定，工作区在同 Thread 内复用。
 4. 用户和 Agent Post 统一校验。主动发帖及最终回复发布失败时，原会话收到错误并继续修正；拒绝正文不形成正式 Post，也不派生目标工作。

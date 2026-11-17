@@ -10,10 +10,10 @@ const stream = (...events) => events.map((event) => JSON.stringify(event)).join(
 
 function fixture(t) {
   const parent = path.resolve(tmpdir());
-  const root = mkdtempSync(path.join(parent, 'tina-go-failures-'));
+  const root = mkdtempSync(path.join(parent, 'amadeus-go-failures-'));
   t.after(() => {
     assert.equal(path.dirname(root), parent);
-    assert.ok(path.basename(root).startsWith('tina-go-failures-'));
+    assert.ok(path.basename(root).startsWith('amadeus-go-failures-'));
     rmSync(root, { recursive: true, force: true });
   });
   const write = (name, content) => {

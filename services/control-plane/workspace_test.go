@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
-	p "github.com/Cosss7/tina/packages/protocol"
-	"github.com/Cosss7/tina/services/control-plane/internal/project"
+	p "github.com/Cosss7/amadeus/packages/protocol"
+	"github.com/Cosss7/amadeus/services/control-plane/internal/project"
 	"github.com/coder/websocket"
 )
 
@@ -31,7 +31,7 @@ func TestWorkspaceConnectionPersistsResultsBeforeAcknowledgement(t *testing.T) {
 	}
 	connect := func() *websocket.Conn {
 		t.Helper()
-		conn, _, err := websocket.Dial(ctx, strings.Replace(server.URL, "http", "ws", 1)+"/ws/tinad", &websocket.DialOptions{HTTPHeader: http.Header{"Authorization": {"Bearer " + token}, "X-Tina-Node": {"node"}}})
+		conn, _, err := websocket.Dial(ctx, strings.Replace(server.URL, "http", "ws", 1)+"/ws/amadeusd", &websocket.DialOptions{HTTPHeader: http.Header{"Authorization": {"Bearer " + token}, "X-Amadeus-Node": {"node"}}})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -121,7 +121,7 @@ func TestWorkspaceConnectionPersistsResultsBeforeAcknowledgement(t *testing.T) {
 	if saved.Workspace.CommandID != next.CommandID || saved.Workspace.State != "preparing" {
 		t.Fatal("late fact overwrote retry", saved.Workspace)
 	}
-	ready := p.WorkspacePrepared{CommandID: next.CommandID, NodeID: next.NodeID, ProjectID: next.ProjectID, WorkspaceID: next.WorkspaceID, Repository: next.Repository, State: "ready", Cwd: "/repo/.tina/worktrees/stable", BaseRevision: "0123456789012345678901234567890123456789"}
+	ready := p.WorkspacePrepared{CommandID: next.CommandID, NodeID: next.NodeID, ProjectID: next.ProjectID, WorkspaceID: next.WorkspaceID, Repository: next.Repository, State: "ready", Cwd: "/repo/.amadeus/worktrees/stable", BaseRevision: "0123456789012345678901234567890123456789"}
 	writeResult(conn, "ready-result", ready)
 	if ack := read(conn).Message.(*p.Ack); ack.MessageID != "ready-result" {
 		t.Fatal(ack)

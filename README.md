@@ -1,4 +1,4 @@
-# Tina
+# Amadeus
 
 以 Thread 为核心的人机协作平台。产品目标和用户故事见 [产品愿景](docs/vision.md)，当前结构见 [架构入口](docs/architecture.md)。
 
@@ -13,7 +13,7 @@ Agent 也能在工作中通过发帖工具发布进展、问题或交接，校�
 ```sh
 pnpm install
 go -C services/control-plane mod download
-go -C services/tinad mod download
+go -C services/amadeusd mod download
 pnpm start
 ```
 
@@ -40,20 +40,20 @@ pnpm stop
 pnpm stop --addr 127.0.0.1:7802
 ```
 
-停止命令联系原启动器，等待本次控制面与 tinad 退出，不需要重新构建。已停止时可重复执行，也支持 `pnpm start --no-node` 启动的实例。
+停止命令联系原启动器，等待本次控制面与 amadeusd 退出，不需要重新构建。已停止时可重复执行，也支持 `pnpm start --no-node` 启动的实例。
 
 ```sh
-pnpm build     # 构建前端、Go 控制面和 tinad
+pnpm build     # 构建前端、Go 控制面和 amadeusd
 pnpm demo      # 演示重复邀请、原名接续、交接、发帖修正与取消停止；仓库和数据隔离在 .build
 pnpm format    # 格式化 Go、前端、脚本与配置
 ```
 
-默认 `.tina/control-plane.db` 保存用户注册、项目及 Thread/Post，`.tina/tinad.json` 保存节点私有配置，`.tina/tinad.db` 保存底层执行日志；同一格式下重启保留数据。当前只接受新格式，不提供旧库或旧配置升级。`.tina/instances/` 保存启动器私有身份，正常退出后移除。`pnpm clean` 只清理构建产物。
+默认 `.amadeus/control-plane.db` 保存用户注册、项目及 Thread/Post，`.amadeus/amadeusd.json` 保存节点私有配置，`.amadeus/amadeusd.db` 保存底层执行日志；同一格式下重启保留数据。当前只接受新格式，不提供旧库或旧配置升级。`.amadeus/instances/` 保存启动器私有身份，正常退出后移除。`pnpm clean` 只清理构建产物。
 
-Windows CLI 在 `%LOCALAPPDATA%/Tina/runtime/` 按仓库身份与二进制内容保存运行快照，避免运行镜像继承仓库 Low 完整性标签。启动入口与 tinad 检查实际执行身份，低完整性启动者收到诊断；可以用 `tinad.exe -check-environment` 单独检查。
+Windows CLI 在 `%LOCALAPPDATA%/Amadeus/runtime/` 按仓库身份与二进制内容保存运行快照，避免运行镜像继承仓库 Low 完整性标签。启动入口与 amadeusd 检查实际执行身份，低完整性启动者收到诊断；可以用 `amadeusd.exe -check-environment` 单独检查。
 
 ```sh
-pnpm start --addr 127.0.0.1:7802 --db .tina/work.db --work-dir C:/code/my-project
+pnpm start --addr 127.0.0.1:7802 --db .amadeus/work.db --work-dir C:/code/my-project
 # 只启动控制面，可离线保存注册和显式指定节点的项目
 pnpm start --no-node
 ```
@@ -65,15 +65,15 @@ CLI 新配置默认 `autoProjects:true`，仅将既有 roots 内、绑定本机�
 Thread 已验证真实 dsh 的独立注册、多参与者、共享 worktree、最终回复、工作中发帖，以及工具停止后和节点重启后的原生历史接续，验收版本为 `0.2.2-rc.1`。准备可用 profile、认证和持久目录，MSYS2 Bash 示例：
 
 ```sh
-TINA_ENGINE=dsh \
-TINA_DSH_BIN='C:/path/to/node_modules/@deepseek-ai/dsh/lib/bin.js' \
-TINA_DSH_HOME='C:/path/to/dsh-sdk-home' \
+AMADEUS_ENGINE=dsh \
+AMADEUS_DSH_BIN='C:/path/to/node_modules/@deepseek-ai/dsh/lib/bin.js' \
+AMADEUS_DSH_HOME='C:/path/to/dsh-sdk-home' \
 pnpm start
 ```
 
-profile、provider、model 默认分别为 sdk-minimal、deepseek-official、deepseek-flash，可通过 `TINA_DSH_PROFILE`、`TINA_DSH_PROVIDER`、`TINA_DSH_MODEL` 覆盖。也可在私有节点配置中填写 `dsh.command` 参数数组。`TINA_ENGINE` 只选择本机启动配置，不改写用户注册；显式 fake 模式不会使用 dsh 启动配置。
+profile、provider、model 默认分别为 sdk-minimal、deepseek-official、deepseek-flash，可通过 `AMADEUS_DSH_PROFILE`、`AMADEUS_DSH_PROVIDER`、`AMADEUS_DSH_MODEL` 覆盖。也可在私有节点配置中填写 `dsh.command` 参数数组。`AMADEUS_ENGINE` 只选择本机启动配置，不改写用户注册；显式 fake 模式不会使用 dsh 启动配置。
 
-启动方式、认证和原生持久目录属于执行环境，用户注册的模型和选项独立保存。认证细节与适配能力见 [tinad 引擎接入](docs/tinad.md#引擎接入)，私有配置和密钥不提交到 Git。
+启动方式、认证和原生持久目录属于执行环境，用户注册的模型和选项独立保存。认证细节与适配能力见 [amadeusd 引擎接入](docs/amadeusd.md#引擎接入)，私有配置和密钥不提交到 Git。
 
 ## 测试与验收
 
@@ -85,15 +85,15 @@ profile、provider、model 默认分别为 sdk-minimal、deepseek-official、dee
 
 `pnpm verify` 自动构建，默认显示步骤与结果，失败时输出诊断；`pnpm verify --verbose` 显示完整日志。`pnpm test` 单独执行 Go 与 Node 回归时需先 build，Go/CLI 系统测试位于 `tests/integration/`。常规 verify、test:go 和 test:node 的子进程会移除真实验收环境开关并默认使用 fake，避免终端残留的 dsh 配置误触发真实模型。`pnpm run docs:check` 可单独检查文档。GitHub CI 暂停自动触发，保留手动运行；提交前检查见 [AGENTS.md](AGENTS.md)。
 
-浏览器入口保留迟到发帖响应与草稿回归，并覆盖创建/邀请/原名接续、正式回复和列表更新、非法输入拒绝、等待原因、失败、取消和停止。脚本自动查找 Windows、macOS 的常见 Chrome 安装位置，以及 Linux PATH 中的 Chrome/Chromium；也可设置 `TINA_CHROME_BIN` 为可执行文件的绝对路径。结果 JSON、进程日志和 320px/375px 截图保存在 `.build/browser-regression-*`，结束时停止全部自启进程。
+浏览器入口保留迟到发帖响应与草稿回归，并覆盖创建/邀请/原名接续、正式回复和列表更新、非法输入拒绝、等待原因、失败、取消和停止。脚本自动查找 Windows、macOS 的常见 Chrome 安装位置，以及 Linux PATH 中的 Chrome/Chromium；也可设置 `AMADEUS_CHROME_BIN` 为可执行文件的绝对路径。结果 JSON、进程日志和 320px/375px 截图保存在 `.build/browser-regression-*`，结束时停止全部自启进程。
 
-真实 dsh 验收以 [无凭据示例](tests/fixtures/real-dsh.example.json) 建立本机私有配置，例如 `.tina/real-dsh.json`。填写可执行命令参数数组、已配置 profile/认证的 SDK home、两份不同的注册配置，以及本机 Bash 或 PowerShell 7 的绝对路径。该配置必须通过命令显式提供。
+真实 dsh 验收以 [无凭据示例](tests/fixtures/real-dsh.example.json) 建立本机私有配置，例如 `.amadeus/real-dsh.json`。填写可执行命令参数数组、已配置 profile/认证的 SDK home、两份不同的注册配置，以及本机 Bash 或 PowerShell 7 的绝对路径。该配置必须通过命令显式提供。
 
 ```sh
 pnpm test:real:dsh --list
-pnpm test:real:dsh --config .tina/real-dsh.json --check
+pnpm test:real:dsh --config .amadeus/real-dsh.json --check
 # 主动执行选中的真实模型场景
-pnpm test:real:dsh --config .tina/real-dsh.json --scenario posting
+pnpm test:real:dsh --config .amadeus/real-dsh.json --scenario posting
 ```
 
 `--list` 查看场景，`--check` 只预检配置、路径和构建产物，不启动引擎。可选择 collaboration（独立配置、共享文件及重启恢复）、posting（真实发帖 CLI、错误反馈及提问接续）、stop-resume（受管工具退出、文件保留及原名恢复）；不指定场景时执行三项。预计工作输入分别为 5、2、2 次，工具回合可能产生更多模型 API 请求，二者不等同。
