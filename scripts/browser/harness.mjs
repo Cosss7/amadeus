@@ -1,0 +1,456 @@
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { randomBytes, randomUUID } from 'node:crypto';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:net';
+import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+
+const root = fileURLToPath(new URL('../..', import.meta.url));
+const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+function chromeExecutable() {
+  const configured = process.env.TINA_CHROME_BIN;
+  if (configured && (!path.isAbsolute(configured) || !existsSync(configured) || !statSync(configured).isFile()))
+    throw new Error('TINA_CHROME_BIN must be an absolute path to an existing Chrome executable.');
+  if (configured) return configured;
+  const candidates =
+    process.platform === 'win32'
+      ? [process.env.ProgramFiles, process.env['ProgramFiles(x86)'], process.env.LOCALAPPDATA]
+          .filter(Boolean)
+          .map((directory) => path.join(directory, 'Google/Chrome/Application/chrome.exe'))
+      : process.platform === 'darwin'
+        ? ['/Applications/Google Chrome.app/Contents/MacOS/Google Chrome']
+        : (process.env.PATH || '')
+            .split(path.delimiter)
+            .flatMap((directory) =>
+              ['google-chrome', 'google-chrome-stable', 'chromium', 'chromium-browser'].map((name) =>
+                path.join(directory, name),
+              ),
+            );
+  const executable = candidates.find((candidate) => existsSync(candidate) && statSync(candidate).isFile());
+  if (!executable) throw new Error('Chrome was not found. Set TINA_CHROME_BIN to its absolute executable path.');
+  return executable;
+}
+
+async function freePort() {
+  const server = createServer();
+  await new Promise((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(0, '127.0.0.1', resolve);
+  });
+  const address = server.address();
+  assert.ok(address && typeof address === 'object');
+  await new Promise((resolve) => server.close(resolve));
+  return address.port;
+}
+
+export async function runBrowserRegression(check) {
+  const chromePath = chromeExecutable();
+  const extension = process.platform === 'win32' ? '.exe' : '';
+  const sources = ['control-plane', 'tinad'].map((name) => path.join(root, '.build', name + extension));
+  for (const source of sources)
+    if (!existsSync(source)) throw new Error(`Missing ${source}. Run pnpm build before pnpm test:browser.`);
+  const { runtimeExecutables, checkRuntimeNode } = await import(
+    pathToFileURL(path.join(root, 'apps/cli/src/runtime.ts'))
+  );
+  const { saveConfig } = await import(pathToFileURL(path.join(root, 'apps/cli/src/local-node.ts')));
+  const { initializeRepository } = await import(pathToFileURL(path.join(root, 'tests/integration/git.ts')));
+  const [controlBinary, nodeBinary] = runtimeExecutables(root, sources);
+  checkRuntimeNode(nodeBinary);
+  const directory = mkdtempSync(path.join(root, '.build', 'browser-regression-'));
+  const repository = path.join(directory, 'repository');
+  initializeRepository(repository);
+  const children = [];
+  const results = [];
+  const exceptions = [];
+  const screenshots = [];
+  const pending = new Map();
+  let socket;
+  let cdp;
+  let command;
+  let evaluate;
+  let nodeConfig;
+  let node;
+  let control;
+  let chrome;
+  let failure;
+  let base;
+  let nodeStarts = 0;
+
+  const launch = (label, executable, args) => {
+    const child = spawn(executable, args, { cwd: root, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+    const owned = { label, executable, child, log: '', failure: undefined, expectedExit: false };
+    child.once('error', (error) => {
+      owned.failure = new Error(`Cannot start ${executable}: ${error.message}`);
+    });
+    for (const stream of [child.stdout, child.stderr])
+      stream?.on('data', (data) => {
+        owned.log = (owned.log + data.toString()).slice(-256_000);
+      });
+    owned.closed = new Promise((resolve) => child.once('close', resolve));
+    children.push(owned);
+    return owned;
+  };
+  const hasExited = (owned) => owned.child.exitCode !== null || owned.child.signalCode !== null || owned.failure;
+  const waitForExit = async (owned, timeout = 10_000) => {
+    if (hasExited(owned)) return;
+    let timer;
+    try {
+      await Promise.race([
+        owned.closed,
+        new Promise((_, reject) => {
+          timer = setTimeout(() => reject(new Error(`${owned.label} did not exit: ${owned.log}`)), timeout);
+        }),
+      ]);
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+  const wait = async (probe, label, timeout = 20_000) => {
+    const deadline = Date.now() + timeout;
+    while (Date.now() < deadline) {
+      for (const owned of children) {
+        if (owned.failure) throw owned.failure;
+        if (hasExited(owned) && !owned.expectedExit)
+          throw new Error(`${owned.label} exited before ${label}: ${owned.log}`);
+      }
+      const value = await probe();
+      if (value) return value;
+      await delay(60);
+    }
+    throw new Error(`Timed out waiting for ${label}.`);
+  };
+  const request = async (base, endpoint, body) => {
+    const response = await fetch(base + endpoint, {
+      signal: AbortSignal.timeout(3000),
+      ...(body === undefined
+        ? {}
+        : { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }),
+    });
+    assert.ok(response.ok, `${endpoint}: HTTP ${response.status} ${await response.clone().text()}`);
+    return response.json();
+  };
+  const screenshot = async (name) => {
+    const { data } = await command('Page.captureScreenshot', { format: 'png', captureBeyondViewport: true });
+    const filename = path.join(directory, name + '.png');
+    writeFileSync(filename, Buffer.from(data, 'base64'));
+    screenshots.push(filename);
+  };
+  const startNode = async () => {
+    assert.ok(!node || hasExited(node), 'The previous owned node must stop before starting another.');
+    nodeConfig.stopping = false;
+    saveConfig(path.join(directory, 'tinad.json'), nodeConfig);
+    node = launch('tinad-' + ++nodeStarts, nodeBinary, ['-config', path.join(directory, 'tinad.json')]);
+    await wait(
+      async () =>
+        (await request(base, '/api/state')).nodes.some((entry) => entry.id === nodeConfig.nodeId && entry.ready),
+      'fake node registration',
+    );
+  };
+  const stopNode = async () => {
+    if (!node || hasExited(node)) return;
+    node.expectedExit = true;
+    nodeConfig.stopping = true;
+    saveConfig(path.join(directory, 'tinad.json'), nodeConfig);
+    await waitForExit(node);
+    await wait(
+      async () => !(await request(base, '/api/state')).nodes.find((entry) => entry.id === nodeConfig.nodeId)?.online,
+      'owned node offline',
+    );
+  };
+
+  try {
+    const address = '127.0.0.1:' + (await freePort());
+    base = 'http://' + address;
+    control = launch('control-plane', controlBinary, ['-addr', address, '-db', path.join(directory, 'control.db')]);
+    await wait(async () => {
+      try {
+        const response = await fetch(base + '/health', { signal: AbortSignal.timeout(700) });
+        await response.body?.cancel();
+        return response.ok;
+      } catch {
+        return false;
+      }
+    }, 'control plane health');
+    const nodeId = 'browser-' + randomUUID();
+    const token = randomBytes(32).toString('hex');
+    await request(base, '/api/nodes/enroll', { nodeId, name: 'Browser regression', token });
+    const project = await request(base, '/api/projects', { name: 'Browser regression', repository, nodeId });
+    nodeConfig = {
+      nodeId,
+      name: 'Browser regression',
+      token,
+      url: base.replace(/^http/, 'ws') + '/ws/tinad',
+      database: path.join(directory, 'tinad.db'),
+      maxConcurrent: 1,
+      roots: [directory],
+      projects: [{ id: project.id, repository }],
+      autoProjects: false,
+      stopping: false,
+    };
+    await startNode();
+    const agents = {};
+    for (const [name, model] of [
+      ['helper', undefined],
+      ['failer', 'test/fail-once'],
+      ['waiting', 'test/wait'],
+    ])
+      agents[name] = await request(base, '/api/agents', { name, engineId: 'fake', ...(model ? { model } : {}) });
+
+    const profile = path.join(directory, 'chrome-profile');
+    mkdirSync(profile);
+    chrome = launch('Chrome', chromePath, [
+      '--headless=new',
+      '--disable-gpu',
+      '--no-first-run',
+      '--no-default-browser-check',
+      '--remote-debugging-port=0',
+      '--remote-allow-origins=*',
+      '--user-data-dir=' + profile,
+      'about:blank',
+    ]);
+    const endpoint = await wait(async () => {
+      try {
+        const [port, pathname] = readFileSync(path.join(profile, 'DevToolsActivePort'), 'utf8').trim().split(/\r?\n/);
+        return port && pathname ? `ws://127.0.0.1:${port}${pathname}` : undefined;
+      } catch {
+        return undefined;
+      }
+    }, 'Chrome DevTools endpoint');
+    socket = new WebSocket(endpoint);
+    await new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error('Chrome DevTools connection timed out.')), 8000);
+      socket.addEventListener(
+        'open',
+        () => {
+          clearTimeout(timer);
+          resolve();
+        },
+        { once: true },
+      );
+      socket.addEventListener(
+        'error',
+        () => {
+          clearTimeout(timer);
+          reject(new Error('Cannot connect to Chrome DevTools.'));
+        },
+        { once: true },
+      );
+    });
+    let next = 0;
+    const rejectPending = (error) => {
+      for (const item of pending.values()) item.reject(error);
+      pending.clear();
+    };
+    socket.addEventListener('close', () => rejectPending(new Error('Chrome DevTools disconnected.')));
+    socket.addEventListener('error', () => rejectPending(new Error('Chrome DevTools transport failed.')));
+    socket.addEventListener('message', ({ data }) => {
+      const message = JSON.parse(data);
+      if (message.id) {
+        const item = pending.get(message.id);
+        pending.delete(message.id);
+        if (message.error) item?.reject(new Error(JSON.stringify(message.error)));
+        else item?.resolve(message.result);
+      } else if (message.method === 'Runtime.exceptionThrown') exceptions.push(message.params);
+    });
+    cdp = (method, params = {}, sessionId) =>
+      new Promise((resolve, reject) => {
+        const id = ++next;
+        const timer = setTimeout(() => {
+          pending.delete(id);
+          reject(new Error('DevTools timed out: ' + method));
+        }, 8000);
+        pending.set(id, {
+          resolve: (value) => {
+            clearTimeout(timer);
+            resolve(value);
+          },
+          reject: (error) => {
+            clearTimeout(timer);
+            reject(error);
+          },
+        });
+        socket.send(JSON.stringify({ id, method, params, ...(sessionId ? { sessionId } : {}) }));
+      });
+    const { targetId } = await cdp('Target.createTarget', { url: 'about:blank' });
+    const { sessionId } = await cdp('Target.attachToTarget', { targetId, flatten: true });
+    command = (method, params) => cdp(method, params, sessionId);
+    await command('Runtime.enable');
+    await command('Page.enable');
+    await command('Emulation.setDeviceMetricsOverride', {
+      width: 375,
+      height: 812,
+      mobile: true,
+      deviceScaleFactor: 1,
+    });
+    evaluate = async (expression) => {
+      const result = await command('Runtime.evaluate', {
+        expression,
+        awaitPromise: true,
+        returnByValue: true,
+        userGesture: true,
+      });
+      if (result.exceptionDetails)
+        throw new Error(result.exceptionDetails.exception?.description || result.exceptionDetails.text);
+      return result.result.value;
+    };
+    const fill = async (selector, text) => {
+      await evaluate(
+        `document.querySelector(${JSON.stringify(selector)}).focus(); document.querySelector(${JSON.stringify(selector)}).select()`,
+      );
+      await command('Input.insertText', { text });
+    };
+    const browser = {
+      root,
+      directory,
+      base,
+      repository,
+      project,
+      agents,
+      request: (endpoint, body) => request(base, endpoint, body),
+      command,
+      evaluate,
+      fill,
+      wait,
+      screenshot,
+      delay,
+      route: (hash) => evaluate(`location.hash=${JSON.stringify(hash)}`),
+      select: (selector, value) =>
+        evaluate(
+          `(() => {const element = document.querySelector(${JSON.stringify(selector)}); element.value = ${JSON.stringify(value)}; element.dispatchEvent(new Event('change', { bubbles: true }));})()`,
+        ),
+      click: (selector) => evaluate(`document.querySelector(${JSON.stringify(selector)}).click()`),
+      value: (selector) => evaluate(`document.querySelector(${JSON.stringify(selector)}).value`),
+      submit: (selector = 'main form') =>
+        evaluate(`document.querySelector(${JSON.stringify(selector)}).requestSubmit()`),
+      heading: () => evaluate(`document.querySelector('main h1')?.textContent`),
+      record: (name, evidence = {}) => {
+        results.push({ name, ...evidence });
+        console.log('PASS browser: ' + name);
+      },
+      runs: (threadId) => {
+        const database = new DatabaseSync(path.join(directory, 'control.db'), { readOnly: true });
+        try {
+          return database
+            .prepare('select body from execution_run where thread_id=? order by rowid')
+            .all(threadId)
+            .map((row) => JSON.parse(String(row.body)));
+        } finally {
+          database.close();
+        }
+      },
+      layout: async (name) => {
+        for (const width of [375, 320]) {
+          await command('Emulation.setDeviceMetricsOverride', {
+            width,
+            height: 812,
+            mobile: true,
+            deviceScaleFactor: 1,
+          });
+          await evaluate(`new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))`);
+          const metrics = await evaluate(
+            `({ width: innerWidth, document: document.documentElement.scrollWidth, body: document.body.scrollWidth })`,
+          );
+          assert.ok(
+            metrics.document <= metrics.width && metrics.body <= metrics.width,
+            JSON.stringify({ name, ...metrics }),
+          );
+          await screenshot(name + '-' + width);
+        }
+      },
+      node: {
+        id: nodeId,
+        start: startNode,
+        stop: stopNode,
+        authorize: async (authorizedProject) => {
+          nodeConfig.projects = [
+            ...nodeConfig.projects.filter((grant) => grant.id !== authorizedProject.id),
+            { id: authorizedProject.id, repository: authorizedProject.repository },
+          ];
+          saveConfig(path.join(directory, 'tinad.json'), nodeConfig);
+          await wait(
+            async () =>
+              (await request(base, '/api/state')).nodes
+                .find((entry) => entry.id === nodeId)
+                ?.projects.some(
+                  (grant) => grant.id === authorizedProject.id && grant.repository === authorizedProject.repository,
+                ),
+            'project authorization synchronized',
+          );
+        },
+      },
+    };
+    await check(browser);
+    assert.deepEqual(exceptions, [], 'Unexpected browser runtime exceptions');
+  } catch (error) {
+    failure = error;
+    if (evaluate) {
+      try {
+        writeFileSync(
+          path.join(directory, 'failure-dom.json'),
+          JSON.stringify(
+            await evaluate(
+              `({ url: location.href, text: document.body.innerText, draft: document.querySelector('#post-body')?.value })`,
+            ),
+            null,
+            2,
+          ),
+        );
+      } catch {
+        /* Chrome may already have exited. */
+      }
+      try {
+        await screenshot('failure');
+      } catch {
+        /* Preserve the DOM and process logs if Chrome no longer responds. */
+      }
+    }
+  } finally {
+    try {
+      if (cdp && chrome && !hasExited(chrome)) await cdp('Browser.close');
+    } catch {
+      /* Process cleanup below also covers a broken DevTools connection. */
+    }
+    socket?.close();
+    if (chrome && !hasExited(chrome)) {
+      try {
+        await waitForExit(chrome, 5000);
+      } catch {
+        chrome.child.kill();
+      }
+    }
+    if (node && !hasExited(node)) {
+      nodeConfig.stopping = true;
+      saveConfig(path.join(directory, 'tinad.json'), nodeConfig);
+      try {
+        await waitForExit(node, 8000);
+      } catch {
+        node.child.kill();
+      }
+    }
+    if (control && !hasExited(control)) control.child.kill();
+    for (const owned of children) {
+      try {
+        await waitForExit(owned);
+      } catch (error) {
+        failure ||= error;
+      }
+      writeFileSync(path.join(directory, owned.label.replace(/[^a-z0-9]/gi, '-') + '.log'), owned.log);
+    }
+    const processesStopped = children.every(hasExited);
+    if (!processesStopped) failure ||= new Error('Browser regression did not stop every owned process.');
+    const result = {
+      status: failure ? 'failed' : 'passed',
+      results,
+      screenshots,
+      exceptions,
+      processesStopped,
+      error: failure?.stack,
+    };
+    writeFileSync(path.join(directory, 'result.json'), JSON.stringify(result, null, 2));
+    console.log('Browser regression artifacts: ' + directory);
+  }
+  if (failure) throw failure;
+}

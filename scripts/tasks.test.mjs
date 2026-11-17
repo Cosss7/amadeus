@@ -14,18 +14,23 @@ function fixture(t) {
     rmSync(root, { recursive: true, force: true });
   });
   mkdirSync(path.join(root, 'scripts'));
-  copyFileSync(new URL('./tasks.mjs', import.meta.url), path.join(root, 'scripts/tasks.mjs'));
-  copyFileSync(new URL('./go-test-failures.mjs', import.meta.url), path.join(root, 'scripts/go-test-failures.mjs'));
+  for (const name of ['tasks.mjs', 'go-test-failures.mjs', 'offline-environment.mjs']) {
+    if (existsSync(new URL(name, import.meta.url))) {
+      copyFileSync(new URL(name, import.meta.url), path.join(root, 'scripts', name));
+    }
+  }
   const write = (name, content) => {
     const target = path.join(root, name);
     mkdirSync(path.dirname(target), { recursive: true });
     writeFileSync(target, content);
   };
-  const run = (task) => {
-    const result = spawnSync(process.execPath, [path.join(root, 'scripts/tasks.mjs'), task], {
+  const run = (task, { environment = {}, args = [] } = {}) => {
+    const result = spawnSync(process.execPath, [path.join(root, 'scripts/tasks.mjs'), task, ...args], {
       cwd: parent,
       encoding: 'utf8',
       windowsHide: true,
+      timeout: 60_000,
+      env: { ...process.env, ...environment, NODE_TEST_CONTEXT: undefined },
     });
     if (result.error) throw result.error;
     return result;
@@ -55,6 +60,69 @@ await writeFile(new URL('./dist/assets/app.js', import.meta.url), 'new asset');
   assert.equal(failed.status, 7, failed.stderr);
   assert.equal(readFileSync(path.join(root, 'services/control-plane/web/index.html'), 'utf8'), 'new index');
   assert.equal(readFileSync(path.join(root, 'services/control-plane/web/assets/app.js'), 'utf8'), 'new asset');
+});
+
+const realSentinels = {
+  TINA_ENGINE: 'dsh',
+  TINA_DSH_ACCEPTANCE_CONFIG: 'offline-test://must-not-open-acceptance-config',
+  TINA_DSH_ACCEPTANCE_TOOLS: '1',
+  TINA_DSH_BIN: 'offline-test://must-not-launch-dsh',
+  TINA_REAL_DSH_CONFIG: 'offline-test://must-not-open-real-runner-config',
+  TINA_OFFLINE_SENTINEL: 'ordinary-environment-preserved',
+};
+
+test('Go test tasks pass only offline engine settings into each controlled module', (t) => {
+  const { write, run } = fixture(t);
+  for (const directory of ['services/control-plane', 'packages/protocol', 'services/tinad']) {
+    write(directory + '/go.mod', 'module example.test/offline\n\ngo 1.24.0\n');
+    write(
+      directory + '/offline_test.go',
+      `package offline
+import ("os"; "strings"; "testing")
+func TestOfflineEnvironment(t *testing.T) {
+  if os.Getenv("TINA_ENGINE") != "fake" { t.Errorf("real engine leaked into Go test child") }
+  for _, key := range []string{"TINA_DSH_ACCEPTANCE_CONFIG", "TINA_DSH_ACCEPTANCE_TOOLS", "TINA_DSH_BIN", "TINA_REAL_DSH_CONFIG"} {
+    if _, set := os.LookupEnv(key); set { t.Errorf("real acceptance switch leaked: %s", key) }
+  }
+  if os.Getenv("TINA_OFFLINE_SENTINEL") != "ordinary-environment-preserved" { t.Error("ordinary environment was lost") }
+  if !strings.HasSuffix(os.Getenv("PATH"), ${JSON.stringify(process.env.PATH ?? '')}) { t.Error("ordinary PATH was lost") }
+}
+`,
+    );
+  }
+  const result = run('test:go', {
+    environment: { ...realSentinels, GOWORK: 'off', GOPROXY: 'off', GOSUMDB: 'off', GOTOOLCHAIN: 'local' },
+  });
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  for (const directory of ['services/control-plane', 'packages/protocol', 'services/tinad']) {
+    assert.ok(result.stdout.includes('-C ' + directory + ' test'), result.stdout);
+  }
+});
+
+test('Node test task isolates inherited real switches and forwards targeted test arguments', (t) => {
+  const { write, run } = fixture(t);
+  write('package.json', '{"type":"module"}');
+  write(
+    'offline.test.mjs',
+    `import assert from 'node:assert/strict';
+import { test } from 'node:test';
+test('offline environment case', () => {
+  assert.equal(process.env.TINA_ENGINE, 'fake');
+  for (const name of ['TINA_DSH_ACCEPTANCE_CONFIG', 'TINA_DSH_ACCEPTANCE_TOOLS', 'TINA_DSH_BIN', 'TINA_REAL_DSH_CONFIG']) {
+    assert.equal(process.env[name], undefined, name);
+  }
+  assert.equal(process.env.TINA_OFFLINE_SENTINEL, 'ordinary-environment-preserved');
+  assert.equal(process.env.PATH, ${JSON.stringify(process.env.PATH)});
+});
+test('unselected case', () => assert.fail('test name filter was not forwarded'));
+`,
+  );
+  const result = run('test:node', {
+    environment: realSentinels,
+    args: ['--test-name-pattern=offline environment case'],
+  });
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  assert.match(result.stdout, /offline environment case/);
 });
 
 test('clean removes only build outputs, preserves project data, and can run twice', (t) => {

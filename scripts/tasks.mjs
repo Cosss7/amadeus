@@ -3,17 +3,19 @@ import { cp, mkdir, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { formatGoFailures } from './go-test-failures.mjs';
+import { offlineEnvironment } from './offline-environment.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const goModules = ['services/control-plane', 'packages/protocol', 'services/tinad'];
 
-function run(command, args, { capture = false, quiet = false } = {}) {
+function run(command, args, { capture = false, quiet = false, env = process.env } = {}) {
   if (!quiet) console.log(`[tina] ${command} ${args.join(' ')}`);
   return new Promise((resolve, reject) => {
     const child = spawn(command, args, {
       cwd: root,
       stdio: quiet ? ['ignore', 'pipe', 'pipe'] : capture ? ['ignore', 'pipe', 'inherit'] : 'inherit',
       windowsHide: true,
+      env,
     });
     let output = '';
     let stderr = '';
@@ -69,7 +71,10 @@ async function build() {
 async function testGo(quiet = false) {
   for (const module of goModules) {
     try {
-      await run('go', ['-C', module, 'test', ...(quiet ? ['-json'] : []), './...'], { quiet });
+      await run('go', ['-C', module, 'test', ...(quiet ? ['-json'] : []), './...'], {
+        quiet,
+        env: offlineEnvironment(),
+      });
     } catch (error) {
       if (quiet) {
         const output = formatGoFailures(error.stdout ?? '') + (error.stderr ?? '');
@@ -83,6 +88,10 @@ async function testGo(quiet = false) {
   }
 }
 
+async function testNode(_quiet, args = []) {
+  await run(process.execPath, ['--test', ...args], { env: offlineEnvironment() });
+}
+
 async function clean() {
   for (const name of ['.build', 'services/control-plane/web', 'apps/web/dist']) await removeOutput(name);
 }
@@ -91,16 +100,18 @@ const tasks = new Map([
   ['build', build],
   ['build:web', buildWeb],
   ['test:go', testGo],
+  ['test:node', testNode],
   ['clean', clean],
 ]);
 
 try {
   const task = tasks.get(process.argv[2]);
   const quiet = process.argv[2] === 'test:go' && process.argv.length === 4 && process.argv[3] === '--quiet';
-  if (!task || (process.argv.length !== 3 && !quiet)) {
+  const nodeTest = process.argv[2] === 'test:node';
+  if (!task || (!nodeTest && process.argv.length !== 3 && !quiet)) {
     throw new Error(`Usage: node scripts/tasks.mjs <${[...tasks.keys()].join('|')}> [--quiet for test:go]`);
   }
-  await task(quiet);
+  await task(quiet, nodeTest ? process.argv.slice(3) : []);
 } catch (error) {
   if (!error.reported) console.error(`[tina] ${error.message}`);
   process.exitCode = error.exitCode ?? 1;

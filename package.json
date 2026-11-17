@@ -18,8 +18,9 @@
     "typecheck": "tsc -p tsconfig.json",
     "test": "pnpm run test:go && pnpm run test:node",
     "test:go": "node scripts/tasks.mjs test:go",
-    "test:node": "node --test",
+    "test:node": "node scripts/tasks.mjs test:node",
     "test:browser": "pnpm build && node scripts/browser-regression.mjs",
+    "test:real:dsh": "pnpm build && node scripts/real-dsh/main.mjs",
     "verify": "node scripts/verify.mjs",
     "clean": "node scripts/tasks.mjs clean",
     "tina": "node apps/cli/src/main.ts"

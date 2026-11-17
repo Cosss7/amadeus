@@ -46,14 +46,7 @@ pnpm stop --addr 127.0.0.1:7802
 pnpm build     # 构建前端、Go 控制面和 tinad
 pnpm demo      # 演示重复邀请、原名接续、交接、发帖修正与取消停止；仓库和数据隔离在 .build
 pnpm format    # 格式化 Go、前端、脚本与配置
-pnpm test      # Go 与 Node 测试；先 build
-pnpm test:browser # 构建后运行 Chrome 中的发帖响应、工作状态与草稿回归
-pnpm verify    # 格式、文档、构建、类型检查和离线测试
 ```
-
-Go/CLI 系统测试位于 `tests/integration/`，由 Node 自动发现。`pnpm verify` 自动构建，默认显示步骤与结果，失败时输出诊断；`pnpm verify --verbose` 显示完整日志。`pnpm run docs:check` 可单独检查文档。GitHub CI 暂停自动触发，保留手动运行；提交前检查见 [AGENTS.md](AGENTS.md)。
-
-浏览器回归通过 `pnpm test:browser` 单独运行，使用隔离仓库、Go fake 和真实 Chrome。脚本自动查找 Windows、macOS 的常见 Chrome 安装位置，以及 Linux PATH 中的 Chrome/Chromium；也可设置 `TINA_CHROME_BIN` 为可执行文件的绝对路径，找不到时明确报错。结果 JSON、进程日志和 375px 截图保存在 `.build/browser-regression-*`，退出前停止本次启动的控制面、tinad 与 Chrome。
 
 默认 `.tina/control-plane.db` 保存用户注册、项目及 Thread/Post，`.tina/tinad.json` 保存节点私有配置，`.tina/tinad.db` 保存底层执行日志；同一格式下重启保留数据。当前只接受新格式，不提供旧库或旧配置升级。`.tina/instances/` 保存启动器私有身份，正常退出后移除。`pnpm clean` 只清理构建产物。
 
@@ -81,3 +74,28 @@ pnpm start
 profile、provider、model 默认分别为 sdk-minimal、deepseek-official、deepseek-flash，可通过 `TINA_DSH_PROFILE`、`TINA_DSH_PROVIDER`、`TINA_DSH_MODEL` 覆盖。也可在私有节点配置中填写 `dsh.command` 参数数组。`TINA_ENGINE` 只选择本机启动配置，不改写用户注册；显式 fake 模式不会使用 dsh 启动配置。
 
 启动方式、认证和原生持久目录属于执行环境，用户注册的模型和选项独立保存。认证细节与适配能力见 [tinad 引擎接入](docs/tinad.md#引擎接入)，私有配置和密钥不提交到 Git。
+
+## 测试与验收
+
+| 入口 | 内容 | 使用时机 |
+| --- | --- | --- |
+| `pnpm verify` | 格式、文档、构建、类型、Go/协议和离线系统回归 | 常规回归，不调用真实模型 |
+| `pnpm test:browser` | 构建后以 Chrome + Go fake 验证界面协作 | 涉及界面交互时，不调用真实模型 |
+| `pnpm test:real:dsh` | 构建后通过独立配置运行真实 dsh 端到端验收 | 主动按需运行，不是每次验收的前置条件 |
+
+`pnpm verify` 自动构建，默认显示步骤与结果，失败时输出诊断；`pnpm verify --verbose` 显示完整日志。`pnpm test` 单独执行 Go 与 Node 回归时需先 build，Go/CLI 系统测试位于 `tests/integration/`。常规 verify、test:go 和 test:node 的子进程会移除真实验收环境开关并默认使用 fake，避免终端残留的 dsh 配置误触发真实模型。`pnpm run docs:check` 可单独检查文档。GitHub CI 暂停自动触发，保留手动运行；提交前检查见 [AGENTS.md](AGENTS.md)。
+
+浏览器入口保留迟到发帖响应与草稿回归，并覆盖创建/邀请/原名接续、正式回复和列表更新、非法输入拒绝、等待原因、失败、取消和停止。脚本自动查找 Windows、macOS 的常见 Chrome 安装位置，以及 Linux PATH 中的 Chrome/Chromium；也可设置 `TINA_CHROME_BIN` 为可执行文件的绝对路径。结果 JSON、进程日志和 320px/375px 截图保存在 `.build/browser-regression-*`，结束时停止全部自启进程。
+
+真实 dsh 验收以 [无凭据示例](tests/fixtures/real-dsh.example.json) 建立本机私有配置，例如 `.tina/real-dsh.json`。填写可执行命令参数数组、已配置 profile/认证的 SDK home、两份不同的注册配置，以及本机 Bash 或 PowerShell 7 的绝对路径。该配置必须通过命令显式提供。
+
+```sh
+pnpm test:real:dsh --list
+pnpm test:real:dsh --config .tina/real-dsh.json --check
+# 主动执行选中的真实模型场景
+pnpm test:real:dsh --config .tina/real-dsh.json --scenario posting
+```
+
+`--list` 查看场景，`--check` 只预检配置、路径和构建产物，不启动引擎。可选择 collaboration（独立配置、共享文件及重启恢复）、posting（真实发帖 CLI、错误反馈及提问接续）、stop-resume（受管工具退出、文件保留及原名恢复）；不指定场景时执行三项。预计工作输入分别为 5、2、2 次，工具回合可能产生更多模型 API 请求，二者不等同。
+
+真实场景失败后不自动重跑。结果、进程日志和本次原生证据保存在 `.build/real-dsh-*`，SDK 原生历史留在显式配置的 home；测试不复制认证或历史目录。普通回归通过与本次是否执行真实模型验收分别报告。

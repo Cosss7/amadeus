@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 
-function fixture(t, failure) {
+function fixture(t, failure, environment = {}) {
   const parent = path.resolve(tmpdir());
   const root = mkdtempSync(path.join(parent, 'tina-verify-'));
   t.after(() => {
@@ -25,7 +25,15 @@ function fixture(t, failure) {
     `import { appendFileSync, readFileSync } from 'node:fs';
 export const settings = JSON.parse(readFileSync(new URL('./settings.json', import.meta.url), 'utf8'));
 export function stage(name, terminate = true) {
-  appendFileSync(new URL('./stages.jsonl', import.meta.url), JSON.stringify({ name, args: process.argv.slice(2) }) + '\\n');
+  appendFileSync(new URL('./stages.jsonl', import.meta.url), JSON.stringify({ name, args: process.argv.slice(2), environment: {
+    engine: process.env.TINA_ENGINE,
+    acceptance: process.env.TINA_DSH_ACCEPTANCE_CONFIG,
+    tools: process.env.TINA_DSH_ACCEPTANCE_TOOLS,
+    dsh: process.env.TINA_DSH_BIN,
+    real: process.env.TINA_REAL_DSH_CONFIG,
+    ordinary: process.env.TINA_OFFLINE_SENTINEL,
+    path: process.env.PATH,
+  } }) + '\\n');
   console.log(name + ' stdout');
   console.error(name + ' stderr');
   if (terminate && settings.failure === name) process.exit(9);
@@ -45,15 +53,17 @@ import { settings, stage } from './stage.mjs';
 test('node case', () => { stage('test:node', false); assert.notEqual(settings.failure, 'test:node', 'node failure details'); });
 `,
   );
-  for (const name of ['verify.mjs', 'failure-reporter.mjs']) {
-    copyFileSync(new URL(name, import.meta.url), path.join(root, 'scripts', name));
+  for (const name of ['verify.mjs', 'failure-reporter.mjs', 'offline-environment.mjs']) {
+    if (existsSync(new URL(name, import.meta.url))) {
+      copyFileSync(new URL(name, import.meta.url), path.join(root, 'scripts', name));
+    }
   }
   const run = (...args) => {
     const result = spawnSync(process.execPath, [path.join(root, 'scripts/verify.mjs'), ...args], {
       cwd: parent,
       encoding: 'utf8',
       windowsHide: true,
-      env: { ...process.env, NODE_TEST_CONTEXT: undefined },
+      env: { ...process.env, ...environment, NODE_TEST_CONTEXT: undefined },
     });
     if (result.error) throw result.error;
     return { ...result, output: result.stdout + result.stderr };
@@ -129,4 +139,29 @@ test('unsupported verification arguments fail before running checks', (t) => {
   assert.match(result.output, /Usage: pnpm verify \[--verbose\]/);
   assert.doesNotMatch(result.output, /全部检查通过/);
   assert.deepEqual(stages(), []);
+});
+
+test('verification isolates every child from real acceptance switches while preserving ordinary environment', (t) => {
+  const { run, stages } = fixture(t, undefined, {
+    TINA_ENGINE: 'dsh',
+    TINA_DSH_ACCEPTANCE_CONFIG: 'offline-test://must-not-open-acceptance-config',
+    TINA_DSH_ACCEPTANCE_TOOLS: '1',
+    TINA_DSH_BIN: 'offline-test://must-not-launch-dsh',
+    TINA_REAL_DSH_CONFIG: 'offline-test://must-not-open-real-runner-config',
+    TINA_OFFLINE_SENTINEL: 'ordinary-environment-preserved',
+  });
+  const result = run();
+  assert.equal(result.status, 0, result.output);
+  assert.equal(stages().length, names.length);
+  for (const stage of stages()) {
+    assert.deepEqual(
+      stage.environment,
+      {
+        engine: 'fake',
+        ordinary: 'ordinary-environment-preserved',
+        path: process.env.PATH,
+      },
+      stage.name,
+    );
+  }
 });

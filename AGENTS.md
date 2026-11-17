@@ -11,8 +11,12 @@ pnpm start      # 构建并启动持久化控制面 + 本机 Go tinad（默认 f
 pnpm stop       # 停止当前代码目录启动的本机实例
 pnpm demo       # 完整的离线演示，数据隔离在 .build
 pnpm format     # Go 用 gofmt，前端、脚本与配置用 Prettier
-pnpm verify     # 格式与文档检查、构建、类型检查和离线测试
+pnpm verify     # 格式与文档检查、构建、类型检查和离线测试，不调用真实模型
+pnpm test:browser  # Chrome + Go fake 的界面回归
+pnpm test:real:dsh --list  # 查看独立、按需运行的真实 dsh 验收场景
 ```
+
+新增或修改验收入口时，先读 [测试与验收](README.md#测试与验收)。常规回归必须保持离线；真实模型验收仅由独立命令和显式配置启用，不作为每次验收的前置条件，不通过默认测试发现或终端残留变量自动开启。
 
 ## 提交前检查
 
