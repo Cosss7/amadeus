@@ -98,6 +98,7 @@ tinad 保留通用的持久命令、outbox、去重、停止证据和恢复机�
 | `GET /api/threads/{id}` | Thread、项目、参与者目录、workspace 及按序排列的 Post，触发 Post 带当前 Work |
 | `POST /api/threads/{id}/posts` | `{clientId,body}` 发布 Post，提及时原子排队，重复操作复用结果 |
 | `POST /api/threads/{id}/workspace/retry` | `{commandId}` 重试该次失败准备，返回当前 workspace；重复提交复用后续请求 |
+| `POST /api/threads/{id}/works/{workId}/cancel` | `{}` 事务取消仍为 queued 且无占用的单项 Work，重复取消返回原状态；已领取返回冲突 |
 | `POST /api/nodes/enroll` | `{nodeId,name,token,local?}` 本机管理入口登记节点 |
 | `GET /ws/tinad` | 已登记节点的执行协议连接，处理工作区准备、派发和持久执行事实 |
 

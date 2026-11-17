@@ -190,4 +190,9 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ commandId }),
     }),
+  cancelWork: (threadId: string, workId: string) =>
+    request<WorkView>(`/api/threads/${encodeURIComponent(threadId)}/works/${encodeURIComponent(workId)}/cancel`, {
+      method: 'POST',
+      body: '{}',
+    }),
 };

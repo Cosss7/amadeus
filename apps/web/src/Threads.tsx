@@ -10,6 +10,7 @@ import {
   type ThreadDetail,
   type ThreadSummary,
   type WorkspaceView,
+  type WorkView,
 } from './api.ts';
 import { currentRoute, threadURL, type Route } from './thread-route.ts';
 
@@ -104,6 +105,64 @@ function WorkspaceFeedback({
       {failed && error?.commandId === workspace.commandId && (
         <p className="error" role="alert">
           {error.message}
+        </p>
+      )}
+    </div>
+  );
+}
+
+function WorkFeedback({ work, onCancel }: { work: WorkView; onCancel: (workId: string) => Promise<void> }) {
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState('');
+  const submitting = useRef(false);
+  const labels: Partial<Record<WorkView['state'], string>> = {
+    queued: '等待处理',
+    dispatching: '正在处理',
+    running: '正在处理',
+    correcting: '正在处理',
+    awaiting_post: '正在处理',
+    unknown: '执行状态待核实',
+    failed: '工作失败',
+    cancelled: '已取消',
+  };
+  const label = labels[work.state];
+  if (!label) return null;
+  const cancel = async () => {
+    if (submitting.current) return;
+    submitting.current = true;
+    setPending(true);
+    setError('');
+    try {
+      await onCancel(work.id);
+    } catch (cause) {
+      setError(message(cause));
+    } finally {
+      submitting.current = false;
+      setPending(false);
+    }
+  };
+  return (
+    <div className="post-work work-feedback">
+      <span
+        className={work.state === 'failed' ? 'error' : 'status'}
+        role={work.state === 'failed' ? 'alert' : undefined}
+      >
+        {work.participantName} {label}
+        {work.state === 'failed' && work.failure?.message ? `：${work.failure.message}` : ''}
+      </span>
+      {work.state === 'queued' && (
+        <button
+          type="button"
+          disabled={pending}
+          aria-label={`取消 ${work.participantName} 的排队工作`}
+          onClick={() => void cancel()}
+        >
+          {pending ? '取消中…' : '取消'}
+        </button>
+      )}
+      {error && (
+        <p className="error" role="alert">
+          {error}
         </p>
       )}
     </div>
@@ -478,6 +537,25 @@ function ThreadPage({
     }
   };
 
+  const cancelWork = async (workId: string) => {
+    try {
+      const work = await api.cancelWork(id, workId);
+      if (active.current) {
+        revision.current++;
+        setDetail((current) =>
+          current?.thread.id === work.threadId
+            ? {
+                ...current,
+                posts: current.posts.map((post) => (post.work?.id === work.id ? { ...post, work } : post)),
+              }
+            : current,
+        );
+      }
+    } finally {
+      if (active.current) refresh.current();
+    }
+  };
+
   return (
     <div className="thread-container">
       <a className="back-link" href="#threads">
@@ -513,24 +591,7 @@ function ThreadPage({
                 {index === 0 && (
                   <WorkspaceFeedback workspace={detail.workspace} nodes={nodes} onRetry={retryWorkspace} />
                 )}
-                {post.work?.state === 'queued' && (
-                  <p className="post-work status">{post.work.participantName} 等待处理</p>
-                )}
-                {post.work && ['dispatching', 'running', 'correcting', 'awaiting_post'].includes(post.work.state) && (
-                  <p className="post-work status">{post.work.participantName} 正在处理</p>
-                )}
-                {post.work?.state === 'unknown' && (
-                  <p className="post-work status">{post.work.participantName} 执行状态待核实</p>
-                )}
-                {post.work?.state === 'failed' && (
-                  <p className="post-work error" role="alert">
-                    {post.work.participantName} 工作失败
-                    {post.work.failure?.message ? `：${post.work.failure.message}` : ''}
-                  </p>
-                )}
-                {post.work?.state === 'cancelled' && (
-                  <p className="post-work status">{post.work.participantName} 已停止</p>
-                )}
+                {post.work && <WorkFeedback work={post.work} onCancel={cancelWork} />}
               </article>
             ))}
           </section>

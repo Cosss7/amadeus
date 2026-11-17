@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -100,6 +101,14 @@ func newHandler(projects *project.Service, hub *Hub, static fs.FS) http.Handler 
 		}
 		v, err := projects.RetryWorkspace(r.Context(), r.PathValue("id"), input)
 		a.reply(w, v, err, 200)
+	})
+	mux.HandleFunc("POST /api/threads/{id}/works/{workId}/cancel", func(w http.ResponseWriter, r *http.Request) {
+		var input struct{}
+		if !decodeBody(w, r, &input) {
+			return
+		}
+		work, err := projects.CancelQueuedWork(r.Context(), r.PathValue("id"), r.PathValue("workId"))
+		a.reply(w, work, err, 200)
 	})
 	mux.HandleFunc("POST /api/nodes/enroll", a.enrollNode)
 	mux.HandleFunc("GET /ws/tinad", a.serveExecution)
@@ -229,8 +238,18 @@ func writeError(w http.ResponseWriter, status int, code, message string) {
 
 func decodeBody(w http.ResponseWriter, r *http.Request, target any) bool {
 	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20))
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(target); err != nil {
+	var raw json.RawMessage
+	if err := decoder.Decode(&raw); err != nil {
+		writeError(w, 400, "invalid_argument", "无效的请求正文："+err.Error())
+		return false
+	}
+	if len(raw) == 0 || raw[0] != '{' {
+		writeError(w, 400, "invalid_argument", "请求正文必须是 JSON 对象")
+		return false
+	}
+	fields := json.NewDecoder(bytes.NewReader(raw))
+	fields.DisallowUnknownFields()
+	if err := fields.Decode(target); err != nil {
 		writeError(w, 400, "invalid_argument", "无效的请求正文："+err.Error())
 		return false
 	}
