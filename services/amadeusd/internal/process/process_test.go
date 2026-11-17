@@ -3,6 +3,7 @@ package process
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -62,5 +63,14 @@ func TestStopConfirmsRootAndChildWorkloadExit(t *testing.T) {
 	proof, err := scope.Stop(ctx)
 	if err != nil || !proof.ConfirmsStop() {
 		t.Fatalf("root and child cleanup: %+v %v", proof, err)
+	}
+}
+
+func TestStartFailureBeforeProcessCreationIsClassified(t *testing.T) {
+	cmd := exec.Command(filepath.Join(t.TempDir(), "missing-engine"))
+	_, err := Start(cmd)
+	var start *StartError
+	if !errors.As(err, &start) || !start.BeforeStart || start.Stop != nil {
+		t.Fatalf("pre-start failure lost its not-created classification: %T %v", err, err)
 	}
 }

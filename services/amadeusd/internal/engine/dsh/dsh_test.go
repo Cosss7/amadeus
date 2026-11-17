@@ -263,3 +263,19 @@ func TestConstructorFailureRetainsActualProcessStopEvidence(t *testing.T) {
 		t.Fatal("initialization failure discarded observed subprocess cleanup", opened, err)
 	}
 }
+
+func TestFailedProcessLaunchIsExplicitlyUnconstructed(t *testing.T) {
+	directory := t.TempDir()
+	launcher := filepath.Join(directory, "bad-dsh.exe")
+	if err := os.WriteFile(launcher, []byte("not an executable"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	driver := &Driver{Options: Options{Command: []string{launcher}, Home: directory}}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	_, err := driver.Create(ctx, engine.OpenOptions{SessionID: "launch-failed", Config: p.SessionConfig{EngineID: "dsh", Cwd: directory}})
+	var opened *engine.OpenError
+	if !errors.As(err, &opened) || !opened.BeforeConstruction || opened.Stop == nil || !opened.Stop.ConfirmsStop() || opened.InstanceID != "" || opened.Handle != nil {
+		t.Fatalf("failed process launch lost its not-created evidence: %T %v", err, err)
+	}
+}

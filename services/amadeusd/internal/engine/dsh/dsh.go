@@ -123,7 +123,17 @@ func (d *Driver) open(ctx context.Context, o engine.OpenOptions, resume *p.Sessi
 		stdin.Close()
 		stdout.Close()
 		stderr.Close()
-		return nil, fmt.Errorf("start dsh %q: %w", d.Options.Command[0], err)
+		cause := fmt.Errorf("start dsh %q: %w", d.Options.Command[0], err)
+		var start *process.StartError
+		if errors.As(err, &start) {
+			if start.BeforeStart {
+				return nil, engine.BeforeOpen(cause)
+			}
+			if start.Stop != nil {
+				return nil, engine.FailedOpen(cause, engine.SessionInfo{SessionID: o.SessionID}, *start.Stop)
+			}
+		}
+		return nil, cause
 	}
 	s := &Session{scope: scope, stdin: stdin, updates: make(chan engine.Update, 256), nativeID: "amadeus-" + rand.Text(), info: engine.SessionInfo{SessionID: o.SessionID, InstanceID: rand.Text(), Capabilities: p.Capabilities{Interrupt: p.InterruptProcess}}, commands: map[string]p.Receipt{}, fingerprints: map[string]string{}}
 	s.cwd = o.Config.Cwd
