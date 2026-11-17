@@ -44,6 +44,9 @@ func (a *API) dispatchRuns(ctx context.Context, peer *executionPeer) error {
 	if !current {
 		return nil
 	}
+	if err := a.dispatchStops(ctx, peer); err != nil {
+		return err
+	}
 	pending, err := a.projects.PendingRuns(ctx, peer.registration.NodeID)
 	if err != nil {
 		return err
@@ -135,6 +138,34 @@ func (a *API) acceptReconciliation(ctx context.Context, peer *executionPeer, mes
 		}
 		peer.reconcileMu.Unlock()
 	}
+	return nil
+}
+
+func (a *API) dispatchStops(ctx context.Context, peer *executionPeer) error {
+	requests, err := a.projects.PendingStops(ctx, peer.registration.NodeID)
+	if err != nil {
+		return err
+	}
+	pending := make(map[string]time.Time, len(requests))
+	for _, request := range requests {
+		last := peer.stopSent[request.ID]
+		pending[request.ID] = last
+		if !last.IsZero() && time.Since(last) < time.Second {
+			continue
+		}
+		ready, err := a.projects.MarkStopDispatched(ctx, request.ID)
+		if err != nil {
+			return err
+		}
+		if !ready {
+			continue
+		}
+		if err := writeExecution(ctx, peer.conn, request.ID, request.Request); err != nil {
+			return err
+		}
+		pending[request.ID] = time.Now()
+	}
+	peer.stopSent = pending
 	return nil
 }
 

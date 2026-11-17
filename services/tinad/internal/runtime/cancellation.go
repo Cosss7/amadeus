@@ -23,10 +23,23 @@ func (r *Runtime) input(ctx context.Context, input p.Input) error {
 	config.Cwd = configuration.Repository
 	return r.dispatch(ctx, p.Dispatch{CommandID: input.CommandID, Execution: input.Execution, Config: config, Input: input.Text, Resume: session.Info().Handle, Workspace: configuration.Workspace})
 }
-func (r *Runtime) cancelUnsubmittedLocked(rec *record, proof *p.StopEvidence) {
-	if rec.Result != nil {
-		return
+func (r *Runtime) sessionNotCreatedLocked(rec record) bool {
+	if rec.Stage != "admitted" || rec.Started || rec.Handle != nil || rec.Receipt.Handle != nil || rec.Receipt.InstanceID != "" || rec.Receipt.Admission != p.Admitted || r.sessions[rec.Execution.SessionID] != nil {
+		return false
 	}
+	frame, err := p.Decode([]byte(rec.Fingerprint))
+	if err != nil {
+		return false
+	}
+	dispatch, ok := frame.Message.(*p.Dispatch)
+	return ok && dispatch.Resume == nil
+}
+
+func (r *Runtime) cancelUnsubmittedLocked(rec *record, proof *p.StopEvidence) error {
+	if rec.Result != nil {
+		return nil
+	}
+	notCreated := proof == nil && r.sessionNotCreatedLocked(*rec)
 	if proof == nil {
 		proof = &p.StopEvidence{Mode: p.InterruptNone, ActivityStopped: true, Root: p.ExitNotApplicable, Workload: p.ExitNotApplicable, Detail: "input was not submitted"}
 	}
@@ -36,13 +49,14 @@ func (r *Runtime) cancelUnsubmittedLocked(rec *record, proof *p.StopEvidence) {
 	}
 	rec.Receipt.InstanceID = instance
 	rec.LastSeq++
-	rec.Result = &p.Result{Execution: rec.Execution, InstanceID: instance, CommandID: rec.CommandID, Seq: rec.LastSeq, OccurredAt: time.Now().UTC(), State: p.Cancelled, Stop: proof, Handle: rec.Handle}
+	rec.Result = &p.Result{Execution: rec.Execution, InstanceID: instance, CommandID: rec.CommandID, Seq: rec.LastSeq, OccurredAt: time.Now().UTC(), State: p.Cancelled, Stop: proof, Handle: rec.Handle, SessionNotCreated: notCreated}
+	rec.Cleanup, rec.Stage = proof, "stopped"
 	if err := r.journal.put(*rec, rec.Result); err != nil {
-		log.Printf("persist unsubmitted cancellation: %v", err)
-		return
+		return err
 	}
 	delete(r.active, rec.CommandID)
 	r.notify()
+	return nil
 }
 func (r *Runtime) cancelCommand(command p.Cancel) error {
 	if command.Execution.NodeID != r.config.NodeID {
@@ -95,8 +109,10 @@ func (r *Runtime) cancelCommand(command p.Cancel) error {
 		if err := r.journal.put(target, target.Receipt); err != nil {
 			return err
 		}
-		if target.Result == nil && target.Stage == "admitted" {
-			r.cancelUnsubmittedLocked(&target, nil)
+		if target.Result == nil && target.Stage == "admitted" && target.Receipt.Admission == p.Admitted && (command.InstanceID == "" || command.InstanceID == target.Receipt.InstanceID) {
+			if err := r.cancelUnsubmittedLocked(&target, nil); err != nil {
+				return err
+			}
 		}
 		break
 	}
@@ -112,12 +128,65 @@ func (r *Runtime) cancelCommand(command p.Cancel) error {
 	r.notify()
 	return nil
 }
+func provenStop(target record, local *p.StopEvidence) *p.StopEvidence {
+	proofs := []*p.StopEvidence{target.Cleanup}
+	if target.Result != nil {
+		proofs = append(proofs, target.Result.Stop)
+	}
+	if target.ObservedResult != nil {
+		proofs = append(proofs, target.ObservedResult.Stop)
+	}
+	proofs = append(proofs, target.Receipt.Stop, local)
+	for _, proof := range proofs {
+		if proof != nil && proof.ConfirmsStop() {
+			return proof
+		}
+	}
+	return nil
+}
+
+// The cancellation receipt owns this proof independently of native event seq.
+// Save both records and the receipt before releasing capacity or the instance.
+func (r *Runtime) finishCancelLocked(command p.Cancel, target record, proof *p.StopEvidence) error {
+	cancellation, exists, err := r.journal.get(command.CommandID)
+	if err != nil {
+		return err
+	}
+	if !exists {
+		return fmt.Errorf("cancel command was not persisted")
+	}
+	instance := target.Receipt.InstanceID
+	if instance == "" {
+		instance = command.InstanceID
+	}
+	if instance == "" {
+		instance = "admission-" + newID()
+	}
+	cancellation.Receipt = p.Receipt{CommandID: command.CommandID, Execution: command.Execution, InstanceID: instance, Admission: p.Accepted, Stop: proof, Handle: target.Handle}
+	if proof != nil && proof.ConfirmsStop() {
+		target.CancelRequested, target.Cleanup, target.Stage = true, proof, "stopped"
+	}
+	if err := r.journal.putRecords([]record{target, cancellation}, cancellation.Receipt); err != nil {
+		return err
+	}
+	if proof != nil && proof.ConfirmsStop() {
+		delete(r.active, target.CommandID)
+		if session := r.sessions[target.Execution.SessionID]; session != nil && session.Info().InstanceID == instance && !proof.SessionUsable {
+			delete(r.sessions, target.Execution.SessionID)
+			delete(r.sessionConfigs, target.Execution.SessionID)
+		}
+	}
+	r.notify()
+	return nil
+}
+
 func (r *Runtime) performCancel(command p.Cancel) {
 	ctx, cancel := context.WithTimeout(r.ctx, 3*time.Second)
 	defer cancel()
 	ticker := time.NewTicker(20 * time.Millisecond)
 	defer ticker.Stop()
 	var proof *p.StopEvidence
+	var stoppedInfo *engine.SessionInfo
 	for {
 		r.mu.Lock()
 		records, err := r.journal.all()
@@ -131,22 +200,28 @@ func (r *Runtime) performCancel(command p.Cancel) {
 				}
 			}
 		}
-		if target != nil && (target.Result != nil || target.ObservedResult != nil || target.Receipt.Admission == p.Rejected) {
-			receipt := p.Receipt{CommandID: command.CommandID, Execution: command.Execution, InstanceID: target.Receipt.InstanceID, Admission: p.Accepted, Stop: proof}
-			if receipt.InstanceID == "" {
-				receipt.InstanceID = "admission-" + newID()
+		if target != nil {
+			if stoppedInfo != nil && (target.Receipt.InstanceID == "" || target.Receipt.InstanceID == stoppedInfo.InstanceID) {
+				target.Receipt.InstanceID = stoppedInfo.InstanceID
+				if target.Handle == nil && stoppedInfo.Handle != nil {
+					target.Handle, target.Receipt.Handle = stoppedInfo.Handle, stoppedInfo.Handle
+				}
 			}
-			rec, _, readErr := r.journal.get(command.CommandID)
-			if readErr == nil {
-				rec.Receipt = receipt
-				err = r.journal.put(rec, receipt)
+			confirmed := provenStop(*target, proof)
+			if target.Workspace != nil && target.ObservedResult != nil && target.Result == nil {
+				// The collector is already closing/sampling this workspace. Let its
+				// original result finish before a stop receipt can release the slot.
+				confirmed = nil
 			}
-			r.mu.Unlock()
-			if err != nil {
-				log.Printf("persist cancel receipt: %v", err)
+			terminal := target.Result != nil || target.ObservedResult != nil || target.Receipt.Admission == p.Rejected
+			if confirmed != nil || terminal {
+				err = r.finishCancelLocked(command, *target, confirmed)
+				r.mu.Unlock()
+				if err != nil {
+					log.Printf("persist cancel proof: %v", err)
+				}
+				return
 			}
-			r.notify()
-			return
 		}
 		var session engine.Session
 		if target != nil {
@@ -167,11 +242,20 @@ func (r *Runtime) performCancel(command p.Cancel) {
 			} else {
 				result, interruptErr = session.Close(ctx)
 			}
-			if interruptErr == nil {
+			if interruptErr == nil || result.ConfirmsStop() {
 				proof = &result
+				if result.ConfirmsStop() {
+					info := session.Info()
+					stoppedInfo = &info
+				}
 			} else if !errors.Is(interruptErr, engine.ErrStaleActivity) {
 				proof = &result
 			}
+		}
+		if proof != nil && proof.ConfirmsStop() {
+			// Even shutdown cancellation must durably save a proven stop through
+			// the two-record transaction, rather than a weaker timeout receipt.
+			continue
 		}
 		select {
 		case <-ctx.Done():

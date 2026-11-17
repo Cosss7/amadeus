@@ -1,11 +1,11 @@
-# 执行协议 v6
+# 执行协议 v7
 
 > 修改控制面与 tinad 的消息、重放、对账或适配调用前读取本文。
 > 数据边界见 [架构](architecture.md)，操作语义见 [适配契约](engine-adapter-contract.md)。
 
 本协议只传递控制面与 tinad 之间的执行请求和事实。项目业务由 [控制面](control-plane.md) 维护，本机执行资源由 [tinad](tinad.md) 管理。
 
-当前控制面已接通工作区准备、Agent 派发、执行事实持久确认、断线重启核实与最终回复发布。已发送的未决执行在重连后先核实，不重新提交输入；非法最终回复的修正是原 Work 下新的 Run/Activity，使用原会话句柄；取消和交互回复的产品入口仍在后续阶段验收。
+当前控制面已接通工作区准备、Agent 派发、执行事实持久确认、断线重启核实、最终回复、活动发帖及当前工作停止。已发送的未决执行在重连后先核实，不重新提交输入；非法最终回复的修正是原 Work 下新的 Run/Activity，使用原会话句柄。交互回复消息保留底层能力，未增加对应产品入口。
 
 ## 1. 数据边界
 
@@ -29,7 +29,7 @@
 
 ```json
 {
-  "version": 6,
+  "version": 7,
   "id": "dispatch-1",
   "type": "dispatch",
   "payload": {
@@ -47,7 +47,7 @@
 
 `id` 是这条消息的稳定回传/去重身份，补传保留原值；`commandId` 是操作的幂等身份。同一命令的回执、进度和结果使用各自的消息 ID，均关联原命令 ID。取消和交互回复使用新的命令 ID，并指向已有活动。
 
-仅接收和发送 v6，拒绝其他版本、未知消息、未知字段、空身份、空/null payload 及尾随第二个 JSON 值；字段采用下述大小写。新增字段或消息时升级协议版本，控制面与 tinad 同步更新，不保留历史协议读取或指纹升级逻辑。`options` 和交互 `answer` 是显式开放的 JSON；普通字符串、整数、布尔值不携带引擎 SDK 对象。
+仅接收和发送 v7，拒绝其他版本、未知消息、未知字段、空身份、空/null payload 及尾随第二个 JSON 值；字段采用下述大小写。新增字段或消息时升级协议版本，控制面与 tinad 同步更新，不保留历史协议读取或指纹升级逻辑。`options` 和交互 `answer` 是显式开放的 JSON；普通字符串、整数、布尔值不携带引擎 SDK 对象。
 
 ## 3. 消息目录
 
@@ -65,7 +65,7 @@
 | `respond` | CP → N | `commandId/execution/instanceId/requestId/answer`；回答引擎授权或提问，由实际会话能力决定是否可用 |
 | `receipt` | N → CP | `commandId/execution/admission`，可选 `instanceId/failure/stop/handle`；见第 4 节 |
 | `event` | N → CP | `execution/instanceId/commandId/seq/occurredAt/kind` 和对应载荷；见下文 |
-| `result` | N → CP | 同样的关联、序号与时间，`state`，可选 `output/failure/usage/handle/stop/delivery` |
+| `result` | N → CP | 同样的关联、序号与时间，`state`，可选 `output/failure/usage/handle/stop/delivery/sessionNotCreated` |
 | `ack` | CP → N | `nodeId/messageId`；表示已持久保存某条回传消息，不能代替引擎接受回执 |
 | `reconcile.request` | CP → N | `nodeId/requestId/known[]`；每项含 `execution/instanceId?/lastSeq` |
 | `reconcile.response` | N → CP | `nodeId/requestId/observations[]`；每项含上述游标、`state` 和可选 `result/handle` |
@@ -101,6 +101,10 @@
 
 原生活动完成先赢得终态时，迟到取消不改写 completed；随后清理错误用独立 `stop` 事件记录。completed 可同时携带未证实清理的信息，这不抹掉已经观测到的模型结果，也不允许未经核查直接复用仍占用的执行资源。
 
+取消回执使用取消自己的 commandId，与原输入的 accepted、started 和背景游标分离。回执可携带真实句柄及独立 StopEvidence；节点在同一事务保存原命令的 stopped/cleanup 标记、取消命令和待传回执，再释放容量。可靠停止不依赖原 Result 已产生，不分配伪造的原活动结果或序号。控制面持久接收后可以确认停止；迟到真实结果仍按原身份处理，不影响后来活动。
+
+`result.sessionNotCreated=true` 是显式的未创建证明，只允许 cancelled、无 handle/output、可靠 stop，且 stop.mode=none、sessionUsable=false、root/workload=not_applicable。节点只在原生工厂尚未打开、没有恢复句柄或既有实例的明确接纳阶段使用；构造已经开始、查无记录或实例名带 admission 前缀均不能代替此证明。控制面另核对已有接纳、句柄和会话证据，拒绝矛盾事实，允许后来原名字首次建立真实会话。
+
 ## 5. 重复、断连与恢复规则
 
 | 情况 | 处理规则 |
@@ -112,6 +116,7 @@
 | 引擎可能已接受但回执丢失 | 保留 unknown/待确认并对账；恢复传输不等于允许重新执行命令 |
 | 旧 activity/instance 的取消迟到 | 只查询或处理原目标，不能取消新活动或新实例 |
 | 执行连接断开或执行服务重启 | 未确认事实持久保留，未知结果等待核实；不推定引擎停止，不自动重跑 |
+| 取消回执或确认丢失 | 使用持久的原取消命令重投、补传；已证明停止的本地标记与回执共同恢复，缺少证明则继续占用 |
 | 对账没有相关记录 | 返回 unknown，不能把“没有本地记录”当作未执行证明 |
 | 对账返回终态 | 必须附可校验的原 result，关联、状态和序号与快照一致，再按正常结果路径去重落库 |
 | 恢复历史缺失、工作环境不匹配或能力不支持 | 明确拒绝；新建会话需要独立决定，不能冒充原生恢复 |

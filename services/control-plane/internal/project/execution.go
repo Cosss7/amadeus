@@ -42,11 +42,12 @@ func saveSession(ctx context.Context, tx *sql.Tx, session Session) error {
 }
 
 func saveWork(ctx context.Context, tx *sql.Tx, work Work) error {
+	work.CanStop = false
 	body, err := json.Marshal(work)
 	if err != nil {
 		return err
 	}
-	_, err = tx.ExecContext(ctx, "update work set state=?,body=? where id=?", work.State, string(body), work.ID)
+	_, err = tx.ExecContext(ctx, "update work set state=?,stop_id=?,body=? where id=?", work.State, work.StopID, string(body), work.ID)
 	return err
 }
 
@@ -75,7 +76,7 @@ func (s *Service) ClaimNextRun(ctx context.Context, registration p.Register) (*R
 			return nil
 		}
 		works, err := many[Work](ctx, tx, `select work.body from work join workspace on workspace.thread_id=work.thread_id
- where workspace.state='ready' and workspace.node_id=? and (
+ where workspace.state='ready' and workspace.node_id=? and work.stop_id='' and (
  (work.state='queued' and not exists(select 1 from execution_run where execution_run.thread_id=work.thread_id and thread_held=1)
  and not exists(select 1 from work earlier where earlier.thread_id=work.thread_id and earlier.sequence<work.sequence and earlier.state='queued'))
  or (work.state='correcting' and not exists(select 1 from execution_run where execution_run.thread_id=work.thread_id and node_held=1)))
@@ -183,7 +184,7 @@ func (s *Service) ClaimNextRun(ctx context.Context, registration p.Register) (*R
 			if err != nil {
 				return err
 			}
-			run := Run{ID: id("run"), WorkID: work.ID, ThreadID: work.ThreadID, RegisteredAgentID: agent.ID, BackgroundFrom: session.LastPostSequence + 1, BackgroundThrough: through, State: "prepared", NodeHeld: true, ThreadHeld: true, CreatedAt: now(), FeedbackFor: work.PendingFeedbackFor}
+			run := Run{ID: id("run"), WorkID: work.ID, ThreadID: work.ThreadID, RegisteredAgentID: agent.ID, BackgroundFrom: session.LastPostSequence + 1, BackgroundThrough: through, State: "prepared", NodeHeld: true, ThreadHeld: true, CreatedAt: now(), FeedbackFor: work.PendingFeedbackFor, SessionMayExistBefore: session.MayExist}
 			run.Dispatch = p.Dispatch{CommandID: id("command"), Execution: p.Execution{ProjectID: project.ID, RunID: run.ID, AgentID: participant.ID, NodeID: registration.NodeID, SessionID: session.ID, ActivityID: id("activity")}, Config: p.SessionConfig{EngineID: agent.EngineID, Cwd: project.Repository, Model: agent.Model, Options: agent.Options}, Input: string(input), Resume: session.Handle, Workspace: &p.WorkspaceRequest{ID: work.ThreadID}}
 			if err := run.Dispatch.Validate(); err != nil {
 				return err
@@ -234,6 +235,13 @@ func (s *Service) MarkRunDispatched(ctx context.Context, runID string) (bool, er
 		if run.Result != nil || !run.NodeHeld {
 			return nil
 		}
+		work, err := one[Work](ctx, tx, "select body from work where id=?", run.WorkID)
+		if err != nil {
+			return err
+		}
+		if work.StopID != "" {
+			return nil
+		}
 		if !run.Sent {
 			run.Sent, run.State = true, "sent"
 			session, err := one[Session](ctx, tx, "select body from session where id=?", run.Dispatch.Execution.SessionID)
@@ -271,6 +279,9 @@ func (s *Service) MarkNodeUncertain(ctx context.Context, nodeID string) error {
 					return err
 				}
 				work.State = "unknown"
+				if work.StopID != "" {
+					work.State = "stopping"
+				}
 				if err := saveRunWork(ctx, tx, run, work); err != nil {
 					return err
 				}
@@ -283,6 +294,9 @@ func (s *Service) MarkNodeUncertain(ctx context.Context, nodeID string) error {
 func bindHandle(session *Session, run Run, handle *p.SessionHandle) error {
 	if handle == nil {
 		return nil
+	}
+	if run.Result != nil && run.Result.SessionNotCreated {
+		return problem("conflict", "已确认未创建的会话不能出现原生句柄")
 	}
 	if handle.SessionID != session.ID || handle.EngineID != run.Dispatch.Config.EngineID {
 		return problem("conflict", "原生会话与执行关联不匹配")
@@ -330,6 +344,17 @@ func acceptExecutionFactTx(ctx context.Context, tx *sql.Tx, nodeID, messageID st
 	if key == "" || execution.NodeID != nodeID {
 		return problem("conflict", "执行事实类型或节点不匹配")
 	}
+	stops, err := many[WorkStop](ctx, tx, "select body from work_stop where id=?", commandID)
+	if err != nil {
+		return err
+	}
+	if len(stops) != 0 {
+		receipt, ok := message.(*p.Receipt)
+		if !ok {
+			return problem("conflict", "停止命令只能回传停止回执")
+		}
+		return acceptStopReceiptTx(ctx, tx, nodeID, messageID, key, encoded, stops[0], receipt)
+	}
 
 	run, err := one[Run](ctx, tx, "select body from execution_run where id=?", execution.RunID)
 	if err != nil {
@@ -351,9 +376,11 @@ func acceptExecutionFactTx(ctx context.Context, tx *sql.Tx, nodeID, messageID st
 		return err
 	}
 	instance := ""
+	nativeObserved := false
 	switch value := message.(type) {
 	case *p.Receipt:
 		instance = value.InstanceID
+		nativeObserved = instance != "" || value.Handle != nil || value.Admission == p.Accepted
 		if err := bindHandle(&session, run, value.Handle); err != nil {
 			return err
 		}
@@ -388,6 +415,7 @@ func acceptExecutionFactTx(ctx context.Context, tx *sql.Tx, nodeID, messageID st
 		}
 	case *p.Event:
 		instance = value.InstanceID
+		nativeObserved = value.Kind != p.StopReported
 		if run.Rejected && value.Kind == p.ActivityStarted {
 			return problem("conflict", "已拒绝的输入不能开始")
 		}
@@ -406,7 +434,7 @@ func acceptExecutionFactTx(ctx context.Context, tx *sql.Tx, nodeID, messageID st
 				work.State = "running"
 			}
 		}
-		if value.Kind == p.StopReported && value.Seq >= run.CleanupSeq {
+		if value.Kind == p.StopReported && value.Seq >= run.CleanupSeq && (run.Cleanup == nil || !run.Cleanup.ConfirmsStop() || value.Stop.ConfirmsStop()) {
 			run.Cleanup = value.Stop
 			run.CleanupSeq = value.Seq
 		}
@@ -418,12 +446,19 @@ func acceptExecutionFactTx(ctx context.Context, tx *sql.Tx, nodeID, messageID st
 		if run.Result != nil {
 			return problem("conflict", "一次活动不能有多个终态")
 		}
+		if value.SessionNotCreated {
+			if err := acceptSessionNotCreated(ctx, tx, run, &session); err != nil {
+				return err
+			}
+		} else {
+			nativeObserved = true
+		}
 		if err := bindHandle(&session, run, value.Handle); err != nil {
 			return err
 		}
 		run.Result = value
 		run.NeedsReconcile = false
-		if value.Stop != nil && value.Seq >= run.CleanupSeq {
+		if value.Stop != nil && value.Seq >= run.CleanupSeq && (run.Cleanup == nil || !run.Cleanup.ConfirmsStop() || value.Stop.ConfirmsStop()) {
 			run.Cleanup = value.Stop
 			run.CleanupSeq = value.Seq
 		}
@@ -431,12 +466,17 @@ func acceptExecutionFactTx(ctx context.Context, tx *sql.Tx, nodeID, messageID st
 			run.InputAccepted = true
 		}
 	}
+	if nativeObserved {
+		if run.Result != nil && run.Result.SessionNotCreated {
+			return problem("conflict", "未创建声明与原生活动证据冲突")
+		}
+		run.NativeObserved, session.MayExist = true, true
+	}
 	if instance != "" {
 		if run.InstanceID != "" && run.InstanceID != instance {
 			return problem("conflict", "执行实例已改变")
 		}
 		run.InstanceID = instance
-		session.MayExist = true
 	}
 	if seq > run.LastSeq {
 		run.LastSeq = seq
@@ -480,6 +520,11 @@ func acceptExecutionFactTx(ctx context.Context, tx *sql.Tx, nodeID, messageID st
 					run.ThreadHeld = true
 				}
 			}
+		}
+	}
+	if work.StopID != "" {
+		if err := projectStoppedWork(ctx, tx, &run, &work); err != nil {
+			return err
 		}
 	}
 	if err := saveSession(ctx, tx, session); err != nil {

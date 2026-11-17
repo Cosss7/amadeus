@@ -88,7 +88,7 @@ func openJournal(filename string) (*journal, error) {
 		db.Close()
 		return nil, err
 	}
-	if !((application == 0 && version == 0 && tables == 0) || (application == 0x54494e4a && version == 5)) {
+	if !((application == 0 && version == 0 && tables == 0) || (application == 0x54494e4a && version == 6)) {
 		db.Close()
 		return nil, fmt.Errorf("database does not belong to tinad")
 	}
@@ -108,7 +108,7 @@ create table if not exists workspace (id text primary key,body text not null);
 create table if not exists workspace_command (id text primary key,body text not null);
 create table if not exists agent_post (id text primary key,frame_id text not null unique,body text not null);
 pragma application_id=1414090314;
-pragma user_version=5;`); err != nil {
+pragma user_version=6;`); err != nil {
 		tx.Rollback()
 		db.Close()
 		return nil, err
@@ -184,9 +184,17 @@ func (j *journal) all() ([]record, error) {
 	return result, rows.Err()
 }
 func (j *journal) put(r record, messages ...p.Message) error {
-	body, err := json.Marshal(r)
-	if err != nil {
-		return err
+	return j.putRecords([]record{r}, messages...)
+}
+
+func (j *journal) putRecords(records []record, messages ...p.Message) error {
+	bodies := make([][]byte, len(records))
+	for i, record := range records {
+		body, err := json.Marshal(record)
+		if err != nil {
+			return err
+		}
+		bodies[i] = body
 	}
 	frames := make([][]byte, 0, len(messages))
 	for _, message := range messages {
@@ -203,8 +211,10 @@ func (j *journal) put(r record, messages ...p.Message) error {
 		return err
 	}
 	defer tx.Rollback()
-	if _, err := tx.Exec("insert into command(id,body) values(?,?) on conflict(id) do update set body=excluded.body", r.CommandID, body); err != nil {
-		return err
+	for i, record := range records {
+		if _, err := tx.Exec("insert into command(id,body) values(?,?) on conflict(id) do update set body=excluded.body", record.CommandID, bodies[i]); err != nil {
+			return err
+		}
 	}
 	for _, frame := range frames {
 		if err := insertFrame(tx, frame); err != nil {
@@ -264,6 +274,9 @@ func (j *journal) recover() error {
 		return err
 	}
 	for _, r := range records {
+		if r.CancelRequested && r.Cleanup != nil && r.Cleanup.ConfirmsStop() && r.ObservedResult == nil {
+			continue
+		}
 		if r.Kind == "cancel" && r.Receipt.Admission == p.Accepted {
 			continue
 		}

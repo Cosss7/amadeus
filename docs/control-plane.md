@@ -12,9 +12,9 @@
 
 ## 数据与事务
 
-SQLite 启用 WAL、外键及 busy timeout，单连接顺序处理事务。数据库以 application_id=TINA、user_version=9 标识当前格式；仅接受空库或当前格式，不提供旧数据导入或结构升级。
+SQLite 启用 WAL、外键及 busy timeout，单连接顺序处理事务。数据库以 application_id=TINA、user_version=10 标识当前格式；仅接受空库或当前格式，不提供旧数据导入或结构升级。
 
-表为 `registered_agent`、`project`、`node_identity`、`thread`、`post`、`participant`、`session`、`work`、`workspace`、`workspace_attempt`、`execution_run`、`execution_fact`、`execution_message` 和 `agent_post_operation`。注册记录由 `(owner_id,name)` 唯一约束保证不被同名创建覆盖。关联字段与完整 JSON body 同事务保存，节点登记不写入用户注册配置。
+表为 `registered_agent`、`project`、`node_identity`、`thread`、`post`、`participant`、`session`、`work`、`work_stop`、`workspace`、`workspace_attempt`、`execution_run`、`execution_fact`、`execution_message` 和 `agent_post_operation`。注册记录由 `(owner_id,name)` 唯一约束保证不被同名创建覆盖。关联字段与完整 JSON body 同事务保存，节点登记不写入用户注册配置。
 
 控制面与 tinad 执行日志分别标识归属，不能交换使用。启动与路径见 [使用说明](../README.md)。
 
@@ -80,7 +80,17 @@ WebSocket 接通登记、心跳、独立工作区准备、Agent 派发、Receipt
 
 重新连接时，尚未标记发送的 Run 释放占用、将 Work 放回队列，重新开工时纳入离线期间的新 Post；已标记发送的 Run 保留原命令、输入及占用，只向节点查询。非终态快照必须属于当前连接已发出的有效轮次，且序号不落后；缺失、旧轮次或 unknown 均不能解锁。查询窗口满时等待原请求返回，避免慢响应被持续淘汰。原 Result 和静态句柄即使由旧查询返回，也经共享事实事务验证保存；包装消息和内嵌事实一起提交，失败全部回滚。旧 Run 的迟到事实不覆盖同 Work 后续 Run 的投影。
 
-tinad 保留通用的持久命令、outbox、去重、停止证据和恢复机制及模块测试，见 [执行协议](execution-protocol.md) 与 [tinad](tinad.md)。第 3、4 阶段将按 Thread/Work 的新关联接回这些能力；配置和节点上线测试不代表执行闭环已经验收。
+### 单项取消与当前工作停止
+
+`CancelQueuedWork` 与领取使用同一事务，只取消仍为 queued 且该 Work 没有节点或 Thread 占用的项。取消保留触发 Post、参与者和 Session，不生成 Run 或回复，也不推进背景游标；重复取消返回原状态。
+
+`StopWork` 对已领取的当前 Work 持久保存 stopId 及 `work_stop`，冻结原 Run、Execution、已知实例和独立 Cancel 命令。重复操作沿用原记录。明确未发送的输入可以本地停止；已发送或待核实的输入保持 stopping 和占用。停止修正中的 Work 清除待反馈来源，领取与发送均核对停止意图，不再生成修正输入，也不重新排队原输入。
+
+节点派发循环优先发送持久停止请求，连接内限频重投，重连沿用原命令。取消回执单独关联停止记录，经同一事实事务去重保存；取消的 accepted 不代表原输入已接受，不推进背景游标。可靠 Stop 可在缺少原 Result 时确认停止并释放占用，不合成原活动终态；没有可靠证据时持续待核实。
+
+迟到的真实 completed 仍按原 Run 发布最终 Post，可将已停止 Work 结算为完成，但不覆盖后续 Run 或解除其占用。原生会话尚未创建须有显式 SessionNotCreated 及无句柄、无接纳、无既存会话等证据，才能解除该次派发的保守存在标记；接纳阶段实例名不能作为证明。已存在的原生会话继续使用原句柄。
+
+详情中的 canStop 从该 Work 的实际占用及停止记录派生。Web 在原触发 Post 旁显示取消、停止、已停止或停止待确认；节点离线时显示等待连接后停止。已发布正文、文件和其他排队项保留，不新增执行详情或历史工作列表。可靠性规则见 [执行协议](execution-protocol.md) 与 [tinad](tinad.md)。
 
 ## HTTP API
 
@@ -99,6 +109,7 @@ tinad 保留通用的持久命令、outbox、去重、停止证据和恢复机�
 | `POST /api/threads/{id}/posts` | `{clientId,body}` 发布 Post，提及时原子排队，重复操作复用结果 |
 | `POST /api/threads/{id}/workspace/retry` | `{commandId}` 重试该次失败准备，返回当前 workspace；重复提交复用后续请求 |
 | `POST /api/threads/{id}/works/{workId}/cancel` | `{}` 事务取消仍为 queued 且无占用的单项 Work，重复取消返回原状态；已领取返回冲突 |
+| `POST /api/threads/{id}/works/{workId}/stop` | `{}` 持久停止当前 Work，返回含 stopId/canStop 的当前 Work；跨 Thread 拒绝，重复操作复用原停止身份 |
 | `POST /api/nodes/enroll` | `{nodeId,name,token,local?}` 本机管理入口登记节点 |
 | `GET /ws/tinad` | 已登记节点的执行协议连接，处理工作区准备、派发和持久执行事实 |
 

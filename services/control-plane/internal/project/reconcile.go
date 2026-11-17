@@ -53,15 +53,28 @@ func (s *Service) RequeueUnsentRuns(ctx context.Context, nodeID string) error {
 			if run.Sent {
 				continue
 			}
+			work, err := one[Work](ctx, tx, "select body from work where id=?", run.WorkID)
+			if err != nil {
+				return err
+			}
+			if work.StopID != "" {
+				run.NodeHeld = false
+				if err := projectStoppedWork(ctx, tx, &run, &work); err != nil {
+					return err
+				}
+				if err := saveRun(ctx, tx, run); err != nil {
+					return err
+				}
+				if err := saveRunWork(ctx, tx, run, work); err != nil {
+					return err
+				}
+				continue
+			}
 			run.State, run.NodeHeld, run.ThreadHeld, run.NeedsReconcile = "abandoned", false, false, false
 			if run.FeedbackFor != "" {
 				run.ThreadHeld = true
 			}
 			if err := saveRun(ctx, tx, run); err != nil {
-				return err
-			}
-			work, err := one[Work](ctx, tx, "select body from work where id=?", run.WorkID)
-			if err != nil {
 				return err
 			}
 			work.State, work.Failure = "queued", nil
@@ -118,8 +131,11 @@ func (s *Service) ApplyReconciliation(ctx context.Context, nodeID, messageID str
 				return err
 			}
 			if observation.Handle != nil {
-				session.MayExist = true
+				run.NativeObserved, session.MayExist = true, true
 				if err := saveSession(ctx, tx, session); err != nil {
+					return err
+				}
+				if err := saveRun(ctx, tx, run); err != nil {
 					return err
 				}
 			}
@@ -132,7 +148,7 @@ func (s *Service) ApplyReconciliation(ctx context.Context, nodeID, messageID str
 			if currentRequestID == "" || response.RequestID != currentRequestID {
 				continue
 			}
-			if run.Result != nil || run.Rejected {
+			if run.Result != nil || run.Rejected || !run.NodeHeld {
 				continue
 			}
 			if observation.LastSeq < run.LastSeq {
@@ -145,6 +161,7 @@ func (s *Service) ApplyReconciliation(ctx context.Context, nodeID, messageID str
 			switch observation.State {
 			case "running":
 				run.State, run.NeedsReconcile, run.InputAccepted, run.Started = "running", false, true, true
+				run.NativeObserved = true
 				work.State, work.Failure = "running", nil
 			case "queued":
 				if run.Started {
@@ -159,6 +176,11 @@ func (s *Service) ApplyReconciliation(ctx context.Context, nodeID, messageID str
 			if observation.InstanceID != "" {
 				run.InstanceID = observation.InstanceID
 				session.MayExist = true
+			}
+			if work.StopID != "" {
+				if err := projectStoppedWork(ctx, tx, &run, &work); err != nil {
+					return err
+				}
 			}
 			if observation.LastSeq > run.LastSeq {
 				run.LastSeq = observation.LastSeq

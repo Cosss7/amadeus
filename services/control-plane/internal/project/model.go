@@ -101,36 +101,53 @@ type Work struct {
 	CreatedAt          string     `json:"createdAt"`
 	Failure            *p.Failure `json:"failure,omitempty"`
 	PendingFeedbackFor string     `json:"pendingFeedbackFor,omitempty"`
+	StopID             string     `json:"stopId,omitempty"`
+	CanStop            bool       `json:"canStop,omitempty"`
 }
 
 type Run struct {
-	ID                 string          `json:"id"`
-	WorkID             string          `json:"workId"`
-	ThreadID           string          `json:"threadId"`
-	RegisteredAgentID  string          `json:"registeredAgentId"`
-	Dispatch           p.Dispatch      `json:"dispatch"`
-	BackgroundFrom     int64           `json:"backgroundFrom"`
-	BackgroundThrough  int64           `json:"backgroundThrough"`
-	State              string          `json:"state"`
-	Sent               bool            `json:"sent"`
-	InstanceID         string          `json:"instanceId,omitempty"`
-	LastSeq            uint64          `json:"lastSeq"`
-	CleanupSeq         uint64          `json:"cleanupSeq"`
-	InputAccepted      bool            `json:"inputAccepted"`
-	Started            bool            `json:"started"`
-	NeedsReconcile     bool            `json:"needsReconcile"`
-	Rejected           bool            `json:"rejected"`
-	Retryable          bool            `json:"retryable"`
-	Receipt            *p.Receipt      `json:"receipt,omitempty"`
-	Result             *p.Result       `json:"result,omitempty"`
-	Cleanup            *p.StopEvidence `json:"cleanup,omitempty"`
-	NodeHeld           bool            `json:"nodeHeld"`
-	ThreadHeld         bool            `json:"threadHeld"`
-	CreatedAt          string          `json:"createdAt"`
-	Failure            *p.Failure      `json:"failure,omitempty"`
-	FinalPostID        string          `json:"finalPostId,omitempty"`
-	PublicationFailure *p.Failure      `json:"publicationFailure,omitempty"`
-	FeedbackFor        string          `json:"feedbackFor,omitempty"`
+	ID                    string          `json:"id"`
+	WorkID                string          `json:"workId"`
+	ThreadID              string          `json:"threadId"`
+	RegisteredAgentID     string          `json:"registeredAgentId"`
+	Dispatch              p.Dispatch      `json:"dispatch"`
+	BackgroundFrom        int64           `json:"backgroundFrom"`
+	BackgroundThrough     int64           `json:"backgroundThrough"`
+	State                 string          `json:"state"`
+	Sent                  bool            `json:"sent"`
+	InstanceID            string          `json:"instanceId,omitempty"`
+	LastSeq               uint64          `json:"lastSeq"`
+	CleanupSeq            uint64          `json:"cleanupSeq"`
+	InputAccepted         bool            `json:"inputAccepted"`
+	Started               bool            `json:"started"`
+	NativeObserved        bool            `json:"nativeObserved"`
+	SessionMayExistBefore bool            `json:"sessionMayExistBefore"`
+	NeedsReconcile        bool            `json:"needsReconcile"`
+	Rejected              bool            `json:"rejected"`
+	Retryable             bool            `json:"retryable"`
+	Receipt               *p.Receipt      `json:"receipt,omitempty"`
+	Result                *p.Result       `json:"result,omitempty"`
+	Cleanup               *p.StopEvidence `json:"cleanup,omitempty"`
+	NodeHeld              bool            `json:"nodeHeld"`
+	ThreadHeld            bool            `json:"threadHeld"`
+	CreatedAt             string          `json:"createdAt"`
+	Failure               *p.Failure      `json:"failure,omitempty"`
+	FinalPostID           string          `json:"finalPostId,omitempty"`
+	PublicationFailure    *p.Failure      `json:"publicationFailure,omitempty"`
+	FeedbackFor           string          `json:"feedbackFor,omitempty"`
+}
+
+type WorkStop struct {
+	ID        string     `json:"id"`
+	WorkID    string     `json:"workId"`
+	RunID     string     `json:"runId"`
+	ThreadID  string     `json:"threadId"`
+	Request   p.Cancel   `json:"request"`
+	Sent      bool       `json:"sent"`
+	State     string     `json:"state"`
+	Receipt   *p.Receipt `json:"receipt,omitempty"`
+	Failure   *p.Failure `json:"failure,omitempty"`
+	CreatedAt string     `json:"createdAt"`
 }
 
 type Thread struct {

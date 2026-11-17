@@ -154,7 +154,7 @@ func TestCancellationDuringOpenNeverSubmitsInput(t *testing.T) {
 	close(driver.release)
 	session := <-driver.created
 	ended := waitRecord(t, r, func(rec record) bool { return rec.Result != nil })
-	if ended.Result.State != p.Cancelled || ended.Started || len(driver.History(session.Info().Handle.NativeID)) != 0 {
+	if ended.Result.State != p.Cancelled || ended.Result.SessionNotCreated || ended.Started || len(driver.History(session.Info().Handle.NativeID)) != 0 {
 		t.Fatal("opening cancellation submitted an input", ended)
 	}
 	if ended.Result.Handle == nil || ended.Result.Handle.NativeID != session.Info().Handle.NativeID || ended.Result.Stop.Mode != p.InterruptProcess {

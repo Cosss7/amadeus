@@ -89,6 +89,9 @@ func updateResultWork(ctx context.Context, tx *sql.Tx, run *Run, work *Work) err
 	if err := publishFinalResult(ctx, tx, run); err != nil {
 		return err
 	}
+	if work.StopID != "" {
+		return projectStoppedWork(ctx, tx, run, work)
+	}
 	if run.Result == nil {
 		return nil
 	}

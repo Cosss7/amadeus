@@ -38,6 +38,15 @@ export interface Result {
   output?: string;
   handle?: NativeHandle;
   failure?: { code: string; message: string };
+  stop?: StopEvidence;
+}
+export interface StopEvidence {
+  mode: string;
+  requested: boolean;
+  activityStopped: boolean;
+  root: string;
+  workload: string;
+  sessionUsable: boolean;
 }
 export interface Run {
   id: string;
@@ -60,7 +69,7 @@ export interface Run {
   publicationFailure?: { code: string; message: string };
   feedbackFor?: string;
   result?: Result;
-  cleanup?: { activityStopped: boolean; root: string; workload: string; sessionUsable: boolean };
+  cleanup?: StopEvidence;
   failure?: { code: string; message: string };
 }
 export interface Session {
@@ -82,6 +91,27 @@ export interface Work {
   state: string;
   failure?: { code: string; message: string };
   pendingFeedbackFor?: string;
+  stopId?: string;
+  canStop?: boolean;
+}
+export interface WorkStop {
+  id: string;
+  workId: string;
+  runId: string;
+  threadId: string;
+  request: { commandId: string; execution: Execution; instanceId?: string; reason: string };
+  sent: boolean;
+  state: string;
+  receipt?: {
+    commandId: string;
+    execution: Execution;
+    instanceId?: string;
+    admission: string;
+    stop?: StopEvidence;
+    failure?: { code: string; message: string };
+  };
+  failure?: { code: string; message: string };
+  createdAt: string;
 }
 export interface Post {
   id: string;
@@ -132,6 +162,7 @@ export interface NodeAgentPost {
   result?: AgentPostResult;
 }
 export interface NodeCommand {
+  kind?: 'dispatch' | 'cancel';
   commandId: string;
   execution: Execution;
   fingerprint: string;
@@ -148,7 +179,7 @@ interface State {
 
 export function readBodies<T>(
   filename: string,
-  table: 'execution_run' | 'session' | 'command' | 'agent_post_operation' | 'agent_post',
+  table: 'execution_run' | 'session' | 'command' | 'agent_post_operation' | 'agent_post' | 'work_stop',
 ): T[] {
   const database = new DatabaseSync(filename, { readOnly: true });
   try {
@@ -216,6 +247,7 @@ export async function executionFixture(t: TestContext, label: string, maxConcurr
   const commands = () => readBodies<NodeCommand>(nodeDatabase, 'command');
   const postOperations = () => readBodies<AgentPostOperation>(controlDatabase, 'agent_post_operation');
   const nodePosts = () => readBodies<NodeAgentPost>(nodeDatabase, 'agent_post');
+  const stops = () => readBodies<WorkStop>(controlDatabase, 'work_stop');
   const startNode = async () => {
     const node = env.launch(env.binary('tinad'), ['-config', configPath]);
     await waitFor(
@@ -273,6 +305,7 @@ export async function executionFixture(t: TestContext, label: string, maxConcurr
     commands,
     postOperations,
     nodePosts,
+    stops,
     waitRun,
   };
 }

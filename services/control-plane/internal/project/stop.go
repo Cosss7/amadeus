@@ -1,0 +1,217 @@
+package project
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+
+	p "github.com/Cosss7/tina/packages/protocol"
+)
+
+func setCanStop(ctx context.Context, q queryer, work *Work) error {
+	work.CanStop = false
+	if work.StopID != "" {
+		return nil
+	}
+	var held int
+	if err := q.QueryRowContext(ctx, "select count(*) from execution_run where work_id=? and (node_held=1 or thread_held=1)", work.ID).Scan(&held); err != nil {
+		return err
+	}
+	work.CanStop = held != 0
+	return nil
+}
+
+func saveWorkStop(ctx context.Context, tx *sql.Tx, stop WorkStop) error {
+	body, err := json.Marshal(stop)
+	if err != nil {
+		return err
+	}
+	_, err = tx.ExecContext(ctx, "update work_stop set state=?,body=? where id=?", stop.State, string(body), stop.ID)
+	return err
+}
+
+func (s *Service) PendingStops(ctx context.Context, nodeID string) ([]WorkStop, error) {
+	return many[WorkStop](ctx, s.db, "select body from work_stop where node_id=? and state<>'confirmed' order by rowid", nodeID)
+}
+
+func (s *Service) MarkStopDispatched(ctx context.Context, stopID string) (bool, error) {
+	ready := false
+	err := s.change(ctx, func(tx *sql.Tx) error {
+		stop, err := one[WorkStop](ctx, tx, "select body from work_stop where id=?", stopID)
+		if err != nil {
+			return err
+		}
+		if stop.State == "confirmed" {
+			return nil
+		}
+		if !stop.Sent {
+			stop.Sent, stop.State = true, "sent"
+			if err := saveWorkStop(ctx, tx, stop); err != nil {
+				return err
+			}
+		}
+		ready = true
+		return nil
+	})
+	return ready, err
+}
+
+func (s *Service) StopWork(ctx context.Context, threadID, workID string) (Work, error) {
+	var work Work
+	err := s.change(ctx, func(tx *sql.Tx) error {
+		if _, err := one[Thread](ctx, tx, "select body from thread where id=? and owner_id=?", threadID, LocalUser); err != nil {
+			return err
+		}
+		var err error
+		work, err = one[Work](ctx, tx, "select body from work where id=? and thread_id=?", workID, threadID)
+		if err != nil {
+			return err
+		}
+		if work.StopID != "" {
+			return nil
+		}
+		runs, err := many[Run](ctx, tx, "select body from execution_run where work_id=? order by rowid desc limit 1", workID)
+		if err != nil {
+			return err
+		}
+		if len(runs) == 0 || !runs[0].NodeHeld && !runs[0].ThreadHeld {
+			if work.State == "queued" {
+				return problem("conflict", "工作仍在排队，请取消该排队项")
+			}
+			return nil
+		}
+		run := runs[0]
+		stop := WorkStop{ID: id("stop"), WorkID: work.ID, RunID: run.ID, ThreadID: threadID, State: "pending", CreatedAt: now()}
+		stop.Request = p.Cancel{CommandID: stop.ID, Execution: run.Dispatch.Execution, InstanceID: run.InstanceID, Reason: "用户停止本轮工作"}
+		if err := stop.Request.Validate(); err != nil {
+			return err
+		}
+		work.StopID, work.PendingFeedbackFor = stop.ID, ""
+		if !run.Sent {
+			run.NodeHeld = false
+		}
+		if err := save(ctx, tx, "insert into work_stop(id,work_id,run_id,node_id,state,body) values(?,?,?,?,?,?)", stop, stop.ID, work.ID, run.ID, run.Dispatch.Execution.NodeID, stop.State); err != nil {
+			return err
+		}
+		if err := projectStoppedWork(ctx, tx, &run, &work); err != nil {
+			return err
+		}
+		if err := saveRun(ctx, tx, run); err != nil {
+			return err
+		}
+		return saveWork(ctx, tx, work)
+	})
+	if err != nil {
+		return Work{}, err
+	}
+	return work, nil
+}
+
+// A stop request does not settle the activity. Only persisted release evidence
+// (or an unsent reservation) can release the shared workspace and node capacity.
+func projectStoppedWork(ctx context.Context, tx *sql.Tx, run *Run, work *Work) error {
+	if work.StopID == "" {
+		return nil
+	}
+	stop, err := one[WorkStop](ctx, tx, "select body from work_stop where id=?", work.StopID)
+	if err != nil {
+		return err
+	}
+	if stop.RunID != run.ID {
+		return nil
+	}
+	work.PendingFeedbackFor = ""
+	if run.Cleanup != nil && run.Cleanup.ConfirmsStop() {
+		run.NodeHeld = false
+	}
+	if run.NodeHeld {
+		run.State, work.State = "stopping", "stopping"
+		return nil
+	}
+	run.ThreadHeld, run.NeedsReconcile = false, false
+	stop.State = "confirmed"
+	run.State, work.State, work.Failure = "cancelled", "cancelled", nil
+	if run.Result != nil && run.Result.State == p.Completed && run.FinalPostID != "" {
+		run.State, work.State = "completed", "completed"
+	} else if run.Result != nil && run.Result.State == p.Failed {
+		run.State, work.State, work.Failure = "failed", "failed", run.Result.Failure
+	}
+	return saveWorkStop(ctx, tx, stop)
+}
+
+func acceptStopReceiptTx(ctx context.Context, tx *sql.Tx, nodeID, messageID, key string, encoded []byte, stop WorkStop, receipt *p.Receipt) error {
+	if !stop.Sent || stop.Request.Execution != receipt.Execution || receipt.Execution.NodeID != nodeID {
+		return problem("conflict", "停止回执与原停止命令不匹配")
+	}
+	run, err := one[Run](ctx, tx, "select body from execution_run where id=?", stop.RunID)
+	if err != nil {
+		return err
+	}
+	if receipt.InstanceID != "" && (stop.Request.InstanceID != "" && stop.Request.InstanceID != receipt.InstanceID || run.InstanceID != "" && run.InstanceID != receipt.InstanceID) {
+		return problem("conflict", "停止回执改变执行实例")
+	}
+	if receipt.InstanceID != "" && stop.Receipt != nil && stop.Receipt.InstanceID != "" && stop.Receipt.InstanceID != receipt.InstanceID {
+		return problem("conflict", "停止命令的目标实例已改变")
+	}
+	seen, err := storeFact(ctx, tx, nodeID, messageID, key, encoded)
+	if err != nil || seen {
+		return err
+	}
+	if receipt.Handle != nil {
+		session, err := one[Session](ctx, tx, "select body from session where id=?", receipt.Execution.SessionID)
+		if err != nil {
+			return err
+		}
+		if err := bindHandle(&session, run, receipt.Handle); err != nil {
+			return err
+		}
+		run.NativeObserved, session.MayExist = true, true
+		if err := saveSession(ctx, tx, session); err != nil {
+			return err
+		}
+	}
+	if stop.State != "confirmed" {
+		stop.Receipt, stop.Failure = receipt, receipt.Failure
+		stop.State = string(receipt.Admission)
+	}
+	if receipt.Stop != nil && (run.Cleanup == nil || !run.Cleanup.ConfirmsStop()) {
+		run.Cleanup = receipt.Stop
+	}
+	if err := saveWorkStop(ctx, tx, stop); err != nil {
+		return err
+	}
+	work, err := one[Work](ctx, tx, "select body from work where id=?", run.WorkID)
+	if err != nil {
+		return err
+	}
+	if err := updateResultWork(ctx, tx, &run, &work); err != nil {
+		return err
+	}
+	if err := saveRun(ctx, tx, run); err != nil {
+		return err
+	}
+	return saveRunWork(ctx, tx, run, work)
+}
+
+func acceptSessionNotCreated(ctx context.Context, tx *sql.Tx, run Run, session *Session) error {
+	if run.NativeObserved || run.InputAccepted || run.Started || run.Dispatch.Resume != nil || run.SessionMayExistBefore || session.Handle != nil {
+		return problem("conflict", "已有原生会话证据，不能声明未创建")
+	}
+	previous, err := many[Run](ctx, tx, "select body from execution_run where session_id=? and id<>?", session.ID, run.ID)
+	if err != nil {
+		return err
+	}
+	for _, earlier := range previous {
+		if earlier.NativeObserved || earlier.InputAccepted || earlier.Started || earlier.Dispatch.Resume != nil || earlier.SessionMayExistBefore || earlier.Sent && !earlier.Rejected && (earlier.Result == nil || !earlier.Result.SessionNotCreated) {
+			return problem("conflict", "历史工作会话仍可能存在")
+		}
+	}
+	var latest string
+	if err := tx.QueryRowContext(ctx, "select id from execution_run where session_id=? order by rowid desc limit 1", session.ID).Scan(&latest); err != nil {
+		return err
+	}
+	if latest == run.ID {
+		session.MayExist = false
+	}
+	return nil
+}

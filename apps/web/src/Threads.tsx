@@ -111,7 +111,17 @@ function WorkspaceFeedback({
   );
 }
 
-function WorkFeedback({ work, onCancel }: { work: WorkView; onCancel: (workId: string) => Promise<void> }) {
+function WorkFeedback({
+  work,
+  nodeOnline,
+  onCancel,
+  onStop,
+}: {
+  work: WorkView;
+  nodeOnline: boolean | null;
+  onCancel: (workId: string) => Promise<void>;
+  onStop: (workId: string) => Promise<void>;
+}) {
   const [pending, setPending] = useState(false);
   const [error, setError] = useState('');
   const submitting = useRef(false);
@@ -123,17 +133,18 @@ function WorkFeedback({ work, onCancel }: { work: WorkView; onCancel: (workId: s
     awaiting_post: '正在处理',
     unknown: '执行状态待核实',
     failed: '工作失败',
-    cancelled: '已取消',
+    stopping: nodeOnline === false ? '等待节点连接后停止' : '停止待确认',
+    cancelled: work.stopId ? '已停止' : '已取消',
   };
   const label = labels[work.state];
   if (!label) return null;
-  const cancel = async () => {
+  const act = async (action: 'cancel' | 'stop') => {
     if (submitting.current) return;
     submitting.current = true;
     setPending(true);
     setError('');
     try {
-      await onCancel(work.id);
+      await (action === 'cancel' ? onCancel : onStop)(work.id);
     } catch (cause) {
       setError(message(cause));
     } finally {
@@ -155,9 +166,19 @@ function WorkFeedback({ work, onCancel }: { work: WorkView; onCancel: (workId: s
           type="button"
           disabled={pending}
           aria-label={`取消 ${work.participantName} 的排队工作`}
-          onClick={() => void cancel()}
+          onClick={() => void act('cancel')}
         >
           {pending ? '取消中…' : '取消'}
+        </button>
+      )}
+      {work.canStop && work.state !== 'queued' && work.state !== 'stopping' && (
+        <button
+          type="button"
+          disabled={pending}
+          aria-label={`停止 ${work.participantName} 的当前工作`}
+          onClick={() => void act('stop')}
+        >
+          {pending ? '停止中…' : '停止'}
         </button>
       )}
       {error && (
@@ -537,16 +558,25 @@ function ThreadPage({
     }
   };
 
-  const cancelWork = async (workId: string) => {
+  const changeWork = async (workId: string, action: 'cancel' | 'stop') => {
     try {
-      const work = await api.cancelWork(id, workId);
+      const work = await (action === 'cancel' ? api.cancelWork : api.stopWork)(id, workId);
       if (active.current) {
         revision.current++;
         setDetail((current) =>
           current?.thread.id === work.threadId
             ? {
                 ...current,
-                posts: current.posts.map((post) => (post.work?.id === work.id ? { ...post, work } : post)),
+                posts: current.posts.map((post) => {
+                  if (post.work?.id !== work.id) return post;
+                  if (post.work.state === 'completed' && work.state !== 'completed') return post;
+                  if (
+                    work.state === 'stopping' &&
+                    (post.work.state === 'cancelled' || (post.work.state === 'failed' && post.work.stopId))
+                  )
+                    return post;
+                  return { ...post, work };
+                }),
               }
             : current,
         );
@@ -591,7 +621,16 @@ function ThreadPage({
                 {index === 0 && (
                   <WorkspaceFeedback workspace={detail.workspace} nodes={nodes} onRetry={retryWorkspace} />
                 )}
-                {post.work && <WorkFeedback work={post.work} onCancel={cancelWork} />}
+                {post.work && (
+                  <WorkFeedback
+                    work={post.work}
+                    nodeOnline={
+                      nodes ? (nodes.find((node) => node.id === detail.project.nodeId)?.online ?? false) : null
+                    }
+                    onCancel={(workId) => changeWork(workId, 'cancel')}
+                    onStop={(workId) => changeWork(workId, 'stop')}
+                  />
+                )}
               </article>
             ))}
           </section>

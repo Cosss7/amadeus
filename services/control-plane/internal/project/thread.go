@@ -180,6 +180,9 @@ func threadDetail(ctx context.Context, q queryer, threadID string) (ThreadDetail
 	}
 	byPost := map[string]Work{}
 	for _, work := range works {
+		if err := setCanStop(ctx, q, &work); err != nil {
+			return detail, err
+		}
 		byPost[work.PostID] = work
 	}
 	for index := range posts {

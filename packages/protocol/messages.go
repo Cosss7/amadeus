@@ -302,21 +302,25 @@ func (m Event) Validate() error {
 }
 
 type Result struct {
-	Execution  Execution      `json:"execution"`
-	InstanceID string         `json:"instanceId"`
-	CommandID  string         `json:"commandId"`
-	Seq        uint64         `json:"seq"`
-	OccurredAt time.Time      `json:"occurredAt"`
-	State      TerminalState  `json:"state"`
-	Output     string         `json:"output,omitempty"`
-	Failure    *Failure       `json:"failure,omitempty"`
-	Usage      *Usage         `json:"usage,omitempty"`
-	Handle     *SessionHandle `json:"handle,omitempty"`
-	Stop       *StopEvidence  `json:"stop,omitempty"`
-	Delivery   *Delivery      `json:"delivery,omitempty"`
+	SessionNotCreated bool           `json:"sessionNotCreated,omitempty"`
+	Execution         Execution      `json:"execution"`
+	InstanceID        string         `json:"instanceId"`
+	CommandID         string         `json:"commandId"`
+	Seq               uint64         `json:"seq"`
+	OccurredAt        time.Time      `json:"occurredAt"`
+	State             TerminalState  `json:"state"`
+	Output            string         `json:"output,omitempty"`
+	Failure           *Failure       `json:"failure,omitempty"`
+	Usage             *Usage         `json:"usage,omitempty"`
+	Handle            *SessionHandle `json:"handle,omitempty"`
+	Stop              *StopEvidence  `json:"stop,omitempty"`
+	Delivery          *Delivery      `json:"delivery,omitempty"`
 }
 
 func (m Result) Validate() error {
+	if m.SessionNotCreated && (m.State != Cancelled || m.Handle != nil || m.Output != "" || m.Stop == nil || !m.Stop.ConfirmsStop() || m.Stop.Mode != InterruptNone || m.Stop.SessionUsable || m.Stop.Root != ExitNotApplicable || m.Stop.Workload != ExitNotApplicable) {
+		return fmt.Errorf("sessionNotCreated requires a cancelled result without native handle or output and a complete pre-construction stop proof")
+	}
 	if m.Delivery != nil {
 		if err := m.Delivery.Validate(); err != nil {
 			return err

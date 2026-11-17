@@ -120,6 +120,9 @@ func New(config Config, registry *engine.Registry, engines []p.EngineRegistratio
 	active := map[string]bool{}
 	for _, rec := range records {
 		unresolved := rec.Result == nil || (rec.Cleanup != nil && !rec.Cleanup.ConfirmsStop()) || (rec.Cleanup == nil && rec.Result != nil && (rec.Result.Stop == nil || !rec.Result.Stop.ConfirmsStop()))
+		if rec.CancelRequested && rec.Cleanup != nil && rec.Cleanup.ConfirmsStop() {
+			unresolved = false
+		}
 		if rec.Kind != "cancel" && unresolved && rec.Receipt.Admission != p.Rejected {
 			active[rec.CommandID] = true
 		}
@@ -286,12 +289,12 @@ func (r *Runtime) dispatch(ctx context.Context, d p.Dispatch) error {
 				receipt.Failure = &p.Failure{Code: "workspace_busy", Message: "task workspace has an unresolved activity or cleanup"}
 				break
 			}
-			if prior.Execution.SessionID == d.Execution.SessionID && d.Resume == nil {
+			if prior.Execution.SessionID == d.Execution.SessionID && d.Resume == nil && (prior.Result == nil || !prior.Result.SessionNotCreated) {
 				receipt.Admission = p.Rejected
 				receipt.Failure = &p.Failure{Code: "session_exists", Message: "existing logical session requires an explicit native resume handle"}
 				break
 			}
-			if prior.Execution.SessionID == d.Execution.SessionID && prior.Result == nil && prior.Receipt.Admission != p.Rejected {
+			if prior.Execution.SessionID == d.Execution.SessionID && prior.Result == nil && prior.Receipt.Admission != p.Rejected && !(prior.CancelRequested && prior.Cleanup != nil && prior.Cleanup.ConfirmsStop()) {
 				receipt.Admission = p.Rejected
 				receipt.Failure = &p.Failure{Code: "session_busy", Message: "session has an unresolved activity"}
 				break
@@ -299,18 +302,41 @@ func (r *Runtime) dispatch(ctx context.Context, d p.Dispatch) error {
 		}
 	}
 	rec := record{Kind: "dispatch", Stage: "admitted", CommandID: d.CommandID, Execution: d.Execution, Fingerprint: string(fingerprint), Receipt: receipt}
+	known, err := r.journal.all()
+	if err != nil {
+		return err
+	}
+	for _, command := range known {
+		if command.Kind == "cancel" && command.Execution == d.Execution {
+			frame, decodeErr := p.Decode([]byte(command.Fingerprint))
+			if decodeErr != nil {
+				return decodeErr
+			}
+			cancel, ok := frame.Message.(*p.Cancel)
+			if ok {
+				rec.CancelRequested = true
+				if cancel.InstanceID != "" {
+					rec.Receipt.Admission = p.Unknown
+					rec.Receipt.Failure = &p.Failure{Code: "cancel_target_unknown", Message: "an earlier stop targets an unobserved native instance; original input was not replayed"}
+				}
+			}
+		}
+	}
 	if d.Workspace != nil {
 		rec.Workspace = &workspace.Resource{ID: d.Workspace.ID, ProjectID: d.Execution.ProjectID, Key: workspace.Key(d.Execution.ProjectID, d.Workspace.ID), Repository: d.Config.Cwd}
 	}
 	// Durably register command identity before engine construction or submission.
-	if err := r.journal.put(rec, receipt); err != nil {
+	if err := r.journal.put(rec, rec.Receipt); err != nil {
 		return err
 	}
 	r.notify()
-	if receipt.Admission == p.Rejected {
+	if rec.Receipt.Admission == p.Rejected {
 		return nil
 	}
 	r.active[d.CommandID] = true
+	if rec.Receipt.Admission == p.Unknown {
+		return nil
+	}
 	r.wg.Add(1)
 	go func() { defer r.wg.Done(); r.execute(r.ctx, d) }()
 	return nil
@@ -323,7 +349,9 @@ func (r *Runtime) execute(ctx context.Context, d p.Dispatch) {
 		return
 	}
 	if initial.CancelRequested {
-		r.cancelUnsubmittedLocked(&initial, nil)
+		if err := r.cancelUnsubmittedLocked(&initial, nil); err != nil {
+			log.Printf("persist pre-construction cancellation: %v", err)
+		}
 		r.mu.Unlock()
 		return
 	}
@@ -353,7 +381,7 @@ func (r *Runtime) execute(ctx context.Context, d p.Dispatch) {
 	options.ToolEnvironment = environment
 	var session engine.Session
 	reused := false
-	if d.Resume != nil && cached != nil && cached.Info().Handle != nil && cached.Info().Handle.NativeID == d.Resume.NativeID && reflect.DeepEqual(cachedConfig.Config, d.Config) {
+	if d.Workspace == nil && d.Resume != nil && cached != nil && cached.Info().Handle != nil && cached.Info().Handle.NativeID == d.Resume.NativeID && reflect.DeepEqual(cachedConfig.Config, d.Config) {
 		if updater, ok := cached.(engine.ToolEnvironmentUpdater); ok {
 			if err := updater.SetToolEnvironment(environment); err != nil {
 				r.refuse(d.CommandID, "tool_environment", engine.BeforeOpen(err))
@@ -413,9 +441,12 @@ func (r *Runtime) execute(ctx context.Context, d p.Dispatch) {
 		cancel()
 		r.mu.Lock()
 		if closeErr == nil && proof.ConfirmsStop() {
-			r.cancelUnsubmittedLocked(&rec, &proof)
-			delete(r.sessions, d.Execution.SessionID)
-			delete(r.sessionConfigs, d.Execution.SessionID)
+			if err := r.cancelUnsubmittedLocked(&rec, &proof); err == nil {
+				delete(r.sessions, d.Execution.SessionID)
+				delete(r.sessionConfigs, d.Execution.SessionID)
+			} else {
+				log.Printf("persist constructed cancellation: %v", err)
+			}
 		}
 		r.mu.Unlock()
 		return
@@ -509,7 +540,9 @@ func (r *Runtime) refuse(commandID, code string, cause error) {
 	rec.Receipt.Handle = rec.Handle
 	rec.Receipt.Failure = &p.Failure{Code: code, Message: cause.Error()}
 	if rec.CancelRequested && rec.Receipt.Admission == p.Rejected {
-		r.cancelUnsubmittedLocked(&rec, rec.Receipt.Stop)
+		if err := r.cancelUnsubmittedLocked(&rec, rec.Receipt.Stop); err != nil {
+			log.Printf("persist refused cancellation: %v", err)
+		}
 		return
 	}
 	if err := r.journal.put(rec, rec.Receipt); err != nil {
@@ -618,7 +651,9 @@ func (r *Runtime) collect(session engine.Session) {
 			if latest, ok, err := r.journal.get(commandID); err == nil && ok {
 				event.Seq = latest.LastSeq + 1
 				latest.LastSeq = event.Seq
-				latest.Cleanup = &proof
+				if !(latest.CancelRequested && latest.Cleanup != nil && latest.Cleanup.ConfirmsStop() && !proof.ConfirmsStop()) {
+					latest.Cleanup = &proof
+				}
 				if err := r.journal.put(latest, event); err != nil {
 					log.Printf("persist cleanup: %v", err)
 				} else {
@@ -666,6 +701,23 @@ func (r *Runtime) deliveryResult(session engine.Session, result *p.Result) *p.Re
 		return result
 	}
 	copy := *result
+	for commandID := range r.active {
+		if commandID == result.CommandID {
+			continue
+		}
+		other, exists, readErr := r.journal.get(commandID)
+		if readErr == nil && exists && other.Workspace != nil && other.Workspace.Key == rec.Workspace.Key {
+			resource := rec.Workspace
+			copy.Delivery = &p.Delivery{WorkspaceID: resource.ID, Repository: resource.Repository, Cwd: resource.Cwd, BaseRevision: resource.BaseRevision, Artifacts: []p.DeliveryArtifact{}, Diagnostic: "原工作停止后已有后续工作使用该工作区；未采集可能变化中的交付快照"}
+			if frame, decodeErr := p.Decode([]byte(rec.Fingerprint)); decodeErr == nil {
+				if dispatch, ok := frame.Message.(*p.Dispatch); ok {
+					copy.Delivery.Repository = dispatch.Config.Cwd
+				}
+			}
+			r.mu.Unlock()
+			return &copy
+		}
+	}
 	rec.ObservedResult = &copy
 	rec.Stage = "collecting_delivery"
 	err = r.journal.put(rec, rec.Receipt)
@@ -690,7 +742,9 @@ func (r *Runtime) deliveryResult(session engine.Session, result *p.Result) *p.Re
 	}
 	r.mu.Lock()
 	if latest, ok, readErr := r.journal.get(result.CommandID); readErr == nil && ok {
-		latest.Cleanup = &proof
+		if !(latest.CancelRequested && latest.Cleanup != nil && latest.Cleanup.ConfirmsStop() && !proof.ConfirmsStop()) {
+			latest.Cleanup = &proof
+		}
 		latest.Stage = "snapshotting_delivery"
 		if err := r.journal.put(latest, latest.Receipt); err != nil {
 			log.Printf("persist delivery cleanup evidence: %v", err)

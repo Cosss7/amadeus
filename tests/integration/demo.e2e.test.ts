@@ -4,7 +4,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { fixture, freePort, ROOT } from './helpers.ts';
 
-test('一条命令演示 fake 回复、交接、同会话接续、最终修正与主动发帖提问', async (t) => {
+test('一条命令演示 fake 回复、交接、接续、主动发帖提问与单项取消停止', async (t) => {
   const env = fixture(t, 'demo');
   const result = spawnSync(process.execPath, ['apps/cli/src/demo.ts'], {
     cwd: ROOT,
@@ -29,6 +29,7 @@ test('一条命令演示 fake 回复、交接、同会话接续、最终修正�
     'post-helper',
     'poster',
     'reviewer',
+    'waiter',
   ]);
   assert.ok(
     output.agents
@@ -44,7 +45,7 @@ test('一条命令演示 fake 回复、交接、同会话接续、最终修正�
         node.ready && node.projects.some((project) => project.id === output.projects[0].id),
     ),
   );
-  assert.equal(output.threads.length, 5);
+  assert.equal(output.threads.length, 6);
   assert.ok(output.threads.some((thread: { id: string }) => thread.id === output.thread.thread.id));
   assert.equal(output.thread.thread.projectId, output.projects[0].id);
   assert.equal(output.thread.posts.length, 6);
@@ -186,4 +187,23 @@ test('一条命令演示 fake 回复、交接、同会话接续、最终修正�
     assert.ok(output.activeThread.posts.some((post: { id: string }) => post.id === run.finalPostId));
   assert.match(result.stdout, /fake 已完成回复发布、多参与者交接、原会话接续和两次校验修正/);
   assert.match(result.stdout, /工作中主动发帖与提问接续/);
+  assert.equal(output.interruptionThread.posts.length, 4);
+  assert.equal(output.interruptionThread.participants.length, 3);
+  const interruptedWork = output.interruptionThread.posts[0].work;
+  const cancelledQueue = output.interruptionThread.posts[1].work;
+  const retainedQueue = output.interruptionThread.posts[2].work;
+  assert.equal(interruptedWork.state, 'cancelled');
+  assert.ok(interruptedWork.stopId);
+  assert.equal(cancelledQueue.state, 'cancelled');
+  assert.equal(cancelledQueue.stopId, undefined);
+  assert.equal(retainedQueue.state, 'completed');
+  assert.equal(output.interruptionThread.posts[3].author.id, retainedQueue.participantId);
+  assert.equal(output.interruptionStops.length, 1);
+  assert.equal(output.interruptionStops[0].id, interruptedWork.stopId);
+  assert.equal(output.interruptionStops[0].state, 'confirmed');
+  assert.deepEqual(
+    output.publicationEvidence.interrupted.map((run: { workId: string }) => run.workId),
+    [interruptedWork.id, retainedQueue.id],
+  );
+  assert.match(result.stdout, /单项取消与当前工作停止/);
 });

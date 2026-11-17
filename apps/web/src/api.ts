@@ -98,12 +98,15 @@ export interface WorkView {
     | 'dispatching'
     | 'running'
     | 'correcting'
+    | 'stopping'
     | 'unknown'
     | 'awaiting_post'
     | 'completed'
     | 'failed'
     | 'cancelled';
   failure?: { code: string; message: string };
+  stopId?: string;
+  canStop?: boolean;
   createdAt: string;
 }
 
@@ -192,6 +195,11 @@ export const api = {
     }),
   cancelWork: (threadId: string, workId: string) =>
     request<WorkView>(`/api/threads/${encodeURIComponent(threadId)}/works/${encodeURIComponent(workId)}/cancel`, {
+      method: 'POST',
+      body: '{}',
+    }),
+  stopWork: (threadId: string, workId: string) =>
+    request<WorkView>(`/api/threads/${encodeURIComponent(threadId)}/works/${encodeURIComponent(workId)}/stop`, {
       method: 'POST',
       body: '{}',
     }),

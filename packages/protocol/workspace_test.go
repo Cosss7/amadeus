@@ -69,7 +69,7 @@ func TestWorkspacePreparedRejectsUnprovenOrMixedResults(t *testing.T) {
 			}
 		})
 	}
-	if _, err := p.Decode([]byte(`{"version":6,"id":"f","type":"workspace.prepare","payload":{"commandId":"c","nodeId":"n","projectId":"p","workspaceId":"t","repository":"/repo","input":"hidden model request"}}`)); err == nil {
+	if _, err := p.Decode([]byte(`{"version":7,"id":"f","type":"workspace.prepare","payload":{"commandId":"c","nodeId":"n","projectId":"p","workspaceId":"t","repository":"/repo","input":"hidden model request"}}`)); err == nil {
 		t.Fatal("workspace prepare accepted a model input field")
 	}
 }

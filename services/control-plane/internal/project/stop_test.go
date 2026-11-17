@@ -1,0 +1,437 @@
+package project
+
+import (
+	"context"
+	"path/filepath"
+	"reflect"
+	"sync"
+	"testing"
+
+	p "github.com/Cosss7/tina/packages/protocol"
+)
+
+func stopWork(t *testing.T, s *Service, run Run) WorkStop {
+	t.Helper()
+	work, err := s.StopWork(context.Background(), run.ThreadID, run.WorkID)
+	if err != nil || work.StopID == "" || work.CanStop {
+		t.Fatal(work, err)
+	}
+	stop, err := one[WorkStop](context.Background(), s.db, "select body from work_stop where id=?", work.StopID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return stop
+}
+
+func sendStop(t *testing.T, s *Service, stop WorkStop) {
+	t.Helper()
+	if ready, err := s.MarkStopDispatched(context.Background(), stop.ID); err != nil || !ready {
+		t.Fatal(ready, err)
+	}
+}
+
+func stopReceipt(stop WorkStop, proof *p.StopEvidence) p.Receipt {
+	instance := stop.Request.InstanceID
+	if instance == "" {
+		instance = "instance-" + stop.RunID
+	}
+	return p.Receipt{CommandID: stop.ID, Execution: stop.Request.Execution, InstanceID: instance, Admission: p.Accepted, Stop: proof}
+}
+
+func TestStopUnsentReservationIsLocalAndCannotBeSentOrRequeued(t *testing.T) {
+	ctx := context.Background()
+	s := testStore(t, ":memory:")
+	project, registration := executionProject(t, s)
+	detail := executionThread(t, s, project, "first")
+	if detail.Posts[0].Work.CanStop {
+		t.Fatal("queued work showed running stop")
+	}
+	run := claim(t, s, registration)
+	view, _ := s.Thread(ctx, detail.Thread.ID)
+	if !view.Posts[0].Work.CanStop {
+		t.Fatal("claimed reservation cannot be stopped", view)
+	}
+	stop := stopWork(t, s, run)
+	if stop.State != "confirmed" || stop.Sent {
+		t.Fatal(stop)
+	}
+	if ready, err := s.MarkRunDispatched(ctx, run.ID); err != nil || ready {
+		t.Fatal("stopped reservation was sent", ready, err)
+	}
+	if err := s.RequeueUnsentRuns(ctx, "node"); err != nil {
+		t.Fatal(err)
+	}
+	view, _ = s.Thread(ctx, detail.Thread.ID)
+	loaded, _ := s.Run(ctx, run.ID)
+	session, _ := s.Session(ctx, run.Dispatch.Execution.SessionID)
+	pending, _ := s.PendingStops(ctx, "node")
+	if view.Posts[0].Work.State != "cancelled" || view.Posts[0].Work.StopID != stop.ID || view.Posts[0].Work.CanStop || loaded.Sent || loaded.Result != nil || loaded.NodeHeld || loaded.ThreadHeld || session.MayExist || session.LastPostSequence != 0 || len(pending) != 0 {
+		t.Fatal(view, loaded, session, pending)
+	}
+	if next, err := s.ClaimNextRun(ctx, registration); err != nil || next != nil {
+		t.Fatal("stopped work was requeued", next, err)
+	}
+}
+
+func TestStopDecisionPersistsAndOnlyProofReleasesWithoutInventingResult(t *testing.T) {
+	ctx := context.Background()
+	filename := filepath.Join(t.TempDir(), "stop.db")
+	s := testStore(t, filename)
+	project, registration := executionProject(t, s)
+	detail := executionThread(t, s, project, "first")
+	_, err := s.CreatePost(ctx, detail.Thread.ID, CreatePostInput{ClientID: "next", Body: "@helper 下一项"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := claim(t, s, registration)
+	sent(t, s, run)
+	stop := stopWork(t, s, run)
+	duplicate := stopWork(t, s, run)
+	if !reflect.DeepEqual(stop, duplicate) || stop.Request.Execution != run.Dispatch.Execution || stop.Request.CommandID != stop.ID || stop.Request.InstanceID != "" {
+		t.Fatal(stop, duplicate)
+	}
+	sendStop(t, s, stop)
+	accepted := stopReceipt(stop, nil)
+	accept(t, s, "cancel-accepted", accepted)
+	loaded, _ := s.Run(ctx, run.ID)
+	session, _ := s.Session(ctx, run.Dispatch.Execution.SessionID)
+	if loaded.InputAccepted || session.LastPostSequence != 0 || !loaded.NodeHeld || !loaded.ThreadHeld {
+		t.Fatal("cancel acceptance became input acceptance or release", loaded, session)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	s = testStore(t, filename)
+	pending, _ := s.PendingStops(ctx, "node")
+	if len(pending) != 1 || !pending[0].Sent || pending[0].State != "accepted" || !reflect.DeepEqual(pending[0].Request, stop.Request) {
+		t.Fatal("restart lost stable stop command", pending)
+	}
+	if err := s.MarkNodeUncertain(ctx, "node"); err != nil {
+		t.Fatal(err)
+	}
+	unknown := responseFor(run, "current", "unknown", 0)
+	if err := s.ApplyReconciliation(ctx, "node", "unknown", unknown, "current"); err != nil {
+		t.Fatal(err)
+	}
+	view, _ := s.Thread(ctx, detail.Thread.ID)
+	if view.Posts[0].Work.State != "stopping" || view.Posts[0].Work.CanStop {
+		t.Fatal("snapshot hid stop intent", view)
+	}
+	if next, err := s.ClaimNextRun(ctx, registration); err != nil || next != nil {
+		t.Fatal("unproven stop released work", next, err)
+	}
+	proof := stopReceipt(stop, provenStop())
+	accept(t, s, "cancel-proof", proof)
+	accept(t, s, "proof-copy", proof)
+	accept(t, s, "late-accepted", accepted)
+	loaded, _ = s.Run(ctx, run.ID)
+	view, _ = s.Thread(ctx, detail.Thread.ID)
+	if loaded.Result != nil || loaded.NodeHeld || loaded.ThreadHeld || loaded.InputAccepted || loaded.Cleanup == nil || !loaded.Cleanup.ConfirmsStop() || view.Posts[0].Work.State != "cancelled" {
+		t.Fatal("proof was lost or a terminal was invented", loaded, view)
+	}
+	newRun := claim(t, s, registration)
+	running := responseFor(run, "new", "running", 5)
+	if err := s.ApplyReconciliation(ctx, "node", "old-running", running, "new"); err != nil {
+		t.Fatal(err)
+	}
+	old, _ := s.Run(ctx, run.ID)
+	newState, _ := s.Run(ctx, newRun.ID)
+	if old.NodeHeld || old.ThreadHeld || !newState.ThreadHeld {
+		t.Fatal("old snapshot reclaimed released resources", old, newState)
+	}
+}
+
+func TestStopAndCompletedResultRetainRealPublicationInEitherOrder(t *testing.T) {
+	for _, resultFirst := range []bool{false, true} {
+		t.Run(map[bool]string{false: "stop-first", true: "result-first"}[resultFirst], func(t *testing.T) {
+			ctx := context.Background()
+			s := testStore(t, ":memory:")
+			project, registration := executionProject(t, s)
+			detail := executionThread(t, s, project, "first")
+			_, err := s.CreatePost(ctx, detail.Thread.ID, CreatePostInput{ClientID: "next", Body: "@helper 下一项"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			run := claim(t, s, registration)
+			sent(t, s, run)
+			accept(t, s, "started", event(run, 1, p.ActivityStarted))
+			stop := stopWork(t, s, run)
+			sendStop(t, s, stop)
+			result := final(run, "真正完成的最终回复")
+			if resultFirst {
+				accept(t, s, "result", result)
+				if next, err := s.ClaimNextRun(ctx, registration); err != nil || next != nil {
+					t.Fatal("Completed without cleanup released Thread", next, err)
+				}
+			}
+			accept(t, s, "proof", stopReceipt(stop, provenStop()))
+			next := claim(t, s, registration)
+			if !resultFirst {
+				accept(t, s, "result", result)
+			}
+			accept(t, s, "result-copy", result)
+			oldStop := event(run, 4, p.StopReported)
+			oldStop.Stop = &p.StopEvidence{Mode: p.InterruptProcess, Root: p.ExitUnproven, Workload: p.ExitUnproven}
+			accept(t, s, "old-unproven-stop", oldStop)
+			loaded, _ := s.Run(ctx, run.ID)
+			view, _ := s.Thread(ctx, detail.Thread.ID)
+			newRun, _ := s.Run(ctx, next.ID)
+			if loaded.FinalPostID == "" || loaded.NodeHeld || loaded.ThreadHeld || !loaded.Cleanup.ConfirmsStop() || view.Posts[0].Work.State != "completed" || len(view.Posts) != 3 || view.Posts[2].Body != result.Output || !newRun.ThreadHeld {
+				t.Fatal("stop lost real result or affected later work", loaded, view, newRun)
+			}
+		})
+	}
+}
+
+func TestStopSuppressesCorrectionBeforeOrAfterNextRunIsClaimed(t *testing.T) {
+	for _, stage := range []string{"waiting", "unsent", "sent"} {
+		t.Run(stage, func(t *testing.T) {
+			ctx := context.Background()
+			s := testStore(t, ":memory:")
+			project, registration := executionProject(t, s)
+			detail := executionThread(t, s, project, "first")
+			source := claim(t, s, registration)
+			sent(t, s, source)
+			bad := final(source, "@unknown")
+			bad.Stop = provenStop()
+			accept(t, s, "invalid", bad)
+			target := source
+			if stage != "waiting" {
+				target = claim(t, s, registration)
+			}
+			if stage == "sent" {
+				sent(t, s, target)
+				accept(t, s, "fix-started", event(target, 1, p.ActivityStarted))
+			}
+			stop := stopWork(t, s, target)
+			if stop.RunID != target.ID {
+				t.Fatal("stop targeted old source", stop, target)
+			}
+			if stage == "sent" {
+				sendStop(t, s, stop)
+				accept(t, s, "proof", stopReceipt(stop, provenStop()))
+				bad = final(target, "@unknown")
+				accept(t, s, "late-invalid-final", bad)
+			}
+			late := p.Receipt{Execution: source.Dispatch.Execution, CommandID: source.Dispatch.CommandID, InstanceID: "instance-" + source.ID, Admission: p.Admitted}
+			accept(t, s, "source-late", late)
+			if err := s.RequeueUnsentRuns(ctx, "node"); err != nil {
+				t.Fatal(err)
+			}
+			if next, err := s.ClaimNextRun(ctx, registration); err != nil || next != nil {
+				t.Fatal("stop created another correction", next, err)
+			}
+			view, _ := s.Thread(ctx, detail.Thread.ID)
+			if view.Posts[0].Work.State != "cancelled" || view.Posts[0].Work.PendingFeedbackFor != "" || view.Posts[0].Work.CanStop || len(view.Posts) != 1 {
+				t.Fatal(view)
+			}
+		})
+	}
+}
+
+func TestFailedWorkCanStopOnlyWhileResourcesAreHeld(t *testing.T) {
+	ctx := context.Background()
+	s := testStore(t, ":memory:")
+	project, registration := executionProject(t, s)
+	detail := executionThread(t, s, project, "first")
+	run := claim(t, s, registration)
+	sent(t, s, run)
+	accept(t, s, "failed", terminal(run, 2, p.Failed))
+	view, _ := s.Thread(ctx, detail.Thread.ID)
+	if view.Posts[0].Work.State != "failed" || !view.Posts[0].Work.CanStop {
+		t.Fatal(view)
+	}
+	stop := stopWork(t, s, run)
+	sendStop(t, s, stop)
+	accept(t, s, "proof", stopReceipt(stop, provenStop()))
+	view, _ = s.Thread(ctx, detail.Thread.ID)
+	if view.Posts[0].Work.State != "failed" || view.Posts[0].Work.CanStop || view.Posts[0].Work.Failure == nil {
+		t.Fatal("release lost actual failure", view)
+	}
+}
+
+func TestExplicitUncreatedSessionProofAllowsOriginalParticipantFirstUse(t *testing.T) {
+	ctx := context.Background()
+	s := testStore(t, ":memory:")
+	project, registration := executionProject(t, s)
+	detail := executionThread(t, s, project, "first")
+	run := claim(t, s, registration)
+	sent(t, s, run)
+	stop := stopWork(t, s, run)
+	sendStop(t, s, stop)
+	result := terminal(run, 1, p.Cancelled)
+	result.InstanceID = "receipt-only-identity"
+	result.SessionNotCreated = true
+	result.Stop = &p.StopEvidence{Mode: p.InterruptNone, ActivityStopped: true, Root: p.ExitNotApplicable, Workload: p.ExitNotApplicable}
+	accept(t, s, "uncreated", result)
+	receipt := stopReceipt(stop, result.Stop)
+	receipt.InstanceID = result.InstanceID
+	accept(t, s, "stop-proof", receipt)
+	session, _ := s.Session(ctx, run.Dispatch.Execution.SessionID)
+	loaded, _ := s.Run(ctx, run.ID)
+	if session.MayExist || session.Handle != nil || session.LastPostSequence != 0 || loaded.NativeObserved || loaded.InputAccepted {
+		t.Fatal("synthetic admission identity became a native session", session, loaded)
+	}
+	_, err := s.CreatePost(ctx, detail.Thread.ID, CreatePostInput{ClientID: "continue", Body: "@" + detail.Participants[0].Name + " 首次开始"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	next := claim(t, s, registration)
+	if next.Dispatch.Resume != nil || next.Dispatch.Execution.SessionID != run.Dispatch.Execution.SessionID || next.BackgroundFrom != 1 {
+		t.Fatal(next)
+	}
+	contradictory := responseFor(run, "stale", "unknown", result.Seq)
+	contradictory.Observations[0].InstanceID = result.InstanceID
+	contradictory.Observations[0].Handle = &p.SessionHandle{EngineID: "fake", SessionID: run.Dispatch.Execution.SessionID, NativeID: "old-impossible-native"}
+	requireCode(t, s.ApplyReconciliation(ctx, "node", "old-handle", contradictory, "stale"), "conflict")
+	sent(t, s, next)
+	opened := event(next, 1, p.SessionOpened)
+	opened.Handle = &p.SessionHandle{EngineID: "fake", SessionID: next.Dispatch.Execution.SessionID, NativeID: "first-actual-native"}
+	accept(t, s, "first-native", opened)
+	session, _ = s.Session(ctx, run.Dispatch.Execution.SessionID)
+	if session.Handle == nil || session.Handle.NativeID != opened.Handle.NativeID {
+		t.Fatal("old absence prevented a later Run's first native session", session)
+	}
+	late := p.Receipt{Execution: run.Dispatch.Execution, CommandID: run.Dispatch.CommandID, InstanceID: result.InstanceID, Admission: p.Accepted}
+	requireCode(t, s.AcceptExecutionFact(ctx, "node", "contradictory-accepted", late), "conflict")
+}
+
+func TestUncreatedSessionProofRejectsActualNativeEvidence(t *testing.T) {
+	for _, evidence := range []string{"opened-without-handle", "accepted", "active-tool"} {
+		t.Run(evidence, func(t *testing.T) {
+			ctx := context.Background()
+			s := testStore(t, ":memory:")
+			project, registration := executionProject(t, s)
+			executionThread(t, s, project, "first")
+			run := claim(t, s, registration)
+			sent(t, s, run)
+			switch evidence {
+			case "opened-without-handle":
+				accept(t, s, "opened", event(run, 1, p.SessionOpened))
+			case "accepted":
+				accept(t, s, "accepted", p.Receipt{Execution: run.Dispatch.Execution, CommandID: run.Dispatch.CommandID, InstanceID: "instance-" + run.ID, Admission: p.Accepted})
+			case "active-tool":
+				receivePost(t, s, "tool", activePost(run, "post", "已经在执行"))
+			}
+			result := terminal(run, 2, p.Cancelled)
+			result.SessionNotCreated = true
+			result.Stop = &p.StopEvidence{Mode: p.InterruptNone, ActivityStopped: true, Root: p.ExitNotApplicable, Workload: p.ExitNotApplicable}
+			requireCode(t, s.AcceptExecutionFact(ctx, "node", "uncreated", result), "conflict")
+			loaded, _ := s.Run(ctx, run.ID)
+			session, _ := s.Session(ctx, run.Dispatch.Execution.SessionID)
+			if loaded.Result != nil || !loaded.NodeHeld || !session.MayExist {
+				t.Fatal("contradictory proof released activity", loaded, session)
+			}
+		})
+	}
+}
+
+func TestStopIntentAndProofAreTransactional(t *testing.T) {
+	ctx := context.Background()
+	s := testStore(t, ":memory:")
+	project, registration := executionProject(t, s)
+	detail := executionThread(t, s, project, "first")
+	run := claim(t, s, registration)
+	sent(t, s, run)
+	if _, err := s.db.Exec("create trigger reject_stop before insert on work_stop begin select raise(abort,'injected'); end"); err != nil {
+		t.Fatal(err)
+	}
+	if result, err := s.StopWork(ctx, run.ThreadID, run.WorkID); err == nil || result.StopID != "" {
+		t.Fatal("failed intent returned success", result, err)
+	}
+	if _, err := s.db.Exec("drop trigger reject_stop"); err != nil {
+		t.Fatal(err)
+	}
+	view, _ := s.Thread(ctx, detail.Thread.ID)
+	if view.Posts[0].Work.StopID != "" || view.Posts[0].Work.State != "dispatching" || !view.Posts[0].Work.CanStop {
+		t.Fatal(view)
+	}
+	stop := stopWork(t, s, run)
+	sendStop(t, s, stop)
+	if _, err := s.db.Exec("create trigger reject_projection before update on work begin select raise(abort,'injected'); end"); err != nil {
+		t.Fatal(err)
+	}
+	proof := stopReceipt(stop, provenStop())
+	if err := s.AcceptExecutionFact(ctx, "node", "proof", proof); err == nil {
+		t.Fatal("failed proof transaction accepted")
+	}
+	loaded, _ := s.Run(ctx, run.ID)
+	pending, _ := s.PendingStops(ctx, "node")
+	var facts int
+	if err := s.db.QueryRow("select count(*) from execution_message where message_id='proof'").Scan(&facts); err != nil {
+		t.Fatal(err)
+	}
+	if !loaded.NodeHeld || !loaded.ThreadHeld || loaded.Cleanup != nil || len(pending) != 1 || pending[0].Receipt != nil || facts != 0 {
+		t.Fatal("partial proof transaction", loaded, pending, facts)
+	}
+	if _, err := s.db.Exec("drop trigger reject_projection"); err != nil {
+		t.Fatal(err)
+	}
+	accept(t, s, "proof", proof)
+}
+
+func TestStopAndSendReservationHaveOneTransactionOrder(t *testing.T) {
+	for range 12 {
+		ctx := context.Background()
+		s := testStore(t, ":memory:")
+		project, registration := executionProject(t, s)
+		executionThread(t, s, project, "first")
+		run := claim(t, s, registration)
+		start := make(chan struct{})
+		var done sync.WaitGroup
+		var marked bool
+		var stopped Work
+		var markErr, stopErr error
+		done.Add(2)
+		go func() { defer done.Done(); <-start; marked, markErr = s.MarkRunDispatched(ctx, run.ID) }()
+		go func() { defer done.Done(); <-start; stopped, stopErr = s.StopWork(ctx, run.ThreadID, run.WorkID) }()
+		close(start)
+		done.Wait()
+		if markErr != nil || stopErr != nil {
+			t.Fatal(markErr, stopErr)
+		}
+		loaded, _ := s.Run(ctx, run.ID)
+		if marked {
+			if !loaded.Sent || !loaded.NodeHeld || stopped.State != "stopping" {
+				t.Fatal("sent reservation was treated as local cancellation", loaded, stopped)
+			}
+		} else if loaded.Sent || loaded.NodeHeld || loaded.ThreadHeld || stopped.State != "cancelled" {
+			t.Fatal("local stop still allowed dispatch", loaded, stopped)
+		}
+	}
+}
+
+func TestStopAndCorrectionClaimNeverLeaveAnotherInputEligible(t *testing.T) {
+	for range 8 {
+		ctx := context.Background()
+		s := testStore(t, ":memory:")
+		project, registration := executionProject(t, s)
+		executionThread(t, s, project, "first")
+		source := claim(t, s, registration)
+		sent(t, s, source)
+		bad := final(source, "@unknown")
+		bad.Stop = provenStop()
+		accept(t, s, "bad", bad)
+		start := make(chan struct{})
+		var done sync.WaitGroup
+		var fix *Run
+		var stopped Work
+		var claimErr, stopErr error
+		done.Add(2)
+		go func() { defer done.Done(); <-start; fix, claimErr = s.ClaimNextRun(ctx, registration) }()
+		go func() { defer done.Done(); <-start; stopped, stopErr = s.StopWork(ctx, source.ThreadID, source.WorkID) }()
+		close(start)
+		done.Wait()
+		if claimErr != nil || stopErr != nil || stopped.State != "cancelled" || stopped.PendingFeedbackFor != "" {
+			t.Fatal(fix, stopped, claimErr, stopErr)
+		}
+		if fix != nil {
+			if ready, err := s.MarkRunDispatched(ctx, fix.ID); err != nil || ready {
+				t.Fatal("concurrent correction escaped stop intent", ready, err)
+			}
+		}
+		if next, err := s.ClaimNextRun(ctx, registration); err != nil || next != nil {
+			t.Fatal("stopped correction was claimable again", next, err)
+		}
+	}
+}

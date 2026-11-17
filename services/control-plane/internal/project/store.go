@@ -15,7 +15,7 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-const schemaVersion = 9
+const schemaVersion = 10
 const applicationID = 0x54494e41
 const schema = `
 create table if not exists project (id text primary key, name text not null, body text not null);
@@ -46,7 +46,7 @@ create table if not exists participant (
 create table if not exists work (
  id text primary key,thread_id text not null references thread(id),
  post_id text not null unique references post(id),participant_id text not null references participant(id),
- session_id text not null references session(id),sequence integer not null,state text not null,body text not null,
+ session_id text not null references session(id),sequence integer not null,state text not null,stop_id text not null default '',body text not null,
  unique(thread_id,sequence));
 create table if not exists workspace (
  id text primary key,thread_id text not null unique references thread(id),
@@ -67,6 +67,9 @@ create table if not exists execution_message (
 create table if not exists agent_post_operation (
  node_id text not null,request_id text not null,run_id text not null references execution_run(id),body text not null,
  primary key(node_id,request_id));
+create table if not exists work_stop (
+ id text primary key,work_id text not null unique references work(id),run_id text not null references execution_run(id),
+ node_id text not null,state text not null,body text not null);
 `
 
 type Service struct{ db *sql.DB }
@@ -121,7 +124,7 @@ func Open(filename string) (*Service, error) {
 	if _, err := tx.Exec(schema); err != nil {
 		return fail(err)
 	}
-	if _, err := tx.Exec("pragma application_id=1414090305; pragma user_version=9;"); err != nil {
+	if _, err := tx.Exec("pragma application_id=1414090305; pragma user_version=10;"); err != nil {
 		return fail(err)
 	}
 	if err := tx.Commit(); err != nil {

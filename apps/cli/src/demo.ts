@@ -141,6 +141,7 @@ try {
     model: 'test/post-collaboration/post-helper',
   });
   await request('/api/agents', { name: 'post-helper', engineId: 'fake' });
+  await request('/api/agents', { name: 'waiter', engineId: 'fake', model: 'test/wait' });
   const project = await request('/api/projects', { name: 'Tina 演示项目', repository });
   const state = await wait(async () => {
     const state = await request('/api/state');
@@ -251,6 +252,48 @@ try {
     body: `@${questioner.name} 我的回答是采用方案一，请在原会话继续。`,
   });
   const activeThread = await waitPublished(activeCreated.thread.id, 8);
+  const interruptionCreated = await request('/api/threads', {
+    clientId: randomUUID(),
+    title: '取消排队项并停止当前工作',
+    projectId: project.id,
+    body: '@waiter 保持本轮工作，等待用户停止。',
+  });
+  await wait(async () => {
+    const detail = await request(`/api/threads/${interruptionCreated.thread.id}`);
+    return detail.posts[0].work.state === 'running' ? true : undefined;
+  });
+  const cancelQueued = await request(`/api/threads/${interruptionCreated.thread.id}/posts`, {
+    clientId: randomUUID(),
+    body: '@fake 这一项将单独取消。',
+  });
+  const retainedQueued = await request(`/api/threads/${interruptionCreated.thread.id}/posts`, {
+    clientId: randomUUID(),
+    body: '@fake 原活动确认停止后，保留并继续这一项。',
+  });
+  await request(`/api/threads/${interruptionCreated.thread.id}/works/${cancelQueued.work.id}/cancel`, {});
+  await request(`/api/threads/${interruptionCreated.thread.id}/works/${interruptionCreated.posts[0].work.id}/stop`, {});
+  const interruptionThread = await wait(async () => {
+    const detail = await request(`/api/threads/${interruptionCreated.thread.id}`);
+    return detail.posts[0].work.state === 'cancelled' &&
+      detail.posts[0].work.stopId &&
+      detail.posts.find((post: any) => post.id === cancelQueued.id).work.state === 'cancelled' &&
+      detail.posts.find((post: any) => post.id === retainedQueued.id).work.state === 'completed'
+      ? detail
+      : undefined;
+  });
+  const interruptionStops = (() => {
+    const database = new DatabaseSync(db, { readOnly: true });
+    try {
+      return database
+        .prepare(
+          'select work_stop.body from work_stop join execution_run on execution_run.id=work_stop.run_id where execution_run.thread_id=? order by work_stop.rowid',
+        )
+        .all(interruptionThread.thread.id)
+        .map((row) => JSON.parse(String(row.body)));
+    } finally {
+      database.close();
+    }
+  })();
   const postOperations = (() => {
     const database = new DatabaseSync(db, { readOnly: true });
     try {
@@ -301,11 +344,14 @@ try {
       collaborationThread,
       correctionThread,
       activeThread,
+      interruptionThread,
+      interruptionStops,
       postOperations,
       publicationEvidence: {
         collaboration: publicationRuns(collaborationThread.thread.id),
         corrections: publicationRuns(correctionThread.thread.id),
         active: publicationRuns(activeThread.thread.id),
+        interrupted: publicationRuns(interruptionThread.thread.id),
       },
       workspaceEvidence: {
         repository,
@@ -316,7 +362,7 @@ try {
     }),
   );
   console.log(
-    'Thread 工作区已准备；fake 已完成回复发布、多参与者交接、原会话接续和两次校验修正，以及工作中主动发帖与提问接续；控制面数据库：' +
+    'Thread 工作区已准备；fake 已完成回复发布、多参与者交接、原会话接续和两次校验修正，以及工作中主动发帖与提问接续、单项取消与当前工作停止；控制面数据库：' +
       db,
   );
 } catch (error) {

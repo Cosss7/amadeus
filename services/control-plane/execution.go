@@ -22,6 +22,7 @@ type executionPeer struct {
 	reconcileNext      uint64
 	reconcileApplied   uint64
 	lastReconciliation time.Time
+	stopSent           map[string]time.Time
 }
 
 func (h *Hub) attachExecution(peer *executionPeer) {

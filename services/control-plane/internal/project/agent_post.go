@@ -93,6 +93,9 @@ func (s *Service) AcceptPostRequest(ctx context.Context, nodeID, messageID strin
 		if run.Rejected {
 			return problem("conflict", "已拒绝的执行不能发帖")
 		}
+		if run.Result != nil && run.Result.SessionNotCreated {
+			return problem("conflict", "未创建的工作会话不能调用发帖工具")
+		}
 		participant, err := one[Participant](ctx, tx, "select body from participant where id=? and thread_id=? and session_id=?", request.Execution.AgentID, run.ThreadID, request.Execution.SessionID)
 		if err != nil {
 			return err
@@ -133,9 +136,10 @@ func (s *Service) AcceptPostRequest(ctx context.Context, nodeID, messageID strin
 		}
 		if run.InstanceID == "" {
 			run.InstanceID = request.InstanceID
-			if err := saveRun(ctx, tx, run); err != nil {
-				return err
-			}
+		}
+		run.NativeObserved = true
+		if err := saveRun(ctx, tx, run); err != nil {
+			return err
 		}
 		operation := agentPostOperation{Request: request, Result: result, CreatedAt: now()}
 		return save(ctx, tx, "insert into agent_post_operation(node_id,request_id,run_id,body) values(?,?,?,?)", operation, nodeID, request.RequestID, run.ID)
