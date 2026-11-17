@@ -468,8 +468,9 @@ func (r *Runtime) execute(ctx context.Context, d p.Dispatch) {
 	}
 	r.mu.Unlock()
 	if err != nil {
-		log.Printf("persist execution identity: %v", err)
-		return
+		if !r.retryIdentity(session, d, err) {
+			return
+		}
 	}
 	if !reused {
 		r.wg.Add(1)
