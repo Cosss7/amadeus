@@ -2,22 +2,49 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import path from 'node:path';
 import { test } from 'node:test';
+import { stopInstance } from '../../apps/cli/src/instance-control.ts';
 import { fixture, freePort, ROOT } from './helpers.ts';
 
 test('一条命令演示同注册独立邀请、接续、交接、主动发帖提问与单项取消停止', async (t) => {
   const env = fixture(t, 'demo');
+  const port = await freePort();
+  const started = Date.now();
   const result = spawnSync(process.execPath, ['apps/cli/src/demo.ts'], {
     cwd: ROOT,
     windowsHide: true,
     env: {
       ...process.env,
-      AMADEUS_PORT: String(await freePort()),
+      AMADEUS_PORT: String(port),
       AMADEUS_CONTROL_DB: path.join(env.directory, 'control.db'),
     },
     encoding: 'utf8',
     timeout: 35000,
   });
-  assert.equal(result.status, 0, result.stdout + '\n' + result.stderr);
+  const elapsedMs = Date.now() - started;
+  let cleanupError: unknown;
+  if (result.status !== 0) {
+    try {
+      await stopInstance(ROOT, `http://127.0.0.1:${port}`);
+    } catch (error) {
+      cleanupError = error;
+    }
+  }
+  assert.equal(
+    result.status,
+    0,
+    JSON.stringify({
+      elapsedMs,
+      status: result.status,
+      signal: result.signal,
+      errorCode: (result.error as NodeJS.ErrnoException | undefined)?.code,
+      error: result.error?.message,
+      cleanupError: cleanupError ? String(cleanupError) : undefined,
+    }) +
+      '\n' +
+      result.stdout +
+      '\n' +
+      result.stderr,
+  );
   const output = JSON.parse(result.stdout.trim().split('\n')[0]!);
   assert.equal(output.projects.length, 1);
   assert.deepEqual(output.agents, output.registeredBeforeInvitations, '邀请和接续不能新增或改写注册配置');

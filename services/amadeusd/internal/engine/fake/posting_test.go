@@ -27,46 +27,50 @@ func TestMain(m *testing.M) {
 }
 
 func TestScriptedPostHelperExitsBeforeTurnStopAndSessionCanContinue(t *testing.T) {
-	directory := t.TempDir()
-	marker := filepath.Join(directory, "pending-cli")
-	driver := fake.NewScripted()
-	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
-	defer cancel()
-	session, err := driver.Create(ctx, engine.OpenOptions{SessionID: "scripted", Config: p.SessionConfig{EngineID: "fake", Cwd: directory, Model: "test/post-retry"}, ToolEnvironment: map[string]string{"AMADEUS_POST_COMMAND": os.Args[0], "AMADEUS_TEST_PENDING_POST": marker}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer session.Close(ctx)
-	input := p.Input{CommandID: "first", Execution: p.Execution{ProjectID: "p", RunID: "r", AgentID: "a", NodeID: "n", SessionID: "scripted", ActivityID: "first"}, InstanceID: session.Info().InstanceID, Text: "first"}
-	if _, err := session.Submit(ctx, input); err != nil {
-		t.Fatal(err)
-	}
-	for {
-		if _, err := os.Stat(marker); err == nil {
-			break
-		}
-		select {
-		case <-ctx.Done():
-			t.Fatal(ctx.Err())
-		case <-time.After(10 * time.Millisecond):
-		}
-	}
-	proof, err := session.(engine.Interrupter).Interrupt(ctx, "first")
-	if err != nil || !proof.ConfirmsStop() || !proof.SessionUsable || proof.Workload != p.ExitExited {
-		t.Fatal(proof, err)
-	}
-	result, _ := scriptedResult(t, session)
-	if result.State != p.Cancelled || result.Stop.Workload != p.ExitExited {
-		t.Fatal("helper cancellation fabricated another result", result)
-	}
-	input.CommandID = "second"
-	input.Execution.RunID = "second-run"
-	input.Execution.ActivityID = "second"
-	if _, err := session.Submit(ctx, input); err != nil {
-		t.Fatal(err)
-	}
-	result, _ = scriptedResult(t, session)
-	if result.State != p.Completed || result.Handle.NativeID != session.Info().Handle.NativeID {
-		t.Fatal("turn cancellation lost the session", result)
+	for _, model := range []string{"test/post-retry", "test/demo/post-collaboration/post-helper"} {
+		t.Run(model, func(t *testing.T) {
+			directory := t.TempDir()
+			marker := filepath.Join(directory, "pending-cli")
+			driver := fake.NewScripted()
+			ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+			defer cancel()
+			session, err := driver.Create(ctx, engine.OpenOptions{SessionID: "scripted", Config: p.SessionConfig{EngineID: "fake", Cwd: directory, Model: model}, ToolEnvironment: map[string]string{"AMADEUS_POST_COMMAND": os.Args[0], "AMADEUS_TEST_PENDING_POST": marker}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer session.Close(ctx)
+			input := p.Input{CommandID: "first", Execution: p.Execution{ProjectID: "p", RunID: "r", AgentID: "a", NodeID: "n", SessionID: "scripted", ActivityID: "first"}, InstanceID: session.Info().InstanceID, Text: "first"}
+			if _, err := session.Submit(ctx, input); err != nil {
+				t.Fatal(err)
+			}
+			for {
+				if _, err := os.Stat(marker); err == nil {
+					break
+				}
+				select {
+				case <-ctx.Done():
+					t.Fatal(ctx.Err())
+				case <-time.After(10 * time.Millisecond):
+				}
+			}
+			proof, err := session.(engine.Interrupter).Interrupt(ctx, "first")
+			if err != nil || !proof.ConfirmsStop() || !proof.SessionUsable || proof.Workload != p.ExitExited {
+				t.Fatal(proof, err)
+			}
+			result, _ := scriptedResult(t, session)
+			if result.State != p.Cancelled || result.Stop.Workload != p.ExitExited {
+				t.Fatal("helper cancellation fabricated another result", result)
+			}
+			input.CommandID = "second"
+			input.Execution.RunID = "second-run"
+			input.Execution.ActivityID = "second"
+			if _, err := session.Submit(ctx, input); err != nil {
+				t.Fatal(err)
+			}
+			result, _ = scriptedResult(t, session)
+			if result.State != p.Completed || result.Handle.NativeID != session.Info().Handle.NativeID {
+				t.Fatal("turn cancellation lost the session", result)
+			}
+		})
 	}
 }

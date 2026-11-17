@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
-import { saveConfig, type LocalConfig } from './local-node.ts';
+import { saveConfig, synchronizeProjects, type LocalConfig } from './local-node.ts';
 
 const root = fileURLToPath(new URL('../../..', import.meta.url));
 mkdirSync(path.join(root, '.build'), { recursive: true });
@@ -135,16 +135,17 @@ try {
     model: 'test/handoff/reviewer',
   });
   await request('/api/agents', { name: 'reviewer', engineId: 'fake', model: 'test/handoff-author' });
-  await request('/api/agents', { name: 'editor', engineId: 'fake', model: 'test/correct-twice' });
+  await request('/api/agents', { name: 'editor', engineId: 'fake', model: 'test/demo/correct-twice' });
   const poster = await request('/api/agents', {
     name: 'poster',
     engineId: 'fake',
-    model: 'test/post-collaboration/post-helper',
+    model: 'test/demo/post-collaboration/post-helper',
   });
   await request('/api/agents', { name: 'post-helper', engineId: 'fake' });
   await request('/api/agents', { name: 'waiter', engineId: 'fake', model: 'test/wait' });
   const registeredBeforeInvitations = await request('/api/agents');
   const project = await request('/api/projects', { name: 'Amadeus 演示项目', repository });
+  await synchronizeProjects(configPath, base);
   const state = await wait(async () => {
     const state = await request('/api/state');
     return state.nodes.some((node: any) => node.ready && node.projects.some((item: any) => item.id === project.id))
@@ -387,7 +388,7 @@ try {
   console.error(String(error) + '\n' + log);
   process.exitCode = 1;
 } finally {
-  if (child.exitCode === null && child.signalCode === null) {
+  if (child.pid && child.exitCode === null && child.signalCode === null) {
     try {
       const config = JSON.parse(readFileSync(configPath, 'utf8')) as LocalConfig;
       config.stopping = true;

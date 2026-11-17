@@ -42,6 +42,12 @@ export function instanceFile(root: string, base: string): string {
   return path.join(root, '.amadeus', 'instances', key + '.json');
 }
 
+function errorCode(error: unknown): string | undefined {
+  if (!error || typeof error !== 'object' || !('code' in error)) return undefined;
+  const code = error.code;
+  return typeof code === 'string' && /^[A-Z][A-Z0-9_]{0,63}$/.test(code) ? code : undefined;
+}
+
 function readInstance(root: string, base: string): InstanceRecord | undefined {
   const filename = instanceFile(root, base);
   let raw: unknown;
@@ -51,8 +57,11 @@ function readInstance(root: string, base: string): InstanceRecord | undefined {
       throw new Error('Local Amadeus instance record must be a regular file.');
     raw = JSON.parse(readFileSync(filename, 'utf8'));
   } catch (error) {
-    if (error && typeof error === 'object' && 'code' in error && error.code === 'ENOENT') return undefined;
-    throw new Error(`Cannot read the local Amadeus instance record: ${filename}`);
+    const code = errorCode(error);
+    if (code === 'ENOENT') return undefined;
+    throw new Error(`Cannot read the local Amadeus instance record${code ? ` (${code})` : ''}: ${filename}`, {
+      cause: error,
+    });
   }
   const record = raw as Partial<InstanceRecord> | null;
   let address: URL;
@@ -133,11 +142,19 @@ async function withInstanceLock<T>(root: string, base: string, operation: () => 
       descriptor = openSync(filename, 'wx', 0o600);
       break;
     } catch (error) {
-      if (!(error && typeof error === 'object' && 'code' in error && error.code === 'EEXIST')) throw error;
-      if (Date.now() >= deadline)
+      const code = errorCode(error);
+      const windowsSharing = process.platform === 'win32' && (code === 'EPERM' || code === 'EBUSY');
+      if (code !== 'EEXIST' && !windowsSharing) throw error;
+      if (Date.now() >= deadline) {
+        if (code !== 'EEXIST')
+          throw new Error(`Cannot acquire the Amadeus instance registry lock (${code}): ${filename}`, {
+            cause: error,
+          });
         throw new Error(
           `The Amadeus instance registry is locked: ${filename}. If a launcher crashed, inspect its state before manually removing this lock.`,
+          { cause: error },
         );
+      }
       await new Promise((resolve) => setTimeout(resolve, 25));
     }
   }
@@ -257,7 +274,8 @@ export async function startInstanceControl(
 
 /** Request the owning launcher to stop, and require its confirmed cleanup. */
 export async function stopInstance(root: string, base: string, timeoutMs = 30_000): Promise<'stopped' | 'not-running'> {
-  const record = readInstance(root, base);
+  const deadline = Date.now() + timeoutMs;
+  const record = await withInstanceLock(root, base, () => readInstance(root, base));
   if (!record) {
     if (await serviceIsReachable(base))
       throw new Error(
@@ -265,14 +283,13 @@ export async function stopInstance(root: string, base: string, timeoutMs = 30_00
       );
     return 'not-running';
   }
-  const deadline = Date.now() + timeoutMs;
   try {
     await request(record, 'status');
   } catch {
     // A concurrent down or Ctrl+C can close the channel while this request is
     // in flight. Give the owner's close callback a turn to remove its record.
     await new Promise((resolve) => setTimeout(resolve, 100));
-    const current = readInstance(root, base);
+    const current = await withInstanceLock(root, base, () => readInstance(root, base));
     if (current?.id === record.id)
       throw new Error(
         `The registered Amadeus launcher at ${base} is unavailable or does not match its record; child-process cleanup cannot be confirmed.`,
@@ -290,12 +307,16 @@ export async function stopInstance(root: string, base: string, timeoutMs = 30_00
     // below still requires removal of its own record and an exited owner.
   }
   while (Date.now() < deadline) {
-    const current = readInstance(root, base);
-    if ((!current || current.id !== record.id) && !processExists(record.pid)) return 'stopped';
-    if (current?.id === record.id && !processExists(record.pid))
+    // The owner removes its record before exiting. Observe exit first so the
+    // registry read cannot predate that cleanup.
+    const ownerExited = !processExists(record.pid);
+    const current = await withInstanceLock(root, base, () => readInstance(root, base));
+    if (ownerExited) {
+      if (current?.id !== record.id) return 'stopped';
       throw new Error(
         `The Amadeus launcher exited without confirming cleanup at ${base}; its instance record has been retained.`,
       );
+    }
     await new Promise((resolve) => setTimeout(resolve, 100));
   }
   throw new Error(`Timed out waiting for Amadeus to stop at ${base}; cleanup has not been confirmed.`);
