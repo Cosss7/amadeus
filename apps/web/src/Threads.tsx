@@ -542,9 +542,9 @@ function ThreadPage({
           (current) =>
             current && {
               ...current,
-              posts: [...current.posts.filter((item) => item.id !== post.id), post].sort(
-                (left, right) => left.sequence - right.sequence,
-              ),
+              posts: current.posts.some((item) => item.id === post.id)
+                ? current.posts
+                : [...current.posts, post].sort((left, right) => left.sequence - right.sequence),
             },
         );
         refresh.current();

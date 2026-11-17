@@ -47,10 +47,13 @@ pnpm build     # 构建前端、Go 控制面和 tinad
 pnpm demo      # 演示重复邀请、原名接续、交接、发帖修正与取消停止；仓库和数据隔离在 .build
 pnpm format    # 格式化 Go、前端、脚本与配置
 pnpm test      # Go 与 Node 测试；先 build
+pnpm test:browser # 构建后运行 Chrome 中的发帖响应、工作状态与草稿回归
 pnpm verify    # 格式、文档、构建、类型检查和离线测试
 ```
 
 Go/CLI 系统测试位于 `tests/integration/`，由 Node 自动发现。`pnpm verify` 自动构建，默认显示步骤与结果，失败时输出诊断；`pnpm verify --verbose` 显示完整日志。`pnpm run docs:check` 可单独检查文档。GitHub CI 暂停自动触发，保留手动运行；提交前检查见 [AGENTS.md](AGENTS.md)。
+
+浏览器回归通过 `pnpm test:browser` 单独运行，使用隔离仓库、Go fake 和真实 Chrome。脚本自动查找 Windows、macOS 的常见 Chrome 安装位置，以及 Linux PATH 中的 Chrome/Chromium；也可设置 `TINA_CHROME_BIN` 为可执行文件的绝对路径，找不到时明确报错。结果 JSON、进程日志和 375px 截图保存在 `.build/browser-regression-*`，退出前停止本次启动的控制面、tinad 与 Chrome。
 
 默认 `.tina/control-plane.db` 保存用户注册、项目及 Thread/Post，`.tina/tinad.json` 保存节点私有配置，`.tina/tinad.db` 保存底层执行日志；同一格式下重启保留数据。当前只接受新格式，不提供旧库或旧配置升级。`.tina/instances/` 保存启动器私有身份，正常退出后移除。`pnpm clean` 只清理构建产物。
 

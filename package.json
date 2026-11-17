@@ -19,6 +19,7 @@
     "test": "pnpm run test:go && pnpm run test:node",
     "test:go": "node scripts/tasks.mjs test:go",
     "test:node": "node --test",
+    "test:browser": "pnpm build && node scripts/browser-regression.mjs",
     "verify": "node scripts/verify.mjs",
     "clean": "node scripts/tasks.mjs clean",
     "tina": "node apps/cli/src/main.ts"
