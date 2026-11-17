@@ -2,7 +2,7 @@
 
 类型：技术需求
 
-支持的产品需求：[工作执行与接续](../proposed/2026-11-16-thread-execution.md)、[邀请与会话接续](../proposed/2026-11-16-thread-agent-sessions.md)。本需求是 [核心重构方案](../proposed/2026-11-16-thread-core-refactor.md) 的 3B。
+支持的产品需求：[工作执行与接续](2026-11-16-thread-execution.md)、[邀请与会话接续](2026-11-16-thread-agent-sessions.md)。本需求是 [核心重构方案](2026-11-16-thread-core-refactor.md) 的 3B。
 
 ## 解决的问题
 

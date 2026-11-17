@@ -2,7 +2,7 @@
 
 类型：技术需求
 
-属于 [Thread 协作核心重构](../proposed/2026-11-16-thread-core-refactor.md) 的 2B 子阶段，支持 [Thread 与 Post](../proposed/2026-11-16-thread-posts.md) 中的创建、访问、列表与普通交流。
+属于 [Thread 协作核心重构](2026-11-16-thread-core-refactor.md) 的 2B 子阶段，支持 [Thread 与 Post](2026-11-16-thread-posts.md) 中的创建、访问、列表与普通交流。
 
 ## 解决的问题
 

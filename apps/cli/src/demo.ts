@@ -142,6 +142,7 @@ try {
   });
   await request('/api/agents', { name: 'post-helper', engineId: 'fake' });
   await request('/api/agents', { name: 'waiter', engineId: 'fake', model: 'test/wait' });
+  const registeredBeforeInvitations = await request('/api/agents');
   const project = await request('/api/projects', { name: 'Tina 演示项目', repository });
   const state = await wait(async () => {
     const state = await request('/api/state');
@@ -171,11 +172,11 @@ try {
   });
   const executionCreated = await request('/api/threads', {
     clientId: randomUUID(),
-    title: '验证一次真实的离线执行',
+    title: '同一注册 Agent 的独立会话与接续',
     projectId: project.id,
     body: '@fake 读取这条 Thread 的背景并给出普通回复。',
   });
-  const executionThread = await wait(async () => {
+  const executionInitial = await wait(async () => {
     const detail = await request(`/api/threads/${executionCreated.thread.id}`);
     const work = detail.posts[0].work;
     if (work.state === 'failed') throw new Error(work.failure?.message || 'Fake execution failed');
@@ -186,7 +187,7 @@ try {
     try {
       const row = database
         .prepare('select body from execution_run where work_id=? order by rowid desc limit 1')
-        .get(executionThread.posts[0].work.id);
+        .get(executionInitial.posts[0].work.id);
       if (!row) return undefined;
       const run = JSON.parse(String(row.body));
       return run.result && !run.nodeHeld
@@ -217,6 +218,15 @@ try {
         ? detail
         : undefined;
     });
+  await request(`/api/threads/${executionCreated.thread.id}/posts`, {
+    clientId: randomUUID(),
+    body: '@fake 再邀请一个独立会话，检查这条 Thread 的背景。',
+  });
+  await request(`/api/threads/${executionCreated.thread.id}/posts`, {
+    clientId: randomUUID(),
+    body: `@${executionInitial.posts[0].work.participantName} 在原会话继续处理补充信息。`,
+  });
+  const executionThread = await waitPublished(executionCreated.thread.id, 3);
   const collaborationCreated = await request('/api/threads', {
     clientId: randomUUID(),
     title: '多个参与者交接并接续原会话',
@@ -318,10 +328,15 @@ try {
           return {
             runId: run.id,
             workId: run.workId,
+            registeredAgentId: run.registeredAgentId,
+            participantId: run.dispatch.execution.agentId,
             sessionId: run.dispatch.execution.sessionId,
             commandId: run.dispatch.commandId,
             nativeId: run.result?.handle?.nativeId,
+            resumeNativeId: run.dispatch.resume?.nativeId,
+            config: run.dispatch.config,
             workspaceId: run.dispatch.workspace.id,
+            workingDirectory: JSON.parse(run.dispatch.input).workingDirectory,
             feedbackFor: run.feedbackFor,
             finalPostId: run.finalPostId,
             publicationFailure: run.publicationFailure,
@@ -335,6 +350,7 @@ try {
     JSON.stringify({
       projects: state.projects,
       agents: await request('/api/agents'),
+      registeredBeforeInvitations,
       nodes: state.nodes,
       threads: await request('/api/threads'),
       thread,
@@ -348,6 +364,7 @@ try {
       interruptionStops,
       postOperations,
       publicationEvidence: {
+        execution: publicationRuns(executionThread.thread.id),
         collaboration: publicationRuns(collaborationThread.thread.id),
         corrections: publicationRuns(correctionThread.thread.id),
         active: publicationRuns(activeThread.thread.id),
@@ -362,7 +379,7 @@ try {
     }),
   );
   console.log(
-    'Thread 工作区已准备；fake 已完成回复发布、多参与者交接、原会话接续和两次校验修正，以及工作中主动发帖与提问接续、单项取消与当前工作停止；控制面数据库：' +
+    'Thread 工作区已准备；同一 fake 注册的两次邀请独立执行并接续原会话；fake 已完成回复发布、多参与者交接、原会话接续和两次校验修正，以及工作中主动发帖与提问接续、单项取消与当前工作停止；控制面数据库：' +
       db,
   );
 } catch (error) {

@@ -305,12 +305,12 @@ func TestCompletionCancelRaceHasOneTerminalResult(t *testing.T) {
 }
 
 func TestDispatchAndResultCrossWireBoundary(t *testing.T) {
-	for _, role := range []string{"router", "worker"} {
-		t.Run(role, func(t *testing.T) {
+	for _, participant := range []string{"anna", "bruce"} {
+		t.Run(participant, func(t *testing.T) {
 			d := fake.New()
-			refs := p.Execution{ProjectID: "p", RunID: "run-" + role, AgentID: role, NodeID: "n", SessionID: "session-" + role, ActivityID: "activity-" + role}
-			dispatch := p.Dispatch{CommandID: "command-" + role, Execution: refs, Config: options(refs.SessionID).Config, Input: "execute approved request"}
-			data, err := p.Encode("dispatch-"+role, dispatch)
+			refs := p.Execution{ProjectID: "p", RunID: "run-" + participant, AgentID: participant, NodeID: "n", SessionID: "session-" + participant, ActivityID: "activity-" + participant}
+			dispatch := p.Dispatch{CommandID: "command-" + participant, Execution: refs, Config: options(refs.SessionID).Config, Input: "read the Thread background and reply"}
+			data, err := p.Encode("dispatch-"+participant, dispatch)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -321,11 +321,11 @@ func TestDispatchAndResultCrossWireBoundary(t *testing.T) {
 			request := frame.Message.(*p.Dispatch)
 			s := open(t, d, request.Execution.SessionID)
 			receipt := submit(t, s, p.Input{CommandID: request.CommandID, Execution: request.Execution, InstanceID: s.Info().InstanceID, Text: request.Input})
-			if _, err := p.Encode("receipt-"+role, receipt); err != nil {
+			if _, err := p.Encode("receipt-"+participant, receipt); err != nil {
 				t.Fatal(err)
 			}
 			update(t, s)
-			output := `{"summary":"structured model output for control-plane validation"}`
+			output := `{"message":"Thread reply from the original participant"}`
 			if err := s.Complete(refs.ActivityID, output); err != nil {
 				t.Fatal(err)
 			}
@@ -333,7 +333,7 @@ func TestDispatchAndResultCrossWireBoundary(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			data, err = p.Encode("result-"+role, message)
+			data, err = p.Encode("result-"+participant, message)
 			if err != nil {
 				t.Fatal(err)
 			}

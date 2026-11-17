@@ -2,7 +2,7 @@
 
 类型：技术需求
 
-支持的产品需求：[工作执行与接续](../proposed/2026-11-16-thread-execution.md)、[Thread 与 Post](../proposed/2026-11-16-thread-posts.md)。本需求覆盖 [核心重构方案](../proposed/2026-11-16-thread-core-refactor.md) 的 4B、4C，已分别验收和提交。
+支持的产品需求：[工作执行与接续](2026-11-16-thread-execution.md)、[Thread 与 Post](2026-11-16-thread-posts.md)。本需求覆盖 [核心重构方案](2026-11-16-thread-core-refactor.md) 的 4B、4C，已分别验收和提交。
 
 ## 解决的问题
 

@@ -2,7 +2,7 @@
 
 类型：技术需求
 
-属于 [Thread 协作核心重构](../proposed/2026-11-16-thread-core-refactor.md) 的 2A 子阶段，支持 [用户注册 Agent](../proposed/2026-11-16-agent-registration.md) 与 [工作执行](../proposed/2026-11-16-thread-execution.md) 中的配置前提。
+属于 [Thread 协作核心重构](2026-11-16-thread-core-refactor.md) 的 2A 子阶段，支持 [用户注册 Agent](2026-11-16-agent-registration.md) 与 [工作执行](2026-11-16-thread-execution.md) 中的配置前提。
 
 ## 解决的问题
 

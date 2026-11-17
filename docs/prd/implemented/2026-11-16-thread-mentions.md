@@ -2,7 +2,7 @@
 
 类型：技术需求
 
-属于 [Thread 协作核心重构](../proposed/2026-11-16-thread-core-refactor.md) 的 2C 子阶段，支持 [Thread 与 Post](../proposed/2026-11-16-thread-posts.md) 和 [邀请与会话接续](../proposed/2026-11-16-thread-agent-sessions.md) 的提及寻址与持久身份。
+属于 [Thread 协作核心重构](2026-11-16-thread-core-refactor.md) 的 2C 子阶段，支持 [Thread 与 Post](2026-11-16-thread-posts.md) 和 [邀请与会话接续](2026-11-16-thread-agent-sessions.md) 的提及寻址与持久身份。
 
 ## 解决的问题
 

@@ -111,13 +111,31 @@ function WorkspaceFeedback({
   );
 }
 
+function queuedWorkLabel(work: WorkView, detail: ThreadDetail, nodes: NodeView[] | null) {
+  if (nodes !== null && !nodes.find((node) => node.id === detail.project.nodeId)?.online) return '等待执行节点连接';
+  if (detail.workspace.state !== 'ready') return '等待工作区准备';
+  const earlierWork = detail.posts.some((post) => {
+    const earlier = post.work;
+    return (
+      earlier &&
+      earlier.sequence < work.sequence &&
+      earlier.state !== 'completed' &&
+      earlier.state !== 'cancelled' &&
+      (earlier.state !== 'failed' || earlier.canStop)
+    );
+  });
+  return earlierWork ? '等待前一项工作结束' : '等待处理';
+}
+
 function WorkFeedback({
   work,
+  queuedLabel,
   nodeOnline,
   onCancel,
   onStop,
 }: {
   work: WorkView;
+  queuedLabel: string;
   nodeOnline: boolean | null;
   onCancel: (workId: string) => Promise<void>;
   onStop: (workId: string) => Promise<void>;
@@ -126,7 +144,7 @@ function WorkFeedback({
   const [error, setError] = useState('');
   const submitting = useRef(false);
   const labels: Partial<Record<WorkView['state'], string>> = {
-    queued: '等待处理',
+    queued: queuedLabel,
     dispatching: '正在处理',
     running: '正在处理',
     correcting: '正在处理',
@@ -624,6 +642,7 @@ function ThreadPage({
                 {post.work && (
                   <WorkFeedback
                     work={post.work}
+                    queuedLabel={queuedWorkLabel(post.work, detail, nodes)}
                     nodeOnline={
                       nodes ? (nodes.find((node) => node.id === detail.project.nodeId)?.online ?? false) : null
                     }

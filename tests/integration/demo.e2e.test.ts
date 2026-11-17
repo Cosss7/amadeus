@@ -4,7 +4,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { fixture, freePort, ROOT } from './helpers.ts';
 
-test('一条命令演示 fake 回复、交接、接续、主动发帖提问与单项取消停止', async (t) => {
+test('一条命令演示同注册独立邀请、接续、交接、主动发帖提问与单项取消停止', async (t) => {
   const env = fixture(t, 'demo');
   const result = spawnSync(process.execPath, ['apps/cli/src/demo.ts'], {
     cwd: ROOT,
@@ -20,6 +20,7 @@ test('一条命令演示 fake 回复、交接、接续、主动发帖提问与�
   assert.equal(result.status, 0, result.stdout + '\n' + result.stderr);
   const output = JSON.parse(result.stdout.trim().split('\n')[0]!);
   assert.equal(output.projects.length, 1);
+  assert.deepEqual(output.agents, output.registeredBeforeInvitations, '邀请和接续不能新增或改写注册配置');
   assert.deepEqual(output.agents.map((agent: { name: string }) => agent.name).sort(), [
     'collaborator',
     'dsh',
@@ -90,7 +91,8 @@ test('一条命令演示 fake 回复、交接、接续、主动发帖提问与�
   assert.equal(output.workspaceEvidence.worktreeRevision, output.workspaceEvidence.baseRevision);
   assert.equal(output.workspaceEvidence.content, '# Tina workspace demo\n');
   assert.notEqual(output.executionThread.thread.id, output.thread.thread.id);
-  assert.equal(output.executionThread.posts.length, 2);
+  assert.equal(output.executionThread.posts.length, 6);
+  assert.equal(output.executionThread.participants.length, 2);
   assert.equal(output.executionThread.posts[0].author.kind, 'user');
   assert.equal(output.executionThread.posts[0].work.state, 'completed');
   assert.equal(output.executionThread.posts[1].author.kind, 'agent');
@@ -113,6 +115,38 @@ test('一条命令演示 fake 回复、交接、接续、主动发帖提问与�
   assert.equal(snapshot.thread.id, output.executionThread.thread.id);
   assert.equal(snapshot.triggerPost.id, output.executionThread.posts[0].id);
   assert.equal(snapshot.workingDirectory, output.executionThread.workspace.cwd);
+  const invitations = output.publicationEvidence.execution;
+  const registeredFake = output.agents.find((agent: { name: string }) => agent.name === 'fake');
+  assert.equal(invitations.length, 3);
+  assert.equal(invitations[0].runId, output.executionEvidence.runId);
+  assert.equal(new Set(invitations.map((run: { participantId: string }) => run.participantId)).size, 2);
+  assert.equal(new Set(invitations.map((run: { sessionId: string }) => run.sessionId)).size, 2);
+  assert.equal(new Set(invitations.map((run: { nativeId: string }) => run.nativeId)).size, 2);
+  assert.notEqual(invitations[0].participantId, invitations[1].participantId);
+  assert.notEqual(invitations[0].sessionId, invitations[1].sessionId);
+  assert.notEqual(invitations[0].nativeId, invitations[1].nativeId);
+  assert.equal(invitations[2].participantId, invitations[0].participantId);
+  assert.equal(invitations[2].sessionId, invitations[0].sessionId);
+  assert.equal(invitations[2].nativeId, invitations[0].nativeId);
+  assert.equal(invitations[0].resumeNativeId, undefined);
+  assert.equal(invitations[1].resumeNativeId, undefined);
+  assert.equal(invitations[2].resumeNativeId, invitations[0].nativeId);
+  for (const run of invitations) {
+    assert.ok(run.nativeId);
+    assert.equal(run.registeredAgentId, registeredFake.id);
+    assert.equal(run.workspaceId, output.executionThread.thread.id);
+    assert.equal(run.workingDirectory, output.executionThread.workspace.cwd);
+    assert.deepEqual(run.config, { engineId: registeredFake.engineId, cwd: output.projects[0].repository });
+    const reply = output.executionThread.posts.find((post: { id: string }) => post.id === run.finalPostId);
+    assert.equal(reply.author.id, run.participantId);
+    assert.equal(reply.author.kind, 'agent');
+  }
+  assert.ok(
+    output.executionThread.posts.every(
+      (post: { work?: { state: string } }) => !post.work || post.work.state === 'completed',
+    ),
+  );
+  assert.match(result.stdout, /同一 fake 注册的两次邀请独立执行并接续原会话/);
   const collaboration = output.publicationEvidence.collaboration;
   assert.equal(output.collaborationThread.participants.length, 2);
   assert.equal(output.collaborationThread.posts.length, 6);

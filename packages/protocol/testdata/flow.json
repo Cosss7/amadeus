@@ -16,80 +16,82 @@
   },
   {
     "version": 7,
-    "id": "dispatch-router-1",
+    "id": "dispatch-anna-1",
     "type": "dispatch",
     "payload": {
-      "commandId": "command-router-1",
+      "commandId": "command-anna-1",
       "execution": {
         "projectId": "project-1",
-        "runId": "run-router-1",
-        "agentId": "router-1",
+        "runId": "run-anna-1",
+        "agentId": "participant-anna",
         "nodeId": "node-1",
-        "sessionId": "session-router-1",
-        "activityId": "activity-router-1"
+        "sessionId": "session-anna",
+        "activityId": "activity-anna-1"
       },
       "config": { "engineId": "fake", "cwd": "/work/tina" },
-      "input": "将父任务拆成计划，返回 JSON 建议。"
+      "workspace": { "id": "thread-1" },
+      "input": "阅读这条 Thread 的需求，在共享工作区完成修改并回复。"
     }
   },
   {
     "version": 7,
-    "id": "result-router-1",
+    "id": "result-anna-1",
     "type": "result",
     "payload": {
-      "commandId": "command-router-1",
-      "instanceId": "instance-router-1",
+      "commandId": "command-anna-1",
+      "instanceId": "instance-anna-1",
       "seq": 2,
       "occurredAt": "2026-11-09T00:00:00Z",
       "execution": {
         "projectId": "project-1",
-        "runId": "run-router-1",
-        "agentId": "router-1",
+        "runId": "run-anna-1",
+        "agentId": "participant-anna",
         "nodeId": "node-1",
-        "sessionId": "session-router-1",
-        "activityId": "activity-router-1"
+        "sessionId": "session-anna",
+        "activityId": "activity-anna-1"
       },
       "state": "completed",
-      "output": "{\"summary\":\"先实现功能\",\"cards\":[{\"key\":\"c1\",\"title\":\"实现功能\",\"description\":\"实现约定行为\",\"acceptance\":[\"功能验证通过\"],\"deps\":[]}]}"
+      "output": "已完成本轮修改。@reviewer 请检查当前 Thread 的实现与验证结果。"
     }
   },
   {
     "version": 7,
-    "id": "dispatch-worker-1",
+    "id": "dispatch-bruce-1",
     "type": "dispatch",
     "payload": {
-      "commandId": "command-worker-1",
+      "commandId": "command-bruce-1",
       "execution": {
         "projectId": "project-1",
-        "runId": "run-worker-1",
-        "agentId": "worker-1",
+        "runId": "run-bruce-1",
+        "agentId": "participant-bruce",
         "nodeId": "node-1",
-        "sessionId": "session-worker-1",
-        "activityId": "activity-worker-1"
+        "sessionId": "session-bruce",
+        "activityId": "activity-bruce-1"
       },
       "config": { "engineId": "fake", "cwd": "/work/tina" },
-      "input": "执行已批准的子任务，返回结构化报告。"
+      "workspace": { "id": "thread-1" },
+      "input": "阅读这条 Thread 的 Post，在同一工作区检查前一位参与者的修改。"
     }
   },
   {
     "version": 7,
-    "id": "result-worker-1",
+    "id": "result-bruce-1",
     "type": "result",
     "payload": {
-      "commandId": "command-worker-1",
-      "instanceId": "instance-worker-1",
+      "commandId": "command-bruce-1",
+      "instanceId": "instance-bruce-1",
       "seq": 2,
       "occurredAt": "2026-11-09T00:01:00Z",
       "execution": {
         "projectId": "project-1",
-        "runId": "run-worker-1",
-        "agentId": "worker-1",
+        "runId": "run-bruce-1",
+        "agentId": "participant-bruce",
         "nodeId": "node-1",
-        "sessionId": "session-worker-1",
-        "activityId": "activity-worker-1"
+        "sessionId": "session-bruce",
+        "activityId": "activity-bruce-1"
       },
       "state": "completed",
-      "output": "{\"state\":\"done\",\"summary\":\"实现完成，等待人工终审\",\"decisions\":[],\"artifacts\":[],\"blockers\":[],\"usage\":{}}"
+      "output": "已检查本轮修改，验证通过。"
     }
   }
 ]

@@ -2,7 +2,7 @@
 
 类型：技术需求
 
-属于 [首版 Thread 协作核心重构](../proposed/2026-11-16-thread-core-refactor.md) 的第 1 阶段。
+属于 [首版 Thread 协作核心重构](2026-11-16-thread-core-refactor.md) 的第 1 阶段。
 
 ## 解决的问题
 

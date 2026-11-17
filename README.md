@@ -44,7 +44,7 @@ pnpm stop --addr 127.0.0.1:7802
 
 ```sh
 pnpm build     # 构建前端、Go 控制面和 tinad
-pnpm demo      # 演示工作区、fake 多参与者接续、交接与回复修正；仓库和数据隔离在 .build
+pnpm demo      # 演示重复邀请、原名接续、交接、发帖修正与取消停止；仓库和数据隔离在 .build
 pnpm format    # 格式化 Go、前端、脚本与配置
 pnpm test      # Go 与 Node 测试；先 build
 pnpm verify    # 格式、文档、构建、类型检查和离线测试
@@ -66,7 +66,7 @@ CLI 新配置默认 `autoProjects:true`，仅将既有 roots 内、绑定本机�
 
 ## 使用真实 dsh
 
-Thread 已验证真实 dsh 的独立注册、多参与者、共享 worktree、最终回复及节点重启后的原生历史接续，验收版本为 `0.2.2-rc.1`。准备可用 profile、认证和持久目录，MSYS2 Bash 示例：
+Thread 已验证真实 dsh 的独立注册、多参与者、共享 worktree、最终回复、工作中发帖，以及工具停止后和节点重启后的原生历史接续，验收版本为 `0.2.2-rc.1`。准备可用 profile、认证和持久目录，MSYS2 Bash 示例：
 
 ```sh
 TINA_ENGINE=dsh \
