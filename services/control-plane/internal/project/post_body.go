@@ -39,16 +39,7 @@ func postMentions(body string) ([]string, error) {
 			if source[offset] != '@' || escapedAt(source, offset) || emailAt(emails, offset) {
 				continue
 			}
-			end := offset + 1
-			// Adjacent plain-text AST nodes may split one identifier (for example
-			// around underscores); the source still owns the complete name.
-			for end < len(source) {
-				r, size := utf8.DecodeRune(source[end:])
-				if !unicode.IsLetter(r) && !unicode.IsNumber(r) && r != '_' && r != '-' {
-					break
-				}
-				end += size
-			}
+			end := mentionNameEnd(content, source, offset+1)
 			if end > offset+1 {
 				mentions = append(mentions, string(source[offset+1:end]))
 				if len(mentions) > 1 {
@@ -60,6 +51,32 @@ func postMentions(body string) ([]string, error) {
 		return ast.WalkContinue, nil
 	})
 	return mentions, err
+}
+
+// mentionNameEnd follows only source-contiguous text nodes. A formatting
+// delimiter in between consumes source and creates a gap, so it cannot become
+// part of the mentioned name even when the name character class allows '_'.
+func mentionNameEnd(node ast.Node, source []byte, start int) int {
+	current, ok := node.(*ast.Text)
+	if !ok || start < current.Segment.Start || start > current.Segment.Stop {
+		return start
+	}
+	end := start
+	stop := current.Segment.Stop
+	for {
+		for end < stop {
+			r, size := utf8.DecodeRune(source[end:])
+			if !unicode.IsLetter(r) && !unicode.IsNumber(r) && r != '_' && r != '-' {
+				return end
+			}
+			end += size
+		}
+		next, ok := current.NextSibling().(*ast.Text)
+		if !ok || next.Segment.Start != end {
+			return end
+		}
+		current, stop = next, next.Segment.Stop
+	}
 }
 
 func escapedAt(source []byte, offset int) bool {

@@ -1,6 +1,7 @@
 package project
 
 import (
+	"context"
 	"reflect"
 	"testing"
 )
@@ -33,6 +34,10 @@ func TestPostMentionsRespectCommonMarkAndFullNames(t *testing.T) {
 		{name: "full name not prefix", body: "@dsh-anna-extra 继续", mentions: []string{"dsh-anna-extra"}},
 		{name: "quoted mention", body: "> @dsh 回答", mentions: []string{"dsh"}},
 		{name: "formatted mention", body: "**@dsh** 回答", mentions: []string{"dsh"}},
+		{name: "underscore emphasis mention", body: "_@dsh_ 回答", mentions: []string{"dsh"}},
+		{name: "strong underscore emphasis mention", body: "__@dsh__ 回答", mentions: []string{"dsh"}},
+		{name: "underscore name inside emphasis", body: "_@助手_2-anna_ 继续", mentions: []string{"助手_2-anna"}},
+		{name: "literal underscore after emphasis stays outside", body: "_@dsh__ 处理", mentions: []string{"dsh"}},
 		{name: "link label", body: "[@dsh](https://example.com)", mentions: []string{"dsh"}},
 		{name: "multiple emails then mention", body: "alice@example.com bob@sub.example.com 请@helper 处理", mentions: []string{"helper"}},
 		{name: "code then mention", body: "`@dsh`\n\n@helper 处理", mentions: []string{"helper"}},
@@ -66,5 +71,21 @@ func TestPostMentionsRespectCommonMarkAndFullNames(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestFormattedUnderscoreMentionTargetsVisibleName(t *testing.T) {
+	ctx := context.Background()
+	s := testStore(t, ":memory:")
+	intended := registerThreadAgent(t, s, "dsh", "")
+	other := registerThreadAgent(t, s, "dsh_", "")
+	project := threadProject(t, s)
+	detail, err := s.CreateThread(ctx, CreateThreadInput{ClientID: "formatted-underscore", ProjectID: project.ID, Title: "格式提及", Body: "_@dsh_ 处理"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	post := detail.Posts[0]
+	if post.Mention == nil || post.Mention.ID != intended.ID || post.Work == nil || post.Work.ParticipantID == "" {
+		t.Fatalf("visible @dsh invited the wrong target: post=%+v intended=%s other=%s", post, intended.ID, other.ID)
 	}
 }
