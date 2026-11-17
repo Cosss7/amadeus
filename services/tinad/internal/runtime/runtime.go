@@ -57,6 +57,7 @@ type Runtime struct {
 	shutdownErr    error
 	workspaceTasks map[string]bool
 	workspaceLocks map[string]*sync.Mutex
+	postGateway    *postGateway
 }
 
 func New(config Config, registry *engine.Registry, engines []p.EngineRegistration) (*Runtime, error) {
@@ -123,7 +124,13 @@ func New(config Config, registry *engine.Registry, engines []p.EngineRegistratio
 			active[rec.CommandID] = true
 		}
 	}
-	return &Runtime{config: config, registry: registry, registration: registration, journal: j, sessions: map[string]engine.Session{}, active: active, wake: make(chan struct{}, 1), reconnect: make(chan struct{}, 1), ctx: lifetime, cancel: cancel, cancelTasks: map[string]bool{}, sessionConfigs: map[string]sessionConfiguration{}, workspaceTasks: map[string]bool{}, workspaceLocks: map[string]*sync.Mutex{}}, nil
+	r := &Runtime{config: config, registry: registry, registration: registration, journal: j, sessions: map[string]engine.Session{}, active: active, wake: make(chan struct{}, 1), reconnect: make(chan struct{}, 1), ctx: lifetime, cancel: cancel, cancelTasks: map[string]bool{}, sessionConfigs: map[string]sessionConfiguration{}, workspaceTasks: map[string]bool{}, workspaceLocks: map[string]*sync.Mutex{}}
+	if err := r.startPostGateway(); err != nil {
+		cancel()
+		j.close()
+		return nil, err
+	}
+	return r, nil
 }
 func (r *Runtime) notify() {
 	select {
@@ -151,6 +158,8 @@ func (r *Runtime) Handle(ctx context.Context, message p.Message) error {
 		return r.journal.ack(m.MessageID)
 	case *p.ReconcileRequest:
 		return r.reconcile(*m)
+	case *p.AgentPostResult:
+		return r.acceptAgentPostResult(*m)
 	default:
 		return fmt.Errorf("unsupported runtime command %T", message)
 	}
@@ -336,13 +345,27 @@ func (r *Runtime) execute(ctx context.Context, d p.Dispatch) {
 		d = prepared
 	}
 	options := engine.OpenOptions{SessionID: d.Execution.SessionID, Config: d.Config}
+	environment, err := r.postEnvironment(d)
+	if err != nil {
+		r.refuse(d.CommandID, "tool_environment", engine.BeforeOpen(err))
+		return
+	}
+	options.ToolEnvironment = environment
 	var session engine.Session
-	var err error
 	reused := false
 	if d.Resume != nil && cached != nil && cached.Info().Handle != nil && cached.Info().Handle.NativeID == d.Resume.NativeID && reflect.DeepEqual(cachedConfig.Config, d.Config) {
-		session = cached
-		reused = true
-	} else {
+		if updater, ok := cached.(engine.ToolEnvironmentUpdater); ok {
+			if err := updater.SetToolEnvironment(environment); err != nil {
+				r.refuse(d.CommandID, "tool_environment", engine.BeforeOpen(err))
+				return
+			}
+			session, reused = cached, true
+		} else if !cached.Info().Capabilities.Resume {
+			r.refuse(d.CommandID, "tool_environment", engine.BeforeOpen(fmt.Errorf("%w: cached instance cannot replace its tool identity or resume safely", engine.ErrUnsupported)))
+			return
+		}
+	}
+	if !reused {
 		if cached != nil {
 			cleanup, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 			proof, closeErr := cached.Close(cleanup)
@@ -825,7 +848,13 @@ func (r *Runtime) Quiesce() error {
 	r.shutdownOnce.Do(func() { r.shutdownErr = r.quiesce() })
 	return r.shutdownErr
 }
-func (r *Runtime) Close() error { return errors.Join(r.Quiesce(), r.journal.close()) }
+func (r *Runtime) Close() error {
+	err := r.Quiesce()
+	if r.postGateway != nil {
+		err = errors.Join(err, r.postGateway.close())
+	}
+	return errors.Join(err, r.journal.close())
+}
 func (r *Runtime) Flush(ctx context.Context) error {
 	ticker := time.NewTicker(20 * time.Millisecond)
 	defer ticker.Stop()

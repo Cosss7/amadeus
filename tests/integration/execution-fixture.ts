@@ -103,7 +103,33 @@ export interface InputSnapshot {
   participant: { id: string; sessionId: string; name: string };
   triggerPost: Post;
   posts: Post[];
+  tools?: { post: { instructions: string } };
+  mentionTargets?: Array<{ kind: 'registered_agent' | 'participant'; name: string }>;
   publicationError?: { runId: string; code: string; message: string; instruction: string };
+}
+export interface AgentPostRequest {
+  requestId: string;
+  commandId: string;
+  execution: Execution;
+  instanceId: string;
+  body: string;
+}
+export interface AgentPostResult {
+  requestId: string;
+  commandId: string;
+  execution: Execution;
+  instanceId: string;
+  postId?: string;
+  failure?: { code: string; message: string };
+}
+export interface AgentPostOperation {
+  request: AgentPostRequest;
+  result: AgentPostResult;
+  createdAt: string;
+}
+export interface NodeAgentPost {
+  request: AgentPostRequest;
+  result?: AgentPostResult;
 }
 export interface NodeCommand {
   commandId: string;
@@ -120,7 +146,10 @@ interface State {
   nodes: Array<{ id: string; ready: boolean; projects: Array<{ id: string }> }>;
 }
 
-export function readBodies<T>(filename: string, table: 'execution_run' | 'session' | 'command'): T[] {
+export function readBodies<T>(
+  filename: string,
+  table: 'execution_run' | 'session' | 'command' | 'agent_post_operation' | 'agent_post',
+): T[] {
   const database = new DatabaseSync(filename, { readOnly: true });
   try {
     return database
@@ -185,6 +214,8 @@ export async function executionFixture(t: TestContext, label: string, maxConcurr
   const runs = () => readBodies<Run>(controlDatabase, 'execution_run');
   const sessions = () => readBodies<Session>(controlDatabase, 'session');
   const commands = () => readBodies<NodeCommand>(nodeDatabase, 'command');
+  const postOperations = () => readBodies<AgentPostOperation>(controlDatabase, 'agent_post_operation');
+  const nodePosts = () => readBodies<NodeAgentPost>(nodeDatabase, 'agent_post');
   const startNode = async () => {
     const node = env.launch(env.binary('tinad'), ['-config', configPath]);
     await waitFor(
@@ -240,6 +271,8 @@ export async function executionFixture(t: TestContext, label: string, maxConcurr
     runs,
     sessions,
     commands,
+    postOperations,
+    nodePosts,
     waitRun,
   };
 }

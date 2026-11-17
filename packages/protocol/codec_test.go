@@ -87,21 +87,22 @@ func TestLanguageNeutralFlowFixture(t *testing.T) {
 }
 
 func TestDecodeRejectsMalformedOrUnsupportedFrames(t *testing.T) {
-	valid := `{"version":5,"id":"f","type":"heartbeat","payload":{"nodeId":"n"}}`
+	valid := `{"version":6,"id":"f","type":"heartbeat","payload":{"nodeId":"n"}}`
 	cases := map[string]string{
-		"future version":                `{"version":6,"id":"f","type":"heartbeat","payload":{"nodeId":"n"}}`,
+		"future version":                `{"version":7,"id":"f","type":"heartbeat","payload":{"nodeId":"n"}}`,
+		"previous execution version":    `{"version":5,"id":"f","type":"heartbeat","payload":{"nodeId":"n"}}`,
 		"previous workspace version":    `{"version":4,"id":"f","type":"heartbeat","payload":{"nodeId":"n"}}`,
 		"previous registration version": `{"version":3,"id":"f","type":"heartbeat","payload":{"nodeId":"n"}}`,
 		"old version":                   `{"version":1,"id":"f","type":"heartbeat","payload":{"nodeId":"n"}}`,
 		"previous version":              `{"version":2,"id":"f","type":"heartbeat","payload":{"nodeId":"n"}}`,
 		"missing version":               `{"id":"f","type":"heartbeat","payload":{"nodeId":"n"}}`,
-		"business RPC":                  `{"version":5,"id":"f","type":"task.create","payload":{}}`,
-		"unknown envelope field":        `{"version":5,"id":"f","type":"heartbeat","payload":{"nodeId":"n"},"secret":true}`,
-		"unknown payload field":         `{"version":5,"id":"f","type":"heartbeat","payload":{"nodeId":"n","homeNodeId":"n"}}`,
-		"old agent registration":        `{"version":5,"id":"f","type":"register","payload":{"nodeId":"n","name":"node","version":"dev","maxConcurrent":1,"agents":[]}}`,
-		"null payload":                  `{"version":5,"id":"f","type":"heartbeat","payload":null}`,
-		"missing payload":               `{"version":5,"id":"f","type":"heartbeat"}`,
-		"missing identity":              `{"version":5,"type":"heartbeat","payload":{"nodeId":"n"}}`,
+		"business RPC":                  `{"version":6,"id":"f","type":"task.create","payload":{}}`,
+		"unknown envelope field":        `{"version":6,"id":"f","type":"heartbeat","payload":{"nodeId":"n"},"secret":true}`,
+		"unknown payload field":         `{"version":6,"id":"f","type":"heartbeat","payload":{"nodeId":"n","homeNodeId":"n"}}`,
+		"old agent registration":        `{"version":6,"id":"f","type":"register","payload":{"nodeId":"n","name":"node","version":"dev","maxConcurrent":1,"agents":[]}}`,
+		"null payload":                  `{"version":6,"id":"f","type":"heartbeat","payload":null}`,
+		"missing payload":               `{"version":6,"id":"f","type":"heartbeat"}`,
+		"missing identity":              `{"version":6,"type":"heartbeat","payload":{"nodeId":"n"}}`,
 		"trailing value":                valid + `{}`,
 		"array":                         `[]`,
 		"empty":                         ``,

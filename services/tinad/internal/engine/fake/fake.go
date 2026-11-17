@@ -148,17 +148,18 @@ type command struct {
 }
 
 type Session struct {
-	mu         sync.Mutex
-	driver     *Driver
-	info       engine.SessionInfo
-	updates    chan engine.Update
-	commands   map[string]command
-	activities map[string]bool
-	active     *protocol.Input
-	seq        uint64
-	closed     bool
-	opened     bool
-	done       chan struct{}
+	mu          sync.Mutex
+	driver      *Driver
+	info        engine.SessionInfo
+	updates     chan engine.Update
+	commands    map[string]command
+	activities  map[string]bool
+	active      *protocol.Input
+	seq         uint64
+	closed      bool
+	opened      bool
+	done        chan struct{}
+	helperExits map[string]bool
 }
 
 func (s *Session) Info() engine.SessionInfo {
@@ -272,6 +273,9 @@ func (s *Session) Interrupt(ctx context.Context, activityID string) (protocol.St
 	}
 	stop := protocol.StopEvidence{Mode: protocol.InterruptTurn, ActivityStopped: true,
 		SessionUsable: true, Root: protocol.ExitNotApplicable, Workload: protocol.ExitNotApplicable}
+	if s.helperExits[activityID] {
+		stop.Workload = protocol.ExitExited
+	}
 	if s.active == nil || s.active.Execution.ActivityID != activityID {
 		if s.activities[activityID] {
 			return stop, nil
@@ -293,6 +297,9 @@ func (s *Session) Close(ctx context.Context) (protocol.StopEvidence, error) {
 	defer s.mu.Unlock()
 	stop := protocol.StopEvidence{Mode: protocol.InterruptProcess, ActivityStopped: true,
 		Root: protocol.ExitNotApplicable, Workload: protocol.ExitNotApplicable}
+	if len(s.helperExits) > 0 {
+		stop.Workload = protocol.ExitExited
+	}
 	if s.closed {
 		return stop, nil
 	}

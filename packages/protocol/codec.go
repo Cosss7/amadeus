@@ -73,6 +73,10 @@ func Decode(data []byte) (Frame, error) {
 	switch wire.Type {
 	case "workspace.prepare":
 		message = &PrepareWorkspace{}
+	case "agent.post.request":
+		message = &AgentPostRequest{}
+	case "agent.post.result":
+		message = &AgentPostResult{}
 	case "workspace.prepared":
 		message = &WorkspacePrepared{}
 	case "register":

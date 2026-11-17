@@ -35,6 +35,8 @@ type Probe struct {
 type OpenOptions struct {
 	SessionID string
 	Config    protocol.SessionConfig
+	// ToolEnvironment is supplied by the local runtime, never registration config.
+	ToolEnvironment map[string]string
 }
 
 func (o OpenOptions) Validate() error {
@@ -76,6 +78,12 @@ type Interrupter interface {
 
 type Responder interface {
 	Respond(context.Context, string, json.RawMessage) error
+}
+
+// ToolEnvironmentUpdater replaces the next activity's local tool identity on an
+// idle instance. Implementations must keep earlier activity identities isolated.
+type ToolEnvironmentUpdater interface {
+	SetToolEnvironment(map[string]string) error
 }
 
 // Update carries one progress fact or terminal result, never a business mutation.

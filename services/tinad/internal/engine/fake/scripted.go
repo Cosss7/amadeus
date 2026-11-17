@@ -3,6 +3,7 @@ package fake
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 	"sync"
 	"time"
@@ -21,22 +22,31 @@ func (d *Scripted) Create(ctx context.Context, o engine.OpenOptions) (engine.Ses
 	if err != nil {
 		return nil, err
 	}
-	return &scriptedSession{Session: s.(*Session), options: o.Config.Options, model: o.Config.Model, scheduled: map[string]bool{}}, nil
+	return &scriptedSession{Session: s.(*Session), options: o.Config.Options, model: o.Config.Model, toolEnvironment: o.ToolEnvironment, scheduled: map[string]bool{}}, nil
 }
 func (d *Scripted) Resume(ctx context.Context, h p.SessionHandle, o engine.OpenOptions) (engine.Session, error) {
 	s, err := d.Driver.Resume(ctx, h, o)
 	if err != nil {
 		return nil, err
 	}
-	return &scriptedSession{Session: s.(*Session), options: o.Config.Options, model: o.Config.Model, scheduled: map[string]bool{}}, nil
+	return &scriptedSession{Session: s.(*Session), options: o.Config.Options, model: o.Config.Model, toolEnvironment: o.ToolEnvironment, scheduled: map[string]bool{}}, nil
 }
 
 type scriptedSession struct {
 	*Session
-	options   map[string]json.RawMessage
-	model     string
-	mu        sync.Mutex
-	scheduled map[string]bool
+	options         map[string]json.RawMessage
+	model           string
+	mu              sync.Mutex
+	scheduled       map[string]bool
+	toolEnvironment map[string]string
+	tasks           map[string]*scriptedTask
+	interrupted     map[string]bool
+	closing         bool
+}
+
+type scriptedTask struct {
+	cancel context.CancelFunc
+	done   chan struct{}
 }
 
 func (s *scriptedSession) Submit(ctx context.Context, in p.Input) (p.Receipt, error) {
@@ -57,6 +67,9 @@ func (s *scriptedSession) Submit(ctx context.Context, in p.Input) (p.Receipt, er
 	if s.model == "test/slow" || s.model == "test/fail-once" || s.model == "test/correct-twice" {
 		delay = 1000
 	}
+	if strings.HasPrefix(s.model, "test/post-") {
+		delay = 1000
+	}
 	if s.model == "test/wait" {
 		return r, nil
 	}
@@ -66,11 +79,29 @@ func (s *scriptedSession) Submit(ctx context.Context, in p.Input) (p.Receipt, er
 	if delay > 60000 {
 		delay = 60000
 	}
+	taskContext, cancelTask := context.WithCancel(context.Background())
+	task := &scriptedTask{cancel: cancelTask, done: make(chan struct{})}
+	s.mu.Lock()
+	if s.closing || s.interrupted[in.Execution.ActivityID] {
+		s.mu.Unlock()
+		cancelTask()
+		return r, nil
+	}
+	if s.tasks == nil {
+		s.tasks = map[string]*scriptedTask{}
+	}
+	s.tasks[in.Execution.ActivityID] = task
+	environment := s.toolEnvironment
+	s.mu.Unlock()
 	go func() {
+		defer close(task.done)
+		defer cancelTask()
 		timer := time.NewTimer(time.Duration(delay) * time.Millisecond)
 		defer timer.Stop()
 		select {
 		case <-s.done:
+			return
+		case <-taskContext.Done():
 			return
 		case <-timer.C:
 		}
@@ -78,9 +109,78 @@ func (s *scriptedSession) Submit(ctx context.Context, in p.Input) (p.Receipt, er
 			s.Fail(in.Execution.ActivityID, p.Failure{Code: "fake_first_input_failed", Message: "离线测试的首轮执行失败，可在原会话继续"})
 			return
 		}
+		if round == 1 && (strings.HasPrefix(s.model, "test/post-collaboration/") || s.model == "test/post-retry") {
+			if err := s.publishScenario(taskContext, environment, in.Execution.ActivityID); err != nil {
+				if taskContext.Err() != nil {
+					return
+				}
+				s.Fail(in.Execution.ActivityID, p.Failure{Code: "fake_post_tool_failed", Message: err.Error()})
+				return
+			}
+		}
 		s.Complete(in.Execution.ActivityID, scriptedOutput(s.model, round, in.Text))
 	}()
 	return r, nil
+}
+
+func (s *scriptedSession) SetToolEnvironment(environment map[string]string) error {
+	s.Session.mu.Lock()
+	defer s.Session.mu.Unlock()
+	if s.Session.closed {
+		return engine.ErrClosed
+	}
+	if s.Session.active != nil {
+		return engine.ErrConflict
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.toolEnvironment = make(map[string]string, len(environment))
+	for key, value := range environment {
+		s.toolEnvironment[key] = value
+	}
+	return nil
+}
+
+func (s *scriptedSession) stopTasks(ctx context.Context, activity string) error {
+	s.mu.Lock()
+	if activity == "" {
+		s.closing = true
+	} else {
+		if s.interrupted == nil {
+			s.interrupted = map[string]bool{}
+		}
+		s.interrupted[activity] = true
+	}
+	var tasks []*scriptedTask
+	for id, task := range s.tasks {
+		if activity == "" || activity == id {
+			task.cancel()
+			tasks = append(tasks, task)
+		}
+	}
+	s.mu.Unlock()
+	for _, task := range tasks {
+		select {
+		case <-task.done:
+		case <-ctx.Done():
+			return errors.Join(engine.ErrUncertain, ctx.Err())
+		}
+	}
+	return nil
+}
+
+func (s *scriptedSession) Close(ctx context.Context) (p.StopEvidence, error) {
+	if err := s.stopTasks(ctx, ""); err != nil {
+		return p.StopEvidence{Mode: p.InterruptProcess, Root: p.ExitNotApplicable, Workload: p.ExitUnproven}, err
+	}
+	return s.Session.Close(ctx)
+}
+
+func (s *scriptedSession) Interrupt(ctx context.Context, activity string) (p.StopEvidence, error) {
+	if err := s.stopTasks(ctx, activity); err != nil {
+		return p.StopEvidence{Mode: p.InterruptTurn, Root: p.ExitNotApplicable, Workload: p.ExitUnproven}, err
+	}
+	return s.Session.Interrupt(ctx, activity)
 }
 
 func scriptedOutput(model string, round int, input string) string {

@@ -15,7 +15,7 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-const schemaVersion = 8
+const schemaVersion = 9
 const applicationID = 0x54494e41
 const schema = `
 create table if not exists project (id text primary key, name text not null, body text not null);
@@ -64,6 +64,9 @@ create table if not exists execution_fact (
  fact_key text primary key,node_id text not null,body text not null);
 create table if not exists execution_message (
  message_id text primary key,fact_key text not null references execution_fact(fact_key));
+create table if not exists agent_post_operation (
+ node_id text not null,request_id text not null,run_id text not null references execution_run(id),body text not null,
+ primary key(node_id,request_id));
 `
 
 type Service struct{ db *sql.DB }
@@ -118,7 +121,7 @@ func Open(filename string) (*Service, error) {
 	if _, err := tx.Exec(schema); err != nil {
 		return fail(err)
 	}
-	if _, err := tx.Exec("pragma application_id=1414090305; pragma user_version=8;"); err != nil {
+	if _, err := tx.Exec("pragma application_id=1414090305; pragma user_version=9;"); err != nil {
 		return fail(err)
 	}
 	if err := tx.Commit(); err != nil {

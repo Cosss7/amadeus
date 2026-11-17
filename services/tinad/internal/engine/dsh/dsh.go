@@ -93,6 +93,9 @@ func (d *Driver) open(ctx context.Context, o engine.OpenOptions, resume *p.Sessi
 	cmd.Dir = o.Config.Cwd
 	cmd.Env = os.Environ()
 	cmd.Env = append(cmd.Env, "DSH_HOME="+home)
+	for key, value := range o.ToolEnvironment {
+		cmd.Env = append(cmd.Env, key+"="+value)
+	}
 	stdinRead, stdin, err := os.Pipe()
 	if err != nil {
 		return nil, engine.BeforeOpen(err)

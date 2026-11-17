@@ -135,6 +135,12 @@ try {
   });
   await request('/api/agents', { name: 'reviewer', engineId: 'fake', model: 'test/handoff-author' });
   await request('/api/agents', { name: 'editor', engineId: 'fake', model: 'test/correct-twice' });
+  const poster = await request('/api/agents', {
+    name: 'poster',
+    engineId: 'fake',
+    model: 'test/post-collaboration/post-helper',
+  });
+  await request('/api/agents', { name: 'post-helper', engineId: 'fake' });
   const project = await request('/api/projects', { name: 'Tina 演示项目', repository });
   const state = await wait(async () => {
     const state = await request('/api/state');
@@ -232,6 +238,32 @@ try {
     body: '@editor 在原会话修正两次非法提及后回复。',
   });
   const correctionThread = await waitPublished(correctionCreated.thread.id, 1);
+  const activeCreated = await request('/api/threads', {
+    clientId: randomUUID(),
+    title: '工作中主动发帖、修正和提问',
+    projectId: project.id,
+    body: '@poster 通过发帖工具报告进展并提出问题，结束本轮后等待回答。',
+  });
+  const asked = await waitPublished(activeCreated.thread.id, 7);
+  const questioner = asked.participants.find((participant: any) => participant.registeredAgentId === poster.id);
+  await request(`/api/threads/${activeCreated.thread.id}/posts`, {
+    clientId: randomUUID(),
+    body: `@${questioner.name} 我的回答是采用方案一，请在原会话继续。`,
+  });
+  const activeThread = await waitPublished(activeCreated.thread.id, 8);
+  const postOperations = (() => {
+    const database = new DatabaseSync(db, { readOnly: true });
+    try {
+      return database
+        .prepare(
+          'select body from agent_post_operation where run_id in (select id from execution_run where thread_id=?) order by rowid',
+        )
+        .all(activeThread.thread.id)
+        .map((row) => JSON.parse(String(row.body)));
+    } finally {
+      database.close();
+    }
+  })();
   const publicationRuns = (threadId: string) => {
     const database = new DatabaseSync(db, { readOnly: true });
     try {
@@ -268,9 +300,12 @@ try {
       executionEvidence,
       collaborationThread,
       correctionThread,
+      activeThread,
+      postOperations,
       publicationEvidence: {
         collaboration: publicationRuns(collaborationThread.thread.id),
         corrections: publicationRuns(correctionThread.thread.id),
+        active: publicationRuns(activeThread.thread.id),
       },
       workspaceEvidence: {
         repository,
@@ -280,7 +315,10 @@ try {
       },
     }),
   );
-  console.log('Thread 工作区已准备；fake 已完成回复发布、多参与者交接、原会话接续和两次校验修正；控制面数据库：' + db);
+  console.log(
+    'Thread 工作区已准备；fake 已完成回复发布、多参与者交接、原会话接续和两次校验修正，以及工作中主动发帖与提问接续；控制面数据库：' +
+      db,
+  );
 } catch (error) {
   console.error(String(error) + '\n' + log);
   process.exitCode = 1;

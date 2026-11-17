@@ -1,0 +1,147 @@
+package project
+
+import (
+	"context"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+
+	p "github.com/Cosss7/tina/packages/protocol"
+)
+
+type agentPostOperation struct {
+	Request   p.AgentPostRequest `json:"request"`
+	Result    p.AgentPostResult  `json:"result"`
+	CreatedAt string             `json:"createdAt"`
+}
+
+const agentPostInstructions = `需要在工作中发布进展、问题或交接时，调用执行环境提供的发帖工具。
+TINA_POST_COMMAND 是 tinad 的绝对路径，TINA_INVOCATION_FILE 是当前活动的调用配置路径，由工具自动读取。不要修改调用配置或自行指定作者、Thread。
+Bash 示例："$TINA_POST_COMMAND" post --id progress-1 --body '进展正文'
+PowerShell 示例：& $env:TINA_POST_COMMAND post --id progress-1 --body '进展正文'
+每次独立发帖使用不同的 --id。同一次操作重试必须保持相同 --id 和正文；若校验被拒，按工具返回的具体错误修正正文，并使用新的 --id 重新发布。
+Post 最多包含一个实际提及，目标须来自 mentionTargets；不带提及则只记录交流，不触发新工作。发帖不会结束当前工作，提问后仍需正常结束本轮；用户之后可通过你的临时名字回答。
+本轮完整最终回复会自动发布，无需为同一份最终回复再次调用发帖工具。`
+
+type mentionTarget struct {
+	Kind string `json:"kind"`
+	Name string `json:"name"`
+}
+
+func agentMentionTargets(ctx context.Context, tx *sql.Tx, threadID string) ([]mentionTarget, error) {
+	agents, err := many[RegisteredAgent](ctx, tx, "select body from registered_agent where owner_id=? order by rowid", LocalUser)
+	if err != nil {
+		return nil, err
+	}
+	participants, err := many[Participant](ctx, tx, "select body from participant where thread_id=? order by rowid", threadID)
+	if err != nil {
+		return nil, err
+	}
+	targets := make([]mentionTarget, 0, len(agents)+len(participants))
+	for _, agent := range agents {
+		targets = append(targets, mentionTarget{Kind: "registered_agent", Name: agent.Name})
+	}
+	for _, participant := range participants {
+		targets = append(targets, mentionTarget{Kind: "participant", Name: participant.Name})
+	}
+	return targets, nil
+}
+
+// The node admits new requests only in the originating activity's scope. Its
+// durable outbox can deliver the request after that activity's terminal facts.
+func (s *Service) AcceptPostRequest(ctx context.Context, nodeID, messageID string, request p.AgentPostRequest) (p.AgentPostResult, error) {
+	var result p.AgentPostResult
+	if messageID == "" {
+		return result, problem("invalid_argument", "发帖消息身份不能为空")
+	}
+	encoded, err := p.Encode("agent-post", request)
+	if err != nil {
+		return result, err
+	}
+	if request.Execution.NodeID != nodeID {
+		return result, problem("conflict", "发帖请求属于其他节点")
+	}
+	identity, err := json.Marshal([]string{nodeID, request.RequestID})
+	if err != nil {
+		return result, err
+	}
+	key := "agent-post:" + string(identity)
+	err = s.change(ctx, func(tx *sql.Tx) error {
+		run, err := one[Run](ctx, tx, "select body from execution_run where id=?", request.Execution.RunID)
+		if err != nil {
+			return err
+		}
+		if !run.Sent || run.Dispatch.Execution != request.Execution || run.Dispatch.CommandID != request.CommandID {
+			return problem("conflict", "发帖请求与原派发不匹配")
+		}
+		if run.InstanceID != "" && run.InstanceID != request.InstanceID {
+			return problem("conflict", "发帖请求改变执行实例")
+		}
+		if _, err := storeFact(ctx, tx, nodeID, messageID, key, encoded); err != nil {
+			return err
+		}
+		previous, err := many[agentPostOperation](ctx, tx, "select body from agent_post_operation where node_id=? and request_id=?", nodeID, request.RequestID)
+		if err != nil {
+			return err
+		}
+		if len(previous) != 0 {
+			result = previous[0].Result
+			return nil
+		}
+		if run.Rejected {
+			return problem("conflict", "已拒绝的执行不能发帖")
+		}
+		participant, err := one[Participant](ctx, tx, "select body from participant where id=? and thread_id=? and session_id=?", request.Execution.AgentID, run.ThreadID, request.Execution.SessionID)
+		if err != nil {
+			return err
+		}
+		session, err := one[Session](ctx, tx, "select body from session where id=?", request.Execution.SessionID)
+		if err != nil {
+			return err
+		}
+		// The tool scope belongs to an actual native instance. Even when its
+		// earlier receipts are missing, this name must never create a replacement.
+		session.MayExist = true
+		if err := saveSession(ctx, tx, session); err != nil {
+			return err
+		}
+		result = p.AgentPostResult{RequestID: request.RequestID, CommandID: request.CommandID, Execution: request.Execution, InstanceID: request.InstanceID}
+		if _, err := tx.ExecContext(ctx, "savepoint agent_post_publication"); err != nil {
+			return err
+		}
+		clientID := fmt.Sprintf("active:%x", sha256.Sum256(identity))
+		post, err := publishPost(ctx, tx, run.ThreadID, Author{Kind: "agent", ID: participant.ID, Name: participant.Name}, clientID, request.Body)
+		if err != nil {
+			var business *Error
+			if !errors.As(err, &business) || business.Code != "invalid_argument" && business.Code != "conflict" {
+				return err
+			}
+			if _, err := tx.ExecContext(ctx, "rollback to agent_post_publication"); err != nil {
+				return err
+			}
+			result.Failure = &p.Failure{Code: business.Code, Message: business.Message}
+		} else {
+			result.PostID = post.ID
+		}
+		if _, err := tx.ExecContext(ctx, "release agent_post_publication"); err != nil {
+			return err
+		}
+		if err := result.Validate(); err != nil {
+			return err
+		}
+		if run.InstanceID == "" {
+			run.InstanceID = request.InstanceID
+			if err := saveRun(ctx, tx, run); err != nil {
+				return err
+			}
+		}
+		operation := agentPostOperation{Request: request, Result: result, CreatedAt: now()}
+		return save(ctx, tx, "insert into agent_post_operation(node_id,request_id,run_id,body) values(?,?,?,?)", operation, nodeID, request.RequestID, run.ID)
+	})
+	if err != nil {
+		return p.AgentPostResult{}, err
+	}
+	return result, nil
+}

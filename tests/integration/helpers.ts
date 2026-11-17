@@ -5,9 +5,21 @@ import { createServer } from 'node:net';
 import path from 'node:path';
 import type { TestContext } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { checkRuntimeNode, runtimeExecutables } from '../../apps/cli/src/runtime.ts';
 
 export const ROOT = fileURLToPath(new URL('../..', import.meta.url));
 const EXE = process.platform === 'win32' ? '.exe' : '';
+const runtimeBinaries = new Map<string, string>();
+
+function binary(name: string): string {
+  let executable = runtimeBinaries.get(name);
+  if (!executable) {
+    executable = runtimeExecutables(ROOT, [path.join(ROOT, '.build', name + EXE)])[0]!;
+    if (name === 'tinad') checkRuntimeNode(executable);
+    runtimeBinaries.set(name, executable);
+  }
+  return executable;
+}
 
 export interface RunningProcess {
   child: ChildProcess;
@@ -113,15 +125,10 @@ export function fixture(t: TestContext, label: string) {
   return {
     directory,
     launch,
-    binary: (name: string) => path.join(ROOT, '.build', name + EXE),
+    binary,
     async startControl(port: number, filename = path.join(directory, 'control.db')) {
       const base = `http://127.0.0.1:${port}`;
-      const process = launch(path.join(ROOT, '.build', 'control-plane' + EXE), [
-        '-addr',
-        `127.0.0.1:${port}`,
-        '-db',
-        filename,
-      ]);
+      const process = launch(binary('control-plane'), ['-addr', `127.0.0.1:${port}`, '-db', filename]);
       await waitFor(
         async () => {
           if (process.failure()) throw process.failure();

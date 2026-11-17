@@ -17,6 +17,7 @@ import (
 	"github.com/Cosss7/tina/services/tinad/internal/engine"
 	"github.com/Cosss7/tina/services/tinad/internal/engine/dsh"
 	"github.com/Cosss7/tina/services/tinad/internal/engine/fake"
+	"github.com/Cosss7/tina/services/tinad/internal/posttool"
 	"github.com/Cosss7/tina/services/tinad/internal/process"
 	"github.com/Cosss7/tina/services/tinad/internal/runtime"
 )
@@ -29,6 +30,11 @@ type fileConfig struct {
 }
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "post" {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		os.Exit(posttool.Run(ctx, os.Args[2:], os.Getenv, os.Stdin, os.Stdout, os.Stderr))
+	}
 	configPath := flag.String("config", ".tina/tinad.json", "Local node configuration (includes private enrollment token)")
 	checkEnvironment := flag.Bool("check-environment", false, "Check operating-system execution identity without opening configuration or starting an engine")
 	flag.Parse()

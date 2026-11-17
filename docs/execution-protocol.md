@@ -1,4 +1,4 @@
-# 执行协议 v5
+# 执行协议 v6
 
 > 修改控制面与 tinad 的消息、重放、对账或适配调用前读取本文。
 > 数据边界见 [架构](architecture.md)，操作语义见 [适配契约](engine-adapter-contract.md)。
@@ -29,7 +29,7 @@
 
 ```json
 {
-  "version": 5,
+  "version": 6,
   "id": "dispatch-1",
   "type": "dispatch",
   "payload": {
@@ -47,7 +47,7 @@
 
 `id` 是这条消息的稳定回传/去重身份，补传保留原值；`commandId` 是操作的幂等身份。同一命令的回执、进度和结果使用各自的消息 ID，均关联原命令 ID。取消和交互回复使用新的命令 ID，并指向已有活动。
 
-仅接收和发送 v5，拒绝其他版本、未知消息、未知字段、空身份、空/null payload 及尾随第二个 JSON 值；字段采用下述大小写。新增字段或消息时升级协议版本，控制面与 tinad 同步更新，不保留历史协议读取或指纹升级逻辑。`options` 和交互 `answer` 是显式开放的 JSON；普通字符串、整数、布尔值不携带引擎 SDK 对象。
+仅接收和发送 v6，拒绝其他版本、未知消息、未知字段、空身份、空/null payload 及尾随第二个 JSON 值；字段采用下述大小写。新增字段或消息时升级协议版本，控制面与 tinad 同步更新，不保留历史协议读取或指纹升级逻辑。`options` 和交互 `answer` 是显式开放的 JSON；普通字符串、整数、布尔值不携带引擎 SDK 对象。
 
 ## 3. 消息目录
 
@@ -69,6 +69,8 @@
 | `ack` | CP → N | `nodeId/messageId`；表示已持久保存某条回传消息，不能代替引擎接受回执 |
 | `reconcile.request` | CP → N | `nodeId/requestId/known[]`；每项含 `execution/instanceId?/lastSeq` |
 | `reconcile.response` | N → CP | `nodeId/requestId/observations[]`；每项含上述游标、`state` 和可选 `result/handle` |
+| `agent.post.request` | N → CP | `requestId/commandId/execution/instanceId/body`，原活动作用域内已经持久接受的主动发帖操作 |
+| `agent.post.result` | CP → N | 完整回显前四项，`postId` 或 `failure` 二选一，表示控制面已持久保存的发布决定 |
 
 事件 kind 与载荷：`session.opened` 可带真实 `handle`，无持久句柄时不编造；`activity.started` 无附加载荷；`message` 带 `text`；`tool.call/tool.result` 带 `tool`；`usage` 带非负 `inputTokens/outputTokens`；`interaction.request` 带 `interaction{requestId,kind,prompt}`；`stop` 带停止证据。每条只能带与 kind 对应的载荷。`interaction.kind` 为 `approval` 或 `question`。工具调用至少包含 `callId/name`，结果至少包含 `callId`，可带 `input/output/isError`。
 
@@ -119,6 +121,10 @@
 requestId 关联当前连接发出的查询轮次。控制面仅用当前连接已发出、且不早于已应用轮次的响应更新非终态；较旧快照不能解除待核实状态。每个连接最多保留八个未应答轮次，窗口满时暂停新查询，不淘汰仍可能返回的慢请求。同轮分帧响应均可应用，已收到较新轮次后忽略旧轮次的动态状态。
 
 旧响应仍可补齐原生 handle 或回传原 result，经相同事实事务校验、去重和保存后才 ack。handle 的原生身份及 metadata 不可变；快照与内嵌 result 同时携带 handle 时必须完全相同。queued 只表示当前节点仍持有、尚未提交输入的活动；节点重启后的未决记录及查无记录均返回 unknown。
+
+主动发帖请求在节点先保存操作和稳定 outbox 消息。普通 ack 不删除这种未决请求，只有完整匹配的 agent.post.result 在节点事务保存后才清除；结果丢失时沿同一 requestId 重投，控制面返回原决定，不另建响应确认往返。控制面保存成功 Post 或具体校验拒绝，与正式发布及派生工作同事务提交。
+
+调用作用域由节点在首次接受 CLI 请求时核验，绑定原命令、活动和实例；旧作用域只能重放已登记操作。原活动的持久请求可能晚于终态或核实结果到达，控制面核对原派发后仍可保存或重放决定，不以当前工作状态丢弃离线请求。主动请求不代表停止，也不单独推进背景游标。错误作为当前工具调用结果返回原生会话，不与最终回复结束后的修正 Run 混用。
 
 ## 6. 内部 Go 适配接口
 

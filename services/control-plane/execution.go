@@ -158,6 +158,18 @@ func (a *API) serveExecution(w http.ResponseWriter, request *http.Request) {
 			if err := writeExecution(ctx, conn, "ack-"+frame.ID, p.Ack{NodeID: nodeID, MessageID: frame.ID}); err != nil {
 				return
 			}
+		case *p.AgentPostRequest:
+			result, err := a.projects.AcceptPostRequest(ctx, nodeID, frame.ID, *message)
+			if err != nil {
+				log.Printf("Node %s agent post request rejected: %v", nodeID, err)
+				conn.Close(websocket.StatusPolicyViolation, "Agent post does not match a persisted execution")
+				return
+			}
+			// The committed decision is the acknowledgement. The node keeps its
+			// stable request pending until this result has been saved locally.
+			if err := writeExecution(ctx, conn, "agent-post-result-"+message.RequestID, result); err != nil {
+				return
+			}
 		default:
 			conn.Close(websocket.StatusPolicyViolation, "Unexpected execution fact")
 			return

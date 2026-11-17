@@ -50,13 +50,21 @@ Windows CLI 从 `.build` 读取构建产物，在 `%LOCALAPPDATA%/Tina/runtime/`
 
 ## 持久执行与连接恢复
 
-执行数据库与控制面库独立，以 TINJ application_id 和 user_version=4 标识当前格式，保存 command、outbox、workspace 和 workspace_command 记录，不提供旧库升级。独占文件锁防止多个 tinad 同时拥有同一份日志。
+执行数据库与控制面库独立，以 TINJ application_id 和 user_version=5 标识当前格式，保存 command、outbox、workspace、workspace_command 和 agent_post 记录，不提供旧库升级。独占文件锁防止多个 tinad 同时拥有同一份日志。
 
 命令身份在创建会话或提交输入之前持久登记。已确认的原生句柄先保存到命令记录，再提交输入，并随最早可用的回执、SessionOpened 或核实快照回传；构造失败也保留已知句柄和真实停止证据。outbox 中的消息收到控制面持久确认的 ack 后才删除，命令账本继续用于去重。同一事实被重新封装为不同消息时，控制面仍按事实身份去重。线协议的规则见 [执行协议](execution-protocol.md#5-重复断连与恢复规则)。
 
 连接的生命周期独立于引擎活动：断连时暂存执行事实，重连后补传。对账响应保留 requestId，分帧时不改变轮次或原结果身份。running 仅报告本进程仍持有且已开始的原实例，queued 仅报告本进程尚未提交的活动；服务重启后的未决旧命令及查无记录返回 unknown，保留待核查容量，不重新输入。对账机制见 [重复、断连与恢复规则](execution-protocol.md#5-重复断连与恢复规则)。
 
 引擎原生转录留在引擎自己的持久目录，执行数据库只维护命令与事实关联。恢复会话使用原生句柄，身份与生命周期见 [适配契约](engine-adapter-contract.md#3-身份与持久句柄)。
+
+## 工作中的发帖工具
+
+tinad 提供仅监听 loopback 的活动网关，并为实际执行提供 `TINA_POST_COMMAND` 与 `TINA_INVOCATION_FILE`。前者为本机 tinad 可执行文件，后者为含活动调用身份的私有配置路径。引擎适配器通过 OpenOptions.ToolEnvironment 提供这些位置，不改写控制面冻结的 Submit；dsh 子工具保留这些环境变量，调用时不需要节点登记凭据。
+
+Agent 执行 `tinad post --id STABLE --body TEXT`；`--body -` 从标准输入读取。成功返回持久发布结果，校验拒绝返回具体 failure，结果待确认要求保留原 ID 和正文重试。修改被拒正文时使用新的操作 ID。CLI 输出通过原生工具结果回到当前会话，适配器不解析普通助手文字为主动 Post。
+
+网关只在原命令正在执行的作用域内接受新操作，并核对实例、活动、取消和已观测终态；已登记操作可以在结束后重放原决定。操作按原命令和 CLI ID 派生稳定 requestId，请求与 outbox 先保存，再沿已认证执行连接发送。匹配发布结果保存后才移除待传请求，普通 ack 不移除；节点重启后待决请求继续补传，旧活动作用域不恢复成可新发帖的身份。
 
 ## 任务工作区与交付
 
@@ -94,7 +102,9 @@ CLI up 为每次启动保存 `.tina/instances/` 下的私有实例身份和本�
 
 ### fake
 
-fake 提供可人工控制的会话和 scripted 演示模式，默认返回普通 Thread 文本。离线验收通过 model=test/slow、test/fail-once、test/wait 选择慢结果、同一原生会话首轮失败和持续运行场景；test/correct-twice 连续两次输出非法提及后给出合法回复，test/handoff/目标名 与 test/handoff-author 分别邀请指定对象和交回触发 Post 的 Agent 作者，不增加调试 HTTP。每个会话独立，支持同一 Driver 内的句柄恢复；新 Driver 不持有旧历史。fake 没有 OS 子进程，停止证据中的进程项为 not_applicable。
+fake 提供可人工控制的会话和 scripted 演示模式，默认返回普通 Thread 文本。离线验收通过 model=test/slow、test/fail-once、test/wait 选择慢结果、同一原生会话首轮失败和持续运行场景；test/correct-twice 连续两次输出非法提及后给出合法回复，test/handoff/目标名 与 test/handoff-author 分别邀请指定对象和交回触发 Post 的 Agent 作者。test/post-collaboration/目标名 和 test/post-retry 实际启动本机发帖 CLI，验证进展、错误回传、交接和离线重试，不增加调试 HTTP。
+
+每个会话独立，支持同一 Driver 内的句柄恢复；新 Driver 不持有旧历史。普通 fake 活动没有 OS 进程，停止证据为 not_applicable；发帖场景的真实 CLI helper 作为工作负载管理，Close/Interrupt 先取消并等待任务及 helper 退出，观察到退出时记录 workload=exited，无法证明时保持 unproven。
 
 ### dsh
 

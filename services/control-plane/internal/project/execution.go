@@ -164,15 +164,22 @@ func (s *Service) ClaimNextRun(ctx context.Context, registration p.Register) (*R
 			for _, post := range posts {
 				through = post.Sequence
 			}
+			targets, err := agentMentionTargets(ctx, tx, work.ThreadID)
+			if err != nil {
+				return err
+			}
 			input, err := json.Marshal(struct {
-				Project          Project        `json:"project"`
-				WorkingDirectory string         `json:"workingDirectory"`
-				Thread           Thread         `json:"thread"`
-				Participant      Participant    `json:"participant"`
-				Trigger          Post           `json:"triggerPost"`
-				Posts            []Post         `json:"posts"`
-				PublicationError *feedbackInput `json:"publicationError,omitempty"`
-			}{project, workspace.Cwd, thread, participant, trigger, posts, publicationError})
+				Project          Project                      `json:"project"`
+				WorkingDirectory string                       `json:"workingDirectory"`
+				Thread           Thread                       `json:"thread"`
+				Participant      Participant                  `json:"participant"`
+				Trigger          Post                         `json:"triggerPost"`
+				Posts            []Post                       `json:"posts"`
+				PublicationError *feedbackInput               `json:"publicationError,omitempty"`
+				Tools            map[string]map[string]string `json:"tools"`
+				MentionTargets   []mentionTarget              `json:"mentionTargets"`
+			}{project, workspace.Cwd, thread, participant, trigger, posts, publicationError,
+				map[string]map[string]string{"post": {"instructions": agentPostInstructions}}, targets})
 			if err != nil {
 				return err
 			}

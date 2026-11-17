@@ -89,6 +89,8 @@ Capabilities 包含 resume、interrupt（none/turn/process）和 respond。静�
 
 Submit 的 context 约束本次调用等待，活动生命周期由显式中断和终态管理。Close 释放运行时，保留原生历史；恢复后的新实例不能沿用旧实例的调用或事件。
 
+OpenOptions.ToolEnvironment 由节点提供本机活动的发帖命令与私有调用配置位置，独立于用户注册配置及冻结输入。缓存实例只有支持在空闲时安全更新工具环境，才能为下一 Activity 复用；可选 ToolEnvironmentUpdater 由实际实现声明。无法更新时沿原句柄恢复新实例，既不能更新也不能恢复时保留原实例并明确拒绝，不能用新会话替代历史。旧任务保持旧环境与作用域，不能借更新取得新活动身份。
+
 ## 5. 投递与执行结果
 
 适配器将原生接受证据、活动开始、执行终态和停止证据分别映射到 [执行协议的状态](execution-protocol.md#4-接受终态与取消)。回执丢失时保留待确认或 unknown，按 [重复与对账规则](execution-protocol.md#5-重复断连与恢复规则) 处理，不能重新提交可能已经执行的输入。

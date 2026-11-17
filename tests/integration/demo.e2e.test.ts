@@ -4,7 +4,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { fixture, freePort, ROOT } from './helpers.ts';
 
-test('一条命令演示 fake 回复、多参与者交接、同会话接续和两次发布修正', async (t) => {
+test('一条命令演示 fake 回复、交接、同会话接续、最终修正与主动发帖提问', async (t) => {
   const env = fixture(t, 'demo');
   const result = spawnSync(process.execPath, ['apps/cli/src/demo.ts'], {
     cwd: ROOT,
@@ -26,6 +26,8 @@ test('一条命令演示 fake 回复、多参与者交接、同会话接续和�
     'editor',
     'fake',
     'helper',
+    'post-helper',
+    'poster',
     'reviewer',
   ]);
   assert.ok(
@@ -42,7 +44,7 @@ test('一条命令演示 fake 回复、多参与者交接、同会话接续和�
         node.ready && node.projects.some((project) => project.id === output.projects[0].id),
     ),
   );
-  assert.equal(output.threads.length, 4);
+  assert.equal(output.threads.length, 5);
   assert.ok(output.threads.some((thread: { id: string }) => thread.id === output.thread.thread.id));
   assert.equal(output.thread.thread.projectId, output.projects[0].id);
   assert.equal(output.thread.posts.length, 6);
@@ -145,5 +147,43 @@ test('一条命令演示 fake 回复、多参与者交接、同会话接续和�
   assert.equal(output.correctionThread.posts[0].work.state, 'completed');
   assert.equal(output.correctionThread.posts[1].author.kind, 'agent');
   assert.equal(output.correctionThread.posts[1].id, corrections[2].finalPostId);
+  assert.equal(output.activeThread.participants.length, 2);
+  assert.equal(output.activeThread.posts.length, 10);
+  assert.equal(
+    output.activeThread.posts.filter((post: { author: { kind: string } }) => post.author.kind === 'agent').length,
+    8,
+  );
+  assert.ok(
+    output.activeThread.posts.every(
+      (post: { work?: { state: string } }) => !post.work || post.work.state === 'completed',
+    ),
+  );
+  assert.equal(output.postOperations.length, 7);
+  assert.equal(
+    output.postOperations.filter((operation: { result: { failure?: unknown } }) => operation.result.failure).length,
+    2,
+  );
+  for (const operation of output.postOperations) {
+    if (operation.result.failure) {
+      assert.ok(operation.result.failure.message);
+      assert.ok(!output.activeThread.posts.some((post: { body: string }) => post.body === operation.request.body));
+    } else {
+      const published = output.activeThread.posts.find((post: { id: string }) => post.id === operation.result.postId);
+      assert.equal(published.body, operation.request.body);
+      assert.equal(published.author.id, operation.request.execution.agentId);
+    }
+  }
+  const active = output.publicationEvidence.active;
+  assert.equal(active.length, 3, '工作中工具错误不会另外提交引擎输入');
+  assert.equal(active[0].nativeId, active[2].nativeId);
+  assert.notEqual(active[0].nativeId, active[1].nativeId);
+  assert.ok(
+    active.every(
+      (run: { publicationFailure?: unknown; feedbackFor?: unknown }) => !run.publicationFailure && !run.feedbackFor,
+    ),
+  );
+  for (const run of active)
+    assert.ok(output.activeThread.posts.some((post: { id: string }) => post.id === run.finalPostId));
   assert.match(result.stdout, /fake 已完成回复发布、多参与者交接、原会话接续和两次校验修正/);
+  assert.match(result.stdout, /工作中主动发帖与提问接续/);
 });

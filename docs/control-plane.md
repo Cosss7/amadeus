@@ -12,9 +12,9 @@
 
 ## 数据与事务
 
-SQLite 启用 WAL、外键及 busy timeout，单连接顺序处理事务。数据库以 application_id=TINA、user_version=8 标识当前格式；仅接受空库或当前格式，不提供旧数据导入或结构升级。
+SQLite 启用 WAL、外键及 busy timeout，单连接顺序处理事务。数据库以 application_id=TINA、user_version=9 标识当前格式；仅接受空库或当前格式，不提供旧数据导入或结构升级。
 
-表为 `registered_agent`、`project`、`node_identity`、`thread`、`post`、`participant`、`session`、`work`、`workspace`、`workspace_attempt`、`execution_run`、`execution_fact` 和 `execution_message`。注册记录由 `(owner_id,name)` 唯一约束保证不被同名创建覆盖。关联字段与完整 JSON body 同事务保存，节点登记不写入用户注册配置。
+表为 `registered_agent`、`project`、`node_identity`、`thread`、`post`、`participant`、`session`、`work`、`workspace`、`workspace_attempt`、`execution_run`、`execution_fact`、`execution_message` 和 `agent_post_operation`。注册记录由 `(owner_id,name)` 唯一约束保证不被同名创建覆盖。关联字段与完整 JSON body 同事务保存，节点登记不写入用户注册配置。
 
 控制面与 tinad 执行日志分别标识归属，不能交换使用。启动与路径见 [使用说明](../README.md)。
 
@@ -32,7 +32,9 @@ CommonMark 代码、邮箱和转义中的普通 `@` 不计作提及。正文允�
 
 每个有效提及创建一项 queued Work，保存触发 Post、参与者、Session 和 Thread 内递增工作序号。Post、Participant、Session、Work 同事务提交，失败全部回滚。Post 的提及目标不可变；`Post.work` 读取 Work 权威记录，状态不复制到 Post 的持久正文中。详情返回参与者目录，Web 只在对应触发 Post 下显示名字及等待处理。
 
-用户发帖、内部 `PublishAgentPost` 与最终回复共用发布内核。Agent 作者由当前 Thread 参与者生成，公共 HTTP 不接受指定作者；主动发帖工具通道仍待后续阶段接通。Web 呈现 Markdown 的段落、列表与代码，原始 HTML 不作为可执行内容。
+用户发帖、内部 `PublishAgentPost`、活动内发帖与最终回复共用发布内核。Agent 作者由原 Run 绑定的 Thread 参与者生成，公共 HTTP 不接受指定作者。`AcceptPostRequest` 核对原节点、命令、完整 Execution 和实例，以节点及 requestId 保存成功或拒绝决定，并用共享消息事实存储拒绝身份冲突。正式 Post、派生工作及操作决定同事务提交；保存失败不返回结果。终态后到达的可信原活动请求仍按原身份处理，重放不会重新校验已经拒绝的正文或重复创建 Post。Web 呈现 Markdown 的段落、列表与代码，原始 HTML 不作为可执行内容。
+
+冻结输入包含 `tools.post.instructions` 和开工时可提及的注册及参与者名字。实际工具调用经节点作用域认证，结果返回原工具；主动发帖不结算原 Work，不另向正在工作的会话提交反馈 Run。普通问题发布后，Agent 仍正常结束本轮，其他队列项随后执行；用户提及原名字回答时接续原会话。
 
 ## 独立工作区准备
 
