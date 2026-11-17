@@ -297,7 +297,7 @@ func (r *Runtime) dispatch(ctx context.Context, d p.Dispatch) error {
 				receipt.Failure = &p.Failure{Code: "workspace_busy", Message: "task workspace has an unresolved activity or cleanup"}
 				break
 			}
-			if prior.Execution.SessionID == d.Execution.SessionID && d.Resume == nil && (prior.Result == nil || !prior.Result.SessionNotCreated) {
+			if prior.Execution.SessionID == d.Execution.SessionID && d.Resume == nil && (prior.Result == nil || !prior.Result.SessionNotCreated) && !rejectedBeforeConstruction(prior) {
 				receipt.Admission = p.Rejected
 				receipt.Failure = &p.Failure{Code: "session_exists", Message: "existing logical session requires an explicit native resume handle"}
 				break
@@ -535,6 +535,9 @@ func (r *Runtime) refuse(commandID, code string, cause error) {
 		rec.Receipt.Admission = p.Unknown
 		var opened *engine.OpenError
 		if errors.As(cause, &opened) {
+			if opened.BeforeConstruction {
+				code = "engine_not_opened"
+			}
 			if opened.Stop != nil && opened.Stop.Validate() == nil {
 				rec.Receipt.Stop = opened.Stop
 				if opened.Stop.ConfirmsStop() {

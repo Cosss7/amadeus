@@ -93,7 +93,7 @@ func (r *Registry) resolve(ctx context.Context, options OpenOptions) (Driver, pr
 	}
 	probe, err := driver.Probe(ctx, options.Config)
 	if err != nil {
-		return nil, protocol.Capabilities{}, err
+		return nil, protocol.Capabilities{}, BeforeOpen(err)
 	}
 	if !probe.Available {
 		return nil, protocol.Capabilities{}, BeforeOpen(fmt.Errorf("%w: %s", ErrUnavailable, probe.Diagnostic))

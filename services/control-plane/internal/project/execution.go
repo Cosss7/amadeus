@@ -492,19 +492,15 @@ func acceptExecutionFactTx(ctx context.Context, tx *sql.Tx, nodeID, messageID st
 		run.State = "failed"
 		work.State = "failed"
 		work.Failure = run.Failure
-		beforeOpen := run.Failure != nil && (run.Failure.Code == "capacity" || run.Failure.Code == "node_shutdown" || run.Failure.Code == "workspace_unavailable" || run.Failure.Code == "local_policy")
+		beforeOpen := beforeOpenRejection(run)
 		run.Retryable = run.InstanceID == "" && (run.Failure.Code == "capacity" || run.Failure.Code == "node_shutdown")
 		if run.InstanceID == "" && beforeOpen || run.Cleanup != nil && run.Cleanup.ConfirmsStop() {
 			run.NodeHeld = false
 			run.ThreadHeld = false
 		}
-		if run.InstanceID == "" && beforeOpen && session.Handle == nil {
-			var latest string
-			if err := tx.QueryRowContext(ctx, "select id from execution_run where session_id=? order by rowid desc limit 1", session.ID).Scan(&latest); err != nil {
+		if run.InstanceID == "" && beforeOpen {
+			if err := clearUnopenedSession(ctx, tx, run, &session); err != nil {
 				return err
-			}
-			if latest == run.ID {
-				session.MayExist = false
 			}
 		}
 		if run.Retryable {
@@ -534,4 +530,41 @@ func acceptExecutionFactTx(ctx context.Context, tx *sql.Tx, nodeID, messageID st
 		return err
 	}
 	return saveRunWork(ctx, tx, run, work)
+}
+
+func beforeOpenRejection(run Run) bool {
+	if !run.Rejected || run.Failure == nil {
+		return false
+	}
+	switch run.Failure.Code {
+	case "capacity", "node_shutdown", "workspace_unavailable", "local_policy", "tool_environment", "engine_not_opened":
+		return true
+	default:
+		return false
+	}
+}
+
+// Releasing a definitely unaccepted attempt does not erase native evidence from
+// the same logical session, including facts that arrived after this run froze.
+func clearUnopenedSession(ctx context.Context, tx *sql.Tx, run Run, session *Session) error {
+	if run.NativeObserved || run.InputAccepted || run.Started || run.Dispatch.Resume != nil || run.SessionMayExistBefore || session.Handle != nil {
+		return nil
+	}
+	previous, err := many[Run](ctx, tx, "select body from execution_run where session_id=? and id<>?", session.ID, run.ID)
+	if err != nil {
+		return err
+	}
+	for _, earlier := range previous {
+		if earlier.NativeObserved || earlier.InputAccepted || earlier.Started || earlier.Dispatch.Resume != nil || earlier.SessionMayExistBefore || earlier.Sent && (earlier.Result == nil || !earlier.Result.SessionNotCreated) && (!beforeOpenRejection(earlier) || earlier.InstanceID != "") {
+			return nil
+		}
+	}
+	var latest string
+	if err := tx.QueryRowContext(ctx, "select id from execution_run where session_id=? order by rowid desc limit 1", session.ID).Scan(&latest); err != nil {
+		return err
+	}
+	if latest == run.ID {
+		session.MayExist = false
+	}
+	return nil
 }
