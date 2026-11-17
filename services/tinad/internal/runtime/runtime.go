@@ -58,6 +58,11 @@ type Runtime struct {
 	workspaceTasks map[string]bool
 	workspaceLocks map[string]*sync.Mutex
 	postGateway    *postGateway
+	factContext    context.Context
+	stopFacts      context.CancelFunc
+	factDrain      time.Duration
+	factError      error
+	terminals      map[string]*terminalProgress
 }
 
 func New(config Config, registry *engine.Registry, engines []p.EngineRegistration) (*Runtime, error) {
@@ -117,6 +122,7 @@ func New(config Config, registry *engine.Registry, engines []p.EngineRegistratio
 		return nil, err
 	}
 	lifetime, cancel := context.WithCancel(context.Background())
+	factContext, stopFacts := context.WithCancel(context.Background())
 	active := map[string]bool{}
 	for _, rec := range records {
 		unresolved := rec.Result == nil || (rec.Cleanup != nil && !rec.Cleanup.ConfirmsStop()) || (rec.Cleanup == nil && rec.Result != nil && (rec.Result.Stop == nil || !rec.Result.Stop.ConfirmsStop()))
@@ -128,8 +134,10 @@ func New(config Config, registry *engine.Registry, engines []p.EngineRegistratio
 		}
 	}
 	r := &Runtime{config: config, registry: registry, registration: registration, journal: j, sessions: map[string]engine.Session{}, active: active, wake: make(chan struct{}, 1), reconnect: make(chan struct{}, 1), ctx: lifetime, cancel: cancel, cancelTasks: map[string]bool{}, sessionConfigs: map[string]sessionConfiguration{}, workspaceTasks: map[string]bool{}, workspaceLocks: map[string]*sync.Mutex{}}
+	r.factContext, r.stopFacts, r.factDrain, r.terminals = factContext, stopFacts, factDrainTimeout, map[string]*terminalProgress{}
 	if err := r.startPostGateway(); err != nil {
 		cancel()
+		stopFacts()
 		j.close()
 		return nil, err
 	}
@@ -403,7 +411,9 @@ func (r *Runtime) execute(ctx context.Context, d p.Dispatch) {
 				return
 			}
 			r.mu.Lock()
-			r.publishReleaseLocked(cached, proof)
+			if err := r.publishReleaseLocked(cached, proof); err != nil {
+				log.Printf("persist runtime release: %v", err)
+			}
 			delete(r.sessions, d.Execution.SessionID)
 			delete(r.sessionConfigs, d.Execution.SessionID)
 			r.mu.Unlock()
@@ -557,61 +567,47 @@ func (r *Runtime) refuse(commandID, code string, cause error) {
 func (r *Runtime) collect(session engine.Session) {
 	for update := range session.Updates() {
 		if update.Result != nil {
-			update.Result = r.deliveryResult(session, update.Result)
+			if err := r.collectTerminal(session, update.Result); err != nil {
+				// Shutdown must still consume final engine notifications: Close may
+				// be waiting for space in the bounded Updates channel.
+				timer := time.NewTimer(time.Second)
+				defer timer.Stop()
+				for {
+					select {
+					case _, open := <-session.Updates():
+						if !open {
+							return
+						}
+					case <-timer.C:
+						return
+					}
+				}
+			}
+			continue
 		}
 		message, err := update.Message()
 		if err != nil {
 			log.Printf("invalid engine update: %v", err)
 			continue
 		}
-		var commandID string
-		if update.Event != nil {
-			commandID = update.Event.CommandID
-		} else {
-			commandID = update.Result.CommandID
-		}
 		r.mu.Lock()
-		rec, exists, err := r.journal.get(commandID)
+		rec, exists, err := r.journal.get(update.Event.CommandID)
 		if err == nil && !exists {
 			r.mu.Unlock()
 			log.Printf("engine update refers to an unknown command")
 			continue
 		}
-		if err == nil && exists {
-			refs, instance, seq := rec.Execution, session.Info().InstanceID, uint64(0)
-			if update.Event != nil {
-				if update.Event.Execution != refs || update.Event.InstanceID != instance {
-					r.mu.Unlock()
-					continue
-				}
-				seq = update.Event.Seq
-			} else {
-				if update.Result.Execution != refs || update.Result.InstanceID != instance {
-					r.mu.Unlock()
-					continue
-				}
-				seq = update.Result.Seq
-			}
-			if rec.Result != nil || seq <= rec.LastSeq {
+		if err == nil {
+			if update.Event.Execution != rec.Execution || update.Event.InstanceID != session.Info().InstanceID || rec.Result != nil || update.Event.Seq <= rec.LastSeq {
 				r.mu.Unlock()
 				continue
 			}
-			if update.Event != nil {
-				rec.LastSeq = seq
-				if update.Event.Kind == p.SessionOpened && update.Event.Handle != nil {
-					rec.Handle = update.Event.Handle
-					rec.Receipt.Handle = rec.Handle
-				}
-				if update.Event.Kind == p.ActivityStarted {
-					rec.Started = true
-				}
-			} else {
-				rec.LastSeq = seq
-				rec.Result = update.Result
-				if update.Result.Handle != nil {
-					rec.Handle = update.Result.Handle
-					rec.Receipt.Handle = rec.Handle
-				}
+			rec.LastSeq = update.Event.Seq
+			if update.Event.Kind == p.SessionOpened && update.Event.Handle != nil {
+				rec.Handle, rec.Receipt.Handle = update.Event.Handle, update.Event.Handle
+			}
+			if update.Event.Kind == p.ActivityStarted {
+				rec.Started = true
 			}
 			err = r.journal.put(rec, message)
 		}
@@ -621,55 +617,6 @@ func (r *Runtime) collect(session engine.Session) {
 			continue
 		}
 		r.notify()
-		if update.Result != nil {
-			if rec.Workspace == nil && update.Result.State == p.Cancelled && update.Result.Stop != nil && update.Result.Stop.SessionUsable {
-				r.mu.Lock()
-				keep := len(r.sessions) <= r.config.MaxConcurrent
-				if keep {
-					delete(r.active, commandID)
-				}
-				r.mu.Unlock()
-				if keep {
-					r.notify()
-					continue
-				}
-			}
-			closeCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-			proof, closeErr := session.Close(closeCtx)
-			cancel()
-			if closeErr != nil {
-				proof.Detail = closeErr.Error()
-				if proof.Mode == "" {
-					proof.Mode = p.InterruptProcess
-					proof.Root = p.ExitUnproven
-					proof.Workload = p.ExitUnproven
-				}
-			}
-			event := p.Event{Execution: update.Result.Execution, InstanceID: update.Result.InstanceID, CommandID: commandID, Seq: update.Result.Seq + 1, OccurredAt: time.Now().UTC(), Kind: p.StopReported, Stop: &proof}
-			r.mu.Lock()
-			cleanupDurable := rec.Cleanup != nil && rec.Cleanup.ConfirmsStop() || rec.Result != nil && rec.Result.Stop != nil && rec.Result.Stop.ConfirmsStop()
-			if latest, ok, err := r.journal.get(commandID); err == nil && ok {
-				event.Seq = latest.LastSeq + 1
-				latest.LastSeq = event.Seq
-				if !(latest.CancelRequested && latest.Cleanup != nil && latest.Cleanup.ConfirmsStop() && !proof.ConfirmsStop()) {
-					latest.Cleanup = &proof
-				}
-				if err := r.journal.put(latest, event); err != nil {
-					log.Printf("persist cleanup: %v", err)
-				} else {
-					cleanupDurable = true
-				}
-			}
-			if proof.ConfirmsStop() && cleanupDurable {
-				if current := r.sessions[session.Info().SessionID]; current != nil && current.Info().InstanceID == session.Info().InstanceID {
-					delete(r.sessions, session.Info().SessionID)
-					delete(r.sessionConfigs, session.Info().SessionID)
-				}
-				delete(r.active, commandID)
-			}
-			r.mu.Unlock()
-			r.notify()
-		}
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -689,91 +636,6 @@ func (r *Runtime) collect(session engine.Session) {
 	r.notify()
 }
 
-func (r *Runtime) deliveryResult(session engine.Session, result *p.Result) *p.Result {
-	r.mu.Lock()
-	rec, exists, err := r.journal.get(result.CommandID)
-	if err != nil || !exists || rec.Result != nil || rec.Workspace == nil || !rec.Workspace.Ready || result.Execution != rec.Execution || result.InstanceID != session.Info().InstanceID || (rec.Receipt.InstanceID != "" && result.InstanceID != rec.Receipt.InstanceID) || result.Seq <= rec.LastSeq {
-		r.mu.Unlock()
-		return result
-	}
-	if err := result.Validate(); err != nil {
-		r.mu.Unlock()
-		return result
-	}
-	copy := *result
-	for commandID := range r.active {
-		if commandID == result.CommandID {
-			continue
-		}
-		other, exists, readErr := r.journal.get(commandID)
-		if readErr == nil && exists && other.Workspace != nil && other.Workspace.Key == rec.Workspace.Key {
-			resource := rec.Workspace
-			copy.Delivery = &p.Delivery{WorkspaceID: resource.ID, Repository: resource.Repository, Cwd: resource.Cwd, BaseRevision: resource.BaseRevision, Artifacts: []p.DeliveryArtifact{}, Diagnostic: "原工作停止后已有后续工作使用该工作区；未采集可能变化中的交付快照"}
-			if frame, decodeErr := p.Decode([]byte(rec.Fingerprint)); decodeErr == nil {
-				if dispatch, ok := frame.Message.(*p.Dispatch); ok {
-					copy.Delivery.Repository = dispatch.Config.Cwd
-				}
-			}
-			r.mu.Unlock()
-			return &copy
-		}
-	}
-	rec.ObservedResult = &copy
-	rec.Stage = "collecting_delivery"
-	err = r.journal.put(rec, rec.Receipt)
-	r.mu.Unlock()
-	if err != nil {
-		log.Printf("persist observed terminal result: %v", err)
-		return result
-	}
-	closeCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-	proof, closeErr := session.Close(closeCtx)
-	cancel()
-	if proof.Mode == "" {
-		proof.Mode = p.InterruptProcess
-		proof.Root = p.ExitUnproven
-		proof.Workload = p.ExitUnproven
-	}
-	if closeErr != nil {
-		proof.Detail = closeErr.Error()
-	}
-	if proof.ConfirmsStop() || copy.Stop == nil {
-		copy.Stop = &proof
-	}
-	r.mu.Lock()
-	if latest, ok, readErr := r.journal.get(result.CommandID); readErr == nil && ok {
-		if !(latest.CancelRequested && latest.Cleanup != nil && latest.Cleanup.ConfirmsStop() && !proof.ConfirmsStop()) {
-			latest.Cleanup = &proof
-		}
-		latest.Stage = "snapshotting_delivery"
-		if err := r.journal.put(latest, latest.Receipt); err != nil {
-			log.Printf("persist delivery cleanup evidence: %v", err)
-		}
-	}
-	r.mu.Unlock()
-	resource := *rec.Workspace
-	if proof.ConfirmsStop() {
-		snapshotCtx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
-		copy.Delivery = workspace.Snapshot(snapshotCtx, resource, result.Execution.RunID)
-		cancel()
-	} else {
-		copy.Delivery = &p.Delivery{WorkspaceID: resource.ID, Repository: resource.Repository, Cwd: resource.Cwd, BaseRevision: resource.BaseRevision, Artifacts: []p.DeliveryArtifact{}, Diagnostic: "执行或工具清理尚未确认，未采集交付快照"}
-	}
-	if closeErr != nil {
-		copy.Delivery.Diagnostic += "\n清理诊断：" + closeErr.Error()
-	}
-	if frame, err := p.Decode([]byte(rec.Fingerprint)); err == nil {
-		if dispatch, ok := frame.Message.(*p.Dispatch); ok {
-			copy.Delivery.Repository = dispatch.Config.Cwd
-		}
-	}
-	if encoded, err := p.Encode("delivery-size-check", copy); err == nil && len(encoded) > (4<<20)-(16<<10) {
-		copy.Delivery.Diff = ""
-		copy.Delivery.Artifacts = []p.DeliveryArtifact{}
-		copy.Delivery.Diagnostic += "\n编码后执行消息超过 4 MiB，未附带交付内容；原始文件保留在执行工作区"
-	}
-	return &copy
-}
 func (r *Runtime) reconcile(request p.ReconcileRequest) error {
 	if request.NodeID != r.config.NodeID {
 		return fmt.Errorf("reconciliation belongs to another node")
@@ -828,7 +690,7 @@ func (r *Runtime) reconcile(request p.ReconcileRequest) error {
 			observation.State = string(rec.Result.State)
 			observation.LastSeq = rec.Result.Seq
 			observation.InstanceID = rec.Result.InstanceID
-		} else if rec.ObservedResult == nil && r.active[rec.CommandID] && rec.Started && r.sessions[rec.Execution.SessionID] != nil && !r.sessions[rec.Execution.SessionID].Info().Uncertain {
+		} else if rec.ObservedResult == nil && r.terminals[rec.CommandID] == nil && r.active[rec.CommandID] && rec.Started && r.sessions[rec.Execution.SessionID] != nil && !r.sessions[rec.Execution.SessionID].Info().Uncertain {
 			observation.State = "running"
 		} else if rec.ObservedResult == nil && r.active[rec.CommandID] && !rec.Started && rec.Stage == "admitted" && rec.Receipt.Admission == p.Admitted && r.ctx.Err() == nil {
 			observation.State = "queued"
@@ -863,6 +725,8 @@ func (r *Runtime) reconcile(request p.ReconcileRequest) error {
 }
 func (r *Runtime) quiesce() error {
 	r.mu.Lock()
+	drain := time.AfterFunc(r.factDrain, r.stopFacts)
+	defer drain.Stop()
 	r.closed = true
 	r.registration.Projects = []p.ProjectAuthorization{}
 	select {
@@ -871,6 +735,10 @@ func (r *Runtime) quiesce() error {
 	}
 	r.cancel()
 	sessions := []engine.Session{}
+	terminals := map[string]*terminalProgress{}
+	for _, progress := range r.terminals {
+		terminals[progress.result.InstanceID] = progress
+	}
 	for _, s := range r.sessions {
 		sessions = append(sessions, s)
 	}
@@ -883,20 +751,33 @@ func (r *Runtime) quiesce() error {
 	proofs := []released{}
 	for _, s := range sessions {
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-		proof, err := s.Close(ctx)
+		var proof p.StopEvidence
+		var err error
+		if pending := terminals[s.Info().InstanceID]; pending != nil {
+			var observed *p.StopEvidence
+			observed, err = r.closeTerminal(ctx, s, pending)
+			if observed != nil {
+				proof = *observed
+			}
+		} else {
+			proof, err = s.Close(ctx)
+		}
 		proofs = append(proofs, released{s, proof})
 		cancel()
 		problems = append(problems, err)
 	}
 	r.wg.Wait()
-	r.mu.Lock()
 	for _, entry := range proofs {
 		if entry.proof.Validate() == nil {
-			r.publishReleaseLocked(entry.session, entry.proof)
+			r.persistTerminal("shutdown cleanup", func() error {
+				r.mu.Lock()
+				defer r.mu.Unlock()
+				return r.publishReleaseLocked(entry.session, entry.proof)
+			})
 		}
 	}
-	r.mu.Unlock()
-	return errors.Join(problems...)
+	r.stopFacts()
+	return errors.Join(append(problems, r.factError)...)
 }
 func (r *Runtime) Quiesce() error {
 	r.shutdownOnce.Do(func() { r.shutdownErr = r.quiesce() })
@@ -974,10 +855,10 @@ func (r *Runtime) UpdateAuthorization(roots []string, projects []p.ProjectAuthor
 
 // Caller holds mu. Releasing an idle native runtime gets its own fact and cannot
 // rewrite the original result or steal a sequence from a later active turn.
-func (r *Runtime) publishReleaseLocked(session engine.Session, proof p.StopEvidence) {
+func (r *Runtime) publishReleaseLocked(session engine.Session, proof p.StopEvidence) error {
 	records, err := r.journal.all()
 	if err != nil {
-		return
+		return err
 	}
 	var latest *record
 	var maxSeq uint64
@@ -986,7 +867,7 @@ func (r *Runtime) publishReleaseLocked(session engine.Session, proof p.StopEvide
 			continue
 		}
 		if rec.Result == nil && rec.Receipt.Admission != p.Rejected {
-			return
+			return nil
 		}
 		if rec.LastSeq > maxSeq {
 			maxSeq = rec.LastSeq
@@ -995,13 +876,14 @@ func (r *Runtime) publishReleaseLocked(session engine.Session, proof p.StopEvide
 		}
 	}
 	if latest == nil || (latest.Cleanup != nil && latest.Cleanup.ConfirmsStop() && !latest.Cleanup.SessionUsable) {
-		return
+		return nil
 	}
 	latest.LastSeq = maxSeq + 1
 	latest.Cleanup = &proof
 	event := p.Event{Execution: latest.Execution, CommandID: latest.CommandID, InstanceID: session.Info().InstanceID, Seq: latest.LastSeq, OccurredAt: time.Now().UTC(), Kind: p.StopReported, Stop: &proof}
 	if err := r.journal.put(*latest, event); err != nil {
-		log.Printf("persist runtime release: %v", err)
+		return err
 	}
 	r.notify()
+	return nil
 }

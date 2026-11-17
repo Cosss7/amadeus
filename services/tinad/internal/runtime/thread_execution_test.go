@@ -152,7 +152,7 @@ func TestConstructorStopEvidenceControlsAdmissionAndResourceRelease(t *testing.T
 	}
 }
 
-func TestCleanupPersistenceFailureKeepsCapacityUntilReconciled(t *testing.T) {
+func TestCleanupPersistenceFailureKeepsCapacityUntilStorageRecovers(t *testing.T) {
 	config := testConfig(t)
 	r, _ := deliveryRuntime(t, config)
 	d := testDispatch(config)
@@ -170,31 +170,24 @@ func TestCleanupPersistenceFailureKeepsCapacityUntilReconciled(t *testing.T) {
 	if err := session.(interface{ Complete(string, string) error }).Complete(d.Execution.ActivityID, "known terminal output"); err != nil {
 		t.Fatal(err)
 	}
-	done := make(chan struct{})
-	go func() { r.wg.Wait(); close(done) }()
-	select {
-	case <-done:
-	case <-time.After(4 * time.Second):
-		t.Fatal("terminal collection did not finish")
-	}
-	rec, _, err := r.journal.get(d.CommandID)
+	rec := waitRecord(t, r, func(rec record) bool { return rec.ObservedResult != nil })
 	r.mu.Lock()
 	held := r.active[d.CommandID]
 	r.mu.Unlock()
-	if err != nil || rec.Result == nil || rec.Result.Output != "known terminal output" || rec.Cleanup != nil || !held {
-		t.Fatal("failed cleanup write silently released capacity", rec, held, err)
-	}
-	if _, err := r.journal.db.Exec("drop trigger reject_cleanup"); err != nil {
-		t.Fatal(err)
+	if rec.Result != nil || rec.ObservedResult.Output != "known terminal output" || rec.Cleanup != nil || !held {
+		t.Fatal("failed cleanup write silently released capacity", rec, held)
 	}
 	if err := r.Handle(context.Background(), &p.ReconcileRequest{NodeID: config.NodeID, RequestID: "cleanup-reconciliation", Known: []p.Cursor{{Execution: d.Execution, InstanceID: started.Receipt.InstanceID, LastSeq: rec.LastSeq}}}); err != nil {
 		t.Fatal(err)
 	}
-	rec, _, err = r.journal.get(d.CommandID)
+	if _, err := r.journal.db.Exec("drop trigger reject_cleanup"); err != nil {
+		t.Fatal(err)
+	}
+	rec = waitRecord(t, r, func(rec record) bool { return rec.Result != nil && rec.Cleanup != nil && rec.Cleanup.ConfirmsStop() })
 	r.mu.Lock()
 	held = r.active[d.CommandID]
 	r.mu.Unlock()
-	if err != nil || rec.Cleanup == nil || !rec.Cleanup.ConfirmsStop() || held {
-		t.Fatal("reconciliation did not durably confirm released runtime", rec, held, err)
+	if rec.Result.Output != "known terminal output" || held {
+		t.Fatal("storage recovery did not durably confirm released runtime", rec, held)
 	}
 }

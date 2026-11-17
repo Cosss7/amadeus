@@ -1,0 +1,182 @@
+import assert from 'node:assert/strict';
+import { readFileSync, writeFileSync } from 'node:fs';
+import { DatabaseSync } from 'node:sqlite';
+import { test } from 'node:test';
+import { assertRunning, executionFixture, work } from './execution-fixture.ts';
+import { waitFor } from './helpers.ts';
+
+const persistenceFailure = 'injected terminal persistence failure';
+
+for (const fault of ['checkpoint-and-result', 'result-outbox'] as const) {
+  test(`终态保存短时失败后原输入不重交，存储恢复即发布一次并推进队列：${fault}`, async (t) => {
+    const env = await executionFixture(t, 'fact-persistence-' + fault);
+    await env.agent('runner', 'test/slow');
+    await env.agent('helper');
+    const node = await env.startNode();
+    const database = new DatabaseSync(env.nodeDatabase);
+    database.exec('pragma busy_timeout=5000');
+    let injected = true;
+    const restoreStorage = () => {
+      if (!injected) return;
+      database.exec('drop trigger if exists reject_terminal_checkpoint; drop trigger if exists reject_result_outbox;');
+      injected = false;
+    };
+    try {
+      if (fault === 'checkpoint-and-result') {
+        database.exec(`
+          create trigger reject_terminal_checkpoint before update on command
+          when json_extract(new.body, '$.observedResult') is not null
+            or json_extract(new.body, '$.result') is not null
+          begin select raise(fail, '${persistenceFailure}'); end;
+        `);
+      } else {
+        database.exec(`
+          create trigger reject_result_outbox before insert on outbox
+          when json_extract(cast(new.frame as text), '$.type') = 'result'
+          begin select raise(fail, '${persistenceFailure}'); end;
+        `);
+      }
+      const created = await env.createThread('终态落盘失败后的持续协作', '@runner 完成本轮并可靠保存最终回复。');
+      const original = work(created.posts[0]!);
+      const started = await env.waitRun(original.id, (run) => run.started && !run.result, node);
+      const queued = await env.post(created.thread.id, '@helper 在原工作确认结束后继续。');
+      await waitFor(
+        async () => {
+          assertRunning(node);
+          return node.log().includes(persistenceFailure) ? true : undefined;
+        },
+        () => 'fault injection was not exercised: ' + node.log(),
+      );
+      // Keep storage unavailable long enough to observe that neither native
+      // completion nor a durable checkpoint alone releases the next input.
+      await new Promise((resolve) => setTimeout(resolve, 250));
+      const blocked = await env.detail(created.thread.id);
+      assert.equal(work(blocked.posts.find((post) => post.id === queued.id)!).state, 'queued');
+      assert.ok(blocked.posts.every((post) => post.author.kind === 'user'));
+      assert.equal(env.runs().length, 1);
+      assert.equal(env.commands().length, 1);
+      const held = env.runs()[0]!;
+      assert.equal(held.nodeHeld, true);
+      assert.equal(held.threadHeld, true);
+      assert.equal(held.result, undefined);
+      const saved = env.commands()[0]!;
+      assert.equal(saved.result, undefined);
+      if (fault === 'checkpoint-and-result') {
+        assert.equal(saved.observedResult, undefined);
+      } else {
+        assert.equal(
+          saved.observedResult?.state,
+          'completed',
+          'result outbox failure must preserve the earlier native checkpoint',
+        );
+        assert.ok(saved.observedResult.output?.trim());
+      }
+
+      restoreStorage();
+      const completed = await env.waitRun(
+        original.id,
+        (run) => run.state === 'completed' && !run.nodeHeld && !run.threadHeld,
+        node,
+      );
+      const next = await env.waitRun(
+        work(queued).id,
+        (run) => run.state === 'completed' && !run.nodeHeld && !run.threadHeld,
+        node,
+      );
+      assertRunning(node);
+      assert.equal(completed.id, started.id);
+      assert.equal(completed.dispatch.commandId, started.dispatch.commandId);
+      assert.equal(completed.dispatch.input, started.dispatch.input);
+      assert.equal(completed.instanceId, started.instanceId);
+      assert.equal(completed.result?.state, 'completed');
+      assert.ok(completed.result.output?.trim());
+      assert.equal(completed.cleanup?.activityStopped, true);
+      assert.ok(['exited', 'not_applicable'].includes(completed.cleanup.root));
+      assert.ok(['exited', 'not_applicable'].includes(completed.cleanup.workload));
+      const attempts = env.runs();
+      assert.deepEqual(
+        attempts.map((run) => run.workId),
+        [original.id, work(queued).id],
+      );
+      const commands = env.commands();
+      assert.equal(commands.length, 2, 'persistence retry must not submit another model input');
+      const originalCommand = commands.find((command) => command.commandId === started.dispatch.commandId)!;
+      assert.equal(originalCommand.receipt.admission, 'accepted');
+      assert.equal(originalCommand.result?.output, completed.result.output);
+      const actualInput = JSON.parse(originalCommand.fingerprint) as { payload: { input: string } };
+      assert.equal(actualInput.payload.input, started.dispatch.input);
+      const final = await env.detail(created.thread.id);
+      const replies = final.posts.filter((post) => post.author.kind === 'agent');
+      assert.equal(replies.length, 2);
+      const originalReplies = replies.filter((post) => post.author.id === original.participantId);
+      assert.equal(originalReplies.length, 1);
+      assert.equal(originalReplies[0]!.id, completed.finalPostId);
+      assert.equal(originalReplies[0]!.body, completed.result.output);
+      assert.equal(replies[1]!.id, next.finalPostId);
+      assert.equal(work(final.posts.find((post) => post.id === queued.id)!).state, 'completed');
+    } finally {
+      restoreStorage();
+      database.close();
+    }
+  });
+}
+
+test('终态持续无法保存时有界关闭并报错，不将未保存事实伪装为正常完成', async (t) => {
+  const env = await executionFixture(t, 'fact-persistence-shutdown');
+  await env.agent('runner', 'test/slow');
+  await env.agent('helper');
+  const node = await env.startNode();
+  const database = new DatabaseSync(env.nodeDatabase);
+  database.exec('pragma busy_timeout=5000');
+  try {
+    database.exec(`
+      create trigger reject_terminal_checkpoint before update on command
+      when json_extract(new.body, '$.observedResult') is not null
+        or json_extract(new.body, '$.result') is not null
+      begin select raise(fail, '${persistenceFailure}'); end;
+    `);
+    const created = await env.createThread('持久终态保存故障时关闭', '@runner 完成本轮。');
+    const original = work(created.posts[0]!);
+    const started = await env.waitRun(original.id, (run) => run.started && !run.result, node);
+    const queued = await env.post(created.thread.id, '@helper 原工作结束前保持等待。');
+    await waitFor(
+      async () => {
+        assertRunning(node);
+        return node.log().includes(persistenceFailure) ? true : undefined;
+      },
+      () => 'persistent fault injection was not exercised: ' + node.log(),
+    );
+    const beforeClose = await env.detail(created.thread.id);
+    assert.equal(work(beforeClose.posts.find((post) => post.id === queued.id)!).state, 'queued');
+    const config = JSON.parse(readFileSync(env.configPath, 'utf8')) as Record<string, unknown>;
+    config.stopping = true;
+    const requestedAt = Date.now();
+    writeFileSync(env.configPath, JSON.stringify(config));
+    await waitFor(
+      async () => (node.child.exitCode !== null || node.child.signalCode !== null ? true : undefined),
+      () => 'node did not bound shutdown under a persistent storage fault: ' + node.log(),
+      10000,
+    );
+    await node.closed;
+    assert.ok(Date.now() - requestedAt < 10000);
+    assert.equal(node.child.signalCode, null);
+    assert.ok(
+      node.child.exitCode !== null && node.child.exitCode !== 0,
+      `unsaved native facts must make shutdown fail; exitCode=${node.child.exitCode}: ${node.log()}`,
+    );
+    assert.match(node.log(), /execution facts remain unpersisted/);
+    const afterClose = await env.detail(created.thread.id);
+    assert.ok(afterClose.posts.every((post) => post.author.kind === 'user'));
+    assert.equal(work(afterClose.posts.find((post) => post.id === queued.id)!).state, 'queued');
+    assert.equal(env.runs().length, 1);
+    assert.equal(env.runs()[0]!.id, started.id);
+    assert.equal(env.runs()[0]!.result, undefined);
+    assert.equal(env.runs()[0]!.nodeHeld, true);
+    assert.equal(env.runs()[0]!.threadHeld, true);
+    assert.equal(env.commands().length, 1);
+    assert.equal(env.commands()[0]!.result, undefined);
+  } finally {
+    database.exec('drop trigger if exists reject_terminal_checkpoint');
+    database.close();
+  }
+});

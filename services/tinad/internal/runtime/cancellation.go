@@ -224,8 +224,10 @@ func (r *Runtime) performCancel(command p.Cancel) {
 			}
 		}
 		var session engine.Session
+		var pending *terminalProgress
 		if target != nil {
 			session = r.sessions[target.Execution.SessionID]
+			pending = r.terminals[target.CommandID]
 			if session != nil && target.Receipt.InstanceID != "" && session.Info().InstanceID != target.Receipt.InstanceID {
 				session = nil
 			}
@@ -237,7 +239,13 @@ func (r *Runtime) performCancel(command p.Cancel) {
 		if session != nil && proof == nil {
 			var result p.StopEvidence
 			var interruptErr error
-			if interrupter, ok := session.(engine.Interrupter); ok && session.Info().Capabilities.Interrupt != p.InterruptNone {
+			if pending != nil {
+				var observed *p.StopEvidence
+				observed, interruptErr = r.closeTerminal(ctx, session, pending)
+				if observed != nil {
+					result = *observed
+				}
+			} else if interrupter, ok := session.(engine.Interrupter); ok && session.Info().Capabilities.Interrupt != p.InterruptNone {
 				result, interruptErr = interrupter.Interrupt(ctx, command.Execution.ActivityID)
 			} else {
 				result, interruptErr = session.Close(ctx)

@@ -121,8 +121,10 @@ func main() {
 	case runErr = <-linkDone:
 		linkStopped = true
 	}
+	unpersistedFacts := false
 	if err := node.Quiesce(); err != nil {
 		log.Printf("Stop local execution: %v", err)
+		unpersistedFacts = errors.Is(err, runtime.ErrUnpersistedFacts)
 	}
 	if !linkStopped {
 		flushCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
@@ -137,9 +139,13 @@ func main() {
 	}
 	if err := node.Close(); err != nil {
 		log.Printf("tinad cleanup: %v", err)
+		unpersistedFacts = unpersistedFacts || errors.Is(err, runtime.ErrUnpersistedFacts)
 	}
 	if runErr != nil && !errors.Is(runErr, context.Canceled) {
 		log.Printf("tinad stopped: %v", runErr)
+		os.Exit(1)
+	}
+	if unpersistedFacts {
 		os.Exit(1)
 	}
 }

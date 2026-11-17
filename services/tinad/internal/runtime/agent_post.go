@@ -188,7 +188,7 @@ func (r *Runtime) serveAgentPost(w http.ResponseWriter, request *http.Request) {
 	if err == nil && !prior {
 		record, found, readErr := r.journal.get(scope.CommandID)
 		err = readErr
-		if err == nil && (!found || r.closed || !r.active[scope.CommandID] || record.Execution != scope.Execution || record.Result != nil || record.ObservedResult != nil || record.CancelRequested || record.Stage != "submitting" || record.Receipt.InstanceID == "") {
+		if err == nil && (!found || r.closed || !r.active[scope.CommandID] || record.Execution != scope.Execution || record.Result != nil || record.ObservedResult != nil || r.terminals[scope.CommandID] != nil || record.CancelRequested || record.Stage != "submitting" || record.Receipt.InstanceID == "") {
 			r.mu.Unlock()
 			localPostError(w, 409, "activity_inactive", "this activity no longer accepts new posts")
 			return
