@@ -1,6 +1,6 @@
 # 节点配置、授权与部署
 
-修改执行机器的节点身份、仓库授权、启动配置或本机启动器时读本文。
+修改执行机器的节点身份、仓库授权、启动配置或执行身份检查时读本文。
 
 ## 节点配置与授权
 
@@ -19,18 +19,10 @@
 }
 ```
 
-roots 和 projects 的有效变更会热更新并重新注册，已经接纳的活动继续执行。身份、连接、数据库路径、容量上限或引擎启动配置变化需要重启。CLI 的 autoProjects 选项负责将绑定本机的项目仓库同步到本机授权清单，独立 amadeusd 使用明确配置的清单。启动及授权同步用法见 [本地运行](../../../README.md#本地运行)。
+roots 和 projects 的有效变更会热更新并重新注册，已经接纳的活动继续执行。身份、连接、数据库路径、容量上限或引擎启动配置变化需要重启。独立 amadeusd 使用明确配置的清单。由 CLI 启动时，授权如何写入本机配置见 [CLI 同步本机授权](../cli.md#同步本机授权)。[本地运行](../../../README.md#本地运行)
 
-控制面核对节点报告的项目和仓库与已有项目是否匹配。修改节点登记或项目绑定时读 [控制面连接登记与就绪](../control-plane/project-node-binding.md#连接登记与就绪)。修改启动配置或热更新时从 [节点入口](../../../services/amadeusd/main.go) 和 [CLI 本机授权同步](../../../apps/cli/src/local-node.ts) 进入代码。
+控制面核对节点报告的项目和仓库与已有项目是否匹配。修改节点登记或项目绑定时读 [控制面连接登记与就绪](../control-plane/project-node-binding.md#连接登记与就绪)。修改启动配置或热更新时从 [节点入口](../../../services/amadeusd/main.go) 进入代码。
 
-## 本机启动器
+## 执行身份检查
 
-Windows CLI 从 `.build` 读取构建产物，在 `%LOCALAPPDATA%/Amadeus/runtime/` 按规范化仓库身份和二进制内容哈希生成运行快照。通过新文件写入程序字节，避免将仓库继承的 Low 完整性标签复制到运行镜像；已有快照在运行前核对文件类型与内容哈希。CLI 检查启动者完整性，并用快照中的 amadeusd 检查实际执行身份，然后启动控制面和节点。非 Windows 保留原构建路径。
-
-`amadeusd -check-environment` 仅检查操作系统执行身份，不读取私有配置或创建引擎；Windows 低完整性返回明确错误。直接启动带真实 dsh 配置的 amadeusd 时也进行检查。上述检查不修改令牌或仓库权限。
-
-CLI up 为每次启动保存 `.amadeus/instances/` 下的私有实例身份和本机控制通道。其他终端的 `amadeus down --addr HOST:PORT`（仓库内为 `pnpm stop --addr HOST:PORT`）按当前代码目录和地址定位，经鉴权请求原启动器执行停止流程；默认地址为 127.0.0.1:7801，`pnpm stop` 使用该默认值。启动器等待其所持有的 amadeusd 退出，再停止控制面；`--no-node` 只关闭其控制面。命令确认进程退出后才报告完成，不依赖进程名称或重新猜测 node-config 路径。
-
-实例记录的回收、发布与删除按地址互斥。若进程在修改记录时异常中断并留下锁，命令会给出锁路径并报错；确认没有启动器在修改记录后，手工移除该锁再重试。
-
-本机实例记录和控制通道由 [CLI 实例管理](../../../apps/cli/src/instance-control.ts) 实现。节点收到关闭信号后的保存和回传见 [服务退出](execution.md#服务退出)。
+`amadeusd -check-environment` 在打开配置或启动引擎前只检查操作系统执行身份。Windows 低完整性返回明确错误。直接启动带 dsh.command 配置的 amadeusd 也会执行检查。Windows 启动器从实际运行镜像调用这一入口。[CLI 运行快照](../cli.md#windows-运行快照) · [节点执行身份检查代码](../../../services/amadeusd/internal/process/environment_windows.go)
