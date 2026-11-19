@@ -16,8 +16,8 @@
 
 Thread 每轮使用完整 Dispatch，config.cwd 指定授权仓库，workspace 选择稳定工作区。节点每次派发都重新检查仓库授权和实际 Git worktree，核实后将 worktree 用作引擎工作目录。独立 Input 路径也保留授权仓库和实际工作目录的区别。执行者按仓库约定准备工作环境。
 
-节点确认引擎及工具已经停止且工作区仍稳定后，使用临时 Git index 生成相对初始 HEAD 的累计 diff，包含新增、删除、已提交和未提交改动。补丁排除 `.amadeus` 输出目录。快照可从按 runId 区分的 `.amadeus/deliveries/` 子目录附带普通 UTF-8 txt/log/md/json、PNG/JPEG 文件。文件为可选交付，采集排除链接和错误图片类型。diff 与文件合计上限为 2 MiB，文件最多 16 个。采集问题写入 Delivery.diagnostic。
+节点确认引擎及工具已经停止且工作区仍稳定后，使用临时 Git index 生成相对初始 HEAD 的累计 diff，包含新增、删除、已提交和未提交改动。补丁排除 `.amadeus` 输出目录。快照可从按 runId 区分的 `.amadeus/deliveries/` 子目录附带最多 16 个普通 UTF-8 txt/log/md/json、PNG/JPEG 文件，采集排除链接和错误图片类型。采集问题写入 Delivery.diagnostic。字段和字节限制见 [交付快照协议](../execution-protocol.md#交付快照)。
 
-Delivery 与原始模型 output 分别保存在 Result 中。`repository` 保留原 dispatch.config.cwd 供接收端对照，`cwd` 记录实际工作目录。停止证据不足或工作区已经交给后继活动时，Result 说明交付未采集。修改快照时机或容量释放条件时读 [终态、停止与容量释放](execution.md#终态停止与容量释放)。
+Delivery 与原始模型 output 分别保存在 Result 中。停止证据不足或工作区已经交给后继活动时，Result 说明交付未采集。编码接近帧上限时，节点可省去交付 diff 和附件，保留原始模型输出并记录诊断。修改快照时机或容量释放条件时读 [终态、停止与容量释放](execution.md#终态停止与容量释放)。
 
 Git 可执行文件可通过本机 `AMADEUS_GIT_BIN` 绝对路径指定。Windows 默认优先使用标准 Git for Windows 的 `Git/cmd/git.exe`，否则从 PATH 查找；Git 命令以独立参数执行。

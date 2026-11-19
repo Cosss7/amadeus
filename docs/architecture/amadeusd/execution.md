@@ -6,13 +6,15 @@
 
 节点以 `commandId` 和命令内容去重。新命令经本机授权、剩余容量及工作区和会话占用检查后，将接纳决定和回执写入账本。接纳后记录本机占用，再核实工作区、准备活动工具环境、创建或恢复引擎实例。只有节点已经知道的原生句柄才会随实例身份在提交前保存，首次提交后获得的句柄由适配器随执行事实提供。节点将控制面冻结的输入原样交给 Submit。[控制面领取与派发](../control-plane/execution.md#领取与派发) · [节点配置与授权](configuration.md#节点配置与授权) · [接纳与提交](../../../services/amadeusd/internal/runtime/runtime.go)
 
+控制面的正常派发和修正使用 Dispatch。节点收到协议的 Input 时，先核对目标 instanceId 对应当前逻辑 Session 的本机实例，再把输入与该实例的配置、原仓库、工作区和已知句柄组合成 Dispatch，沿正常接纳路径处理。是否复用原实例由实际配置和适配器能力决定。[执行消息目录](../execution-protocol.md#3-消息目录) · [Input 入口](../../../services/amadeusd/internal/runtime/cancellation.go)
+
 首次无 Resume 的派发逐条核对同一逻辑 Session 的历史。来源及阶段明确证明尚未构造、没有开始、实例、句柄或结果且原派发也无 Resume 的拒绝，可以在故障修复后重试首次启动。一般工厂失败、Unknown 或较早已有真实历史仍要求恢复或核实。会话工厂、实例和原生历史的职责见 [引擎适配契约](../engine-adapter-contract.md#3-身份与持久句柄)。
 
 ## 持久执行与连接恢复
 
 执行数据库与控制面库独立，以 AMAJ application_id 和 user_version=6 标识当前格式，保存 command、outbox、workspace、workspace_command 和 agent_post 记录，不提供旧库升级。独占文件锁防止多个 amadeusd 同时拥有同一份日志。
 
-执行回执、事件和结果在与账本同一事务写入 outbox，收到控制面的持久确认后移除，命令账本继续用于去重。构造失败时也保存已知句柄和停止证明。回传同一事实时可能再次封装，接收方按事实身份去重。活动发帖请求由匹配的发布决定结束重传，规则见 [活动发帖工具](agent-post.md#发布与重放)。[节点账本](../../../services/amadeusd/internal/runtime/journal.go)
+执行回执、事件和结果与账本同事务写入 outbox，收到控制面的持久确认后移除，命令账本继续用于去重。构造失败时也保存已知句柄和停止证明。重连补传保留原帧，重复命令可以用新的消息封装原回执。活动发帖请求由匹配的发布决定结束重传，规则见 [活动发帖工具](agent-post.md#发布与重放)。[消息封装](../execution-protocol.md#2-消息封装) · [节点账本](../../../services/amadeusd/internal/runtime/journal.go)
 
 断连时继续保存执行事实，重连后补传。对账响应保留 requestId，分帧时保留原结果身份。running 需要本进程仍持有已开始、状态明确的实例，queued 需要本进程已接纳且尚处在打开会话前。服务重启后，仍无可靠结果或停止证据的未决命令保持占用并报告 unknown。查无记录也返回 unknown；对账不会再次提交输入。跨机器确认和重放规则见 [执行协议](../execution-protocol.md#5-重复断连与恢复规则)，快照如何应用见 [控制面断连与对账](../control-plane/execution.md#断连与对账)。
 
