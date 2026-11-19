@@ -76,7 +76,7 @@
 
 事件 kind 与载荷：`session.opened` 可带真实 `handle`，无持久句柄时不编造；`activity.started` 无附加载荷；`message` 带 `text`；`tool.call/tool.result` 带 `tool`；`usage` 带非负 `inputTokens/outputTokens`；`interaction.request` 带 `interaction{requestId,kind,prompt}`；`stop` 带停止证据。每条只能带与 kind 对应的载荷。`interaction.kind` 为 `approval` 或 `question`。工具调用至少包含 `callId/name`，结果至少包含 `callId`，可带 `input/output/isError`。
 
-引擎的 available 与 diagnostic 来自驱动 Probe。dsh 的探测只证明启动程序等基本条件；认证和模型访问仍需实际执行验证。节点在线、注册配置已保存和引擎可立即完成工作是不同事实。
+引擎的 available 与 diagnostic 来自驱动 Probe。dsh 的探测只证明启动程序等基本条件；认证和模型访问仍需实际执行验证。控制面如何核对首帧和项目授权、恢复连接状态，见 [连接登记与就绪](control-plane/project-node-binding.md#连接登记与就绪)。
 
 每个执行实例的 event 与 result 共用从 1 开始、严格递增的 `seq`，跨活动不重置；重放保留原序号、消息 ID 和时间。接收端按节点、实例、序号去重并核验活动关联，不能把 `occurredAt` 当作跨机器排序依据。对账游标按活动记录最近事实，可存在序号间隔。尚未 ack 的可重放消息由 [amadeusd 的执行日志](amadeusd/execution.md#持久执行与连接恢复) 持久保留。
 

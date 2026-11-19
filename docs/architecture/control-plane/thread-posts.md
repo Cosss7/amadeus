@@ -16,7 +16,7 @@ Post 保存发布时的提及目标。详情中的 `Post.work` 从 Work 权威�
 
 ## 创建 Thread
 
-创建提交包含 clientId、标题、项目和首条正文。Thread、首 Post、首 Post 提及所派生的记录、稳定工作区和首次准备请求同事务提交。正文校验或任一持久化步骤失败时整笔回滚，原 clientId 可再次使用。[控制面工作区准备](../control-plane.md#独立工作区准备)
+创建提交包含 clientId、标题、[已保存项目](project-node-binding.md#保存项目)和首条正文。Thread、首 Post、首 Post 提及所派生的记录、稳定工作区和首次准备请求同事务提交。正文校验或任一持久化步骤失败时整笔回滚，原 clientId 可再次使用。[控制面工作区准备](../control-plane.md#独立工作区准备)
 
 创建按用户与 clientId 去重。相同提交返回同一 Thread 的当前详情，修改标题、项目或首条正文后沿用原 clientId 会产生冲突。首 Post 随 Thread 创建，普通发帖使用自己的操作身份范围。
 

@@ -21,7 +21,7 @@
 
 roots 和 projects 的有效变更会热更新并重新注册，已经接纳的活动继续执行。身份、连接、数据库路径、容量上限或引擎启动配置变化需要重启。CLI 的 autoProjects 选项负责将绑定本机的项目仓库同步到本机授权清单，独立 amadeusd 使用明确配置的清单。启动及授权同步用法见 [本地运行](../../../README.md#本地运行)。
 
-控制面核对节点报告的项目和仓库与已有项目是否匹配。修改节点登记或项目绑定时读 [控制面节点身份与执行绑定](../control-plane.md#节点身份与执行绑定)。修改启动配置或热更新时从 [节点入口](../../../services/amadeusd/main.go) 和 [CLI 本机授权同步](../../../apps/cli/src/local-node.ts) 进入代码。
+控制面核对节点报告的项目和仓库与已有项目是否匹配。修改节点登记或项目绑定时读 [控制面连接登记与就绪](../control-plane/project-node-binding.md#连接登记与就绪)。修改启动配置或热更新时从 [节点入口](../../../services/amadeusd/main.go) 和 [CLI 本机授权同步](../../../apps/cli/src/local-node.ts) 进入代码。
 
 ## 本机启动器
 
