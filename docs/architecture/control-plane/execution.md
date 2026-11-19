@@ -16,7 +16,7 @@ Run 上的 `NodeHeld` 计入该节点的控制面派发配额。数据库保证�
 
 ## 领取与派发
 
-[发布有效提及](thread-posts.md#thread-参与者与会话) 时，在同一事务创建 queued Work。正常领取按 Thread 内工作序号取队首，要求 Thread 无占用、[工作区已准备](../control-plane.md#独立工作区准备)、[项目节点及登记仓库授权](project-node-binding.md#连接登记与就绪)匹配、所选引擎可用且节点仍有派发配额。修正沿同一 Work 继续，要求原执行已经释放节点占用。派发配置中的引擎、模型和选项来自参与者关联的 [Agent 注册](../agent-registration.md)。
+[发布有效提及](thread-posts.md#thread-参与者与会话) 时，在同一事务创建 queued Work。正常领取按 Thread 内工作序号取队首，要求 Thread 无占用、[工作区已准备](workspace.md#对协作与派发的影响)、[项目节点及登记仓库授权](project-node-binding.md#连接登记与就绪)匹配、所选引擎可用且节点仍有派发配额。修正沿同一 Work 继续，要求原执行已经释放节点占用。派发配置中的引擎、模型和选项来自参与者关联的 [Agent 注册](../agent-registration.md)。
 
 `ClaimNextRun` 同事务保存 Run、稳定 Dispatch、节点和 Thread 占用，并将 Work 标为 dispatching。冻结输入包含触发 Post、自 Session 游标以来的正式 Post、实际工作目录、[活动发帖说明和可提及的名字](thread-posts.md#agent-发帖)，修正时还包含原发布错误。编码超过 4 MiB 时以 `input_too_large` 记录失败，该次尝试不占用节点或 Thread 配额，完整背景留在控制面。
 
@@ -41,6 +41,8 @@ completed 的原始 output 通过与用户发帖相同的 [Post 发布规则](th
 ## 单项取消与当前工作停止
 
 `CancelQueuedWork` 与领取使用同一事务，只取消仍为 queued 且没有节点或 Thread 占用的 Work。取消保留触发 Post、参与者和 Session。重复取消返回原状态。
+
+用户操作通过 `POST /api/threads/{id}/works/{workId}/cancel` 或 `POST /api/threads/{id}/works/{workId}/stop` 提交空 JSON 对象。两个入口都检查 Work 属于当前 Thread，并返回该 Work 的状态。
 
 `StopWork` 对当前占用的 Work 保存 stopId 和 WorkStop，冻结原 Run、Execution、已知实例和独立 Cancel 命令。重复操作沿用该记录。尚未标记发送的 Run 可在控制面结算。已发送且缺少可靠停止证据时保留占用并进入 stopping。停止清除待修正标记并阻止后续领取或发送。
 

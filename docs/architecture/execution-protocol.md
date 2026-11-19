@@ -137,7 +137,7 @@ workspace.prepare 表示在指定节点为项目准备稳定 worktree，以 work
 
 连接恢复后沿用原准备命令，已有结果保持原消息 ID 和内容。控制面持久接受结果后发送 ack，节点可据此移除待传消息。明确失败后可用新 commandId 重试，沿用原 workspaceId。
 
-路径、资源状态和恢复见 [节点工作区准备](amadeusd/workspace.md#资源与准备命令)，命令派发、结果核对和重试见 [控制面工作区准备](control-plane.md#独立工作区准备)。
+路径、资源状态和恢复见 [节点工作区准备](amadeusd/workspace.md#资源与准备命令)，命令派发、结果核对和重试见 [控制面工作区准备](control-plane/workspace.md#请求与结果)。
 
 ### 活动发帖
 
