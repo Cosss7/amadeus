@@ -80,7 +80,7 @@
 | `rejected` | 明确未接受，必须给出 `failure{code,message}` |
 | `unknown` | 接受与否无法证明，必须给出原因，等待对账 |
 
-`activity.started` 是开始事实，`result` 是活动终态。每个活动最多一个终态。`state` 为 `completed/failed/cancelled`，failed 必须保留失败原因。`output` 是原始模型输出。控制面如何据此发布 Post、修正回复和结算 Work，见 [最终回复与工作结算](control-plane/execution.md#最终回复与工作结算)。
+`activity.started` 是开始事实，`result` 是活动终态。每个活动最多一个终态。`state` 为 `completed/failed/cancelled`，failed 必须保留失败原因。`output` 是原始模型输出。证据从引擎发出的边界见 [适配器投递与执行结果](engine-adapter-contract.md#5-投递与执行结果)，业务投影见 [最终回复与工作结算](control-plane/execution.md#最终回复与工作结算)。
 
 ### 交付快照
 

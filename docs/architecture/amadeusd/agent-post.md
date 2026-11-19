@@ -4,7 +4,7 @@
 
 ## 活动作用域
 
-amadeusd 提供仅监听 loopback 的活动网关。开始执行前，节点生成本机调用配置，在内存中将凭据绑定到原命令和 Execution。引擎适配器通过 OpenOptions.ToolEnvironment 接收 `AMADEUS_POST_COMMAND` 和 `AMADEUS_INVOCATION_FILE`，分别指向本机 amadeusd 可执行文件和该调用配置。Submit 继续使用控制面冻结的原文。
+amadeusd 提供仅监听 loopback 的活动网关。开始执行前，节点生成本机调用配置，在内存中将凭据绑定到原命令和 Execution。引擎适配器通过 OpenOptions.ToolEnvironment 接收 `AMADEUS_POST_COMMAND` 和 `AMADEUS_INVOCATION_FILE`，分别指向本机 amadeusd 可执行文件和该调用配置。Submit 继续使用控制面冻结的原文。[适配器工具环境接口](../engine-adapter-contract.md#4-最小操作与可选能力)
 
 Agent 执行 `amadeusd post --id STABLE --body TEXT`，也可用 `--body -` 从标准输入读取。发布决定由 CLI 返回原工具调用。结果待确认时保留原 ID 和正文重试，修改被拒正文时使用新的操作 ID。[发帖 CLI](../../../services/amadeusd/internal/posttool/cli.go)
 
