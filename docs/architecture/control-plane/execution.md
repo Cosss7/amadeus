@@ -34,7 +34,7 @@ Session 在收到真实句柄后绑定执行位置。输入的 accepted 回执�
 
 completed 的原始 output 通过与用户发帖相同的 [Post 发布规则](thread-posts.md#post-发布) 处理。原生终态、正式 Post 或拒绝决定、提及派生的 Work 都在事实事务中保存。成功时，Run 保存 `FinalPostID`，重放复用原发布。无完整最终输出时以 `missing_final_reply` 结算失败，事件文本和工具日志各自保留。
 
-发布成功且仍缺少可靠停止证据时，Work 为 awaiting_post 并继续占用。证据落库后释放配额和 Thread 占用，Work 进入 completed，前端移除该触发 Post 的临时提示，队首下一项可参与领取。引擎失败或取消会投影到 Work，资源清理待证实时继续保留占用。
+发布成功且仍缺少可靠停止证据时，Work 为 awaiting_post 并继续占用。证据落库后释放配额和 Thread 占用，Work 进入 completed，队首下一项可参与领取。引擎失败或取消会投影到 Work，资源清理待证实时继续保留占用。
 
 正文校验拒绝时，发布操作回滚，Run 保存 `PublicationFailure`，Work 保存 `PendingFeedbackFor` 并进入 correcting。可靠停止证据释放节点占用后，下一次领取在原 Work、参与者和 Session 下建立新 Run、Activity 和命令，将 Thread 占用转交给新 Run，并带上当时的增量背景及原发布错误。修正沿用原 Work 的排队顺序。[最终发布与状态更新](../../../services/control-plane/internal/project/publication.go)
 
@@ -48,7 +48,7 @@ completed 的原始 output 通过与用户发帖相同的 [Post 发布规则](th
 
 节点连接优先发送持久的停止请求，重连沿用原命令。控制面根据停止命令核对回执的原 Execution 和实例，事务内保存停止进展。可靠停止证据可先于原 Result 解除该 Run 的节点与 Thread 占用。取消回执不推进原输入的 Post 游标。迟到的真实 completed 仍按原 Run 发布最终 Post，发布成功时可将已停止的 Work 结算为 completed。后续 Run 的占用及投影使用各自的事实。
 
-通过 `SessionNotCreated` 撤销本次派发的可能存在标记前，还要核对句柄、接纳、构造及历史存在证据。Web 从 Work 的状态和 canStop 呈现取消、停止或待确认。节点离线时显示等待连接后停止，已发布 Post 和其他排队项保留。[控制面停止事务](../../../services/control-plane/internal/project/stop.go) · [执行停止协议](../execution-protocol.md#执行停止) · [节点停止与本机占用](../amadeusd/execution.md#执行停止)
+通过 `SessionNotCreated` 撤销本次派发的可能存在标记前，还要核对句柄、接纳、构造及历史存在证据。详情根据实际占用和停止记录提供 canStop，已发布 Post 和其他排队项保留。[控制面停止事务](../../../services/control-plane/internal/project/stop.go) · [Web 工作反馈](../web.md#工作区与工作反馈) · [执行停止协议](../execution-protocol.md#执行停止) · [节点停止与本机占用](../amadeusd/execution.md#执行停止)
 
 ## 断连与对账
 

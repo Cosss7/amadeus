@@ -30,6 +30,7 @@ flowchart LR
 | 修改工作区准备请求、结果或重试 | [控制面工作区准备](control-plane/workspace.md) |
 | 修改控制面公共存储或 HTTP 约定 | [控制面](control-plane.md) |
 | 修改控制面的工作领取、派发、最终回复、停止或对账 | [控制面工作派发与结算](control-plane/execution.md) |
+| 修改 Web 草稿、迟到响应、详情刷新或界面工作反馈 | [Web 协作状态](web.md) |
 | 修改执行机器上的授权、工作区、运行实例、发帖工具或执行恢复 | [amadeusd 执行服务](amadeusd/README.md) |
 | 修改跨机器消息、身份关联、确认或断线对账 | [执行协议](execution-protocol.md) |
 | 修改节点与引擎之间的能力、会话操作或停止语义 | [引擎适配契约](engine-adapter-contract.md) |

@@ -42,3 +42,5 @@ amadeusd 连接 `/ws/amadeusd` 时，用 `Authorization: Bearer ...` 和 `X-Amad
 | `GET /api/state` | 返回项目、节点快照与默认本机节点 localNodeId，供 Web 和 CLI 使用 |
 | `POST /api/nodes/enroll` | 以 `{nodeId,name,token,local?}` 登记节点身份 |
 | `GET /ws/amadeusd` | 认证节点的执行连接，首帧登记后传送准备命令、执行命令和回传事实 |
+
+项目和节点快照在 Web 中的刷新与合并见 [项目和 Agent 目录](../web.md#项目和-agent-目录)。

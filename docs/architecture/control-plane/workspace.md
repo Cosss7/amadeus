@@ -25,4 +25,4 @@
 
 ## 对协作与派发的影响
 
-[Thread 详情](thread-posts.md#读取与-http-入口) 提供当前工作区状态，Web 在首 Post 下显示等待或失败，失败时提供重试按钮。ready 后移除准备提示，相应 Work 可以进入[工作领取检查](execution.md#领取与派发)。派发到达节点后，节点会重新核对本机授权以及实际 worktree。
+[Thread 详情](thread-posts.md#读取与-http-入口) 提供当前工作区状态。ready 后相应 Work 可以进入[工作领取检查](execution.md#领取与派发)。派发到达节点后，节点会重新核对本机授权以及实际 worktree。[Web 工作区与重试反馈](../web.md#工作区与工作反馈)
