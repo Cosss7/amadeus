@@ -6,6 +6,8 @@
 
 配置包含 nodeId、name、url（ws/wss 执行端点）、私有 token、database、maxConcurrent、roots，以及本机允许的 projects（id/repository）。token 只用于本机私有配置与握手 Authorization 头，不进入注册消息或普通日志。
 
+本机配置决定引擎启动方式，派发从 [Agent 注册](../agent-registration.md#注册如何进入执行) 带入用户选择的引擎、模型和选项。登记中的授权字段见 [执行消息目录](../execution-protocol.md#3-消息目录)。
+
 节点为工作区准备和派发核对目标节点及 projectId。请求指定的仓库经真实路径解析后须与该项目授权仓库指向同一目录，并位于 roots 内。派发还要求请求的引擎已在节点登记且可用。引擎和工具以当前操作系统用户身份运行。[工作区准备](workspace.md#资源与准备命令) · [执行接纳](execution.md#接纳与提交) · [授权检查](../../../services/amadeusd/internal/runtime/runtime.go)
 
 ```json

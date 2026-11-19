@@ -25,7 +25,7 @@ amadeusd 连接 `/ws/amadeusd` 时，用 `Authorization: Bearer ...` 和 `X-Amad
 
 节点 ready 表示节点在线且存在当前执行连接。当前连接的心跳更新在线状态，断开或心跳超时可使节点离线。重启后控制面恢复节点目录及上次登记内容，节点仍须重连才会 ready。新连接接管后，旧连接的心跳和断开回调无法更新新连接的在线状态。已发工作的处理见 [断连与对账](execution.md#断连与对账)。[连接入口](../../../services/control-plane/execution.go) · [节点目录](../../../services/control-plane/state.go)
 
-节点可以在没有项目授权或可用引擎的情况下完成连接登记并进入 ready。项目授权按当前连接上报的清单核对，引擎基础可用性来自 ready 节点上报的 Probe。用户注册保存独立的引擎配置。[Agent 注册和可用性](../agent-registration.md#注册如何进入执行)
+节点可以在没有项目授权或可用引擎的情况下完成连接登记并进入 ready。项目授权按当前连接上报的清单核对，引擎基础可用性来自 ready 节点上报的 Probe。用户注册保存独立的引擎配置。[节点探测与登记](../amadeusd/engines.md#探测与登记) · [Agent 注册和可用性](../agent-registration.md#注册如何进入执行)
 
 ## 离线项目与工作区准备
 

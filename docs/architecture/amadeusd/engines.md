@@ -1,6 +1,10 @@
 # 节点引擎接入
 
-修改 fake 或 dsh 的本机配置、探测、原生事件映射或会话恢复时读本文。新驱动及公共操作语义见 [引擎适配契约](../engine-adapter-contract.md)。节点启动时对驱动执行 Probe，将 available、version、capabilities 和 diagnostic 放入登记。[探测入口](../../../services/amadeusd/main.go)
+修改 fake 或 dsh 的本机配置、探测、原生事件映射或会话恢复时读本文。新驱动及公共操作语义见 [引擎适配契约](../engine-adapter-contract.md)。
+
+## 探测与登记
+
+节点启动时对驱动执行 Probe，将 available、version、capabilities 和 diagnostic 放入登记。控制面使用当前连接的探测信息判断引擎基础可用性，供 Agent 注册界面和派发检查使用。[探测入口](../../../services/amadeusd/main.go) · [控制面连接登记](../control-plane/project-node-binding.md#连接登记与就绪) · [注册配置可用性](../agent-registration.md#注册如何进入执行)
 
 ## fake
 

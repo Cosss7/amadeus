@@ -1,6 +1,6 @@
 # 执行协议 v7
 
-修改控制面与 amadeusd 之间的消息、身份关联、确认或重放时读本文。发出请求和处理事实的业务规则见 [控制面工作派发与结算](control-plane/execution.md)，本机账本、接纳和清理见 [节点执行生命周期](amadeusd/execution.md)，进程内调用见 [引擎适配契约](engine-adapter-contract.md)。
+修改控制面与 amadeusd 之间的消息、身份关联、确认或重放时读本文。发出请求和处理事实的业务规则见 [控制面工作派发与结算](control-plane/execution.md)，本机账本、接纳和清理见 [节点执行生命周期](amadeusd/execution.md)，进程内调用见 [引擎适配契约](engine-adapter-contract.md)。组件入口见 [控制面](control-plane.md) 与 [amadeusd](amadeusd/README.md)。
 
 ## 1. 数据边界
 
