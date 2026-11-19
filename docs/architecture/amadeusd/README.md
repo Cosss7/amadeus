@@ -14,7 +14,7 @@ amadeusd 在执行机器上接收控制面的工作区和执行请求，按本�
 | 原生会话历史 | 引擎自己的持久目录 | 引擎写入，节点使用真实原生句柄打开历史 |
 | 注册配置、Thread 参与者、逻辑 Session 绑定、队列和正式 Post | 控制面数据库 | 控制面执行业务事务和派发决策 |
 
-控制面领取 Work 时，将参与者 ID 放入 `execution.agentId`，将逻辑 Session ID 及已有原生句柄分别放入 `execution.sessionId` 和 `resume`，并从注册记录取出 Engine、Model 和 Options。节点据此选择引擎、创建或恢复运行实例，并把观察到的句柄回传。修改配置或名字的归属时读 [Agent 注册](../agent-registration.md) 和 [Thread 参与者与会话](../control-plane.md#thread-参与者与会话)。
+控制面领取 Work 时，将参与者 ID 放入 `execution.agentId`，将逻辑 Session ID 及已有原生句柄分别放入 `execution.sessionId` 和 `resume`，并从注册记录取出 Engine、Model 和 Options。节点据此选择引擎、创建或恢复运行实例，并把观察到的句柄回传。修改配置或名字的归属时读 [Agent 注册](../agent-registration.md) 和 [Thread 参与者与会话](../control-plane/thread-posts.md#thread-参与者与会话)。
 
 ## 内部结构
 

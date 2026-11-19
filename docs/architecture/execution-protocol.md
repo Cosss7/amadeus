@@ -72,6 +72,8 @@
 | `agent.post.request` | N → CP | `requestId/commandId/execution/instanceId/body`，原活动作用域内已经持久接受的主动发帖操作 |
 | `agent.post.result` | CP → N | 完整回显前四项，`postId` 或 `failure` 二选一，表示控制面已持久保存的发布决定 |
 
+控制面如何生成稳定 Dispatch 和冻结输入见 [领取与派发](control-plane/execution.md#领取与派发)，节点如何根据命令接纳和提交见 [节点接纳与提交](amadeusd/execution.md#接纳与提交)。
+
 事件 kind 与载荷：`session.opened` 可带真实 `handle`，无持久句柄时不编造；`activity.started` 无附加载荷；`message` 带 `text`；`tool.call/tool.result` 带 `tool`；`usage` 带非负 `inputTokens/outputTokens`；`interaction.request` 带 `interaction{requestId,kind,prompt}`；`stop` 带停止证据。每条只能带与 kind 对应的载荷。`interaction.kind` 为 `approval` 或 `question`。工具调用至少包含 `callId/name`，结果至少包含 `callId`，可带 `input/output/isError`。
 
 引擎的 available 与 diagnostic 来自驱动 Probe。dsh 的探测只证明启动程序等基本条件；认证和模型访问仍需实际执行验证。节点在线、注册配置已保存和引擎可立即完成工作是不同事实。
@@ -89,7 +91,7 @@
 | `rejected` | 明确未接受，必须给出 `failure{code,message}` |
 | `unknown` | 接受与否无法证明，必须给出原因，等待对账 |
 
-`activity.started` 才是开始事实，`result` 才是活动终态。每个活动最多一个终态。`state` 为 `completed/failed/cancelled`；failed 必须保留失败原因。`output` 是原始模型输出，协议不要求计划或报告格式。控制面将 completed 的完整最终输出通过统一规则发布为 Post；拒绝发布时持久保存错误并在原会话继续修正，不把逐字事件或工具日志拼成最终回复。原生终态不等于产品 Work 已结算。
+`activity.started` 是开始事实，`result` 是活动终态。每个活动最多一个终态。`state` 为 `completed/failed/cancelled`，failed 必须保留失败原因。`output` 是原始模型输出。控制面如何据此发布 Post、修正回复和结算 Work，见 [最终回复与工作结算](control-plane/execution.md#最终回复与工作结算)。
 
 `workspace{id}` 为项目下稳定的工作区身份，config.cwd 仍指已授权仓库；实际 worktree 由 amadeusd 选择。`delivery{workspaceId,repository,cwd,baseRevision,diff,artifacts,diagnostic?}` 是 amadeusd 在停止确认后采集的交付快照，与原始 output 分离。repository 保留 dispatch.config.cwd 原始标识供接收端核对，cwd 是实际工作目录。每个 artifact 含 name、mediaType、data（base64 文件字节），支持 text/plain、image/png、image/jpeg，总文件字节与 diff 不超过 2 MiB。没有 diagnostic 的完整快照必须有确认停止的证据；不完整快照明确说明原因。保留这些底层字段不引入首版 diff 或附件界面。
 
@@ -107,7 +109,7 @@
 
 `result.sessionNotCreated=true` 是显式的未创建证明，只允许 cancelled、无 handle/output、可靠 stop，且 stop.mode=none、sessionUsable=false、root/workload=not_applicable。节点只在原生工厂尚未打开、没有恢复句柄或既有实例的明确接纳阶段使用；构造已经开始、查无记录或实例名带 admission 前缀均不能代替此证明。控制面另核对已有接纳、句柄和会话证据，拒绝矛盾事实，允许后来原名字首次建立真实会话。
 
-取消意图、停止证据和本机容量见 [节点执行停止](amadeusd/execution.md#执行停止)。停止回执核对及工作结算见 [控制面工作停止](control-plane.md#单项取消与当前工作停止)。引擎如何取得证据见 [适配契约](engine-adapter-contract.md#6-取消与资源释放)。
+取消意图、停止证据和本机容量见 [节点执行停止](amadeusd/execution.md#执行停止)。停止回执核对及工作结算见 [控制面工作停止](control-plane/execution.md#单项取消与当前工作停止)。引擎如何取得证据见 [适配契约](engine-adapter-contract.md#6-取消与资源释放)。
 
 ## 5. 重复、断连与恢复规则
 
@@ -127,7 +129,7 @@
 
 requestId 关联当前连接发出的查询轮次。控制面仅用当前连接已发出、且不早于已应用轮次的响应更新非终态；较旧快照不能解除待核实状态。每个连接最多保留八个未应答轮次，窗口满时暂停新查询，不淘汰仍可能返回的慢请求。同轮分帧响应均可应用，已收到较新轮次后忽略旧轮次的动态状态。
 
-旧响应仍可补齐原生 handle 或回传原 result，经相同事实事务校验、去重和保存后才 ack。handle 的原生身份及 metadata 不可变；快照与内嵌 result 同时携带 handle 时必须完全相同。queued 只表示当前节点仍持有、尚未提交输入的活动；节点重启后的未决记录及查无记录均返回 unknown。
+旧响应仍可补齐原生 handle 或回传原 result，经相同事实事务校验、去重和保存后才 ack。handle 的原生身份及 metadata 不可变；快照与内嵌 result 同时携带 handle 时必须完全相同。queued 只表示当前节点仍持有、尚未提交输入的活动；节点重启后的未决记录及查无记录均返回 unknown。快照如何推进 Work 与 Run 见 [控制面断连与对账](control-plane/execution.md#断连与对账)。
 
 ### 工作区准备
 
@@ -143,7 +145,7 @@ workspace.prepare 表示在指定节点为项目准备稳定 worktree，以 work
 
 `agent.post.result` 回显 requestId、commandId、Execution 和 instanceId，携带成功的 postId 或拒绝原因。它证明控制面已持久保存该操作的决定。重复请求沿用原决定，完整匹配的结果在节点持久保存后才结束该请求的重传。普通 ack 不结算发帖请求。
 
-发帖凭据的校验、持久接纳与重传见 [节点活动发帖](amadeusd/agent-post.md#发布与重放)，原派发核对与决定落库见 [控制面 Agent 发帖](control-plane.md#agent-发帖)。
+发帖凭据的校验、持久接纳与重传见 [节点活动发帖](amadeusd/agent-post.md#发布与重放)，原派发核对与决定落库见 [控制面 Agent 发帖](control-plane/thread-posts.md#agent-发帖)。
 
 ## 6. 内部 Go 适配接口
 

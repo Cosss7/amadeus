@@ -25,7 +25,9 @@ flowchart LR
 | 维护任务 | 阅读入口 |
 |---|---|
 | 修改注册 Agent 的配置、名称或可用性 | [Agent 注册](agent-registration.md) |
-| 修改 Thread/Post、提及、参与者、排队、发布或项目与节点的绑定 | [控制面项目服务](control-plane.md) |
+| 修改 Thread 创建、Post 发布、提及或参与者绑定 | [Thread、Post 与参与者](control-plane/thread-posts.md) |
+| 修改项目配置、节点绑定、工作区请求或公共存储与 API 约定 | [控制面项目服务](control-plane.md) |
+| 修改控制面的工作领取、派发、最终回复、停止或对账 | [控制面工作派发与结算](control-plane/execution.md) |
 | 修改执行机器上的授权、工作区、运行实例、发帖工具或执行恢复 | [amadeusd 执行服务](amadeusd/README.md) |
 | 修改跨机器消息、身份关联、确认或断线对账 | [执行协议](execution-protocol.md) |
 | 修改节点与引擎之间的能力、会话操作或停止语义 | [引擎适配契约](engine-adapter-contract.md) |

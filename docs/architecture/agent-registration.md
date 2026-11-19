@@ -10,6 +10,6 @@
 
 ## 注册如何进入执行
 
-在 Thread 中提及注册名会创建新参与者和逻辑 Session。提及参与者名会沿用原绑定。派发从参与者关联的注册记录读取引擎、模型和选项，项目另行决定节点和授权仓库。注册 ID 留在控制面的业务记录中，`execution.agentId` 传参与者 ID。开发名字寻址与发布事务时读 [Thread 参与者与会话](control-plane.md#thread-参与者与会话)。[派发实现](../../services/control-plane/internal/project/execution.go)
+在 Thread 中提及注册名会创建新参与者和逻辑 Session。提及参与者名会沿用原绑定。派发从参与者关联的注册记录读取引擎、模型和选项，项目另行决定节点和授权仓库。注册 ID 留在控制面的业务记录中，`execution.agentId` 传参与者 ID。开发名字寻址与发布事务时读 [Thread 参与者与会话](control-plane/thread-posts.md#thread-参与者与会话)，开发执行配置冻结时读 [领取与派发](control-plane/execution.md#领取与派发)。
 
 `GET /api/engines` 返回支持的引擎、默认注册名和基础可用性。基础可用性来自在线节点的 Probe，注册可以离线保存，认证、模型访问及实际执行在使用时验证。节点登记提供引擎能力与项目授权，注册配置由前述 HTTP 入口维护。修改探测或机器权限时读 [节点引擎接入](amadeusd/engines.md) 和 [节点配置、授权与部署](amadeusd/configuration.md)。
