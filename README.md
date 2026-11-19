@@ -1,6 +1,6 @@
 # Amadeus
 
-以 Thread 为核心的人机协作平台。产品目标和用户故事见 [产品愿景](docs/vision.md)，当前结构见 [架构入口](docs/architecture.md)。
+以 Thread 为核心的人机协作平台。产品目标和用户故事见 [产品愿景](docs/vision.md)，当前结构见 [架构入口](docs/architecture/architecture.md)。
 
 当前可以创建关联项目的 Thread、发布 Post，并通过提及邀请参与者或接续原会话。Thread 独立准备 worktree，在节点、授权和引擎可用后依次执行；正常最终回复自动成为参与者的 Post，提及校验失败时反馈原会话继续修正。
 
@@ -73,7 +73,7 @@ pnpm start
 
 profile、provider、model 默认分别为 sdk-minimal、deepseek-official、deepseek-flash，可通过 `AMADEUS_DSH_PROFILE`、`AMADEUS_DSH_PROVIDER`、`AMADEUS_DSH_MODEL` 覆盖。也可在私有节点配置中填写 `dsh.command` 参数数组。`AMADEUS_ENGINE` 只选择本机启动配置，不改写用户注册；显式 fake 模式不会使用 dsh 启动配置。
 
-启动方式、认证和原生持久目录属于执行环境，用户注册的模型和选项独立保存。认证细节与适配能力见 [amadeusd 引擎接入](docs/amadeusd.md#引擎接入)，私有配置和密钥不提交到 Git。
+启动方式、认证和原生持久目录属于执行环境，用户注册的模型和选项独立保存。认证细节与适配能力见 [dsh 接入](docs/architecture/amadeusd/engines.md#dsh)，私有配置和密钥不提交到 Git。
 
 ## 测试与验收
 

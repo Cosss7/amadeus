@@ -3,7 +3,7 @@
 > 修改控制面与 amadeusd 的消息、重放、对账或适配调用前读取本文。
 > 数据边界见 [架构](architecture.md)，操作语义见 [适配契约](engine-adapter-contract.md)。
 
-本协议只传递控制面与 amadeusd 之间的执行请求和事实。项目业务由 [控制面](control-plane.md) 维护，本机执行资源由 [amadeusd](amadeusd.md) 管理。
+本协议只传递控制面与 amadeusd 之间的执行请求和事实。项目业务由 [控制面](control-plane.md) 维护，本机执行资源由 [amadeusd](amadeusd/README.md) 管理。
 
 当前控制面已接通工作区准备、Agent 派发、执行事实持久确认、断线重启核实、最终回复、活动发帖及当前工作停止。已发送的未决执行在重连后先核实，不重新提交输入；非法最终回复的修正是原 Work 下新的 Run/Activity，使用原会话句柄。交互回复消息保留底层能力，未增加对应产品入口。
 
@@ -76,11 +76,11 @@
 
 引擎的 available 与 diagnostic 来自驱动 Probe。dsh 的探测只证明启动程序等基本条件；认证和模型访问仍需实际执行验证。节点在线、注册配置已保存和引擎可立即完成工作是不同事实。
 
-工作区准备不包含 Execution、Run、Session、Activity 或 input。控制面以 Thread ID 作为 workspaceId，当前登记的项目仓库授权匹配后才发送，发送前持久标记该命令。节点持久保存命令，先保存确定的基准与路径再创建目录；准备结果与稳定消息 ID 一同保存进 outbox。控制面核对原命令所有关联，保存结果和资源状态后才 ack。重投同命令返回相同结果；失败后重试使用新 commandId 和原 workspaceId，不替换已有目录。该结果没有模型实例或事件序号。
-
-每个执行实例的 event 与 result 共用从 1 开始、严格递增的 `seq`，跨活动不重置；重放保留原序号、消息 ID 和时间。接收端按节点、实例、序号去重并核验活动关联，不能把 `occurredAt` 当作跨机器排序依据。对账游标按活动记录最近事实，可存在序号间隔。尚未 ack 的可重放消息由 [amadeusd 的执行日志](amadeusd.md#持久执行与连接恢复) 持久保留。
+每个执行实例的 event 与 result 共用从 1 开始、严格递增的 `seq`，跨活动不重置；重放保留原序号、消息 ID 和时间。接收端按节点、实例、序号去重并核验活动关联，不能把 `occurredAt` 当作跨机器排序依据。对账游标按活动记录最近事实，可存在序号间隔。尚未 ack 的可重放消息由 [amadeusd 的执行日志](amadeusd/execution.md#持久执行与连接恢复) 持久保留。
 
 ## 4. 接受、终态与取消
+
+以下 admission 状态描述输入命令的回执。取消命令回执的含义见 [执行停止](#执行停止)。
 
 | admission | 含义 |
 |---|---|
@@ -93,17 +93,21 @@
 
 `workspace{id}` 为项目下稳定的工作区身份，config.cwd 仍指已授权仓库；实际 worktree 由 amadeusd 选择。`delivery{workspaceId,repository,cwd,baseRevision,diff,artifacts,diagnostic?}` 是 amadeusd 在停止确认后采集的交付快照，与原始 output 分离。repository 保留 dispatch.config.cwd 原始标识供接收端核对，cwd 是实际工作目录。每个 artifact 含 name、mediaType、data（base64 文件字节），支持 text/plain、image/png、image/jpeg，总文件字节与 diff 不超过 2 MiB。没有 diagnostic 的完整快照必须有确认停止的证据；不完整快照明确说明原因。保留这些底层字段不引入首版 diff 或附件界面。
 
-`StopEvidence` 分别表达 `mode`（none/turn/process）、`requested`、`activityStopped`、`sessionUsable`、`root` 和 `workload`，可带诊断 `detail`。root/workload 为 `live/unproven/exited/not_applicable`。`requested` 表示已向目标发出请求，不证明停止。`not_applicable` 只用于确实没有对应受管进程的情况，不能用于掩盖观测缺失。
-
 执行帧不超过 4 MiB。一次对账允许拆成多条 reconcile.response，各帧保留请求的 requestId，观察结果的并集覆盖请求记录；完整交付结果分帧回传，不能将多份文件快照聚合成无法接收的大帧。
+
+### 执行停止
+
+`StopEvidence` 分别表达 `mode`（none/turn/process）、`requested`、`activityStopped`、`sessionUsable`、`root` 和 `workload`，可带诊断 `detail`。root/workload 为 `live/unproven/exited/not_applicable`。`requested` 表示已向目标发出请求，不证明停止。`not_applicable` 只用于确实没有对应受管进程的情况，不能用于掩盖观测缺失。
 
 取消终态必须证明活动已停止，且其工具工作负载已退出或确实不适用；process 降级还要求父进程退出或不适用，且不能宣称会话仍可用。turn 取消允许父进程继续存活。仅发信号、收到回执、等待超时或 WebSocket 断开，都不足以产生 cancelled。
 
 原生活动完成先赢得终态时，迟到取消不改写 completed；随后清理错误用独立 `stop` 事件记录。completed 可同时携带未证实清理的信息，这不抹掉已经观测到的模型结果，也不允许未经核查直接复用仍占用的执行资源。
 
-取消回执使用取消自己的 commandId，与原输入的 accepted、started 和背景游标分离。回执可携带真实句柄及独立 StopEvidence；节点在同一事务保存原命令的 stopped/cleanup 标记、取消命令和待传回执，再释放容量。可靠停止不依赖原 Result 已产生，不分配伪造的原活动结果或序号。控制面持久接收后可以确认停止；迟到真实结果仍按原身份处理，不影响后来活动。
+取消回执使用取消自己的 commandId，回显原 Execution，并关联已知实例。取消的 accepted 仅确认该取消命令已处理。回执可携带真实句柄及独立 StopEvidence，只有符合上述条件的证据才证明停止。独立证明可以先于原 Result 到达，无需分配原活动的结果或序号。迟到的真实 Result 仍归原活动。
 
 `result.sessionNotCreated=true` 是显式的未创建证明，只允许 cancelled、无 handle/output、可靠 stop，且 stop.mode=none、sessionUsable=false、root/workload=not_applicable。节点只在原生工厂尚未打开、没有恢复句柄或既有实例的明确接纳阶段使用；构造已经开始、查无记录或实例名带 admission 前缀均不能代替此证明。控制面另核对已有接纳、句柄和会话证据，拒绝矛盾事实，允许后来原名字首次建立真实会话。
+
+取消意图、停止证据和本机容量见 [节点执行停止](amadeusd/execution.md#执行停止)。停止回执核对及工作结算见 [控制面工作停止](control-plane.md#单项取消与当前工作停止)。引擎如何取得证据见 [适配契约](engine-adapter-contract.md#6-取消与资源释放)。
 
 ## 5. 重复、断连与恢复规则
 
@@ -111,8 +115,6 @@
 |---|---|
 | 同一 commandId、相同完整请求 | 返回已登记回执/事实，不提交第二次输入；命令记录须先于外部副作用持久建立 |
 | 同一 commandId、不同请求 | 拒绝身份冲突，不覆盖先前执行；重试业务尝试使用新的 Run 和命令 |
-| 准备命令、结果或 ack 丢失 | 重投原准备命令或补传原结果；已确定结果复用稳定消息 ID，未结束准备核实持久资源后继续，不调用模型 |
-| 工作区准备明确失败后修复环境 | 新 commandId 重试原 workspaceId；旧结果可重复确认，不覆盖当前新尝试 |
 | 引擎可能已接受但回执丢失 | 保留 unknown/待确认并对账；恢复传输不等于允许重新执行命令 |
 | 旧 activity/instance 的取消迟到 | 只查询或处理原目标，不能取消新活动或新实例 |
 | 执行连接断开或执行服务重启 | 未确认事实持久保留，未知结果等待核实；不推定引擎停止，不自动重跑 |
@@ -127,19 +129,31 @@ requestId 关联当前连接发出的查询轮次。控制面仅用当前连接�
 
 旧响应仍可补齐原生 handle 或回传原 result，经相同事实事务校验、去重和保存后才 ack。handle 的原生身份及 metadata 不可变；快照与内嵌 result 同时携带 handle 时必须完全相同。queued 只表示当前节点仍持有、尚未提交输入的活动；节点重启后的未决记录及查无记录均返回 unknown。
 
-主动发帖请求在节点先保存操作和稳定 outbox 消息。普通 ack 不删除这种未决请求，只有完整匹配的 agent.post.result 在节点事务保存后才清除；结果丢失时沿同一 requestId 重投，控制面返回原决定，不另建响应确认往返。控制面保存成功 Post 或具体校验拒绝，与正式发布及派生工作同事务提交。
+### 工作区准备
 
-调用作用域由节点在首次接受 CLI 请求时核验，绑定原命令、活动和实例；旧作用域只能重放已登记操作。原活动的持久请求可能晚于终态或核实结果到达，控制面核对原派发后仍可保存或重放决定，不以当前工作状态丢弃离线请求。主动请求不代表停止，也不单独推进背景游标。错误作为当前工具调用结果返回原生会话，不与最终回复结束后的修正 Run 混用。
+workspace.prepare 表示在指定节点为项目准备稳定 worktree，以 workspaceId 关联资源，以 commandId 关联单次尝试。准备命令和结果各自独立于模型执行，结果没有实例或事件序号。workspace.prepared 回显原请求的五项关联。ready 表示节点已创建或核实并记录对应 worktree，failed 报告该次尝试的失败原因。
+
+连接恢复后沿用原准备命令，已有结果保持原消息 ID 和内容。控制面持久接受结果后发送 ack，节点可据此移除待传消息。明确失败后可用新 commandId 重试，沿用原 workspaceId。
+
+路径、资源状态和恢复见 [节点工作区准备](amadeusd/workspace.md#资源与准备命令)，命令派发、结果核对和重试见 [控制面工作区准备](control-plane.md#独立工作区准备)。
+
+### 活动发帖
+
+`agent.post.request` 表示节点已在原活动作用域内持久接纳操作。请求可晚于该活动的终态或对账响应到达，始终指向原命令、Execution 和实例。同一节点重投同一 requestId 时保留原身份和正文。
+
+`agent.post.result` 回显 requestId、commandId、Execution 和 instanceId，携带成功的 postId 或拒绝原因。它证明控制面已持久保存该操作的决定。重复请求沿用原决定，完整匹配的结果在节点持久保存后才结束该请求的重传。普通 ack 不结算发帖请求。
+
+发帖凭据的校验、持久接纳与重传见 [节点活动发帖](amadeusd/agent-post.md#发布与重放)，原派发核对与决定落库见 [控制面 Agent 发帖](control-plane.md#agent-发帖)。
 
 ## 6. 内部 Go 适配接口
 
-执行消息在 amadeusd 内部被转换为工厂与会话调用。接口定义、能力收窄以及调用生命周期由 [适配契约](engine-adapter-contract.md#4-最小操作与可选能力) 维护；具体引擎的进程与历史管理见 [引擎接入](amadeusd.md#引擎接入)。
+执行消息在 amadeusd 内部被转换为工厂与会话调用。接口定义、能力收窄以及调用生命周期由 [适配契约](engine-adapter-contract.md#4-最小操作与可选能力) 维护；具体引擎的进程与历史管理见 [节点引擎接入](amadeusd/engines.md)。
 
 ## 7. 完整业务路径与样例
 
 节点使用已登记的私有 token 建立连接，发送 register 并持续发送 heartbeat。Thread 保存后独立准备工作区；节点授权和引擎可用时，控制面领取队首 Work、冻结背景、持久标记发送，再派发 Dispatch。节点创建或恢复会话并输入，回传的 Receipt/Event/Result 经控制面校验和事务提交后才 ack。最终发布或拒绝决定与结果一起保存，发布成功及停止确认后才释放 Thread；需要修正时沿用原 Work 和会话，以新命令提交具体错误。
 
-[`flow.json`](../packages/protocol/testdata/flow.json) 提供当前版本注册及两组 dispatch/result 的编解码样例；Thread 工作区和实际派发另有进程验收。以下时序说明执行关联与持久确认规则。
+[`flow.json`](../../packages/protocol/testdata/flow.json) 提供当前版本注册及两组 dispatch/result 的编解码样例；Thread 工作区和实际派发另有进程验收。以下时序说明执行关联与持久确认规则。
 
 ```mermaid
 sequenceDiagram
