@@ -48,30 +48,36 @@ pnpm demo      # 演示重复邀请、原名接续、交接、发帖修正与取
 pnpm format    # 格式化 Go、前端、脚本与配置
 ```
 
-默认 `.amadeus/control-plane.db` 保存用户注册、项目及 Thread/Post，`.amadeus/amadeusd.json` 保存节点私有配置，`.amadeus/amadeusd.db` 保存底层执行日志；同一格式下重启保留数据。当前只接受新格式，不提供旧库或旧配置升级。`.amadeus/instances/` 保存启动器私有身份，正常退出后移除。`pnpm clean` 只清理构建产物。
+长期设置放在 `.amadeus/config.yaml`，也可用 `pnpm start --config FILE` 指定。配置按默认值、YAML、环境变量、显式命令行参数依次按字段覆盖。YAML 中的相对路径以文件所在目录为基准。省略文件即可用默认配置启动 fake。
+
+默认 `.amadeus/control-plane.db` 保存用户注册、项目及 Thread/Post，`.amadeus/amadeusd.db` 保存节点执行账本。首次启动在账本旁生成 `.amadeus/amadeusd.db.identity.json`，重启时复用节点身份和凭据。`.amadeus/instances/` 保存本次启动器的私有记录，正常退出后移除。`pnpm clean` 只清理构建产物。
 
 Windows CLI 在 `%LOCALAPPDATA%/Amadeus/runtime/` 按仓库身份与二进制内容保存运行快照，避免运行镜像继承仓库 Low 完整性标签。启动入口与 amadeusd 检查实际执行身份，低完整性启动者收到诊断；可以用 `amadeusd.exe -check-environment` 单独检查。
 
 ```sh
-pnpm start --addr 127.0.0.1:7802 --db .amadeus/work.db --work-dir C:/code/my-project
+pnpm start --addr 127.0.0.1:7802 --db .amadeus/work.db --node-db .amadeus/work-node.db --work-dir C:/code/my-project
 # 只启动控制面，可离线保存注册和显式指定节点的项目
 pnpm start --no-node
 ```
 
-CLI 新配置默认 `autoProjects:true`，仅将既有 roots 内、绑定本机的项目写入 `projects:[{id,repository}]`，不修改用户注册。手动授权时设为 false。roots 约束工作目录，工具仍以操作系统当前用户权限运行。
+本机启动默认自动授权，CLI 将允许的根目录内且绑定本节点的项目同步到节点内存。手动设置时，在 YAML 里将 `node.autoProjects` 设为 `false` 并填写 `node.projects`。工具以运行节点的系统用户权限执行。独立部署用法见 [节点配置与授权](docs/architecture/amadeusd/configuration.md#节点配置与授权)。
 
 ## 使用真实 dsh
 
-Thread 已验证真实 dsh 的独立注册、多参与者、共享 worktree、最终回复、工作中发帖，以及工具停止后和节点重启后的原生历史接续，验收版本为 `0.2.2-rc.1`。准备可用 profile、认证和持久目录，MSYS2 Bash 示例：
+Thread 已验证真实 dsh 的独立注册、多参与者、共享 worktree、最终回复、工作中发帖，以及工具停止后和节点重启后的原生历史接续，验收版本为 `0.2.2-rc.1`。准备可用的 profile、认证和持久目录，在 `.amadeus/config.yaml` 中填写以下节点设置，再运行 `pnpm start`。
 
-```sh
-AMADEUS_ENGINE=dsh \
-AMADEUS_DSH_BIN='C:/path/to/node_modules/@deepseek-ai/dsh/lib/bin.js' \
-AMADEUS_DSH_HOME='C:/path/to/dsh-sdk-home' \
-pnpm start
+```yaml
+node:
+  engine: dsh
+  dsh:
+    command:
+      - 'C:/Program Files/nodejs/node.exe'
+      - 'C:/path/to/node_modules/@deepseek-ai/dsh/lib/bin.js'
+    home: 'C:/path/to/dsh-sdk-home'
+    profile: sdk-minimal
 ```
 
-profile、provider、model 默认分别为 sdk-minimal、deepseek-official、deepseek-flash，可通过 `AMADEUS_DSH_PROFILE`、`AMADEUS_DSH_PROVIDER`、`AMADEUS_DSH_MODEL` 覆盖。也可在私有节点配置中填写 `dsh.command` 参数数组。`AMADEUS_ENGINE` 只选择本机启动配置，不改写用户注册；显式 fake 模式不会使用 dsh 启动配置。
+`AMADEUS_DSH_BIN` 可临时指定 JavaScript 入口，CLI 用当前 Node.js 执行该入口。`AMADEUS_DSH_PROFILE`、`AMADEUS_DSH_PROVIDER`、`AMADEUS_DSH_MODEL` 和 `AMADEUS_DSH_HOME` 分别覆盖对应字段。`home` 还可从 `DSH_HOME` 读取，默认使用 `~/.dsh`。`pnpm start --engine fake` 可临时以 fake 模式启动。
 
 启动方式、认证和原生持久目录属于执行环境，用户注册的模型和选项独立保存。认证细节与适配能力见 [dsh 接入](docs/architecture/amadeusd/engines.md#dsh)，私有配置和密钥不提交到 Git。
 

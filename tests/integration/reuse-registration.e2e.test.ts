@@ -18,15 +18,9 @@ test('同一注册配置跨两个项目执行，同项目再次邀请仍共享�
     repository: otherRepository,
     nodeId: env.nodeId,
   });
-  const nodeConfig = JSON.parse(readFileSync(env.configPath, 'utf8')) as {
-    projects: Array<{ id: string; repository: string }>;
-  };
-  nodeConfig.projects.push({ id: otherProject.id, repository: otherRepository });
-  writeFileSync(env.configPath, JSON.stringify(nodeConfig));
-
   const first = await env.createThread('第一项目使用共享注册', '@shared 在第一个项目工作。');
   const firstWork = work(first.posts[0]!);
-  const node = await env.startNode();
+  const node = await env.startNode([{ id: otherProject.id, repository: otherRepository }]);
   await waitFor(async () => {
     const state = await json<{
       nodes: Array<{ id: string; projects: Array<{ id: string; repository: string }> }>;

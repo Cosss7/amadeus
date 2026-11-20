@@ -18,6 +18,7 @@ interface Owner {
   child: ChildProcess;
   base: string;
   config: string;
+  identity: string;
   db: string;
   log: () => string;
   failure: () => Error | undefined;
@@ -92,8 +93,12 @@ function fixture(t: TestContext) {
 
 function launch(directory: string, port: number, node = true): Owner {
   const base = `http://127.0.0.1:${port}`;
-  const config = path.join(directory, 'private node.json');
+  const config = path.join(directory, 'deployment config.yaml');
+  const journal = path.join(directory, 'node ledger.db');
+  const identity = journal + '.identity.json';
   const db = path.join(directory, 'project data.db');
+  mkdirSync(directory, { recursive: true });
+  writeFileSync(config, '# operator-managed fixture\nnode:\n  database: "node ledger.db"\n');
   const child = spawn(
     process.execPath,
     [
@@ -103,7 +108,7 @@ function launch(directory: string, port: number, node = true): Owner {
       `127.0.0.1:${port}`,
       '--db',
       db,
-      '--node-config',
+      '--config',
       config,
       ...(node ? ['--engine', 'fake'] : ['--no-node']),
     ],
@@ -125,7 +130,7 @@ function launch(directory: string, port: number, node = true): Owner {
     log += chunk.toString('utf8');
   });
   const exited = new Promise<number | null>((resolve) => child.once('exit', resolve));
-  return { child, base, config, db, log: () => log, failure: () => failure, exited };
+  return { child, base, config, identity, db, log: () => log, failure: () => failure, exited };
 }
 
 async function ready(owner: Owner, node = true): Promise<void> {
@@ -206,11 +211,7 @@ async function cleanup(owner: Owner): Promise<void> {
       signal: AbortSignal.timeout(1000),
     });
   } catch {
-    if (existsSync(owner.config)) {
-      const config = JSON.parse(readFileSync(owner.config, 'utf8'));
-      config.stopping = true;
-      writeFileSync(owner.config, JSON.stringify(config));
-    }
+    if (owner.child.exitCode === null && owner.child.signalCode === null) owner.child.kill();
   }
   const timeout = setTimeout(() => owner.child.kill(), 20_000);
   try {
@@ -249,11 +250,13 @@ test(
     });
     const agent = await request(a.base, '/api/agents', { name: 'dsh', engineId: 'dsh', model: 'preserved-model' });
 
+    const configuration = readFileSync(a.config);
+    const identity = readFileSync(a.identity);
     const result = await down(a.base);
     assert.equal(result.code, 0, result.stderr);
     await stopped(a);
-    const config = JSON.parse(readFileSync(a.config, 'utf8'));
-    assert.equal(config.stopping, true, 'down should use the original node config');
+    assert.deepEqual(readFileSync(a.config), configuration, 'down should leave deployment settings read-only');
+    assert.deepEqual(readFileSync(a.identity), identity, 'down should not rewrite persistent node identity');
     assert.equal(
       (await request(b.base, '/api/state')).nodes.some((item: any) => item.online && item.ready),
       true,
@@ -279,7 +282,7 @@ test(
     const owner = env.launch(await freePort(), false);
     await ready(owner, false);
     const metadata = await record(owner);
-    assert.equal(existsSync(owner.config), false, 'no-node should not require an amadeusd config');
+    assert.equal(existsSync(owner.identity), false, 'no-node should not create a node identity');
     const noCredentials = await fetch(metadata.address + '/stop', { method: 'POST' });
     assert.ok([401, 403].includes(noCredentials.status), 'stop requires the private instance credentials');
     const wrongInstance = await fetch(metadata.address + '/stop', {

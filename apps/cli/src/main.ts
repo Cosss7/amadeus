@@ -1,11 +1,12 @@
 #!/usr/bin/env node
 /** Starts the Go control plane and the owner's locally authorized Go amadeusd. */
 import { spawn, type ChildProcess } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { deploymentConfiguration } from './config.ts';
 import { startInstanceControl, stopInstance, type InstanceControl } from './instance-control.ts';
-import { prepareConfig, saveConfig, synchronizeProjects, type LocalConfig } from './local-node.ts';
+import { loadNodeIdentity, synchronizeProjects } from './local-node.ts';
 import { checkRuntimeNode, runtimeExecutables } from './runtime.ts';
 
 const ROOT = fileURLToPath(new URL('../../..', import.meta.url));
@@ -13,89 +14,16 @@ const EXE = process.platform === 'win32' ? '.exe' : '';
 const BIN = path.join(ROOT, '.build', `control-plane${EXE}`);
 const AMADEUSD = path.join(ROOT, '.build', `amadeusd${EXE}`);
 
-interface Options {
-  addr: string;
-  base: string;
-  dbPath: string;
-  nodeConfig: string;
-  workDir: string;
-  withNode: boolean;
-  engine: string | undefined;
-}
-
 function serviceBase(addr: string): string {
+  const port = addr.match(/:(\d+)$/)?.[1];
+  if (!port || Number(port) < 1 || Number(port) > 65535) throw new Error('--addr requires HOST:PORT');
+  if (addr.startsWith(':')) addr = '127.0.0.1' + addr;
   const url = new URL('http://' + addr);
-  if (
-    !url.port ||
-    Number(url.port) <= 0 ||
-    url.username ||
-    url.password ||
-    url.pathname !== '/' ||
-    url.search ||
-    url.hash
-  )
+  if (url.username || url.password || url.pathname !== '/' || url.search || url.hash)
     throw new Error('--addr requires HOST:PORT');
   if (url.hostname === '0.0.0.0') url.hostname = '127.0.0.1';
   if (url.hostname === '[::]') url.hostname = '[::1]';
   return url.origin;
-}
-
-function parseArgs(argv: string[]): Options {
-  let addr = '127.0.0.1:7801';
-  let dbPath = process.env.AMADEUS_CONTROL_DB || path.join(ROOT, '.amadeus', 'control-plane.db');
-  let nodeConfig = '';
-  let workDir = process.env.AMADEUS_WORK_DIR || ROOT;
-  let withNode = true;
-  let engine = process.env.AMADEUS_ENGINE;
-  for (let index = 0; index < argv.length; index += 1) {
-    const arg = argv[index];
-    if (arg === '--no-node') {
-      withNode = false;
-      continue;
-    }
-    const value = argv[index + 1];
-    if (!value) throw new Error(`${String(arg)} requires a value`);
-    switch (arg) {
-      case '--addr':
-        addr = value;
-        break;
-      case '--db':
-        dbPath = value;
-        break;
-      case '--node-config':
-        nodeConfig = value;
-        break;
-      case '--work-dir':
-        workDir = value;
-        break;
-      case '--engine':
-        engine = value;
-        break;
-      default:
-        throw new Error(`Unknown argument: ${String(arg)}`);
-    }
-    index += 1;
-  }
-  if (engine && engine !== 'fake' && engine !== 'dsh') throw new Error('--engine must be fake or dsh');
-  const base = serviceBase(addr);
-  dbPath = dbPath === ':memory:' ? dbPath : path.resolve(dbPath);
-  if (!nodeConfig) {
-    const directory = dbPath === ':memory:' ? path.join(ROOT, '.amadeus') : path.dirname(dbPath);
-    const name =
-      dbPath === ':memory:' || path.basename(dbPath) === 'control-plane.db'
-        ? 'amadeusd.json'
-        : path.basename(dbPath, path.extname(dbPath)) + '.amadeusd.json';
-    nodeConfig = path.join(directory, name);
-  }
-  return {
-    addr,
-    base,
-    dbPath,
-    nodeConfig: path.resolve(nodeConfig),
-    workDir: path.resolve(workDir),
-    withNode,
-    engine,
-  };
 }
 
 function parseDownArgs(argv: string[]): string {
@@ -133,26 +61,32 @@ async function main(): Promise<void> {
   }
   if (process.argv[2] !== 'up') {
     console.log(
-      'Usage: amadeus up [--addr 127.0.0.1:7801] [--db .amadeus/control-plane.db] [--no-node] [--engine fake|dsh] [--node-config FILE] [--work-dir DIR]\n       amadeus down [--addr 127.0.0.1:7801]',
+      'Usage: amadeus up [--config FILE] [--addr HOST:PORT] [--db FILE] [--node-db FILE] [--no-node] [--engine fake|dsh] [--work-dir DIR]\n       amadeus down [--addr HOST:PORT]',
     );
     process.exit(process.argv[2] === undefined || process.argv[2] === '--help' ? 0 : 1);
   }
-  const options = parseArgs(process.argv.slice(3));
-  for (const binary of options.withNode ? [BIN, AMADEUSD] : [BIN])
-    if (!existsSync(binary)) throw new Error(`${binary} is missing. Run pnpm build first.`);
+  if (!existsSync(BIN)) throw new Error(`${BIN} is missing. Run pnpm build first.`);
+  const controlBinary = runtimeExecutables(ROOT, [BIN])[0]!;
+  const deployment = deploymentConfiguration(controlBinary, process.argv.slice(3));
+  const effective = deployment.read();
+  const { addr, database } = effective.controlPlane;
+  const base = serviceBase(addr);
+  let nodeBinary: string | undefined;
+  if (effective.launcher.withNode) {
+    if (!existsSync(AMADEUSD)) throw new Error(`${AMADEUSD} is missing. Run pnpm build first.`);
+    nodeBinary = runtimeExecutables(ROOT, [AMADEUSD])[0]!;
+    checkRuntimeNode(nodeBinary);
+  }
   try {
-    const existing = await fetch(options.base + '/health', { signal: AbortSignal.timeout(500) });
+    const existing = await fetch(base + '/health', { signal: AbortSignal.timeout(500) });
     await existing.body?.cancel();
-    if (existing.ok) throw new Error('Control plane is already running at ' + options.base);
+    if (existing.ok) throw new Error('Control plane is already running at ' + base);
   } catch (error) {
     if (error instanceof Error && error.message.startsWith('Control plane is already')) throw error;
   }
-  const executables = runtimeExecutables(ROOT, options.withNode ? [BIN, AMADEUSD] : [BIN]);
-  const controlBinary = executables[0]!;
-  const nodeBinary = options.withNode ? executables[1]! : undefined;
-  if (nodeBinary) checkRuntimeNode(nodeBinary);
   const children: ChildProcess[] = [];
   let nodeChild: ChildProcess | undefined;
+  const authorization = new AbortController();
   let stopping = false;
   let synchronizing = false;
   let timer: ReturnType<typeof setInterval> | undefined;
@@ -161,17 +95,12 @@ async function main(): Promise<void> {
   const stop = (code: number): Promise<void> => {
     if (stopPromise) return stopPromise;
     stopping = true;
+    authorization.abort();
     if (timer) clearInterval(timer);
     stopPromise = (async () => {
-      if (options.withNode && existsSync(options.nodeConfig)) {
-        try {
-          const config = JSON.parse(readFileSync(options.nodeConfig, 'utf8')) as LocalConfig;
-          config.stopping = true;
-          saveConfig(options.nodeConfig, config);
-          if (nodeChild) await waitForExit(nodeChild, 15_000);
-        } catch (error) {
-          console.error('[amadeus] Could not request amadeusd shutdown: ' + String(error));
-        }
+      if (nodeChild && !childExited(nodeChild)) {
+        nodeChild.stdin?.end(JSON.stringify({ type: 'stop' }) + '\n');
+        await waitForExit(nodeChild, 15_000);
       }
       const exited = await Promise.all(
         children.map(async (child) => {
@@ -198,9 +127,18 @@ async function main(): Promise<void> {
     })();
     return stopPromise;
   };
-  const start = (binary: string, args: string[], prefix: string) => {
-    const child = spawn(binary, args, { cwd: ROOT, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+  const start = (binary: string, args: string[], prefix: string, withInput = false) => {
+    const child = spawn(binary, args, {
+      cwd: ROOT,
+      windowsHide: true,
+      stdio: [withInput ? 'pipe' : 'ignore', 'pipe', 'pipe'],
+    });
     children.push(child);
+    child.stdin?.on('error', (error) => {
+      if (stopping) return;
+      console.error(`[${prefix}] Private control channel failed: ${error.message}`);
+      void stop(1);
+    });
     child.stdout?.on('data', (chunk: Buffer) => process.stdout.write(`[${prefix}] ${chunk.toString('utf8')}`));
     child.stderr?.on('data', (chunk: Buffer) => process.stderr.write(`[${prefix}] ${chunk.toString('utf8')}`));
     child.on('error', (error) => {
@@ -209,14 +147,20 @@ async function main(): Promise<void> {
     });
     return child;
   };
-  instanceControl = await startInstanceControl(ROOT, options.base, () => stop(0));
+  instanceControl = await startInstanceControl(ROOT, base, () => stop(0));
   process.on('SIGINT', () => void stop(0));
   process.on('SIGTERM', () => void stop(0));
   try {
     if (stopping) return;
-    let config: LocalConfig | undefined;
-    if (options.withNode) config = prepareConfig(options.nodeConfig, options.base, options.workDir, options.engine);
-    const control = start(controlBinary, ['-addr', options.addr, '-db', options.dbPath], 'Control Plane');
+    const nodeConfig = nodeBinary
+      ? {
+          ...effective.node,
+          ...loadNodeIdentity(effective.node.database),
+          url: base.replace(/^http/, 'ws') + '/ws/amadeusd',
+          projects: effective.node.autoProjects ? [] : effective.node.projects,
+        }
+      : undefined;
+    const control = start(controlBinary, ['-resolved', '-addr', addr, '-db', database], 'Control Plane');
     control.on('exit', (code) => {
       if (!stopping) {
         console.error('[amadeus] Control plane stopped');
@@ -227,7 +171,7 @@ async function main(): Promise<void> {
     for (;;) {
       if (stopping) return;
       try {
-        const health = await fetch(options.base + '/health', { signal: AbortSignal.timeout(1000) });
+        const health = await fetch(base + '/health', { signal: AbortSignal.timeout(1000) });
         await health.body?.cancel();
         if (stopping) return;
         if (health.ok) break;
@@ -238,11 +182,17 @@ async function main(): Promise<void> {
       if (Date.now() > deadline) throw new Error('Control plane health timeout');
       await new Promise((resolve) => setTimeout(resolve, 50));
     }
-    if (config) {
-      const enrollment = await fetch(options.base + '/api/nodes/enroll', {
+    if (nodeConfig && nodeBinary) {
+      const enrollment = await fetch(base + '/api/nodes/enroll', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ nodeId: config.nodeId, name: config.name, token: config.token, local: true }),
+        body: JSON.stringify({
+          nodeId: nodeConfig.nodeId,
+          name: nodeConfig.name,
+          token: nodeConfig.token,
+          local: true,
+        }),
+        signal: AbortSignal.any([authorization.signal, AbortSignal.timeout(5000)]),
       });
       if (stopping) {
         await enrollment.body?.cancel();
@@ -251,30 +201,52 @@ async function main(): Promise<void> {
       if (!enrollment.ok) throw new Error(`Node enrollment failed (${enrollment.status}): ${await enrollment.text()}`);
       await enrollment.body?.cancel();
       if (stopping) return;
-      await synchronizeProjects(options.nodeConfig, options.base);
-      if (stopping) return;
-      const node = start(nodeBinary!, ['-config', options.nodeConfig], 'amadeusd');
+      const node = start(nodeBinary, ['-managed'], 'amadeusd', true);
       nodeChild = node;
+      node.stdin!.write(JSON.stringify({ type: 'start', node: nodeConfig }) + '\n');
       node.on('exit', (code) => {
         if (!stopping) void stop(code ?? 1);
       });
-      timer = setInterval(() => {
+      let lastAuthorization = JSON.stringify({
+        type: 'authorize',
+        roots: nodeConfig.roots,
+        projects: nodeConfig.projects,
+      });
+      let lastAuthorizationError = '';
+      const synchronize = async () => {
         if (synchronizing || stopping) return;
         synchronizing = true;
-        void synchronizeProjects(options.nodeConfig, options.base)
-          .catch((error: unknown) => {
-            if (!stopping) console.error('[amadeus] Local project authorization: ' + String(error));
-          })
-          .finally(() => {
-            synchronizing = false;
-          });
-      }, 1500);
+        try {
+          const grants = await synchronizeProjects(
+            base,
+            nodeConfig.nodeId,
+            deployment.readAuthorization,
+            authorization.signal,
+          );
+          if (stopping) return;
+          const message = JSON.stringify({ type: 'authorize', ...grants });
+          if (message !== lastAuthorization) {
+            node.stdin!.write(message + '\n');
+            lastAuthorization = message;
+          }
+          lastAuthorizationError = '';
+        } catch (error) {
+          const message = String(error);
+          if (!stopping && message !== lastAuthorizationError)
+            console.error('[amadeus] Local project authorization: ' + message);
+          lastAuthorizationError = message;
+        } finally {
+          synchronizing = false;
+        }
+      };
+      timer = setInterval(() => void synchronize(), 1500);
+      void synchronize();
     }
     console.log(
-      `\nAmadeus: ${options.base}\nProject database: ${options.dbPath}\nLocal amadeusd: ${options.withNode ? options.nodeConfig : 'disabled'}\nPress Ctrl+C to stop.\n`,
+      `\nAmadeus: ${base}\nProject database: ${database}\nLocal amadeusd: ${nodeConfig ? nodeConfig.database : 'disabled'}\nConfiguration: ${deployment.filename}\nPress Ctrl+C to stop.\n`,
     );
   } catch (error) {
-    console.error('[amadeus] ' + String(error));
+    if (!stopping) console.error('[amadeus] ' + String(error));
     await stop(1);
   }
 }

@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
 import { test } from 'node:test';
-import { fixture, freePort, json, response, ROOT, stop } from './helpers.ts';
+import { fixture, freePort, json, response, ROOT, stop, waitFor } from './helpers.ts';
 
 test('全新控制面不生成项目，离线注册配置与项目在进程重启后保留', async (t) => {
   const env = fixture(t, 'control-persistence');
@@ -27,4 +29,53 @@ test('全新控制面不生成项目，离线注册配置与项目在进程重�
   for (const endpoint of ['/api/board', '/api/cards', '/api/plans', '/api/tasks/old/thread']) {
     assert.ok([404, 405].includes((await response(second.base, endpoint)).status), endpoint);
   }
+});
+
+test('独立控制面应用 YAML、环境和命令行配置，允许节点单独部署', async (t) => {
+  const env = fixture(t, 'control-config');
+  const port = await freePort();
+  const base = `http://127.0.0.1:${port}`;
+  const configPath = path.join(env.directory, 'deployment config.yaml');
+  const yamlDatabase = path.join(env.directory, 'file database.db');
+  const environmentDatabase = path.join(env.directory, 'environment database.db');
+  const flagDatabase = path.join(env.directory, 'flag database.db');
+  const configuration =
+    '# Control plane can run alone.\ncontrolPlane:\n  addr: 127.0.0.1:1\n  database: "file database.db"\n';
+  writeFileSync(configPath, configuration);
+  const launch = (args: string[], overlay: NodeJS.ProcessEnv = {}) =>
+    env.launch(env.binary('control-plane'), ['-config', configPath, ...args], {
+      env: {
+        ...process.env,
+        AMADEUS_CONTROL_ADDR: base.slice('http://'.length),
+        AMADEUS_CONTROL_DB: undefined,
+        ...overlay,
+        AMADEUS_NODE_MAX_CONCURRENT: 'ignored by standalone control plane',
+      },
+    });
+  for (const [args, overlay, database] of [
+    [[], {}, yamlDatabase],
+    [[], { AMADEUS_CONTROL_DB: environmentDatabase }, environmentDatabase],
+    [
+      ['-addr', `127.0.0.1:${port}`, '-db', flagDatabase],
+      { AMADEUS_CONTROL_ADDR: 'invalid address', AMADEUS_CONTROL_DB: environmentDatabase },
+      flagDatabase,
+    ],
+  ] as const) {
+    const owner = launch([...args], overlay);
+    await waitFor(
+      async () => {
+        if (owner.failure()) throw owner.failure();
+        if (owner.child.exitCode !== null) throw new Error(owner.log());
+        try {
+          return (await json<{ ok: boolean }>(base, '/health')).ok || undefined;
+        } catch {
+          return undefined;
+        }
+      },
+      () => owner.log(),
+    );
+    assert.equal(existsSync(database), true, owner.log());
+    await stop(owner);
+  }
+  assert.equal(readFileSync(configPath, 'utf8'), configuration);
 });

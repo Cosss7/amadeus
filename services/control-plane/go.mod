@@ -9,8 +9,11 @@ require (
 
 require github.com/yuin/goldmark v1.8.7
 
+require gopkg.in/yaml.v3 v3.0.1 // indirect
+
 require (
 	github.com/Cosss7/amadeus/packages/protocol v0.0.0
+	github.com/Cosss7/amadeus/packages/startup v0.0.0
 	github.com/dustin/go-humanize v1.0.1 // indirect
 	github.com/google/uuid v1.6.0 // indirect
 	github.com/mattn/go-isatty v0.0.20 // indirect
@@ -24,3 +27,5 @@ require (
 )
 
 replace github.com/Cosss7/amadeus/packages/protocol => ../../packages/protocol
+
+replace github.com/Cosss7/amadeus/packages/startup => ../../packages/startup

@@ -52,19 +52,21 @@ async function environment(t: TestContext, name: string, initialize = true) {
     nodeId,
   });
   await json(control.base, '/api/agents', { name: 'dsh', engineId: 'dsh' });
-  const config = path.join(env.directory, 'amadeusd.json');
+  const config = path.join(env.directory, 'config.yaml');
   const journal = path.join(env.directory, 'amadeusd.db');
   writeFileSync(
     config,
     JSON.stringify({
-      nodeId,
-      name: 'Workspace fixture',
-      token,
-      url: `ws://127.0.0.1:${port}/ws/amadeusd`,
-      database: journal,
-      maxConcurrent: 2,
-      roots: [env.directory],
-      projects: [{ id: project.id, repository }],
+      node: {
+        nodeId,
+        name: 'Workspace fixture',
+        token,
+        url: `ws://127.0.0.1:${port}/ws/amadeusd`,
+        database: journal,
+        maxConcurrent: 2,
+        roots: [env.directory],
+        projects: [{ id: project.id, repository }],
+      },
     }),
   );
   const waitReady = () =>

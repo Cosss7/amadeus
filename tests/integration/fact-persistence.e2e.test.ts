@@ -1,9 +1,8 @@
 import assert from 'node:assert/strict';
-import { readFileSync, writeFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import { assertRunning, executionFixture, work } from './execution-fixture.ts';
-import { waitFor } from './helpers.ts';
+import { sendNodeControl, waitFor } from './helpers.ts';
 
 const persistenceFailure = 'injected terminal persistence failure';
 
@@ -148,10 +147,8 @@ test('终态持续无法保存时有界关闭并报错，不将未保存事实�
     );
     const beforeClose = await env.detail(created.thread.id);
     assert.equal(work(beforeClose.posts.find((post) => post.id === queued.id)!).state, 'queued');
-    const config = JSON.parse(readFileSync(env.configPath, 'utf8')) as Record<string, unknown>;
-    config.stopping = true;
     const requestedAt = Date.now();
-    writeFileSync(env.configPath, JSON.stringify(config));
+    await sendNodeControl(node, { type: 'stop' });
     await waitFor(
       async () => (node.child.exitCode !== null || node.child.signalCode !== null ? true : undefined),
       () => 'node did not bound shutdown under a persistent storage fault: ' + node.log(),

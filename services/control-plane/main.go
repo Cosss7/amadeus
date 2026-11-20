@@ -14,6 +14,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/Cosss7/amadeus/packages/startup"
 	"github.com/Cosss7/amadeus/services/control-plane/internal/project"
 )
 
@@ -23,36 +24,73 @@ const version = "0.1.0"
 var webFS embed.FS
 
 func main() {
-	addr := flag.String("addr", "127.0.0.1:7801", "Listen address")
-	defaultDB := os.Getenv("AMADEUS_CONTROL_DB")
-	if defaultDB == "" {
-		defaultDB = ".amadeus/control-plane.db"
-	}
-	dbPath := flag.String("db", defaultDB, "Control-plane database path (:memory: for tests)")
-	enrollConfig := flag.String("enroll-config", "", "Enroll node identity from a private amadeusd JSON configuration and exit")
+	var options startup.Options
+	flag.StringVar(&options.File, "config", "", "Deployment YAML file (default .amadeus/config.yaml)")
+	flag.StringVar(&options.Addr, "addr", "", "Listen address")
+	flag.StringVar(&options.DB, "db", "", "Control-plane database path (:memory: for tests)")
+	flag.StringVar(&options.NodeDatabase, "node-db", "", "Override the local node database path")
+	flag.BoolVar(&options.Managed, "managed", false, "Resolve settings for the local launcher")
+	flag.BoolVar(&options.NoNode, "no-node", false, "Resolve settings for a control-plane-only instance")
+	flag.StringVar(&options.WorkDir, "work-dir", "", "Override the local node root")
+	flag.StringVar(&options.Engine, "engine", "", "Override the local node engine")
+	flag.StringVar(&options.NodeExecutable, "node-executable", "", "Node.js executable for the dsh entry point")
+	resolveConfig := flag.Bool("resolve-config", false, "Resolve deployment configuration as JSON and exit")
+	resolveAuthorization := flag.Bool("resolve-authorization", false, "Resolve the local launcher's authorization settings as JSON and exit")
+	resolved := flag.Bool("resolved", false, "Start from an already resolved listen address and database path")
+	enrollConfig := flag.String("enroll-config", "", "Enroll node identity from a private deployment YAML file and exit")
 	flag.Parse()
-	projects, err := project.Open(*dbPath)
-	if err != nil {
-		log.Fatalf("Open project store %q: %v", *dbPath, err)
+	if flag.NArg() != 0 {
+		log.Fatal("Unexpected positional arguments")
 	}
-	defer projects.Close()
-	if *enrollConfig != "" {
-		data, err := os.ReadFile(*enrollConfig)
+	if *resolveAuthorization && (!options.Managed || *resolveConfig) {
+		log.Fatal("-resolve-authorization requires -managed and cannot be combined with -resolve-config")
+	}
+	if *resolved && (*resolveConfig || *resolveAuthorization || options.File != "") {
+		log.Fatal("-resolved requires an already resolved -addr and -db without a config file")
+	}
+	var config startup.Config
+	if *resolved {
+		config.ControlPlane = startup.ControlPlane{Addr: options.Addr, Database: options.DB}
+	} else {
+		options.ControlOnly = !*resolveConfig && !*resolveAuthorization
+		options.AuthorizationOnly = *resolveAuthorization
+		var err error
+		config, err = startup.Load(options)
 		if err != nil {
 			log.Fatal(err)
 		}
-		var config struct {
-			NodeID string `json:"nodeId"`
-			Name   string `json:"name"`
-			Token  string `json:"token"`
-		}
-		if err := json.Unmarshal(data, &config); err != nil {
+	}
+	if !*resolveAuthorization {
+		if err := config.ControlPlane.Validate(); err != nil {
 			log.Fatal(err)
 		}
-		if err := projects.EnrollNode(context.Background(), config.NodeID, config.Name, strings.TrimSpace(config.Token), false); err != nil {
+	}
+	if *resolveConfig || *resolveAuthorization {
+		if *resolveConfig && config.Launcher.WithNode {
+			if err := config.Node.Validate(options.Managed); err != nil {
+				log.Fatal(err)
+			}
+		}
+		if err := json.NewEncoder(os.Stdout).Encode(config); err != nil {
 			log.Fatal(err)
 		}
-		log.Printf("Enrolled node %s", config.NodeID)
+		return
+	}
+	projects, err := project.Open(config.ControlPlane.Database)
+	if err != nil {
+		log.Fatalf("Open project store %q: %v", config.ControlPlane.Database, err)
+	}
+	defer projects.Close()
+	if *enrollConfig != "" {
+		deployment, err := startup.Load(startup.Options{File: *enrollConfig})
+		if err != nil {
+			log.Fatal(err)
+		}
+		node := deployment.Node
+		if err := projects.EnrollNode(context.Background(), node.NodeID, node.Name, strings.TrimSpace(node.Token), false); err != nil {
+			log.Fatal(err)
+		}
+		log.Printf("Enrolled node %s", node.NodeID)
 		return
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -77,7 +115,7 @@ func main() {
 		log.Fatalf("Embedded web assets missing: %v", err)
 	}
 
-	server := &http.Server{Addr: *addr, Handler: newHandler(projects, hub, static), ReadHeaderTimeout: 5 * time.Second}
+	server := &http.Server{Addr: config.ControlPlane.Addr, Handler: newHandler(projects, hub, static), ReadHeaderTimeout: 5 * time.Second}
 	shutdownDone := make(chan struct{})
 	go func() {
 		defer close(shutdownDone)
@@ -88,7 +126,7 @@ func main() {
 			log.Printf("Shutdown: %v", err)
 		}
 	}()
-	log.Printf("Control plane listening on http://%s; project database: %s", *addr, *dbPath)
+	log.Printf("Control plane listening on http://%s; project database: %s", config.ControlPlane.Addr, config.ControlPlane.Database)
 	if err := server.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 		log.Fatalf("Control plane stopped: %v", err)
 	}

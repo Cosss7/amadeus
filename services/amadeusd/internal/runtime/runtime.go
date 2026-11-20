@@ -28,6 +28,7 @@ type Config struct {
 	Token         string                   `json:"token"`
 	Database      string                   `json:"database"`
 	MaxConcurrent int                      `json:"maxConcurrent"`
+	GitBin        string                   `json:"gitBin"`
 	Roots         []string                 `json:"roots"`
 	Projects      []p.ProjectAuthorization `json:"projects"`
 }
@@ -66,26 +67,19 @@ type Runtime struct {
 }
 
 func New(config Config, registry *engine.Registry, engines []p.EngineRegistration) (*Runtime, error) {
-	config.Roots = append([]string(nil), config.Roots...)
 	config.Projects = append([]p.ProjectAuthorization{}, config.Projects...)
 	registration := p.Register{NodeID: config.NodeID, Name: config.Name, Version: "dev", MaxConcurrent: config.MaxConcurrent, Projects: config.Projects, Engines: engines}
 	if err := registration.Validate(); err != nil {
 		return nil, err
 	}
-	if config.Database == "" || len(config.Roots) == 0 {
-		return nil, fmt.Errorf("database and local roots are required")
+	if config.Database == "" {
+		return nil, fmt.Errorf("database is required")
 	}
-	for i, root := range config.Roots {
-		absolute, err := filepath.Abs(root)
-		if err != nil {
-			return nil, err
-		}
-		absolute, err = filepath.EvalSymlinks(absolute)
-		if err != nil {
-			return nil, err
-		}
-		config.Roots[i] = absolute
+	canonical, err := canonicalAuthorizationRoots(config.Roots)
+	if err != nil {
+		return nil, err
 	}
+	config.Roots = canonical
 	j, err := openJournal(config.Database)
 	if err != nil {
 		return nil, err
@@ -814,25 +808,33 @@ func (r *Runtime) Flush(ctx context.Context) error {
 	}
 }
 
-func (r *Runtime) UpdateAuthorization(roots []string, projects []p.ProjectAuthorization) error {
+func canonicalAuthorizationRoots(roots []string) ([]string, error) {
 	canonical := make([]string, len(roots))
 	if len(roots) == 0 {
-		return fmt.Errorf("at least one local root is required")
+		return nil, fmt.Errorf("at least one local root is required")
 	}
 	for i, root := range roots {
 		absolute, err := filepath.Abs(root)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		absolute, err = filepath.EvalSymlinks(absolute)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		info, err := os.Stat(absolute)
 		if err != nil || !info.IsDir() {
-			return fmt.Errorf("local root is not a directory")
+			return nil, fmt.Errorf("local root is not a directory")
 		}
 		canonical[i] = absolute
+	}
+	return canonical, nil
+}
+
+func (r *Runtime) UpdateAuthorization(roots []string, projects []p.ProjectAuthorization) error {
+	canonical, err := canonicalAuthorizationRoots(roots)
+	if err != nil {
+		return err
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()

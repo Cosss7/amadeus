@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -9,11 +8,11 @@ import (
 	"log"
 	"os"
 	"os/signal"
-	"reflect"
 	"syscall"
 	"time"
 
 	p "github.com/Cosss7/amadeus/packages/protocol"
+	"github.com/Cosss7/amadeus/packages/startup"
 	"github.com/Cosss7/amadeus/services/amadeusd/internal/engine"
 	"github.com/Cosss7/amadeus/services/amadeusd/internal/engine/dsh"
 	"github.com/Cosss7/amadeus/services/amadeusd/internal/engine/fake"
@@ -22,20 +21,18 @@ import (
 	"github.com/Cosss7/amadeus/services/amadeusd/internal/runtime"
 )
 
-type fileConfig struct {
-	runtime.Config
-	Dsh          dsh.Options `json:"dsh"`
-	AutoProjects bool        `json:"autoProjects,omitempty"`
-	Stopping     bool        `json:"stopping,omitempty"`
-}
-
 func main() {
 	if len(os.Args) > 1 && os.Args[1] == "post" {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		os.Exit(posttool.Run(ctx, os.Args[2:], os.Getenv, os.Stdin, os.Stdout, os.Stderr))
 	}
-	configPath := flag.String("config", ".amadeus/amadeusd.json", "Local node configuration (includes private enrollment token)")
+	var options startup.Options
+	flag.StringVar(&options.File, "config", "", "YAML deployment configuration (default .amadeus/config.yaml)")
+	flag.StringVar(&options.NodeDatabase, "db", "", "Override the node journal path")
+	flag.StringVar(&options.WorkDir, "work-dir", "", "Override the node's local root")
+	flag.StringVar(&options.Engine, "engine", "", "Override the startup engine (fake or dsh)")
+	managed := flag.Bool("managed", false, "Read startup configuration and runtime commands from the launcher pipe")
 	checkEnvironment := flag.Bool("check-environment", false, "Check operating-system execution identity without opening configuration or starting an engine")
 	flag.Parse()
 	if *checkEnvironment {
@@ -44,82 +41,75 @@ func main() {
 		}
 		return
 	}
-	file, err := os.Open(*configPath)
-	if err != nil {
-		log.Fatal(err)
+	var config startup.Node
+	var control *json.Decoder
+	if *managed {
+		if options.File != "" || options.NodeDatabase != "" || options.WorkDir != "" || options.Engine != "" {
+			log.Fatal("managed startup receives configuration only from the launcher")
+		}
+		control = json.NewDecoder(os.Stdin)
+		control.DisallowUnknownFields()
+		var err error
+		config, err = receiveStartup(control)
+		if err != nil {
+			log.Fatal(err)
+		}
+	} else {
+		loaded, err := startup.Load(options)
+		if err != nil {
+			log.Fatalf("Read amadeusd configuration: %v", err)
+		}
+		config = loaded.Node
 	}
-	var config fileConfig
-	decoder := json.NewDecoder(file)
-	decoder.DisallowUnknownFields()
-	err = decoder.Decode(&config)
-	file.Close()
-	if err != nil {
+	if err := config.Validate(false); err != nil {
 		log.Fatalf("Read amadeusd configuration: %v", err)
 	}
-	if len(config.Dsh.Command) > 0 {
+	var dshOptions dsh.Options
+	if config.Engine == "dsh" {
 		if err := process.CheckExecutionIdentity(); err != nil {
 			log.Fatal(err)
 		}
+		dshOptions = dsh.Options(config.Dsh)
 	}
 	registry := &engine.Registry{}
 	var engines []p.EngineRegistration
-	for _, driver := range []engine.Driver{fake.NewScripted(), &dsh.Driver{Options: config.Dsh}} {
+	for _, driver := range []engine.Driver{fake.NewScripted(), &dsh.Driver{Options: dshOptions}} {
 		if err := registry.Register(driver); err != nil {
 			log.Fatal(err)
 		}
 		engines = append(engines, probeEngine(context.Background(), driver))
 	}
-	node, err := runtime.New(config.Config, registry, engines)
+	node, err := runtime.New(runtime.Config{
+		NodeID: config.NodeID, Name: config.Name, URL: config.URL, Token: config.Token,
+		Database: config.Database, MaxConcurrent: config.MaxConcurrent, GitBin: config.GitBin,
+		Roots: config.Roots, Projects: projectAuthorizations(config.Projects),
+	}, registry, engines)
 	if err != nil {
 		log.Fatalf("Initialize amadeusd: %v", err)
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	go func() {
-		ticker := time.NewTicker(500 * time.Millisecond)
-		defer ticker.Stop()
-		var seen string
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case <-ticker.C:
-			}
-			data, err := os.ReadFile(*configPath)
-			if err != nil || string(data) == seen {
-				continue
-			}
-			seen = string(data)
-			var next fileConfig
-			decoder := json.NewDecoder(bytes.NewReader(data))
-			decoder.DisallowUnknownFields()
-			if err := decoder.Decode(&next); err != nil {
-				log.Printf("Read updated authorization: %v", err)
-				continue
-			}
-			if next.Stopping {
-				stop()
-				return
-			}
-			if next.NodeID != config.NodeID || next.Name != config.Name || next.URL != config.URL || next.Token != config.Token || next.Database != config.Database || next.MaxConcurrent != config.MaxConcurrent || !reflect.DeepEqual(next.Dsh, config.Dsh) {
-				log.Printf("Node identity, connection or engine launch changes require a restart")
-				continue
-			}
-			if err := node.UpdateAuthorization(next.Roots, next.Projects); err != nil {
-				log.Printf("Update local authorization: %v", err)
-			}
-		}
-	}()
+	var controlDone chan error
+	if control != nil {
+		controlDone = make(chan error, 1)
+		go func() { controlDone <- receiveControl(control, node.UpdateAuthorization) }()
+	} else {
+		go watchAuthorization(ctx, options, config, node.UpdateAuthorization)
+	}
 	log.Printf("amadeusd %s connecting to control plane", config.NodeID)
 	linkCtx, cancelLink := context.WithCancel(context.Background())
 	linkDone := make(chan error, 1)
 	go func() { linkDone <- node.Run(linkCtx) }()
 	var runErr error
+	var controlErr error
 	linkStopped := false
 	select {
 	case <-ctx.Done():
+	case controlErr = <-controlDone:
+		stop()
 	case runErr = <-linkDone:
 		linkStopped = true
+		stop()
 	}
 	unpersistedFacts := false
 	if err := node.Quiesce(); err != nil {
@@ -143,6 +133,10 @@ func main() {
 	}
 	if runErr != nil && !errors.Is(runErr, context.Canceled) {
 		log.Printf("amadeusd stopped: %v", runErr)
+		os.Exit(1)
+	}
+	if controlErr != nil {
+		log.Printf("amadeusd launcher control: %v", controlErr)
 		os.Exit(1)
 	}
 	if unpersistedFacts {

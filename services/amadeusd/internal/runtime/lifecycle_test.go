@@ -3,10 +3,51 @@ package runtime
 import (
 	"context"
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"testing"
 
 	p "github.com/Cosss7/amadeus/packages/protocol"
 )
+
+func TestAuthorizationUpdatesRejectInvalidPoliciesAndApplyNarrowingImmediately(t *testing.T) {
+	config := testConfig(t)
+	outer := config.Roots[0]
+	inner := filepath.Join(outer, "retained")
+	if err := os.Mkdir(inner, 0700); err != nil {
+		t.Fatal(err)
+	}
+	config.Projects = append(config.Projects, p.ProjectAuthorization{ID: "retained", Repository: inner})
+	r := testRuntime(t, config)
+	t.Cleanup(func() { r.Close() })
+	allowed := func(projectID, repository string) bool {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		return r.allowRepository(config.NodeID, projectID, repository) == nil
+	}
+	if !allowed("project", outer) || !allowed("retained", inner) {
+		t.Fatal("initial policy does not allow both repositories")
+	}
+	if err := r.UpdateAuthorization([]string{inner, filepath.Join(outer, "missing")}, config.Projects); err == nil {
+		t.Fatal("authorization update accepted a missing root")
+	}
+	if !allowed("project", outer) || !allowed("retained", inner) {
+		t.Fatal("invalid root update changed the current policy")
+	}
+	if err := r.UpdateAuthorization([]string{inner}, config.Projects); err != nil {
+		t.Fatal(err)
+	}
+	if allowed("project", outer) || !allowed("retained", inner) {
+		t.Fatal("narrowed policy did not take effect before reconnect")
+	}
+	duplicate := []p.ProjectAuthorization{config.Projects[0], config.Projects[0]}
+	if err := r.UpdateAuthorization([]string{outer}, duplicate); err == nil {
+		t.Fatal("authorization update accepted duplicate projects")
+	}
+	if allowed("project", outer) || !allowed("retained", inner) {
+		t.Fatal("invalid project update changed the current policy")
+	}
+}
 
 func TestRepeatedEmptyAuthorizationUpdatesDoNotReconnect(t *testing.T) {
 	for _, state := range []string{"initially empty", "after revocation"} {

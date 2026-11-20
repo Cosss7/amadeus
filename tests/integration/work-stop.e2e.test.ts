@@ -2,7 +2,6 @@ import assert from 'node:assert/strict';
 import { readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
-import { saveConfig, type LocalConfig } from '../../apps/cli/src/local-node.ts';
 import {
   assertRunning,
   crash,
@@ -13,7 +12,7 @@ import {
   type StopEvidence,
   type Work,
 } from './execution-fixture.ts';
-import { json, waitFor, type RunningProcess } from './helpers.ts';
+import { json, sendNodeControl, waitFor, type RunningProcess } from './helpers.ts';
 
 type Environment = Awaited<ReturnType<typeof executionFixture>>;
 
@@ -37,10 +36,8 @@ function assertTarget(env: Environment, stopped: Work, run: Run): void {
   assert.equal(record.request.instanceId, run.instanceId);
   assert.equal(env.stops().filter((record) => record.workId === stopped.id).length, 1);
 }
-async function gracefulNodeStop(env: Environment, node: RunningProcess): Promise<void> {
-  const config = JSON.parse(readFileSync(env.configPath, 'utf8')) as LocalConfig;
-  config.stopping = true;
-  saveConfig(env.configPath, config);
+async function gracefulNodeStop(node: RunningProcess): Promise<void> {
+  await sendNodeControl(node, { type: 'stop' });
   await waitFor(
     async () => (node.child.exitCode !== null || node.child.signalCode !== null ? true : undefined),
     'node completed quiesce and persisted its stop facts',
@@ -49,12 +46,6 @@ async function gracefulNodeStop(env: Environment, node: RunningProcess): Promise
   await node.closed;
   assert.equal(node.child.exitCode, 0, node.log());
 }
-function clearStopping(env: Environment): void {
-  const config = JSON.parse(readFileSync(env.configPath, 'utf8')) as LocalConfig;
-  config.stopping = false;
-  saveConfig(env.configPath, config);
-}
-
 test('停止当前工作保留主动 Post、文件和其他队列，重复意图只取消原活动，之后原名恢复', async (t) => {
   const env = await executionFixture(t, 'work-stop-active');
   await env.agent('runner', 'test/post-collaboration/helper');
@@ -186,7 +177,7 @@ test('控制面与节点离线期间保留停止意图，恢复原停止证据�
   const queued = await env.post(created.thread.id, '@helper 证实原活动已停后再执行。');
   const native = env.sessions().find((session) => session.id === original.sessionId)!.handle;
   await crash(env.control);
-  await gracefulNodeStop(env, node);
+  await gracefulNodeStop(node);
   assert.equal(
     env.commands().find((command) => command.commandId === started.dispatch.commandId)?.result?.state,
     'cancelled',
@@ -198,7 +189,6 @@ test('控制面与节点离线期间保留停止意图，恢复原停止证据�
   const waiting = await env.detail(created.thread.id);
   assert.equal(work(waiting.posts.find((post) => post.id === queued.id)!).state, 'queued');
   assert.equal(env.runs().length, 1);
-  clearStopping(env);
   const restarted = await env.startNode();
   const ended = await env.waitRun(original.id, (run) => !run.nodeHeld && !run.threadHeld, restarted);
   await env.waitRun(work(queued).id, (run) => run.state === 'completed' && !run.nodeHeld && !run.threadHeld, restarted);

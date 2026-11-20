@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
-import { saveConfig, synchronizeProjects, type LocalConfig } from './local-node.ts';
+import { stopInstance } from './instance-control.ts';
 
 const root = fileURLToPath(new URL('../../..', import.meta.url));
 mkdirSync(path.join(root, '.build'), { recursive: true });
@@ -54,7 +54,8 @@ git(
   'Create isolated Git baseline for the Amadeus demo',
 );
 const baseRevision = git(repository, 'rev-parse', 'HEAD');
-const configPath = path.join(directory, 'amadeusd.json');
+const configPath = path.join(directory, 'config.yaml');
+writeFileSync(configPath, '{}\n');
 const db = process.env.AMADEUS_CONTROL_DB || path.join(directory, 'control-plane.db');
 const port = process.env.AMADEUS_PORT || '7801';
 const base = `http://127.0.0.1:${port}`;
@@ -69,8 +70,10 @@ const child = spawn(
     `127.0.0.1:${port}`,
     '--db',
     db,
-    '--node-config',
+    '--config',
     configPath,
+    '--node-db',
+    path.join(directory, 'amadeusd.db'),
     '--work-dir',
     repository,
     '--engine',
@@ -145,7 +148,6 @@ try {
   await request('/api/agents', { name: 'waiter', engineId: 'fake', model: 'test/wait' });
   const registeredBeforeInvitations = await request('/api/agents');
   const project = await request('/api/projects', { name: 'Amadeus 演示项目', repository });
-  await synchronizeProjects(configPath, base);
   const state = await wait(async () => {
     const state = await request('/api/state');
     return state.nodes.some((node: any) => node.ready && node.projects.some((item: any) => item.id === project.id))
@@ -389,17 +391,18 @@ try {
   process.exitCode = 1;
 } finally {
   if (child.pid && child.exitCode === null && child.signalCode === null) {
+    const closed = once(child, 'exit');
     try {
-      const config = JSON.parse(readFileSync(configPath, 'utf8')) as LocalConfig;
-      config.stopping = true;
-      saveConfig(configPath, config);
-    } catch {
+      await stopInstance(root, base);
+    } catch (error) {
+      console.error(String(error));
+      process.exitCode = 1;
       child.kill();
     }
     const timeout = setTimeout(() => {
       child.kill();
     }, 10_000);
-    await once(child, 'exit');
+    await closed;
     clearTimeout(timeout);
   }
 }

@@ -1,11 +1,10 @@
 import assert from 'node:assert/strict';
 import { randomBytes, randomUUID } from 'node:crypto';
-import { writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import type { TestContext } from 'node:test';
-import { initializeRepository } from './git.ts';
-import { fixture, freePort, json, waitFor, type RunningProcess } from './helpers.ts';
+import { gitExecutable, initializeRepository } from './git.ts';
+import { fixture, freePort, json, sendNodeControl, waitFor, type RunningProcess } from './helpers.ts';
 
 export interface NativeHandle {
   engineId: string;
@@ -227,29 +226,30 @@ export async function executionFixture(t: TestContext, label: string, maxConcurr
     repository,
     nodeId,
   });
-  const configPath = path.join(env.directory, 'amadeusd.json');
   const nodeDatabase = path.join(env.directory, 'amadeusd.db');
-  writeFileSync(
-    configPath,
-    JSON.stringify({
-      nodeId,
-      name: 'Execution fixture',
-      token,
-      url: `ws://127.0.0.1:${port}/ws/amadeusd`,
-      database: nodeDatabase,
-      maxConcurrent,
-      roots: [env.directory],
-      projects: [{ id: project.id, repository }],
-    }),
-  );
   const runs = () => readBodies<Run>(controlDatabase, 'execution_run');
   const sessions = () => readBodies<Session>(controlDatabase, 'session');
   const commands = () => readBodies<NodeCommand>(nodeDatabase, 'command');
   const postOperations = () => readBodies<AgentPostOperation>(controlDatabase, 'agent_post_operation');
   const nodePosts = () => readBodies<NodeAgentPost>(nodeDatabase, 'agent_post');
   const stops = () => readBodies<WorkStop>(controlDatabase, 'work_stop');
-  const startNode = async () => {
-    const node = env.launch(env.binary('amadeusd'), ['-config', configPath]);
+  const startNode = async (additionalProjects: Array<{ id: string; repository: string }> = []) => {
+    const node = env.launch(env.binary('amadeusd'), ['-managed'], { controlPipe: true });
+    await sendNodeControl(node, {
+      type: 'start',
+      node: {
+        nodeId,
+        name: 'Execution fixture',
+        token,
+        url: `ws://127.0.0.1:${port}/ws/amadeusd`,
+        database: nodeDatabase,
+        maxConcurrent,
+        roots: [env.directory],
+        projects: [{ id: project.id, repository }, ...additionalProjects],
+        engine: 'fake',
+        gitBin: gitExecutable(),
+      },
+    });
     await waitFor(
       async () => {
         assertRunning(node);
@@ -292,7 +292,6 @@ export async function executionFixture(t: TestContext, label: string, maxConcurr
     control,
     project,
     nodeId,
-    configPath,
     controlDatabase,
     nodeDatabase,
     startNode,

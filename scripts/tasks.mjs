@@ -6,7 +6,7 @@ import { formatGoFailures } from './go-test-failures.mjs';
 import { offlineEnvironment } from './offline-environment.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
-const goModules = ['services/control-plane', 'packages/protocol', 'services/amadeusd'];
+const goModules = ['services/control-plane', 'packages/protocol', 'packages/startup', 'services/amadeusd'];
 
 function run(command, args, { capture = false, quiet = false, env = process.env } = {}) {
   if (!quiet) console.log(`[amadeus] ${command} ${args.join(' ')}`);

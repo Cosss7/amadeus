@@ -247,7 +247,7 @@ test('a failing shutdown hook still terminates its actual owned mock process', a
   const env = fixture(t);
   const child = launchProcess('hook-failure', process.execPath, ['-e', 'setInterval(()=>{},1000)'], env.directory);
   t.after(() => stopProcess(child));
-  const failure = new Error('stopping configuration could not be written');
+  const failure = new Error('the private stop request could not be sent');
   await assert.rejects(
     stopProcess(child, async () => {
       throw failure;

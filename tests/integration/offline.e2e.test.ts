@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { writeFileSync } from 'node:fs';
+import { existsSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
 import { fixture, freePort, json, stop, waitFor } from './helpers.ts';
@@ -14,21 +14,22 @@ test('无项目的节点可上线，掉线后三秒内标记离线且配置仍�
   const port = await freePort();
   const control = await env.startControl(port);
   assert.deepEqual((await json<State>(control.base, '/api/state')).projects, []);
-  const filename = path.join(env.directory, 'amadeusd.json');
+  const filename = path.join(env.directory, 'config.yaml');
   const nodeId = 'e2e-node';
   const token = 'offline-test-private-token-with-32-characters';
   writeFileSync(
     filename,
-    JSON.stringify({
-      nodeId,
-      name: '端到端节点',
-      token,
-      url: `ws://127.0.0.1:${port}/ws/amadeusd`,
-      database: path.join(env.directory, 'journal.db'),
-      maxConcurrent: 2,
-      roots: [env.directory],
-      projects: [],
-    }),
+    `# Independently deployed node.
+node:
+  nodeId: ${nodeId}
+  name: 端到端节点
+  token: ${token}
+  url: ws://127.0.0.1:${port}/ws/amadeusd
+  database: "journal data.db"
+  maxConcurrent: 2
+  roots: ["."]
+  projects: []
+`,
   );
   await json(control.base, '/api/nodes/enroll', { nodeId, name: '端到端节点', token });
   const node = env.launch(env.binary('amadeusd'), ['-config', filename]);
@@ -38,6 +39,7 @@ test('无项目的节点可上线，掉线后三秒内标记离线且配置仍�
     const state = await json<State>(control.base, '/api/state');
     return state.nodes.some((entry) => entry.id === nodeId && entry.ready) ? state : undefined;
   }, 'node registration');
+  assert.equal(existsSync(path.join(env.directory, 'journal data.db')), true);
   assert.deepEqual(online.projects, [], '节点上线不能生成项目');
   assert.deepEqual(online.nodes.find((entry) => entry.id === nodeId)?.projects, []);
   const project = await json<{ id: string }>(control.base, '/api/projects', {

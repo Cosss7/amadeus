@@ -73,7 +73,7 @@ const realSentinels = {
 
 test('Go test tasks pass only offline engine settings into each controlled module', (t) => {
   const { write, run } = fixture(t);
-  for (const directory of ['services/control-plane', 'packages/protocol', 'services/amadeusd']) {
+  for (const directory of ['services/control-plane', 'packages/protocol', 'packages/startup', 'services/amadeusd']) {
     write(directory + '/go.mod', 'module example.test/offline\n\ngo 1.24.0\n');
     write(
       directory + '/offline_test.go',
@@ -94,7 +94,7 @@ func TestOfflineEnvironment(t *testing.T) {
     environment: { ...realSentinels, GOWORK: 'off', GOPROXY: 'off', GOSUMDB: 'off', GOTOOLCHAIN: 'local' },
   });
   assert.equal(result.status, 0, result.stdout + result.stderr);
-  for (const directory of ['services/control-plane', 'packages/protocol', 'services/amadeusd']) {
+  for (const directory of ['services/control-plane', 'packages/protocol', 'packages/startup', 'services/amadeusd']) {
     assert.ok(result.stdout.includes('-C ' + directory + ' test'), result.stdout);
   }
 });

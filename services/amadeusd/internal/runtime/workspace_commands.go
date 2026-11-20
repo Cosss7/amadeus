@@ -131,8 +131,9 @@ func (r *Runtime) ensureWorkspace(ctx context.Context, projectID, workspaceID, r
 	if err != nil {
 		return resource, err
 	}
+	git := workspace.Git(r.config.GitBin)
 	if !exists {
-		resource, err = workspace.Plan(ctx, repository, projectID, workspaceID)
+		resource, err = git.Plan(ctx, repository, projectID, workspaceID)
 		if err != nil {
 			return resource, err
 		}
@@ -140,7 +141,7 @@ func (r *Runtime) ensureWorkspace(ctx context.Context, projectID, workspaceID, r
 			return resource, err
 		}
 	}
-	resource, err = workspace.Ensure(ctx, resource, repository)
+	resource, err = git.Ensure(ctx, resource, repository)
 	if err != nil {
 		return resource, err
 	}

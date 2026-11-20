@@ -28,6 +28,14 @@ export interface RunningProcess {
   closed: Promise<void>;
 }
 
+export async function sendNodeControl(process: RunningProcess, message: object): Promise<void> {
+  const input = process.child.stdin;
+  assert.ok(input && !input.destroyed, 'The owned managed node control pipe is closed');
+  await new Promise<void>((resolve, reject) => {
+    input.write(JSON.stringify(message) + '\n', (error) => (error ? reject(error) : resolve()));
+  });
+}
+
 export async function stop(process: RunningProcess): Promise<void> {
   if (process.child.exitCode === null && process.child.signalCode === null && !process.failure()) process.child.kill();
   let timeout: ReturnType<typeof setTimeout> | undefined;
@@ -100,8 +108,17 @@ export function fixture(t: TestContext, label: string) {
     assert.equal(path.dirname(path.resolve(directory)), parent);
     rmSync(directory, { recursive: true, force: true });
   });
-  const launch = (executable: string, args: string[]): RunningProcess => {
-    const child = spawn(executable, args, { cwd: ROOT, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+  const launch = (
+    executable: string,
+    args: string[],
+    options: { controlPipe?: boolean; env?: NodeJS.ProcessEnv } = {},
+  ): RunningProcess => {
+    const child = spawn(executable, args, {
+      cwd: ROOT,
+      env: options.env,
+      windowsHide: true,
+      stdio: [options.controlPipe ? 'pipe' : 'ignore', 'pipe', 'pipe'],
+    });
     let log = '';
     let failure: Error | undefined;
     child.on('error', (error) => {
@@ -112,6 +129,9 @@ export function fixture(t: TestContext, label: string) {
     });
     child.stderr?.on('data', (chunk: Buffer) => {
       log += chunk.toString('utf8');
+    });
+    child.stdin?.on('error', (error) => {
+      log += `Managed node control pipe: ${error.message}\n`;
     });
     const process = {
       child,
@@ -128,7 +148,7 @@ export function fixture(t: TestContext, label: string) {
     binary,
     async startControl(port: number, filename = path.join(directory, 'control.db')) {
       const base = `http://127.0.0.1:${port}`;
-      const process = launch(binary('control-plane'), ['-addr', `127.0.0.1:${port}`, '-db', filename]);
+      const process = launch(binary('control-plane'), ['-resolved', '-addr', `127.0.0.1:${port}`, '-db', filename]);
       await waitFor(
         async () => {
           if (process.failure()) throw process.failure();

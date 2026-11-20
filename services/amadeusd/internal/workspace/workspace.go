@@ -14,7 +14,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -31,6 +30,9 @@ type Resource struct {
 	BaseRevision string `json:"baseRevision"`
 	Ready        bool   `json:"ready"`
 }
+
+// Git is the configured executable for worktree and delivery operations.
+type Git string
 
 func Key(projectID, id string) string {
 	digest := sha256.Sum256([]byte(projectID + "\x00" + id))
@@ -52,27 +54,14 @@ func samePath(a, b string) bool {
 	return filepath.Clean(a) == filepath.Clean(b)
 }
 
-func git(ctx context.Context, cwd string, env []string, limit int, args ...string) ([]byte, error) {
-	return gitInput(ctx, cwd, env, limit, nil, args...)
+func (g Git) run(ctx context.Context, cwd string, env []string, limit int, args ...string) ([]byte, error) {
+	return g.runInput(ctx, cwd, env, limit, nil, args...)
 }
 
-func gitInput(ctx context.Context, cwd string, env []string, limit int, input []byte, args ...string) ([]byte, error) {
+func (g Git) runInput(ctx context.Context, cwd string, env []string, limit int, input []byte, args ...string) ([]byte, error) {
 	callCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	executable := os.Getenv("AMADEUS_GIT_BIN")
-	if executable != "" && !filepath.IsAbs(executable) {
-		return nil, fmt.Errorf("AMADEUS_GIT_BIN must be an absolute executable path")
-	}
-	if executable == "" && runtime.GOOS == "windows" {
-		programFiles := os.Getenv("ProgramFiles")
-		if programFiles == "" {
-			programFiles = "C:/Program Files"
-		}
-		candidate := filepath.Join(programFiles, "Git", "cmd", "git.exe")
-		if info, err := os.Stat(candidate); err == nil && !info.IsDir() {
-			executable = candidate
-		}
-	}
+	executable := string(g)
 	if executable == "" {
 		executable = "git"
 	}
@@ -111,21 +100,21 @@ func (w *boundedWriter) Write(data []byte) (int, error) {
 
 // Plan checks the repository and reserves a path without modifying the repository.
 // The caller must durably save the result before Ensure creates the worktree.
-func Plan(ctx context.Context, repository, projectID, id string) (Resource, error) {
+func (g Git) Plan(ctx context.Context, repository, projectID, id string) (Resource, error) {
 	r := Resource{ID: id, ProjectID: projectID, Key: Key(projectID, id)}
 	var err error
 	r.Repository, err = canonical(repository)
 	if err != nil {
 		return r, preparationError("仓库无法访问，请检查执行机器上的仓库目录和访问权限", err)
 	}
-	prefix, err := git(ctx, r.Repository, nil, 8192, "rev-parse", "--show-prefix")
+	prefix, err := g.run(ctx, r.Repository, nil, 8192, "rev-parse", "--show-prefix")
 	if err != nil {
 		return r, preparationError("无法确认 Git 仓库，请检查项目目录及执行节点的 Git 环境", err)
 	}
 	if strings.TrimSpace(string(prefix)) != "" {
 		return r, preparationError("项目目录不是 Git 仓库根目录，请选择仓库根目录", fmt.Errorf("task workspace requires a Git repository root"))
 	}
-	base, err := git(ctx, r.Repository, nil, 128, "rev-parse", "HEAD")
+	base, err := g.run(ctx, r.Repository, nil, 128, "rev-parse", "HEAD")
 	if err != nil {
 		return r, preparationError("无法读取仓库的当前提交，请检查是否已完成首次提交", err)
 	}
@@ -140,7 +129,7 @@ func Plan(ctx context.Context, repository, projectID, id string) (Resource, erro
 }
 
 // Ensure creates a reserved worktree or verifies the exact existing resource.
-func Ensure(ctx context.Context, r Resource, repository string) (Resource, error) {
+func (g Git) Ensure(ctx context.Context, r Resource, repository string) (Resource, error) {
 	repo, err := canonical(repository)
 	if err != nil {
 		return r, preparationError("仓库无法访问，请检查执行机器上的仓库目录和访问权限", err)
@@ -155,7 +144,7 @@ func Ensure(ctx context.Context, r Resource, repository string) (Resource, error
 		if r.Ready {
 			return r, preparationError("已有工作区目录已丢失，请检查并恢复原目录", fmt.Errorf("recorded task workspace is missing; refusing to replace previous work"))
 		}
-		if _, err = git(ctx, repo, nil, 8192, "worktree", "add", "--detach", r.Cwd, r.BaseRevision); err != nil {
+		if _, err = g.run(ctx, repo, nil, 8192, "worktree", "add", "--detach", r.Cwd, r.BaseRevision); err != nil {
 			return r, preparationError("无法创建工作区，请检查仓库、目录写入权限和 Git 状态后重试", err)
 		}
 	} else if err != nil {
@@ -168,18 +157,18 @@ func Ensure(ctx context.Context, r Resource, repository string) (Resource, error
 		}
 		return r, preparationError("已有工作区路径无法访问或已重定向，请恢复原目录", err)
 	}
-	prefix, err := git(ctx, r.Cwd, nil, 8192, "rev-parse", "--show-prefix")
+	prefix, err := g.run(ctx, r.Cwd, nil, 8192, "rev-parse", "--show-prefix")
 	if err != nil {
 		return r, preparationError("无法读取已有 Git 工作区，请检查原目录及 Git 状态", err)
 	}
 	if strings.TrimSpace(string(prefix)) != "" {
 		return r, preparationError("已有目录不是记录的 Git 工作区，请恢复原目录", fmt.Errorf("task workspace is not the recorded Git worktree"))
 	}
-	common, err := git(ctx, r.Cwd, nil, 8192, "rev-parse", "--path-format=absolute", "--git-common-dir")
+	common, err := g.run(ctx, r.Cwd, nil, 8192, "rev-parse", "--path-format=absolute", "--git-common-dir")
 	if err != nil {
 		return r, preparationError("无法核实已有工作区的仓库归属，请检查原目录及 Git 状态", err)
 	}
-	original, err := git(ctx, repo, nil, 8192, "rev-parse", "--path-format=absolute", "--git-common-dir")
+	original, err := g.run(ctx, repo, nil, 8192, "rev-parse", "--path-format=absolute", "--git-common-dir")
 	if err != nil {
 		return r, preparationError("无法核实项目仓库，请检查仓库目录及 Git 状态", err)
 	}
@@ -228,10 +217,10 @@ func OutputDir(r Resource, runID string) (string, error) {
 	return path, safeDirectory(r.Cwd, path)
 }
 
-func Snapshot(ctx context.Context, r Resource, runID string) *p.Delivery {
+func (g Git) Snapshot(ctx context.Context, r Resource, runID string) *p.Delivery {
 	d := &p.Delivery{WorkspaceID: r.ID, Repository: r.Repository, Cwd: r.Cwd, BaseRevision: r.BaseRevision, Artifacts: []p.DeliveryArtifact{}}
 	problems := []string{}
-	if _, err := Ensure(ctx, r, r.Repository); err != nil {
+	if _, err := g.Ensure(ctx, r, r.Repository); err != nil {
 		d.Diagnostic = err.Error()
 		return d
 	}
@@ -240,7 +229,7 @@ func Snapshot(ctx context.Context, r Resource, runID string) *p.Delivery {
 		d.Diagnostic = err.Error()
 		return d
 	}
-	diff, err := snapshotDiff(ctx, r)
+	diff, err := g.snapshotDiff(ctx, r)
 	if err != nil {
 		problems = append(problems, "无法保存完整 diff："+err.Error())
 	} else if !utf8.Valid(diff) {
@@ -284,7 +273,7 @@ func artifactBytes(artifacts []p.DeliveryArtifact) int {
 	return total
 }
 
-func snapshotDiff(ctx context.Context, r Resource) ([]byte, error) {
+func (g Git) snapshotDiff(ctx context.Context, r Resource) ([]byte, error) {
 	indexDirectory := filepath.Join(r.Repository, ".amadeus", "indexes")
 	if err := safeDirectory(r.Repository, indexDirectory); err != nil {
 		return nil, err
@@ -299,10 +288,10 @@ func snapshotDiff(ctx context.Context, r Resource) ([]byte, error) {
 	defer os.Remove(indexPath)
 	defer os.Remove(indexPath + ".lock")
 	env := []string{"GIT_INDEX_FILE=" + indexPath}
-	if _, err = git(ctx, r.Cwd, env, 8192, "read-tree", "HEAD"); err != nil {
+	if _, err = g.run(ctx, r.Cwd, env, 8192, "read-tree", "HEAD"); err != nil {
 		return nil, err
 	}
-	paths, err := git(ctx, r.Cwd, env, 8<<20, "ls-files", "--cached", "--others", "--exclude-standard", "-z")
+	paths, err := g.run(ctx, r.Cwd, env, 8<<20, "ls-files", "--cached", "--others", "--exclude-standard", "-z")
 	if err != nil {
 		return nil, err
 	}
@@ -315,11 +304,11 @@ func snapshotDiff(ctx context.Context, r Resource) ([]byte, error) {
 		selected.WriteByte(0)
 	}
 	if selected.Len() > 0 {
-		if _, err = gitInput(ctx, r.Cwd, env, 8192, selected.Bytes(), "--literal-pathspecs", "add", "--all", "--pathspec-from-file=-", "--pathspec-file-nul"); err != nil {
+		if _, err = g.runInput(ctx, r.Cwd, env, 8192, selected.Bytes(), "--literal-pathspecs", "add", "--all", "--pathspec-from-file=-", "--pathspec-file-nul"); err != nil {
 			return nil, err
 		}
 	}
-	return git(ctx, r.Cwd, env, p.MaxDeliveryBytes, "diff", "--cached", "--binary", "--no-ext-diff", "--no-textconv", r.BaseRevision, "--", ".", ":(exclude,glob,top).amadeus/**")
+	return g.run(ctx, r.Cwd, env, p.MaxDeliveryBytes, "diff", "--cached", "--binary", "--no-ext-diff", "--no-textconv", r.BaseRevision, "--", ".", ":(exclude,glob,top).amadeus/**")
 }
 
 func readArtifact(directory string, entry os.DirEntry) (p.DeliveryArtifact, error) {

@@ -162,14 +162,15 @@ func TestPendingWorkspacePreparationRecoversReservedResource(t *testing.T) {
 	if err := r.journal.putWorkspaceCommand(command, false); err != nil {
 		t.Fatal(err)
 	}
-	reserved, err := workspace.Plan(context.Background(), request.Repository, request.ProjectID, request.WorkspaceID)
+	git := workspace.Git(config.GitBin)
+	reserved, err := git.Plan(context.Background(), request.Repository, request.ProjectID, request.WorkspaceID)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err := r.journal.putWorkspace(reserved); err != nil {
 		t.Fatal(err)
 	}
-	prepared, err := workspace.Ensure(context.Background(), reserved, request.Repository)
+	prepared, err := git.Ensure(context.Background(), reserved, request.Repository)
 	if err != nil {
 		t.Fatal(err)
 	}

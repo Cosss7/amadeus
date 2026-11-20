@@ -21,7 +21,7 @@ import (
 
 func testConfig(t *testing.T) Config {
 	directory := t.TempDir()
-	return Config{NodeID: "node", Name: "local", Database: filepath.Join(directory, "journal.db"), MaxConcurrent: 2, Roots: []string{directory}, Projects: []p.ProjectAuthorization{{ID: "project", Repository: directory}}}
+	return Config{NodeID: "node", Name: "local", Database: filepath.Join(directory, "journal.db"), MaxConcurrent: 2, GitBin: os.Getenv("AMADEUS_GIT_BIN"), Roots: []string{directory}, Projects: []p.ProjectAuthorization{{ID: "project", Repository: directory}}}
 }
 func testRuntime(t *testing.T, config Config) *Runtime {
 	t.Helper()

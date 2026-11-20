@@ -55,7 +55,6 @@ export async function runBrowserRegression(check) {
   const { runtimeExecutables, checkRuntimeNode } = await import(
     pathToFileURL(path.join(root, 'apps/cli/src/runtime.ts'))
   );
-  const { saveConfig } = await import(pathToFileURL(path.join(root, 'apps/cli/src/local-node.ts')));
   const { initializeRepository } = await import(pathToFileURL(path.join(root, 'tests/integration/git.ts')));
   const [controlBinary, nodeBinary] = runtimeExecutables(root, sources);
   checkRuntimeNode(nodeBinary);
@@ -79,11 +78,18 @@ export async function runBrowserRegression(check) {
   let base;
   let nodeStarts = 0;
 
-  const launch = (label, executable, args) => {
-    const child = spawn(executable, args, { cwd: root, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+  const launch = (label, executable, args, managed = false) => {
+    const child = spawn(executable, args, {
+      cwd: root,
+      windowsHide: true,
+      stdio: [managed ? 'pipe' : 'ignore', 'pipe', 'pipe'],
+    });
     const owned = { label, executable, child, log: '', failure: undefined, expectedExit: false };
     child.once('error', (error) => {
       owned.failure = new Error(`Cannot start ${executable}: ${error.message}`);
+    });
+    child.stdin?.on('error', (error) => {
+      if (!owned.expectedExit) owned.failure = error;
     });
     for (const stream of [child.stdout, child.stderr])
       stream?.on('data', (data) => {
@@ -140,9 +146,8 @@ export async function runBrowserRegression(check) {
   };
   const startNode = async () => {
     assert.ok(!node || hasExited(node), 'The previous owned node must stop before starting another.');
-    nodeConfig.stopping = false;
-    saveConfig(path.join(directory, 'amadeusd.json'), nodeConfig);
-    node = launch('amadeusd-' + ++nodeStarts, nodeBinary, ['-config', path.join(directory, 'amadeusd.json')]);
+    node = launch('amadeusd-' + ++nodeStarts, nodeBinary, ['-managed'], true);
+    node.child.stdin.write(JSON.stringify({ type: 'start', node: nodeConfig }) + '\n');
     await wait(
       async () =>
         (await request(base, '/api/state')).nodes.some((entry) => entry.id === nodeConfig.nodeId && entry.ready),
@@ -152,9 +157,9 @@ export async function runBrowserRegression(check) {
   const stopNode = async () => {
     if (!node || hasExited(node)) return;
     node.expectedExit = true;
-    nodeConfig.stopping = true;
-    saveConfig(path.join(directory, 'amadeusd.json'), nodeConfig);
+    node.child.stdin.end('{"type":"stop"}\n');
     await waitForExit(node);
+    assert.equal(node.child.exitCode, 0, node.log);
     await wait(
       async () => !(await request(base, '/api/state')).nodes.find((entry) => entry.id === nodeConfig.nodeId)?.online,
       'owned node offline',
@@ -164,7 +169,13 @@ export async function runBrowserRegression(check) {
   try {
     const address = '127.0.0.1:' + (await freePort());
     base = 'http://' + address;
-    control = launch('control-plane', controlBinary, ['-addr', address, '-db', path.join(directory, 'control.db')]);
+    control = launch('control-plane', controlBinary, [
+      '-resolved',
+      '-addr',
+      address,
+      '-db',
+      path.join(directory, 'control.db'),
+    ]);
     await wait(async () => {
       try {
         const response = await fetch(base + '/health', { signal: AbortSignal.timeout(700) });
@@ -178,6 +189,7 @@ export async function runBrowserRegression(check) {
     const token = randomBytes(32).toString('hex');
     await request(base, '/api/nodes/enroll', { nodeId, name: 'Browser regression', token });
     const project = await request(base, '/api/projects', { name: 'Browser regression', repository, nodeId });
+    const windowsGit = path.join(process.env.ProgramFiles || 'C:/Program Files', 'Git', 'cmd', 'git.exe');
     nodeConfig = {
       nodeId,
       name: 'Browser regression',
@@ -188,7 +200,9 @@ export async function runBrowserRegression(check) {
       roots: [directory],
       projects: [{ id: project.id, repository }],
       autoProjects: false,
-      stopping: false,
+      engine: 'fake',
+      gitBin:
+        process.env.AMADEUS_GIT_BIN || (process.platform === 'win32' && existsSync(windowsGit) ? windowsGit : 'git'),
     };
     await startNode();
     const agents = {};
@@ -385,7 +399,9 @@ export async function runBrowserRegression(check) {
             ...nodeConfig.projects.filter((grant) => grant.id !== authorizedProject.id),
             { id: authorizedProject.id, repository: authorizedProject.repository },
           ];
-          saveConfig(path.join(directory, 'amadeusd.json'), nodeConfig);
+          node.child.stdin.write(
+            JSON.stringify({ type: 'authorize', roots: nodeConfig.roots, projects: nodeConfig.projects }) + '\n',
+          );
           await wait(
             async () =>
               (await request(base, '/api/state')).nodes
@@ -438,8 +454,8 @@ export async function runBrowserRegression(check) {
       }
     }
     if (node && !hasExited(node)) {
-      nodeConfig.stopping = true;
-      saveConfig(path.join(directory, 'amadeusd.json'), nodeConfig);
+      node.expectedExit = true;
+      node.child.stdin.end('{"type":"stop"}\n');
       try {
         await waitForExit(node, 8000);
       } catch {

@@ -5,7 +5,6 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { saveConfig } from '../../apps/cli/src/local-node.ts';
 import { checkRuntimeNode, runtimeExecutables } from '../../apps/cli/src/runtime.ts';
 import { resolveExecutable } from './config.mjs';
 import { readNativeHistory, verifyNativeInputs, verifyNativeRun } from './native.mjs';
@@ -21,12 +20,19 @@ export function processAlive(pid) {
   }
 }
 
-export function launchProcess(label, executable, args, directory, secrets = []) {
+export function launchProcess(label, executable, args, directory, secrets = [], managed = false) {
   const redact = (value) => secrets.reduce((text, secret) => text.split(secret).join('[redacted]'), value);
   const owned = { label, output: '', error: undefined, expectedExit: false };
-  owned.child = spawn(executable, args, { cwd: directory, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+  owned.child = spawn(executable, args, {
+    cwd: directory,
+    windowsHide: true,
+    stdio: [managed ? 'pipe' : 'ignore', 'pipe', 'pipe'],
+  });
   owned.child.once('error', (error) => {
     owned.error = error;
+  });
+  owned.child.stdin?.on('error', (error) => {
+    owned.controlError = error;
   });
   for (const stream of [owned.child.stdout, owned.child.stderr])
     stream?.on('data', (data) => {
@@ -34,6 +40,7 @@ export function launchProcess(label, executable, args, directory, secrets = []) 
     });
   owned.assertLive = () => {
     if (owned.error) throw new Error(`${label} could not start (${owned.error.code ?? 'spawn error'})`);
+    if (owned.controlError) throw new Error(`${label} private control channel failed`);
     if (!owned.expectedExit && (owned.child.exitCode !== null || owned.child.signalCode !== null))
       throw new Error(`${label} exited unexpectedly; inspect its private acceptance log`);
   };
@@ -106,7 +113,6 @@ export class Harness {
     this.repository = path.join(directory, 'repository');
     this.controlDatabase = path.join(directory, 'control.db');
     this.nodeDatabase = path.join(directory, 'amadeusd.db');
-    this.configPath = path.join(directory, 'amadeusd.json');
     this.token = randomBytes(32).toString('hex');
     this.nodeId = 'real-dsh-' + randomUUID();
     this.processes = [];
@@ -195,7 +201,7 @@ export class Harness {
     this.control = launchProcess(
       `control-${this.processes.length}`,
       this.executables[0],
-      ['-addr', `127.0.0.1:${this.port}`, '-db', this.controlDatabase],
+      ['-resolved', '-addr', `127.0.0.1:${this.port}`, '-db', this.controlDatabase],
       this.root,
       [this.token],
     );
@@ -214,16 +220,16 @@ export class Harness {
   }
 
   async startNode() {
-    this.localConfig.stopping = false;
-    saveConfig(this.configPath, this.localConfig);
     this.node = launchProcess(
       `amadeusd-${this.processes.length}`,
       this.executables[1],
-      ['-config', this.configPath],
+      ['-managed'],
       this.root,
       [this.token],
+      true,
     );
     this.processes.push(this.node);
+    this.node.child.stdin.write(JSON.stringify({ type: 'start', node: this.localConfig }) + '\n');
     await this.wait(
       async () => {
         const state = await this.api('/api/state');
@@ -306,9 +312,11 @@ export class Harness {
       roots: [this.directory],
       projects: [{ id: this.project.id, repository: this.repository }],
       autoProjects: false,
-      stopping: false,
+      engine: 'dsh',
+      gitBin: this.git,
       dsh: {
         ...this.config.dsh,
+        model: 'deepseek-flash',
         command: [resolveExecutable(this.config.dsh.command[0]), ...this.config.dsh.command.slice(1)],
       },
     };
@@ -395,8 +403,7 @@ export class Harness {
 
   async stopNode() {
     await stopProcess(this.node, async () => {
-      this.localConfig.stopping = true;
-      saveConfig(this.configPath, this.localConfig);
+      this.node.child.stdin.end('{"type":"stop"}\n');
     });
   }
 

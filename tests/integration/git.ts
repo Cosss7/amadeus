@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 
-export function git(directory: string, ...args: string[]): string {
+export function gitExecutable(): string {
   let executable = process.env.AMADEUS_GIT_BIN;
   if (executable && !path.isAbsolute(executable))
     throw new Error('AMADEUS_GIT_BIN must be an absolute executable path');
@@ -10,7 +10,11 @@ export function git(directory: string, ...args: string[]): string {
     const candidate = path.join(process.env.ProgramFiles || 'C:/Program Files', 'Git', 'cmd', 'git.exe');
     if (existsSync(candidate)) executable = candidate;
   }
-  return execFileSync(executable || 'git', ['-c', 'core.longpaths=true', '-C', directory, ...args], {
+  return executable || 'git';
+}
+
+export function git(directory: string, ...args: string[]): string {
+  return execFileSync(gitExecutable(), ['-c', 'core.longpaths=true', '-C', directory, ...args], {
     encoding: 'utf8',
     windowsHide: true,
     timeout: 30000,

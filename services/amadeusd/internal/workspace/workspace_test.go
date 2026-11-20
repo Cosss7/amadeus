@@ -16,11 +16,13 @@ import (
 	p "github.com/Cosss7/amadeus/packages/protocol"
 )
 
+var fixtureGit = Git(os.Getenv("AMADEUS_GIT_BIN"))
+
 func testRepository(t *testing.T) string {
 	t.Helper()
 	path := t.TempDir()
 	for _, args := range [][]string{{"init", "-q"}, {"config", "user.name", "Amadeus Test"}, {"config", "user.email", "amadeus-test@example.invalid"}} {
-		if _, err := git(context.Background(), path, nil, 8192, args...); err != nil {
+		if _, err := fixtureGit.run(context.Background(), path, nil, 8192, args...); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -33,10 +35,10 @@ func testRepository(t *testing.T) string {
 	if err := os.WriteFile(filepath.Join(path, "remove.txt"), []byte("removed baseline\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := git(context.Background(), path, nil, 8192, "add", "main.txt", ".gitignore", "remove.txt"); err != nil {
+	if _, err := fixtureGit.run(context.Background(), path, nil, 8192, "add", "main.txt", ".gitignore", "remove.txt"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := git(context.Background(), path, nil, 8192, "commit", "-qm", "Initial test fixture"); err != nil {
+	if _, err := fixtureGit.run(context.Background(), path, nil, 8192, "commit", "-qm", "Initial test fixture"); err != nil {
 		t.Fatal(err)
 	}
 	return path
@@ -44,11 +46,11 @@ func testRepository(t *testing.T) string {
 
 func materialize(t *testing.T, repo, project, id string) Resource {
 	t.Helper()
-	r, err := Plan(context.Background(), repo, project, id)
+	r, err := fixtureGit.Plan(context.Background(), repo, project, id)
 	if err != nil {
 		t.Fatal(err)
 	}
-	r, err = Ensure(context.Background(), r, repo)
+	r, err = fixtureGit.Ensure(context.Background(), r, repo)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -64,16 +66,16 @@ func write(t *testing.T, path, content string) {
 
 func TestPreparationErrorsKeepGitCauseAndUsefulUserMessage(t *testing.T) {
 	repo := t.TempDir()
-	if _, err := git(context.Background(), repo, nil, 8192, "init", "-q"); err != nil {
+	if _, err := fixtureGit.run(context.Background(), repo, nil, 8192, "init", "-q"); err != nil {
 		t.Fatal(err)
 	}
-	_, err := Plan(context.Background(), repo, "project", "thread")
+	_, err := fixtureGit.Plan(context.Background(), repo, "project", "thread")
 	var preparation *PreparationError
 	var exit *exec.ExitError
 	if !errors.As(err, &preparation) || !errors.As(err, &exit) || !strings.Contains(UserMessage(err), "首次提交") || !strings.Contains(err.Error(), "rev-parse HEAD") {
 		t.Fatal("preparation did not retain the original Git error and its user reason", err)
 	}
-	_, err = Plan(context.Background(), filepath.Join(repo, "missing"), "project", "thread")
+	_, err = fixtureGit.Plan(context.Background(), filepath.Join(repo, "missing"), "project", "thread")
 	if !errors.Is(err, os.ErrNotExist) || !strings.Contains(UserMessage(err), "无法访问") {
 		t.Fatal("repository access error lost its cause or reason", err)
 	}
@@ -103,7 +105,7 @@ func TestWorktreeSnapshotsKeepChangesAcrossAttempts(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(output, "desktop.png"), picture.Bytes(), 0600); err != nil {
 		t.Fatal(err)
 	}
-	first := Snapshot(ctx, r, "first")
+	first := fixtureGit.Snapshot(ctx, r, "first")
 	if first.Diagnostic != "" || !strings.Contains(first.Diff, "+first revision") || !strings.Contains(first.Diff, "+new file") || !strings.Contains(first.Diff, "+literal filename") || !strings.Contains(first.Diff, "-removed baseline") || strings.Contains(first.Diff, ".amadeus/") || len(first.Artifacts) != 2 {
 		t.Fatalf("bad first snapshot: %+v", first)
 	}
@@ -111,17 +113,17 @@ func TestWorktreeSnapshotsKeepChangesAcrossAttempts(t *testing.T) {
 		t.Fatal(err)
 	}
 	// A worker may make its own commit; the delivery must still use initial BASE.
-	if _, err := git(ctx, r.Cwd, nil, 8192, "add", "main.txt", "added.txt"); err != nil {
+	if _, err := fixtureGit.run(ctx, r.Cwd, nil, 8192, "add", "main.txt", "added.txt"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := git(ctx, r.Cwd, nil, 8192, "commit", "-qm", "Keep first task revision"); err != nil {
+	if _, err := fixtureGit.run(ctx, r.Cwd, nil, 8192, "commit", "-qm", "Keep first task revision"); err != nil {
 		t.Fatal(err)
 	}
 	write(t, filepath.Join(r.Cwd, "main.txt"), "second revision\n")
-	if _, err := Ensure(ctx, r, repo); err != nil {
+	if _, err := fixtureGit.Ensure(ctx, r, repo); err != nil {
 		t.Fatal(err)
 	}
-	second := Snapshot(ctx, r, "second")
+	second := fixtureGit.Snapshot(ctx, r, "second")
 	if second.Diagnostic != "" || !strings.Contains(second.Diff, "+second revision") || !strings.Contains(second.Diff, "+new file") {
 		t.Fatalf("bad cumulative diff: %+v", second)
 	}
@@ -141,11 +143,11 @@ func TestWorkspaceRejectsMissingRecordRebindingAndLostDirectory(t *testing.T) {
 	ctx := context.Background()
 	repo := testRepository(t)
 	r := materialize(t, repo, "project", "task")
-	if _, err := Plan(ctx, repo, "project", "task"); err == nil {
+	if _, err := fixtureGit.Plan(ctx, repo, "project", "task"); err == nil {
 		t.Fatal("unrecorded existing directory was adopted")
 	}
 	other := testRepository(t)
-	if _, err := Ensure(ctx, r, other); err == nil {
+	if _, err := fixtureGit.Ensure(ctx, r, other); err == nil {
 		t.Fatal("workspace repository binding was changed")
 	}
 	// Moving this exact test worktree simulates removal without deleting any user data.
@@ -153,7 +155,7 @@ func TestWorkspaceRejectsMissingRecordRebindingAndLostDirectory(t *testing.T) {
 	if err := os.Rename(r.Cwd, moved); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := Ensure(ctx, r, repo); err == nil {
+	if _, err := fixtureGit.Ensure(ctx, r, repo); err == nil {
 		t.Fatal("missing previous work was replaced")
 	}
 }
@@ -171,7 +173,7 @@ func TestArtifactsRejectUnsupportedImagesEscapesAndSizeOverflow(t *testing.T) {
 	outside := filepath.Join(repo, "private.txt")
 	write(t, outside, "not delivered")
 	linkErr := os.Symlink(outside, filepath.Join(output, "linked.txt"))
-	delivery := Snapshot(context.Background(), r, "run")
+	delivery := fixtureGit.Snapshot(context.Background(), r, "run")
 	if !strings.Contains(delivery.Diagnostic, "invalid image") || !strings.Contains(delivery.Diagnostic, "exceeds 2 MiB") {
 		t.Fatalf("missing diagnostic: %s", delivery.Diagnostic)
 	}

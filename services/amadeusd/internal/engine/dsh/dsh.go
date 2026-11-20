@@ -67,23 +67,15 @@ func (d *Driver) open(ctx context.Context, o engine.OpenOptions, resume *p.Sessi
 		return nil, engine.BeforeOpen(err)
 	}
 	o.Config.Cwd = cwd
-	home := d.Options.Home
-	if home == "" {
-		home = os.Getenv("DSH_HOME")
-	}
-	if home == "" {
-		userHome, err := os.UserHomeDir()
-		if err != nil {
-			return nil, engine.BeforeOpen(err)
-		}
-		home = filepath.Join(userHome, ".dsh")
-	}
-	home, err = filepath.Abs(home)
-	if err != nil {
-		return nil, engine.BeforeOpen(err)
-	}
 	if len(d.Options.Command) == 0 {
 		return nil, engine.BeforeOpen(engine.ErrUnavailable)
+	}
+	if d.Options.Home == "" {
+		return nil, engine.BeforeOpen(errors.New("dsh home is not configured"))
+	}
+	home, err := filepath.Abs(d.Options.Home)
+	if err != nil {
+		return nil, engine.BeforeOpen(err)
 	}
 	args := append([]string(nil), d.Options.Command[1:]...)
 	if d.Options.Profile != "" {
@@ -92,10 +84,10 @@ func (d *Driver) open(ctx context.Context, o engine.OpenOptions, resume *p.Sessi
 	cmd := exec.Command(d.Options.Command[0], args...)
 	cmd.Dir = o.Config.Cwd
 	cmd.Env = os.Environ()
-	cmd.Env = append(cmd.Env, "DSH_HOME="+home)
 	for key, value := range o.ToolEnvironment {
 		cmd.Env = append(cmd.Env, key+"="+value)
 	}
+	cmd.Env = append(cmd.Env, "DSH_HOME="+home)
 	stdinRead, stdin, err := os.Pipe()
 	if err != nil {
 		return nil, engine.BeforeOpen(err)
@@ -149,14 +141,7 @@ func (d *Driver) open(ctx context.Context, o engine.OpenOptions, resume *p.Sessi
 	if model == "" {
 		model = d.Options.Model
 	}
-	if model == "" {
-		model = "deepseek-flash"
-	}
-	provider := d.Options.Provider
-	if provider == "" {
-		provider = "deepseek-official"
-	}
-	init := map[string]any{"cwd": o.Config.Cwd, "provider": provider, "model": model, "reasoningEffort": "off", "maxTokens": 8192}
+	init := map[string]any{"cwd": o.Config.Cwd, "provider": d.Options.Provider, "model": model, "reasoningEffort": "off", "maxTokens": 8192}
 	for _, key := range []string{"reasoningEffort", "maxTokens"} {
 		if raw, ok := o.Config.Options[key]; ok {
 			var value any
