@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
-import { openSession, provisionAccount } from '../../../scripts/session-fixture.ts';
+import { openSession, provisionAccount, registerNode, withFixtureControl } from '../../../scripts/session-fixture.ts';
 import { stopInstance } from './instance-control.ts';
 import { runtimeExecutables } from './runtime.ts';
 
@@ -57,10 +57,17 @@ git(
 );
 const baseRevision = git(repository, 'rev-parse', 'HEAD');
 const configPath = path.join(directory, 'config.yaml');
-writeFileSync(configPath, '{}\n');
 const db = process.env.AMADEUS_CONTROL_DB || path.join(directory, 'control-plane.db');
 const port = process.env.AMADEUS_PORT || '7801';
 const base = `http://127.0.0.1:${port}`;
+const extension = process.platform === 'win32' ? '.exe' : '';
+const [controlBinary] = runtimeExecutables(root, [path.join(root, '.build', 'control-plane' + extension)]);
+const account = provisionAccount(controlBinary!, root, db, 'demo-' + randomUUID(), '演示用户');
+const node = await withFixtureControl(controlBinary!, root, db, async (temporaryBase) => {
+  const { cookie } = await openSession(temporaryBase, account);
+  return registerNode(temporaryBase, cookie, '演示执行节点');
+});
+writeFileSync(configPath, JSON.stringify({ node }), { mode: 0o600 });
 let cookie: string;
 let log = '';
 let failure: Error | undefined;
@@ -124,9 +131,6 @@ try {
       return undefined;
     }
   });
-  const extension = process.platform === 'win32' ? '.exe' : '';
-  const [controlBinary] = runtimeExecutables(root, [path.join(root, '.build', 'control-plane' + extension)]);
-  const account = provisionAccount(controlBinary!, root, db, 'demo-' + randomUUID(), '演示用户');
   ({ cookie } = await openSession(base, account));
   await wait(async () => {
     try {

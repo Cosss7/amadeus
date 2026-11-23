@@ -45,7 +45,7 @@ func TestRegistrationsRemainIndependentAcrossProjectsNodesAndRestart(t *testing.
 		t.Fatal("duplicate name overwrote registration")
 	}
 	token := strings.Repeat("t", 32)
-	if err := s.EnrollNode(ctx, "node", "Local", token, true); err != nil {
+	if err := s.EnrollNode(ctx, "node", "Local", token); err != nil {
 		t.Fatal(err)
 	}
 	project, err := s.CreateProject(ctx, ProjectInput{Name: "A", Repository: "/remote/repo"})
@@ -57,9 +57,6 @@ func TestRegistrationsRemainIndependentAcrossProjectsNodesAndRestart(t *testing.
 	}
 	registration := p.Register{NodeID: "node", Name: "Local", Version: "test", MaxConcurrent: 1, Engines: []p.EngineRegistration{{ID: "fake", Available: true, Capabilities: p.Capabilities{Interrupt: p.InterruptNone}}}, Projects: []p.ProjectAuthorization{{ID: project.ID, Repository: project.Repository}}}
 	if err := s.RegisterNode(ctx, registration); err != nil {
-		t.Fatal(err)
-	}
-	if err := s.EnrollNode(ctx, "node", "Renamed", token, true); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.Close(); err != nil {
@@ -74,8 +71,8 @@ func TestRegistrationsRemainIndependentAcrossProjectsNodesAndRestart(t *testing.
 	if err != nil || !reflect.DeepEqual(projects, []Project{project}) {
 		t.Fatal(projects, err)
 	}
-	if node, err := s.LocalNodeID(ctx); err != nil || node != "node" {
-		t.Fatal(node, err)
+	if nodes, err := s.OwnedNodeIdentities(ctx); err != nil || len(nodes) != 1 || nodes[0].ID != "node" {
+		t.Fatal(nodes, err)
 	}
 	if !s.AuthenticateNode(ctx, "node", token) || s.AuthenticateNode(ctx, "node", "incorrect") {
 		t.Fatal("node credentials changed")
@@ -114,10 +111,10 @@ func TestProjectAuthorizationCannotClaimAnotherNodeOrRepository(t *testing.T) {
 	ctx := testUserContext()
 	s := testStore(t, ":memory:")
 	token := strings.Repeat("a", 32)
-	if err := s.EnrollNode(ctx, "node", "Local", token, true); err != nil {
+	if err := s.EnrollNode(ctx, "node", "Local", token); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.EnrollNode(ctx, "other", "Remote", token, false); err != nil {
+	if err := s.EnrollNode(ctx, "other", "Remote", token); err != nil {
 		t.Fatal(err)
 	}
 	project, err := s.CreateProject(ctx, ProjectInput{Name: "A", Repository: "C:/code/repo", NodeID: "node"})
@@ -137,7 +134,7 @@ func TestProjectAuthorizationCannotClaimAnotherNodeOrRepository(t *testing.T) {
 	if err := s.RegisterNode(ctx, registration); err == nil {
 		t.Fatal("accepted another node")
 	}
-	if err := s.EnrollNode(ctx, "node", "Overwrite", strings.Repeat("b", 32), true); err == nil {
+	if err := s.EnrollNode(ctx, "node", "Overwrite", strings.Repeat("b", 32)); err == nil {
 		t.Fatal("replaced enrolled credentials")
 	}
 	registrations, err := s.Registrations(ctx)

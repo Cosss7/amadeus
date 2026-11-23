@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { randomBytes, randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import path from 'node:path';
@@ -186,14 +185,12 @@ export async function runBrowserRegression(check) {
     const alice = provisionAccount(controlBinary, root, database, 'alice', 'Alice');
     const bob = provisionAccount(controlBinary, root, database, 'bob', 'Bob');
     ({ cookie } = await openSession(base, alice));
-    const nodeId = 'browser-' + randomUUID();
-    const token = randomBytes(32).toString('hex');
-    await request(base, '/api/nodes/enroll', { nodeId, name: 'Browser regression', token });
+    const { nodeId, name, token } = await request(base, '/api/nodes', { name: 'Browser regression' });
     const project = await request(base, '/api/projects', { name: 'Browser regression', repository, nodeId });
     const windowsGit = path.join(process.env.ProgramFiles || 'C:/Program Files', 'Git', 'cmd', 'git.exe');
     nodeConfig = {
       nodeId,
-      name: 'Browser regression',
+      name,
       token,
       url: base.replace(/^http/, 'ws') + '/ws/amadeusd',
       database: path.join(directory, 'amadeusd.db'),
@@ -367,6 +364,44 @@ export async function runBrowserRegression(check) {
       await waitForAccount(secondary, bob);
       assert.deepEqual(await sessionUser(primary), { userId: alice.userId, displayName: alice.displayName });
       assert.notEqual(alice.userId, bob.userId);
+
+      const bobNodeName = 'Bob 浏览器节点';
+      const nodeNames = (page) =>
+        page.evaluate(
+          `Array.from(document.querySelectorAll('.nodes-table tbody tr'), row => row.cells[0].textContent.trim())`,
+        );
+      await primary.evaluate(`location.hash = 'nodes'`);
+      await wait(async () => (await nodeNames(primary)).includes(name), 'Alice sees her connected node');
+      await secondary.evaluate(`location.hash = 'nodes'`);
+      await wait(() => secondary.evaluate(`Boolean(document.querySelector('#node-name'))`), 'Bob node form');
+      assert.deepEqual(await nodeNames(secondary), []);
+      await secondary.fill('#node-name', bobNodeName);
+      await secondary.evaluate(`document.querySelector('#node-name').form.requestSubmit()`);
+      await wait(
+        () =>
+          secondary.evaluate(
+            `Boolean(document.querySelector('a[download^="amadeusd-"][download$=".yaml"][href^="blob:"]'))`,
+          ),
+        'Bob downloads his node configuration',
+      );
+      assert.ok(
+        await secondary.evaluate(`(async () => {
+          const link = document.querySelector('a[download^="amadeusd-"]');
+          const id = link.download.slice('amadeusd-'.length, -'.yaml'.length);
+          const yaml = await fetch(link.href).then(response => response.text());
+          return yaml.includes('nodeId: ' + JSON.stringify(id)) &&
+            yaml.includes('name: ' + JSON.stringify(${JSON.stringify(bobNodeName)})) &&
+            yaml.includes('/ws/amadeusd') && yaml.includes('token: "');
+        })()`),
+        'downloaded configuration carries the registered node identity',
+      );
+      await wait(async () => (await nodeNames(secondary)).includes(bobNodeName), 'Bob sees his registered node');
+      await primary.command('Page.reload');
+      await wait(async () => (await nodeNames(primary)).includes(name), 'Alice reloads her node directory');
+      assert.deepEqual(await nodeNames(primary), [name]);
+      assert.deepEqual(await nodeNames(secondary), [bobNodeName]);
+      results.push({ name: 'two browser sessions see only their own execution nodes' });
+      console.log('PASS browser: two browser sessions see only their own execution nodes');
 
       const sharedName = '浏览器成员权限回归';
       const membersButton = `button[aria-label="${sharedName}的成员"]`;

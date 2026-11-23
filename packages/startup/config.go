@@ -124,11 +124,14 @@ func Load(options Options) (Config, error) {
 		if err := envBool("AMADEUS_WITH_NODE", &config.Launcher.WithNode); err != nil {
 			return Config{}, err
 		}
+		if config.Node.NodeID == "" && config.Node.Token == "" {
+			config.Launcher.WithNode = false
+		}
 	}
 	if options.ControlOnly || options.Managed && !config.Launcher.WithNode {
 		return config, nil
 	}
-	if err := applyNodeEnvironment(&config.Node, cwd, options.NodeExecutable); err != nil {
+	if err := applyNodeEnvironment(&config.Node, cwd, options.NodeExecutable, options.Managed); err != nil {
 		return Config{}, err
 	}
 	if err := applyAuthorizationOverrides(&config.Node, cwd, options.WorkDir); err != nil {
@@ -228,15 +231,23 @@ func (config *Config) resolveFilePaths(dir string) {
 	config.Node.Dsh.Home = resolvePath(dir, config.Node.Dsh.Home)
 }
 
-func applyNodeEnvironment(node *Node, cwd, nodeExecutable string) error {
+func applyNodeEnvironment(node *Node, cwd, nodeExecutable string, managed bool) error {
+	if !managed {
+		if value := os.Getenv("AMADEUS_NODE_ID"); value != "" {
+			node.NodeID = value
+		}
+		if value := os.Getenv("AMADEUS_NODE_URL"); value != "" {
+			node.URL = value
+		}
+		if value := os.Getenv("AMADEUS_NODE_TOKEN"); value != "" {
+			node.Token = value
+		}
+	}
 	for _, entry := range []struct {
 		name   string
 		target *string
 	}{
-		{"AMADEUS_NODE_ID", &node.NodeID},
 		{"AMADEUS_NODE_NAME", &node.Name},
-		{"AMADEUS_NODE_URL", &node.URL},
-		{"AMADEUS_NODE_TOKEN", &node.Token},
 		{"AMADEUS_ENGINE", &node.Engine},
 		{"AMADEUS_DSH_PROFILE", &node.Dsh.Profile},
 		{"AMADEUS_DSH_PROVIDER", &node.Dsh.Provider},
@@ -374,20 +385,27 @@ func (node Node) Validate(managed bool) error {
 			return errors.New("node.roots entries must be directory paths")
 		}
 	}
-	if !managed {
-		return node.ValidateIdentity()
+	if managed {
+		return node.validateCredentials()
 	}
-	return nil
+	return node.ValidateIdentity()
 }
 
-// ValidateIdentity checks the identity and address required by a running node.
-// In managed mode the launcher supplies them after configuration resolution.
-func (node Node) ValidateIdentity() error {
+func (node Node) validateCredentials() error {
 	if strings.TrimSpace(node.NodeID) == "" {
 		return errors.New("node.nodeId is required")
 	}
 	if len(node.Token) < 32 || strings.TrimSpace(node.Token) != node.Token || strings.ContainsAny(node.Token, "\r\n") {
 		return errors.New("node.token requires at least 32 characters and cannot contain surrounding whitespace or newlines")
+	}
+	return nil
+}
+
+// ValidateIdentity checks the credentials and address required by a running node.
+// The managed launcher supplies the address after configuration resolution.
+func (node Node) ValidateIdentity() error {
+	if err := node.validateCredentials(); err != nil {
+		return err
 	}
 	u, err := url.Parse(node.URL)
 	if err != nil || (u.Scheme != "ws" && u.Scheme != "wss") || u.Hostname() == "" || u.User != nil || u.Fragment != "" {

@@ -2,9 +2,11 @@ package project
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"strings"
@@ -12,32 +14,37 @@ import (
 	p "github.com/Cosss7/amadeus/packages/protocol"
 )
 
-func (s *Service) EnrollNode(ctx context.Context, nodeID, name, token string, local bool) error {
-	if strings.TrimSpace(nodeID) == "" || strings.TrimSpace(name) == "" || len(token) < 32 {
-		return problem("invalid_argument", "节点 ID、名称及至少 32 字符的 token 为必填项")
+func (s *Service) CreateNode(ctx context.Context, name string) (NodeCredentials, error) {
+	var secret [32]byte
+	if _, err := rand.Read(secret[:]); err != nil {
+		return NodeCredentials{}, err
+	}
+	credentials := NodeCredentials{NodeID: id("node"), Name: strings.TrimSpace(name), Token: hex.EncodeToString(secret[:])}
+	if err := s.EnrollNode(ctx, credentials.NodeID, credentials.Name, credentials.Token); err != nil {
+		return NodeCredentials{}, err
+	}
+	return credentials, nil
+}
+
+func (s *Service) EnrollNode(ctx context.Context, nodeID, name, token string) error {
+	user, err := requestUser(ctx)
+	if err != nil {
+		return err
+	}
+	if name == "" {
+		return problem("invalid_argument", "节点名称不能为空")
 	}
 	digest := sha256.Sum256([]byte(token))
-	return s.change(ctx, func(tx *sql.Tx) error {
-		var existing []byte
-		err := tx.QueryRowContext(ctx, "select token_hash from node_identity where id=?", nodeID).Scan(&existing)
-		if err == nil && subtle.ConstantTimeCompare(existing, digest[:]) != 1 {
-			return problem("conflict", "节点 ID 已使用不同的 token 登记")
-		}
-		if err != nil && !errors.Is(err, sql.ErrNoRows) {
-			return err
-		}
-		if local {
-			if _, err := tx.ExecContext(ctx, "update node_identity set is_local=0 where is_local=1 and id!=?", nodeID); err != nil {
-				return err
-			}
-		}
-		if err == nil {
-			_, err = tx.ExecContext(ctx, "update node_identity set name=?,is_local=case when ? then 1 else is_local end where id=?", name, local, nodeID)
-		} else {
-			_, err = tx.ExecContext(ctx, "insert into node_identity(id,name,token_hash,is_local) values(?,?,?,?)", nodeID, name, digest[:], local)
-		}
+	result, err := s.db.ExecContext(ctx, `insert into node_identity(id,name,owner_id,token_hash)
+ values(?,?,?,?) on conflict(id) do nothing`, nodeID, name, user.ID, digest[:])
+	if err != nil {
 		return err
-	})
+	}
+	inserted, err := result.RowsAffected()
+	if err == nil && inserted == 0 {
+		return problem("conflict", "节点 ID 已登记")
+	}
+	return err
 }
 
 func (s *Service) AuthenticateNode(ctx context.Context, nodeID, token string) bool {
@@ -54,12 +61,20 @@ func (s *Service) RegisterNode(ctx context.Context, registration p.Register) err
 		return err
 	}
 	return s.change(ctx, func(tx *sql.Tx) error {
+		var ownerID string
+		err := tx.QueryRowContext(ctx, "select owner_id from node_identity where id=?", registration.NodeID).Scan(&ownerID)
+		if errors.Is(err, sql.ErrNoRows) {
+			return problem("not_found", "节点尚未登记")
+		}
+		if err != nil {
+			return err
+		}
 		for _, grant := range registration.Projects {
 			project, err := loadProject(ctx, tx, grant.ID)
 			if err != nil {
 				return err
 			}
-			if project.NodeID != registration.NodeID || project.Repository != grant.Repository {
+			if project.CreatorID != ownerID || project.NodeID != registration.NodeID || project.Repository != grant.Repository {
 				return problem("conflict", "本机项目授权与项目仓库或节点不匹配")
 			}
 		}
@@ -67,18 +82,8 @@ func (s *Service) RegisterNode(ctx context.Context, registration p.Register) err
 		if err != nil {
 			return err
 		}
-		result, err := tx.ExecContext(ctx, "update node_identity set name=?,registration=? where id=?", registration.Name, string(body), registration.NodeID)
-		if err != nil {
-			return err
-		}
-		changed, err := result.RowsAffected()
-		if err != nil {
-			return err
-		}
-		if changed != 1 {
-			return problem("not_found", "节点尚未登记")
-		}
-		return nil
+		_, err = tx.ExecContext(ctx, "update node_identity set name=?,registration=? where id=?", registration.Name, string(body), registration.NodeID)
+		return err
 	})
 }
 
@@ -87,15 +92,27 @@ func (s *Service) Registrations(ctx context.Context) ([]p.Register, error) {
 }
 
 func (s *Service) NodeIdentities(ctx context.Context) ([]NodeIdentity, error) {
+	return s.nodeIdentities(ctx, "select id,name from node_identity order by rowid")
+}
+
+func (s *Service) OwnedNodeIdentities(ctx context.Context) ([]NodeIdentity, error) {
+	user, err := requestUser(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return s.nodeIdentities(ctx, "select id,name from node_identity where owner_id=? order by rowid", user.ID)
+}
+
+func (s *Service) nodeIdentities(ctx context.Context, query string, args ...any) ([]NodeIdentity, error) {
 	values := []NodeIdentity{}
-	rows, err := s.db.QueryContext(ctx, "select id,name,is_local from node_identity order by rowid")
+	rows, err := s.db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	for rows.Next() {
 		var value NodeIdentity
-		if err := rows.Scan(&value.ID, &value.Name, &value.Local); err != nil {
+		if err := rows.Scan(&value.ID, &value.Name); err != nil {
 			return nil, err
 		}
 		values = append(values, value)
@@ -103,11 +120,17 @@ func (s *Service) NodeIdentities(ctx context.Context) ([]NodeIdentity, error) {
 	return values, rows.Err()
 }
 
-func (s *Service) LocalNodeID(ctx context.Context) (string, error) {
-	var nodeID string
-	err := s.db.QueryRowContext(ctx, "select id from node_identity where is_local=1").Scan(&nodeID)
-	if errors.Is(err, sql.ErrNoRows) {
-		return "", nil
+func (s *Service) RequireOwnedNode(ctx context.Context, nodeID string) error {
+	user, err := requestUser(ctx)
+	if err != nil {
+		return err
 	}
-	return nodeID, err
+	var exists bool
+	if err := s.db.QueryRowContext(ctx, "select exists(select 1 from node_identity where id=? and owner_id=?)", nodeID, user.ID).Scan(&exists); err != nil {
+		return err
+	}
+	if !exists {
+		return problem("not_found", "执行节点不存在")
+	}
+	return nil
 }

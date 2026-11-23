@@ -100,12 +100,18 @@ func (s *Service) CreateProject(ctx context.Context, input ProjectInput) (Projec
 		return p, problem("invalid_argument", "仓库必须是执行机器上的绝对路径")
 	}
 	if p.Repository != "" && p.NodeID == "" {
-		p.NodeID, err = s.LocalNodeID(ctx)
+		nodes, err := s.OwnedNodeIdentities(ctx)
 		if err != nil {
 			return p, err
 		}
-		if p.NodeID == "" {
-			return p, problem("invalid_argument", "尚未登记本机节点，请填写执行节点")
+		if len(nodes) != 1 {
+			return p, problem("invalid_argument", "请选择自己的执行节点")
+		}
+		p.NodeID = nodes[0].ID
+	}
+	if p.NodeID != "" {
+		if err := s.RequireOwnedNode(ctx, p.NodeID); err != nil {
+			return p, err
 		}
 	}
 	err = s.change(ctx, func(tx *sql.Tx) error {
@@ -147,8 +153,10 @@ func (s *Service) Projects(ctx context.Context) ([]Project, error) {
 }
 
 func (s *Service) NodeProjects(ctx context.Context, nodeID string) ([]p.ProjectAuthorization, error) {
-	return many[p.ProjectAuthorization](ctx, s.db, `select json_object('id',project_id,'repository',repository)
- from project_execution_location where node_id=? order by rowid`, nodeID)
+	return many[p.ProjectAuthorization](ctx, s.db, `select json_object('id',location.project_id,'repository',location.repository)
+ from project_execution_location location join project on project.id=location.project_id
+ join node_identity node on node.id=location.node_id and node.owner_id=project.creator_id
+ where location.node_id=? order by location.rowid`, nodeID)
 }
 
 func (s *Service) Project(ctx context.Context, projectID string) (Project, error) {

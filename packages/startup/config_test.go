@@ -36,6 +36,8 @@ controlPlane:
   addr: '127.0.0.1:7802'
   database: 'data/control plane.db'
 node:
+  nodeId: file-node
+  token: file-issued-token-with-32-characters
   engine: dsh
   gitBin: './tools/my git'
   roots: ['stored repo']
@@ -51,6 +53,9 @@ node:
 	t.Setenv("AMADEUS_DSH_PROFILE", "environment-profile")
 	t.Setenv("AMADEUS_CONTROL_ADDR", "127.0.0.1:7803")
 	t.Setenv("AMADEUS_WORK_DIR", "environment repo")
+	t.Setenv("AMADEUS_NODE_ID", "environment-node")
+	t.Setenv("AMADEUS_NODE_TOKEN", "environment-token-with-32-characters")
+	t.Setenv("AMADEUS_NODE_URL", "wss://example.test/ws")
 	config, err := Load(Options{File: filename, Managed: true, Addr: "127.0.0.1:7804", WorkDir: "cli repo"})
 	if err != nil {
 		t.Fatal(err)
@@ -58,6 +63,9 @@ node:
 	base := filepath.Dir(filename)
 	if config.ControlPlane != (ControlPlane{Addr: "127.0.0.1:7804", Database: filepath.Join(base, "data", "control plane.db")}) {
 		t.Fatalf("control plane: %+v", config.ControlPlane)
+	}
+	if !config.Launcher.WithNode || config.Node.NodeID != "file-node" || config.Node.Token != "file-issued-token-with-32-characters" || config.Node.URL != "" {
+		t.Fatal("managed node did not use deployment credentials and defer URL selection")
 	}
 	if config.Node.GitBin != filepath.Join(base, "tools", "my git") || !reflect.DeepEqual(config.Node.Roots, []string{filepath.Join(cwd, "cli repo")}) {
 		t.Fatalf("node workspace configuration: git %q, roots %q", config.Node.GitBin, config.Node.Roots)
@@ -91,6 +99,9 @@ node:
 	if config.Node.AutoProjects {
 		t.Fatal("standalone node defaulted to automatic authorization")
 	}
+	if config.Node.NodeID != "environment-node" || config.Node.Token != "environment-token-with-32-characters" || config.Node.URL != "wss://example.test/ws" {
+		t.Fatal("standalone node did not apply environment credentials and URL")
+	}
 
 	t.Setenv("AMADEUS_DSH_HOME", "amadeus dsh home")
 	t.Setenv("AMADEUS_DSH_PROFILE", "")
@@ -110,6 +121,9 @@ func TestLoadOptionalDefaultAndExplicitPath(t *testing.T) {
 	config, err := Load(Options{Managed: true})
 	if err != nil {
 		t.Fatal(err)
+	}
+	if config.Launcher.WithNode {
+		t.Fatal("a managed launcher without credentials started a node")
 	}
 	if config.Node.Engine != "fake" || config.Node.Database != filepath.Join(cwd, ".amadeus", "amadeusd.db") {
 		t.Fatalf("default node engine or database: %s, %s", config.Node.Engine, config.Node.Database)

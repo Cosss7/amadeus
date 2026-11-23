@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
-import { randomBytes, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import type { TestContext } from 'node:test';
+import type { FixtureNode } from '../../scripts/session-fixture.ts';
 import { gitExecutable, initializeRepository } from './git.ts';
 import { fixture, freePort, json, sendNodeControl, waitFor, type RunningProcess } from './helpers.ts';
 
@@ -218,9 +219,7 @@ export async function executionFixture(t: TestContext, label: string, maxConcurr
   const port = await freePort();
   const controlDatabase = path.join(env.directory, 'control.db');
   const control = await env.startControl(port, controlDatabase);
-  const nodeId = 'execution-' + randomUUID();
-  const token = randomBytes(32).toString('hex');
-  await json(control.base, '/api/nodes/enroll', { nodeId, name: 'Execution fixture', token });
+  const { nodeId, name, token } = await json<FixtureNode>(control.base, '/api/nodes', { name: 'Execution fixture' });
   const project = await json<{ id: string }>(control.base, '/api/projects', {
     name: '执行验收项目',
     repository,
@@ -239,7 +238,7 @@ export async function executionFixture(t: TestContext, label: string, maxConcurr
       type: 'start',
       node: {
         nodeId,
-        name: 'Execution fixture',
+        name,
         token,
         url: `ws://127.0.0.1:${port}/ws/amadeusd`,
         database: nodeDatabase,

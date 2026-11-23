@@ -17,7 +17,7 @@ func TestStopReceiptNeedsProofAndSurvivesLostAckWithoutInventingResult(t *testin
 	ctx, cancel := context.WithTimeout(project.WithUser(context.Background(), user), 12*time.Second)
 	defer cancel()
 	token := strings.Repeat("s", 32)
-	if err := store.EnrollNode(ctx, "node", "Local", token, true); err != nil {
+	if err := store.EnrollNode(ctx, "node", "Local", token); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := store.CreateAgent(ctx, project.AgentInput{Name: "helper", EngineID: "fake"}); err != nil {

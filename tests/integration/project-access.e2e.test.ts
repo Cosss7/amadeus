@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
-import { openSession, provisionAccount } from '../../scripts/session-fixture.ts';
+import { openSession, provisionAccount, type FixtureNode } from '../../scripts/session-fixture.ts';
 import { fixture, freePort, ROOT, stop } from './helpers.ts';
 
 interface Project {
@@ -182,10 +182,11 @@ test('项目成员隔离目录、直达访问和重放，撤权不影响已登�
 
   const repository = path.join(env.directory, 'Alice private worktree');
   mkdirSync(repository);
+  const { nodeId } = await asAlice.json<FixtureNode>('/api/nodes', { name: 'Alice 离线节点' });
   const placed = await asAlice.json<Project>('/api/projects', {
     name: 'Alice 配置执行位置的项目',
     repository,
-    nodeId: 'offline-node',
+    nodeId,
   });
   await asAlice.json(memberEndpoint(placed), { login: 'bob' });
   await asAlice.json('/api/agents', { name: 'helper', engineId: 'fake' });

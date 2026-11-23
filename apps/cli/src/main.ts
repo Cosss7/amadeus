@@ -6,7 +6,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { deploymentConfiguration } from './config.ts';
 import { startInstanceControl, stopInstance, type InstanceControl } from './instance-control.ts';
-import { loadNodeIdentity, synchronizeProjects } from './local-node.ts';
+import { synchronizeProjects } from './local-node.ts';
 import { checkRuntimeNode, runtimeExecutables } from './runtime.ts';
 
 const ROOT = fileURLToPath(new URL('../../..', import.meta.url));
@@ -218,7 +218,6 @@ async function main(): Promise<void> {
     const nodeConfig = nodeBinary
       ? {
           ...effective.node,
-          ...loadNodeIdentity(effective.node.database),
           url: base.replace(/^http/, 'ws') + '/ws/amadeusd',
           projects: effective.node.autoProjects ? [] : effective.node.projects,
         }
@@ -246,24 +245,6 @@ async function main(): Promise<void> {
       await new Promise((resolve) => setTimeout(resolve, 50));
     }
     if (nodeConfig && nodeBinary) {
-      const enrollment = await fetch(base + '/api/nodes/enroll', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({
-          nodeId: nodeConfig.nodeId,
-          name: nodeConfig.name,
-          token: nodeConfig.token,
-          local: true,
-        }),
-        signal: AbortSignal.any([authorization.signal, AbortSignal.timeout(5000)]),
-      });
-      if (stopping) {
-        await enrollment.body?.cancel();
-        return;
-      }
-      if (!enrollment.ok) throw new Error(`Node enrollment failed (${enrollment.status}): ${await enrollment.text()}`);
-      await enrollment.body?.cancel();
-      if (stopping) return;
       const node = start(nodeBinary, ['-managed'], 'amadeusd', true);
       nodeChild = node;
       node.stdin!.write(JSON.stringify({ type: 'start', node: nodeConfig }) + '\n');

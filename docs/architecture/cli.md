@@ -8,7 +8,7 @@
 |---|---|
 | 启动器的实例 ID、PID、仓库归属、地址和私有控制通道 | 当前仓库下的 `.amadeus/instances/`，以规范化地址选取记录 |
 | 直属子进程、启动与停止进度、项目同步定时器 | 启动器进程内存 |
-| 托管节点 ID 和登记凭据 | 节点账本旁的 `<账本路径>.identity.json`，重启时复用 |
+| 托管节点 ID 和连接凭据 | 部署 YAML 的 `node` 配置，重启时复用 |
 | 长期启动设置与手动授权策略 | 默认 `.amadeus/config.yaml`，由用户维护 |
 | 自动同步的项目授权 | `amadeusd` 内存，CLI 通过私有控制通道交接 |
 
@@ -18,7 +18,7 @@
 
 `amadeus up` 在启动控制面前发布该仓库和地址的实例记录及本机控制通道。相同地址的记录发布、回收和清理通过本机锁串行。已退出启动器留下的记录可以由下一次启动回收，仍存活的记录用于确认是否已有启动器。遗留锁会报告路径，需先确认原写入者已退出再处理。[本机实例记录](../../apps/cli/src/instance-control.ts)
 
-启动器调用 Go 配置模块解析 YAML 和覆盖项，将生效值传给子进程。它先启动控制面并等待 `/health`，再以 `local:true` 登记托管节点。amadeusd 从私有 stdin 管道接收本次启动配置，通过执行连接登记并进入 ready。`--no-node` 只启动控制面。[启动与进程持有](../../apps/cli/src/main.ts) · [节点配置与授权](amadeusd/configuration.md#节点配置与授权) · [节点连接与就绪](control-plane/project-node-binding.md#连接登记与就绪)
+启动器调用 Go 配置模块解析 YAML 和覆盖项，先启动控制面并等待 `/health`。配置中已有个人节点 ID 和凭据时，amadeusd 经私有 stdin 接收启动配置，通过执行连接登记并进入 ready。没有节点凭据或指定 `--no-node` 时启动控制面，用户可登录注册节点。 [启动与进程持有](../../apps/cli/src/main.ts) · [节点配置与授权](amadeusd/configuration.md#节点配置与授权) · [节点连接与就绪](control-plane/project-node-binding.md#连接登记与就绪)
 
 ## 同步本机授权
 

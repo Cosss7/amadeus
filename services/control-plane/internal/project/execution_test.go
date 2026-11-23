@@ -12,6 +12,7 @@ import (
 
 func executionProject(t *testing.T, s *Service) (Project, p.Register) {
 	t.Helper()
+	ensureTestNode(t, s, "node")
 	project, err := s.CreateProject(testUserContext(), ProjectInput{Name: "A", Repository: "/repo", NodeID: "node"})
 	if err != nil {
 		t.Fatal(err)

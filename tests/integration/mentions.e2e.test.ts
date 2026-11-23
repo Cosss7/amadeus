@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
+import type { FixtureNode } from '../../scripts/session-fixture.ts';
 import { fixture, freePort, json, response, ROOT, stop } from './helpers.ts';
 
 interface Agent {
@@ -59,10 +60,11 @@ async function setup(base: string) {
     model: 'review-model',
     options: { maxTokens: 8192 },
   });
+  const { nodeId } = await json<FixtureNode>(base, '/api/nodes', { name: '提及验收节点' });
   const project = await json<{ id: string }>(base, '/api/projects', {
     name: '多参与者项目',
     repository: ROOT,
-    nodeId: 'offline-node',
+    nodeId,
   });
   return { primary, helper, project };
 }

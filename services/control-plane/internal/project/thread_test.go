@@ -14,11 +14,23 @@ import (
 
 func threadProject(t *testing.T, s *Service) Project {
 	t.Helper()
+	ensureTestNode(t, s, "offline")
 	project, err := s.CreateProject(testUserContext(), ProjectInput{Name: "Project A", Repository: "/repo", NodeID: "offline"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	return project
+}
+
+func ensureTestNode(t *testing.T, s *Service, id string) {
+	t.Helper()
+	ctx := testUserContext()
+	if err := s.RequireOwnedNode(ctx, id); err == nil {
+		return
+	}
+	if err := s.EnrollNode(ctx, id, id, strings.Repeat("x", 32)); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func threadInput(project Project, clientID string) CreateThreadInput {

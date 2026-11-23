@@ -65,7 +65,7 @@ test('本机开户、登录身份、单会话退出和控制面重启', async (t
   assert.equal(forgedSession.status, 200);
   assert.deepEqual(await forgedSession.json(), aliceSession.user);
 
-  const project = await api('/api/projects', post({ name: '项目', repository: ROOT, nodeId: 'offline' }, aliceHeaders));
+  const project = await api('/api/projects', post({ name: '项目' }, aliceHeaders));
   assert.equal(project.status, 201);
   const { id: projectId } = (await project.json()) as { id: string };
   const threadInput = { clientId: randomUUID(), projectId, title: 'Alice 的 Thread', body: '首条 Post' };

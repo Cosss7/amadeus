@@ -37,7 +37,9 @@ pnpm amadeus account create --login alice --display-name Alice
 
 Thread 第一次发起 Agent 工作时，节点准备独立 worktree。普通 Thread 可以直接创建和回复。节点离线或授权尚未同步时等待，失败原因显示在首 Post 下。修复仓库环境后可点击“重试准备”。准备成功后移除反馈，原 Post、草稿和排队工作保留。worktree 基于准备时已提交的 HEAD，后续复用并保留文件改动。
 
-项目可以只填名称，用于普通 Thread 协作，也可以保存远程仓库地址。创建项目时提供本地仓库绝对路径，可以为创建者启用现行 Agent 执行链路。填写本地路径后，节点留空时使用 CLI 登记的本机默认值，也可填写离线节点 ID。本机项目位于已配置 roots 内时，CLI 自动同步仓库授权。
+在要执行工作的电脑上登录 Web，打开「节点」，填写名称并下载配置。用构建产物 `amadeusd -config FILE` 在该电脑启动节点。如果节点与控制面同机，可将下载文件中的 `node` 配置并入部署 YAML，再由 `pnpm start` 托管启动。 [节点配置与授权](docs/architecture/amadeusd/configuration.md#节点配置与授权)
+
+项目可以只填名称，用于普通 Thread 协作，也可以保存远程仓库地址。创建项目时提供本地仓库绝对路径，可以为创建者启用现行 Agent 执行链路。执行节点从本人的已注册节点中选择，只有一个本人节点时可以留空。本机项目位于已配置 roots 内时，托管 CLI 自动同步仓库授权。
 
 注册引擎当前不可用时仍可保存合法配置，页面显示具体原因。引擎基础检查通过只表示节点具备对应启动条件，模型认证与实际工作在后续执行时核实。
 
@@ -58,7 +60,7 @@ pnpm format    # 格式化 Go、前端、脚本与配置
 
 长期设置放在 `.amadeus/config.yaml`，也可用 `pnpm start --config FILE` 指定。配置按默认值、YAML、环境变量、显式命令行参数依次按字段覆盖。YAML 中的相对路径以文件所在目录为基准。省略文件即可用默认配置启动 fake。
 
-默认 `.amadeus/control-plane.db` 保存账号、登录会话、Agent 注册、项目及 Thread/Post。此前使用旧版控制面数据库时，使用 `--db` 指向新路径启动并开通账号。`.amadeus/amadeusd.db` 保存节点执行账本。首次启动在账本旁生成 `.amadeus/amadeusd.db.identity.json`，重启时复用节点身份和凭据。`.amadeus/instances/` 保存本次启动器的私有记录，正常退出后移除。`pnpm clean` 只清理构建产物。
+默认 `.amadeus/control-plane.db` 保存账号、登录会话、个人节点、Agent 注册、项目及 Thread/Post。开发期数据库结构变化时，使用 `--db` 指向新路径启动并开通账号。节点执行账本由 `node.database` 指定，节点重启时复用部署 YAML 中的身份和凭据。`.amadeus/instances/` 保存本次启动器的私有记录，正常退出后移除。`pnpm clean` 只清理构建产物。
 
 Windows CLI 在 `%LOCALAPPDATA%/Amadeus/runtime/` 按仓库身份与二进制内容保存运行快照，避免运行镜像继承仓库 Low 完整性标签。启动入口与 amadeusd 检查实际执行身份，低完整性启动者收到诊断；可以用 `amadeusd.exe -check-environment` 单独检查。
 

@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
-import { randomBytes, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { test, type TestContext } from 'node:test';
+import type { FixtureNode } from '../../scripts/session-fixture.ts';
 import { git, initializeRepository } from './git.ts';
 import { fixture, freePort, json, stop, waitFor, type RunningProcess } from './helpers.ts';
 
@@ -44,9 +45,13 @@ async function environment(t: TestContext, name: string, initialize = true) {
   const head = initialize ? initializeRepository(repository) : undefined;
   const port = await freePort();
   const control = await env.startControl(port);
-  const nodeId = 'workspace-' + randomUUID();
-  const token = randomBytes(32).toString('hex');
-  await json(control.base, '/api/nodes/enroll', { nodeId, name: 'Workspace fixture', token });
+  const {
+    nodeId,
+    name: nodeName,
+    token,
+  } = await json<FixtureNode>(control.base, '/api/nodes', {
+    name: 'Workspace fixture',
+  });
   const project = await json<{ id: string }>(control.base, '/api/projects', {
     name: '隔离工作区项目',
     repository,
@@ -60,7 +65,7 @@ async function environment(t: TestContext, name: string, initialize = true) {
     JSON.stringify({
       node: {
         nodeId,
-        name: 'Workspace fixture',
+        name: nodeName,
         token,
         url: `ws://127.0.0.1:${port}/ws/amadeusd`,
         database: journal,

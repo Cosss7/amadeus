@@ -17,6 +17,12 @@ export interface NodeView {
   engines: EngineRegistration[];
 }
 
+export interface NodeRegistration {
+  nodeId: string;
+  name: string;
+  token: string;
+}
+
 export interface ProjectView {
   id: string;
   name: string;
@@ -38,7 +44,7 @@ export interface StateView {
   now: string;
   nodes: NodeView[];
   projects: ProjectView[];
-  localNodeId: string;
+  defaultNodeId: string;
 }
 
 export interface EngineView {
@@ -224,6 +230,8 @@ export function createWorkspaceAPI(lifetime: AbortSignal, onUnauthorized: () => 
   return {
     signal: lifetime,
     state: (signal?: AbortSignal) => request<StateView>('/api/state', signal ? { signal } : undefined),
+    registerNode: (name: string) =>
+      request<NodeRegistration>('/api/nodes', { method: 'POST', body: JSON.stringify({ name }) }),
     engines: (signal?: AbortSignal) => request<EngineView[]>('/api/engines', signal ? { signal } : undefined),
     agents: (signal?: AbortSignal) => request<AgentView[]>('/api/agents', signal ? { signal } : undefined),
     createAgent: (input: AgentInput) =>

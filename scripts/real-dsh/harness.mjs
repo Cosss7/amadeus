@@ -114,8 +114,6 @@ export class Harness {
     this.repository = path.join(directory, 'repository');
     this.controlDatabase = path.join(directory, 'control.db');
     this.nodeDatabase = path.join(directory, 'amadeusd.db');
-    this.token = randomBytes(32).toString('hex');
-    this.nodeId = 'real-dsh-' + randomUUID();
     this.processes = [];
     this.threads = new Set();
     this.nativeInputs = undefined;
@@ -151,7 +149,7 @@ export class Harness {
   write(name, value) {
     const text = JSON.stringify(
       value,
-      (_key, item) => (typeof item === 'string' ? item.split(this.token).join('[redacted]') : item),
+      (_key, item) => (typeof item === 'string' && this.token ? item.split(this.token).join('[redacted]') : item),
       2,
     );
     writeFileSync(path.join(this.directory, name), text + '\n', { mode: 0o600 });
@@ -206,7 +204,7 @@ export class Harness {
       this.executables[0],
       ['-resolved', '-addr', `127.0.0.1:${this.port}`, '-db', this.controlDatabase],
       this.root,
-      [this.token],
+      this.token ? [this.token] : [],
     );
     this.processes.push(this.control);
     await this.wait(
@@ -304,7 +302,9 @@ export class Harness {
       '验收用户',
     );
     ({ cookie: this.cookie } = await openSession(this.base, account));
-    await this.api('/api/nodes/enroll', { nodeId: this.nodeId, name: 'Manual real dsh acceptance', token: this.token });
+    const { nodeId, name, token } = await this.api('/api/nodes', { name: 'Manual real dsh acceptance' });
+    this.nodeId = nodeId;
+    this.token = token;
     this.project = await this.api('/api/projects', {
       name: this.scenario.name,
       repository: this.repository,
@@ -315,7 +315,7 @@ export class Harness {
       this.agents.push(await this.api('/api/agents', { ...agent, engineId: 'dsh' }));
     this.localConfig = {
       nodeId: this.nodeId,
-      name: 'Manual real dsh acceptance',
+      name,
       token: this.token,
       url: this.base.replace('http:', 'ws:') + '/ws/amadeusd',
       database: this.nodeDatabase,

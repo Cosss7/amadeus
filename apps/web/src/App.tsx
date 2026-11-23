@@ -1,5 +1,15 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import type { AgentView, EngineView, ProjectMember, ProjectView, SessionView, StateView, WorkspaceAPI } from './api.ts';
+import type {
+  AgentView,
+  EngineView,
+  NodeView,
+  ProjectMember,
+  ProjectView,
+  SessionView,
+  StateView,
+  WorkspaceAPI,
+} from './api.ts';
+import { NodeSettings, type NodeConfiguration } from './Nodes.tsx';
 import { ThreadPages } from './Threads.tsx';
 import { currentRoute, type Route } from './thread-route.ts';
 
@@ -189,7 +199,7 @@ function ProjectForm({
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const submitting = useRef(false);
-  const localNode = state.nodes.find((node) => node.id === state.localNodeId);
+  const defaultNode = state.nodes.find((node) => node.id === state.defaultNodeId);
 
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -260,7 +270,7 @@ function ProjectForm({
             list="execution-nodes"
             value={nodeId}
             disabled={!repository.trim()}
-            placeholder={localNode ? `${localNode.name}（本机）` : '本机，或填写节点 ID'}
+            placeholder={defaultNode ? `${defaultNode.name}（默认）` : '填写节点 ID'}
             autoComplete="off"
             spellCheck={false}
             onChange={(event) => setNodeId(event.target.value)}
@@ -497,6 +507,7 @@ export function App({
 }) {
   const [route, setRoute] = useState<Route>(currentRoute);
   const [directory, setDirectory] = useState<Directory | null>(null);
+  const [nodeConfiguration, setNodeConfiguration] = useState<NodeConfiguration | null>(null);
   const [connectionError, setConnectionError] = useState('');
   const revision = useRef(0);
 
@@ -505,6 +516,10 @@ export function App({
     window.addEventListener('hashchange', changePage);
     return () => window.removeEventListener('hashchange', changePage);
   }, []);
+
+  useEffect(() => {
+    if (nodeConfiguration) return () => URL.revokeObjectURL(nodeConfiguration.href);
+  }, [nodeConfiguration]);
 
   useEffect(() => {
     let active = true;
@@ -563,6 +578,17 @@ export function App({
         },
     );
   };
+  const nodeRegistered = (node: NodeView, configuration: NodeConfiguration) => {
+    revision.current++;
+    setNodeConfiguration(configuration);
+    setDirectory(
+      (current) =>
+        current && {
+          ...current,
+          state: { ...current.state, nodes: [...current.state.nodes.filter((item) => item.id !== node.id), node] },
+        },
+    );
+  };
 
   const settingsPage = route.kind === 'projects' || route.kind === 'agents' ? route.kind : null;
   const threadSection = route.kind === 'threads' || route.kind === 'newThread' || route.kind === 'thread';
@@ -582,6 +608,9 @@ export function App({
           </a>
           <a href="#agents" aria-current={settingsPage === 'agents' ? 'page' : undefined}>
             Agent
+          </a>
+          <a href="#nodes" aria-current={route.kind === 'nodes' ? 'page' : undefined}>
+            节点
           </a>
         </nav>
         <div className="account-controls">
@@ -615,6 +644,23 @@ export function App({
           agents={directory?.agents ?? []}
           nodes={directory?.state.nodes ?? null}
         />
+        {route.kind === 'nodes' && (
+          <>
+            <h1>节点</h1>
+            {directory ? (
+              <NodeSettings
+                api={api}
+                nodes={directory.state.nodes}
+                download={nodeConfiguration}
+                onRegistered={nodeRegistered}
+              />
+            ) : (
+              <p className="empty" role="status">
+                正在读取节点…
+              </p>
+            )}
+          </>
+        )}
         {settingsPage && (
           <>
             <h1>{settingsPage === 'projects' ? '项目' : 'Agent'}</h1>

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { existsSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
+import type { FixtureNode } from '../../scripts/session-fixture.ts';
 import { fixture, freePort, json, stop, waitFor } from './helpers.ts';
 
 interface State {
@@ -15,14 +16,13 @@ test('无项目的节点可上线，掉线后三秒内标记离线且配置仍�
   const control = await env.startControl(port);
   assert.deepEqual((await json<State>(control.base, '/api/state')).projects, []);
   const filename = path.join(env.directory, 'config.yaml');
-  const nodeId = 'e2e-node';
-  const token = 'offline-test-private-token-with-32-characters';
+  const { nodeId, name, token } = await json<FixtureNode>(control.base, '/api/nodes', { name: '端到端节点' });
   writeFileSync(
     filename,
     `# Independently deployed node.
 node:
   nodeId: ${nodeId}
-  name: 端到端节点
+  name: ${name}
   token: ${token}
   url: ws://127.0.0.1:${port}/ws/amadeusd
   database: "journal data.db"
@@ -31,7 +31,6 @@ node:
   projects: []
 `,
   );
-  await json(control.base, '/api/nodes/enroll', { nodeId, name: '端到端节点', token });
   const node = env.launch(env.binary('amadeusd'), ['-config', filename]);
   const online = await waitFor(async () => {
     if (node.failure()) throw node.failure();

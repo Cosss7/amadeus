@@ -13,7 +13,11 @@ func TestQueuedCancellationAPIKeepsPostAndParticipantAddress(t *testing.T) {
 	if _, err := store.CreateAgent(ctx, project.AgentInput{Name: "dsh", EngineID: "dsh"}); err != nil {
 		t.Fatal(err)
 	}
-	configured, err := store.CreateProject(ctx, project.ProjectInput{Name: "A", Repository: "/repo", NodeID: "offline"})
+	node, err := store.CreateNode(ctx, "Offline")
+	if err != nil {
+		t.Fatal(err)
+	}
+	configured, err := store.CreateProject(ctx, project.ProjectInput{Name: "A", Repository: "/repo", NodeID: node.NodeID})
 	if err != nil {
 		t.Fatal(err)
 	}

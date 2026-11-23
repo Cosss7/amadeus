@@ -3,7 +3,7 @@
 类型：产品需求
 对应用户故事：[US-001](../../vision.md#us-001)、[US-008](../../vision.md#us-008)
 
-本需求属于[同一实例中的两人协作](2026-11-20-multi-user-collaboration.md)，依赖[项目访问隔离](../implemented/2026-11-20-multi-user-project-access.md)和[个人执行节点](2026-11-23-personal-execution-nodes.md)。
+本需求属于[同一实例中的两人协作](2026-11-20-multi-user-collaboration.md)，依赖[项目访问隔离](../implemented/2026-11-20-multi-user-project-access.md)和[个人执行节点](../implemented/2026-11-23-personal-execution-nodes.md)。
 
 ## 解决的问题
 

@@ -1,13 +1,14 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { test } from 'node:test';
+import type { FixtureNode } from '../../scripts/session-fixture.ts';
 import { fixture, freePort, json, response, ROOT, stop } from './helpers.ts';
 
 interface Project {
   id: string;
   name: string;
-  repository: string;
-  nodeId: string;
+  repository?: string;
+  nodeId?: string;
   createdAt: string;
 }
 interface Author {
@@ -39,14 +40,14 @@ interface Summary extends Thread {
   lastPost: { id: string; excerpt: string; author: Author; createdAt: string };
 }
 
-const createProject = (base: string, name = 'Thread 项目') =>
-  json<Project>(base, '/api/projects', { name, repository: ROOT, nodeId: 'offline-node' });
+const createProject = (base: string, name = 'Thread 项目') => json<Project>(base, '/api/projects', { name });
 
 test('Thread 与首条 Post 同时创建，失败不残留记录，普通正文保留段落和代码', async (t) => {
   const env = fixture(t, 'thread-validation');
   const control = await env.startControl(await freePort());
   const user = { kind: 'user', id: control.user.userId, name: control.user.displayName };
-  const project = await createProject(control.base);
+  const { nodeId } = await json<FixtureNode>(control.base, '/api/nodes', { name: 'Thread 发帖验收节点' });
+  const project = await json<Project>(control.base, '/api/projects', { name: 'Thread 项目', repository: ROOT, nodeId });
   const clientId = randomUUID();
   const input = { clientId, projectId: project.id, title: '项目背景', body: '普通交流' };
   const invalid = [

@@ -21,7 +21,7 @@
 | --- | --- |
 | [账号与登录](../implemented/2026-11-20-multi-user-accounts.md) | 通过真实登录为 HTTP 请求提供用户身份，供后续需求使用。 |
 | [项目访问隔离](../implemented/2026-11-20-multi-user-project-access.md) | 依赖账号与登录。用户创建项目并添加成员，控制面据成员关系检查项目与协作记录访问。 |
-| [个人执行节点](2026-11-23-personal-execution-nodes.md) | 依赖账号与登录。用户注册个人节点，为自己的 Agent 提供可选的执行位置。 |
+| [个人执行节点](../implemented/2026-11-23-personal-execution-nodes.md) | 依赖账号与登录。用户注册个人节点，为自己的 Agent 提供可选的执行位置。 |
 | [共享 Thread 与作者](../implemented/2026-11-20-multi-user-thread-collaboration.md) | 依赖项目访问隔离，在共享项目内记录 Thread 创建者和每条 Post 的实际作者，让两名成员在同一 Thread 交流。 |
 | [个人项目目录与工作区](2026-11-23-personal-project-workspaces.md) | 依赖项目成员关系与个人节点，在目标节点上复用目录或克隆远程仓库。 |
 | [各自发起 Agent 工作](2026-11-20-multi-user-agent-work.md) | 使用 Thread 创建者的 Agent 注册、节点和本地目录，执行结果回到发起工作的 Thread。 |

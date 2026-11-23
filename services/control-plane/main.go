@@ -10,7 +10,6 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
-	"strings"
 	"syscall"
 	"time"
 
@@ -37,7 +36,6 @@ func main() {
 	resolveConfig := flag.Bool("resolve-config", false, "Resolve deployment configuration as JSON and exit")
 	resolveAuthorization := flag.Bool("resolve-authorization", false, "Resolve the local launcher's authorization settings as JSON and exit")
 	resolved := flag.Bool("resolved", false, "Start from an already resolved listen address and database path")
-	enrollConfig := flag.String("enroll-config", "", "Enroll node identity from a private deployment YAML file and exit")
 	createAccount := flag.Bool("create-account", false, "Create a Web account in the selected database and exit")
 	projectMember := flag.String("project-member", "", "Add or remove a project member in the selected database and exit")
 	projectID := flag.String("project-id", "", "Project ID for -project-member")
@@ -54,7 +52,7 @@ func main() {
 		log.Fatal("-resolved requires an already resolved -addr and -db without a config file")
 	}
 	if *createAccount && *projectMember != "" ||
-		(*createAccount || *projectMember != "") && (*resolveConfig || *resolveAuthorization || *resolved || *enrollConfig != "") {
+		(*createAccount || *projectMember != "") && (*resolveConfig || *resolveAuthorization || *resolved) {
 		log.Fatal("Local administration commands cannot be combined with another control-plane mode")
 	}
 	if !*createAccount && *displayName != "" {
@@ -130,18 +128,6 @@ func main() {
 		if err := json.NewEncoder(os.Stdout).Encode(member); err != nil {
 			log.Fatal("Could not write project member to standard output")
 		}
-		return
-	}
-	if *enrollConfig != "" {
-		deployment, err := startup.Load(startup.Options{File: *enrollConfig})
-		if err != nil {
-			log.Fatal(err)
-		}
-		node := deployment.Node
-		if err := projects.EnrollNode(context.Background(), node.NodeID, node.Name, strings.TrimSpace(node.Token), false); err != nil {
-			log.Fatal(err)
-		}
-		log.Printf("Enrolled node %s", node.NodeID)
 		return
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)

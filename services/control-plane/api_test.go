@@ -103,11 +103,14 @@ func TestNodeConnectionRequiresEnrollmentAndUsesProjectAuthorization(t *testing.
 	ctx, cancel := context.WithTimeout(project.WithUser(context.Background(), user), 5*time.Second)
 	defer cancel()
 	token := strings.Repeat("t", 32)
-	if err := store.EnrollNode(ctx, "node", "Local", token, true); err != nil {
+	if err := store.EnrollNode(ctx, "node", "Local", token); err != nil {
 		t.Fatal(err)
 	}
 	created, err := store.CreateProject(ctx, project.ProjectInput{Name: "A", Repository: "/repo"})
 	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.EnrollNode(ctx, "other", "Other", strings.Repeat("z", 32)); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := store.CreateProject(ctx, project.ProjectInput{Name: "B", Repository: "/other", NodeID: "other"}); err != nil {
@@ -161,13 +164,13 @@ func TestNodeConnectionRequiresEnrollmentAndUsesProjectAuthorization(t *testing.
 	write(conn, registration)
 	type stateView struct {
 		Snapshot
-		Projects    []project.Project `json:"projects"`
-		LocalNodeID string            `json:"localNodeId"`
+		Projects      []project.Project `json:"projects"`
+		DefaultNodeID string            `json:"defaultNodeId"`
 	}
 	var state stateView
 	for {
 		call(t, server, "GET", "/api/state", "", 200, &state)
-		if len(state.Nodes) == 1 && state.Nodes[0].Ready {
+		if len(state.Nodes) == 2 && state.Nodes[0].Ready {
 			break
 		}
 		select {
@@ -176,7 +179,7 @@ func TestNodeConnectionRequiresEnrollmentAndUsesProjectAuthorization(t *testing.
 		case <-time.After(5 * time.Millisecond):
 		}
 	}
-	if state.LocalNodeID != "node" || len(state.Nodes[0].Projects) != 1 {
+	if state.DefaultNodeID != "" || len(state.Nodes[0].Projects) != 1 {
 		t.Fatal(state)
 	}
 	var engines []engineView
@@ -199,7 +202,7 @@ func TestNodeConnectionRequiresEnrollmentAndUsesProjectAuthorization(t *testing.
 	var bobState stateView
 	call(t, server, "GET", "/api/state", "", 200, &bobState)
 	if len(bobState.Projects) != 1 || bobState.Projects[0].ID != created.ID || bobState.Projects[0].Repository != "" ||
-		len(bobState.Nodes) != 1 || len(bobState.Nodes[0].Projects) != 0 {
+		len(bobState.Nodes) != 0 {
 		t.Fatal("node registration leaked another member's local path", bobState)
 	}
 	bad := connect()

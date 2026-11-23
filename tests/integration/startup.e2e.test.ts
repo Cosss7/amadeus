@@ -1,13 +1,14 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { readFileSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
+import type { FixtureNode } from '../../scripts/session-fixture.ts';
 import { initializeRepository } from './git.ts';
-import { fixture, freePort, json, ROOT, waitFor, waitForControl, type RunningProcess } from './helpers.ts';
+import { fixture, freePort, json, ROOT, stop, waitFor, waitForControl, type RunningProcess } from './helpers.ts';
 
 interface State {
-  localNodeId: string;
+  defaultNodeId: string;
   projects: Array<{ id: string; nodeId: string }>;
   nodes: Array<{ id: string; ready: boolean; projects: Array<{ id: string; repository: string }> }>;
 }
@@ -30,9 +31,9 @@ test('统一启动与新项目授权不改注册配置，不扩大 roots，重�
   const port = await freePort();
   const base = `http://127.0.0.1:${port}`;
   const configPath = path.join(env.directory, 'deployment config.yaml');
-  const identityPath = path.join(env.directory, 'node data.db.identity.json');
+  const nodeDatabase = path.join(env.directory, 'node data.db');
   const repository = path.resolve(ROOT);
-  const config = (root: string) => `# Deployment settings remain under operator control.
+  const config = (root: string, node?: FixtureNode) => `# Deployment settings remain under operator control.
 controlPlane:
   addr: 127.0.0.1:${port}
   database: "control data.db"
@@ -40,9 +41,9 @@ node:
   database: "node data.db"
   roots:
     - ${JSON.stringify(root)}
-`;
-  const originalConfig = config(repository);
-  writeFileSync(configPath, originalConfig);
+${node ? `  nodeId: ${JSON.stringify(node.nodeId)}\n  name: ${JSON.stringify(node.name)}\n  token: ${JSON.stringify(node.token)}\n` : ''}`;
+  const unconfigured = config(repository);
+  writeFileSync(configPath, unconfigured, { mode: 0o600 });
   const start = () =>
     env.launch(process.execPath, ['apps/cli/src/main.ts', 'up', '--config', configPath, '--engine', 'fake'], {
       env: { ...process.env, AMADEUS_CONTROL_DB: undefined },
@@ -64,13 +65,23 @@ node:
     }, 'CLI readiness');
   };
   try {
+    await waitForControl(base, child);
+    await env.signIn(base, path.join(env.directory, 'control data.db'));
+    const unconfiguredState = await json<State>(base, '/api/state');
+    assert.deepEqual(unconfiguredState.nodes, []);
+    assert.equal(unconfiguredState.defaultNodeId, '');
+    assert.equal(existsSync(nodeDatabase), false);
+    assert.equal(readFileSync(configPath, 'utf8'), unconfigured);
+    const credentials = await json<FixtureNode>(base, '/api/nodes', { name: '本机执行节点' });
+    const { nodeId, token } = credentials;
+    await stopCli();
+    const originalConfig = config(repository, credentials);
+    writeFileSync(configPath, originalConfig);
+    child = start();
     const initial = await ready();
-    assert.ok(initial.localNodeId);
     assert.deepEqual(initial.projects, []);
     assert.deepEqual(await json(base, '/api/agents'), []);
-    const identity = readFileSync(identityPath);
-    const { nodeId, token } = JSON.parse(identity.toString('utf8')) as { nodeId: string; token: string };
-    assert.equal(initial.localNodeId, nodeId);
+    assert.equal(initial.defaultNodeId, nodeId);
     assert.equal(readFileSync(configPath, 'utf8'), originalConfig);
     await json(base, '/api/agents', {
       name: 'dsh',
@@ -97,18 +108,20 @@ node:
       name: 'roots 外的项目',
       repository: path.dirname(repository),
     });
+    const remoteNode = await json<FixtureNode>(base, '/api/nodes', { name: '离线执行节点' });
     const remote = await json<{ id: string }>(base, '/api/projects', {
       name: '其他节点的项目',
       repository,
-      nodeId: 'offline-remote',
+      nodeId: remoteNode.nodeId,
     });
     const redirectedPath = path.join(env.directory, 'outside-link');
     symlinkSync(path.dirname(repository), redirectedPath, 'junction');
     const redirected = await json<{ id: string }>(base, '/api/projects', {
       name: '链接指向 roots 外的项目',
       repository: redirectedPath,
+      nodeId,
     });
-    const second = await json<{ id: string }>(base, '/api/projects', { name: '第二个本机项目', repository });
+    const second = await json<{ id: string }>(base, '/api/projects', { name: '第二个本机项目', repository, nodeId });
     const candidatesURL = base + '/api/nodes/projects';
     const unauthenticated = await fetch(candidatesURL, { signal: AbortSignal.timeout(3000) });
     assert.equal(unauthenticated.status, 401);
@@ -134,8 +147,10 @@ node:
       ),
     );
     assert.equal(readFileSync(configPath, 'utf8'), originalConfig);
-    assert.deepEqual(readFileSync(identityPath), identity);
-    const narrowedConfig = config(env.directory).replace(`addr: 127.0.0.1:${port}`, 'addr: requires-a-restart');
+    const narrowedConfig = config(env.directory, credentials).replace(
+      `addr: 127.0.0.1:${port}`,
+      'addr: requires-a-restart',
+    );
     writeFileSync(configPath, narrowedConfig);
     await waitFor(async () => {
       const state = await json<State>(base, '/api/state');
@@ -146,17 +161,16 @@ node:
     await stopCli();
     assert.equal(child.child.exitCode, 0, child.log());
     assert.equal(readFileSync(configPath, 'utf8'), narrowedConfig);
-    assert.deepEqual(readFileSync(identityPath), identity);
     writeFileSync(configPath, originalConfig);
     child = start();
     const restored = await ready();
-    assert.equal(restored.localNodeId, nodeId);
+    assert.equal(restored.defaultNodeId, '');
+    assert.ok(restored.nodes.some((node) => node.id === nodeId && node.ready));
     assert.deepEqual(await json(base, '/api/agents'), registered);
     assert.deepEqual(
       restored.projects.map((project) => project.id).sort(),
       [created.id, outside.id, remote.id, redirected.id, second.id].sort(),
     );
-    assert.deepEqual(readFileSync(identityPath), identity);
     assert.equal(readFileSync(configPath, 'utf8'), originalConfig);
   } finally {
     await stopCli();
@@ -199,11 +213,21 @@ for await (const line of createInterface({ input: process.stdin })) {
 `;
   writeFileSync(firstBin, stub);
   writeFileSync(overrideBin, stub);
+  const registration = await env.startControl(await freePort());
+  let node: FixtureNode;
+  try {
+    node = await json<FixtureNode>(registration.base, '/api/nodes', { name: 'dsh fixture' });
+  } finally {
+    await stop(registration);
+  }
   const configuration = `# dsh command arguments stay separate.
 controlPlane:
   addr: 127.0.0.1:${port}
   database: control.db
 node:
+  nodeId: ${JSON.stringify(node.nodeId)}
+  name: ${JSON.stringify(node.name)}
+  token: ${JSON.stringify(node.token)}
   database: node.db
   roots: [${JSON.stringify(repository)}]
   dsh:
@@ -213,7 +237,7 @@ node:
     model: node-model
     home: sdk data
 `;
-  writeFileSync(configPath, configuration);
+  writeFileSync(configPath, configuration, { mode: 0o600 });
   const start = async (engine: string, overlay: NodeJS.ProcessEnv = {}) => {
     const child = env.launch(
       process.execPath,

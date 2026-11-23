@@ -9,17 +9,20 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
 import { instanceFile } from '../../apps/cli/src/instance-control.ts';
+import { runtimeExecutables } from '../../apps/cli/src/runtime.ts';
+import { withFixtureControl, type FixtureNode } from '../../scripts/session-fixture.ts';
 import { fixtureAccess, json } from './helpers.ts';
 
 const ROOT = fileURLToPath(new URL('../..', import.meta.url));
 const CLI = path.join(ROOT, 'apps/cli/src/main.ts');
+const EXE = process.platform === 'win32' ? '.exe' : '';
 const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
 interface Owner {
   child: ChildProcess;
   base: string;
   config: string;
-  identity: string;
+  journal: string;
   db: string;
   log: () => string;
   failure: () => Error | undefined;
@@ -67,6 +70,7 @@ function fixture(t: TestContext) {
   mkdirSync(parent, { recursive: true });
   const directory = mkdtempSync(path.join(parent, 'shutdown-test-'));
   const owners: Owner[] = [];
+  const nodes = new Map<string, FixtureNode>();
   const signIn = fixtureAccess(t);
   t.after(async () => {
     const results = await Promise.allSettled(owners.map(cleanup));
@@ -77,22 +81,38 @@ function fixture(t: TestContext) {
     assert.equal(failures.length, 0, 'isolated test instances failed to clean up');
   });
   return {
+    async configureNode(subdirectory = '') {
+      const db = path.join(directory, subdirectory, 'project data.db');
+      mkdirSync(path.dirname(db), { recursive: true });
+      const [control] = runtimeExecutables(ROOT, [path.join(ROOT, '.build', 'control-plane' + EXE)]);
+      const node = await withFixtureControl(control!, ROOT, db, async (base) => {
+        await signIn(base, db);
+        return json<FixtureNode>(base, '/api/nodes', { name: '关闭验收执行节点' });
+      });
+      nodes.set(subdirectory, node);
+      return node;
+    },
     launch(port: number, node = true, subdirectory = '') {
-      const owner = launch(path.join(directory, subdirectory), port, node, signIn);
+      const owner = launch(path.join(directory, subdirectory), port, node, signIn, nodes.get(subdirectory));
       owners.push(owner);
       return owner;
     },
   };
 }
 
-function launch(directory: string, port: number, node: boolean, signIn: ReturnType<typeof fixtureAccess>): Owner {
+function launch(
+  directory: string,
+  port: number,
+  node: boolean,
+  signIn: ReturnType<typeof fixtureAccess>,
+  credentials?: FixtureNode,
+): Owner {
   const base = `http://127.0.0.1:${port}`;
   const config = path.join(directory, 'deployment config.yaml');
   const journal = path.join(directory, 'node ledger.db');
-  const identity = journal + '.identity.json';
   const db = path.join(directory, 'project data.db');
   mkdirSync(directory, { recursive: true });
-  writeFileSync(config, '# operator-managed fixture\nnode:\n  database: "node ledger.db"\n');
+  writeFileSync(config, JSON.stringify({ node: { database: 'node ledger.db', ...credentials } }), { mode: 0o600 });
   const child = spawn(
     process.execPath,
     [
@@ -128,7 +148,7 @@ function launch(directory: string, port: number, node: boolean, signIn: ReturnTy
     child,
     base,
     config,
-    identity,
+    journal,
     db,
     log: () => log,
     failure: () => failure,
@@ -255,6 +275,7 @@ test(
   { timeout: 90_000 },
   async (t) => {
     const env = fixture(t);
+    const [node] = await Promise.all([env.configureNode('first'), env.configureNode('second')]);
     const a = env.launch(await freePort(), true, 'first');
     const b = env.launch(await freePort(), true, 'second');
     await Promise.all([ready(a), ready(b)]);
@@ -265,12 +286,10 @@ test(
     const agent = await request(a.base, '/api/agents', { name: 'dsh', engineId: 'dsh', model: 'preserved-model' });
 
     const configuration = readFileSync(a.config);
-    const identity = readFileSync(a.identity);
     const result = await down(a.base);
     assert.equal(result.code, 0, result.stderr);
     await stopped(a);
     assert.deepEqual(readFileSync(a.config), configuration, 'down should leave deployment settings read-only');
-    assert.deepEqual(readFileSync(a.identity), identity, 'down should not rewrite persistent node identity');
     assert.equal(
       (await request(b.base, '/api/state')).nodes.some((item: any) => item.online && item.ready),
       true,
@@ -278,8 +297,10 @@ test(
 
     const restarted = env.launch(Number(new URL(a.base).port), true, 'first');
     await ready(restarted);
+    const state = await request(restarted.base, '/api/state');
+    assert.equal(state.defaultNodeId, node.nodeId);
     assert.equal(
-      (await request(restarted.base, '/api/state')).projects.some((item: any) => item.id === project.id),
+      state.projects.some((item: any) => item.id === project.id),
       true,
     );
     assert.deepEqual(await request(restarted.base, '/api/agents'), [agent]);
@@ -293,10 +314,11 @@ test(
   { timeout: 60_000 },
   async (t) => {
     const env = fixture(t);
+    await env.configureNode();
     const owner = env.launch(await freePort(), false);
     await ready(owner, false);
     const metadata = await record(owner);
-    assert.equal(existsSync(owner.identity), false, 'no-node should not create a node identity');
+    assert.equal(existsSync(owner.journal), false, 'no-node should not create a node database');
     const noCredentials = await fetch(metadata.address + '/stop', { method: 'POST' });
     assert.ok([401, 403].includes(noCredentials.status), 'stop requires the private instance credentials');
     const wrongInstance = await fetch(metadata.address + '/stop', {
@@ -315,6 +337,7 @@ test(
 
 test('down during startup leaves no late control plane or node process', { timeout: 60_000 }, async (t) => {
   const env = fixture(t);
+  await env.configureNode();
   const owner = env.launch(await freePort());
   await record(owner);
   const result = await down(owner.base);

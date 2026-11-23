@@ -590,6 +590,13 @@ details[open] summary {
   margin: 14px 0 0;
   overflow-wrap: anywhere;
 }
+.node-configuration {
+  margin-top: 14px;
+  overflow-wrap: anywhere;
+}
+.node-configuration p {
+  margin-bottom: 0;
+}
 .connection-error {
   padding: 10px 0;
   margin: -12px 0 20px;
@@ -666,14 +673,16 @@ details[open] summary {
     grid-row: 2;
   }
   .projects-table td:last-child,
-  .agents-table td:nth-child(2) {
+  .agents-table td:nth-child(2),
+  .nodes-table td:nth-child(2) {
     text-align: right;
   }
   .agents-table td:nth-child(2) {
     color: var(--muted);
   }
   .agents-table td:nth-child(3),
-  .agents-table td:nth-child(4) {
+  .agents-table td:nth-child(4),
+  .nodes-table td:nth-child(3) {
     grid-column: 1 / -1;
   }
   .page-heading {

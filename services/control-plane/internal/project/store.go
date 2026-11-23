@@ -45,9 +45,9 @@ create table if not exists registered_agent (
  id text primary key, owner_id text not null, name text not null, body text not null,
  unique(owner_id,name));
 create table if not exists node_identity (
- id text primary key,name text not null,token_hash blob not null,
- is_local integer not null default 0,registration text);
-create unique index if not exists local_node on node_identity(is_local) where is_local=1;
+ id text primary key,name text not null,owner_id text not null references user_account(id),
+ token_hash blob not null,registration text);
+create index if not exists node_owner on node_identity(owner_id);
 create table if not exists thread (
  id text primary key, project_id text not null references project(id),
  owner_id text not null,client_id text not null,body text not null,

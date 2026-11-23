@@ -8,7 +8,6 @@ import (
 	"io"
 	"io/fs"
 	"log"
-	"net"
 	"net/http"
 	"slices"
 	"strings"
@@ -51,7 +50,19 @@ func newHandler(projects *project.Service, hub *Hub, static fs.FS) http.Handler 
 		mux.HandleFunc(pattern, accounts.requireUser(handler))
 	}
 	userRoute("GET /api/state", a.state)
-	userRoute("GET /api/engines", func(w http.ResponseWriter, r *http.Request) { writeJSON(w, a.engines()) })
+	userRoute("GET /api/engines", func(w http.ResponseWriter, r *http.Request) {
+		snapshot, err := a.ownedNodeSnapshot(r.Context())
+		a.reply(w, engineViews(snapshot.Nodes), err, 200)
+	})
+	userRoute("GET /api/nodes", func(w http.ResponseWriter, r *http.Request) {
+		snapshot, err := a.ownedNodeSnapshot(r.Context())
+		for i := range snapshot.Nodes {
+			snapshot.Nodes[i].Projects = []p.ProjectAuthorization{}
+		}
+		a.reply(w, snapshot.Nodes, err, 200)
+	})
+	userRoute("GET /api/nodes/{id}", a.ownedNode)
+	userRoute("POST /api/nodes", a.createNode)
 	userRoute("GET /api/agents", func(w http.ResponseWriter, r *http.Request) {
 		v, err := projects.Agents(r.Context())
 		a.reply(w, v, err, 200)
@@ -142,7 +153,6 @@ func newHandler(projects *project.Service, hub *Hub, static fs.FS) http.Handler 
 		work, err := projects.StopWork(r.Context(), r.PathValue("id"), r.PathValue("workId"))
 		a.reply(w, work, err, 200)
 	})
-	mux.HandleFunc("POST /api/nodes/enroll", a.enrollNode)
 	mux.HandleFunc("GET /api/nodes/projects", a.nodeProjects)
 	mux.HandleFunc("GET /ws/amadeusd", a.serveExecution)
 	mux.HandleFunc("GET /api/", func(w http.ResponseWriter, r *http.Request) { writeError(w, 404, "not_found", "API 不存在") })
@@ -156,12 +166,15 @@ func (a *API) state(w http.ResponseWriter, r *http.Request) {
 		a.reply(w, nil, err, 200)
 		return
 	}
-	local, err := a.projects.LocalNodeID(r.Context())
+	snapshot, err := a.ownedNodeSnapshot(r.Context())
 	if err != nil {
 		a.reply(w, nil, err, 200)
 		return
 	}
-	snapshot := a.hub.Snapshot()
+	defaultNodeID := ""
+	if len(snapshot.Nodes) == 1 {
+		defaultNodeID = snapshot.Nodes[0].ID
+	}
 	localProjects := make(map[string]project.Project, len(projects))
 	for _, project := range projects {
 		if project.Repository != "" {
@@ -177,9 +190,46 @@ func (a *API) state(w http.ResponseWriter, r *http.Request) {
 	}
 	a.reply(w, struct {
 		Snapshot
-		Projects    []project.Project `json:"projects"`
-		LocalNodeID string            `json:"localNodeId"`
-	}{snapshot, projects, local}, nil, 200)
+		Projects      []project.Project `json:"projects"`
+		DefaultNodeID string            `json:"defaultNodeId"`
+	}{snapshot, projects, defaultNodeID}, nil, 200)
+}
+
+func (a *API) ownedNodeSnapshot(ctx context.Context) (Snapshot, error) {
+	nodes, err := a.projects.OwnedNodeIdentities(ctx)
+	if err != nil {
+		return Snapshot{}, err
+	}
+	snapshot := a.hub.Snapshot()
+	byID := make(map[string]NodeView, len(snapshot.Nodes))
+	for _, node := range snapshot.Nodes {
+		byID[node.ID] = node
+	}
+	snapshot.Nodes = make([]NodeView, 0, len(nodes))
+	for _, node := range nodes {
+		view, connected := byID[node.ID]
+		if !connected {
+			view = NodeView{ID: node.ID, Name: node.Name, Projects: []p.ProjectAuthorization{}, Engines: []p.EngineRegistration{}}
+		}
+		snapshot.Nodes = append(snapshot.Nodes, view)
+	}
+	return snapshot, nil
+}
+
+func (a *API) ownedNode(w http.ResponseWriter, r *http.Request) {
+	snapshot, err := a.ownedNodeSnapshot(r.Context())
+	if err != nil {
+		a.reply(w, nil, err, 200)
+		return
+	}
+	for _, node := range snapshot.Nodes {
+		if node.ID == r.PathValue("id") {
+			node.Projects = []p.ProjectAuthorization{}
+			a.reply(w, node, nil, 200)
+			return
+		}
+	}
+	writeError(w, 404, "not_found", "执行节点不存在")
 }
 
 type engineView struct {
@@ -189,11 +239,11 @@ type engineView struct {
 	Reason      string `json:"reason"`
 }
 
-func (a *API) engines() []engineView {
+func engineViews(nodes []NodeView) []engineView {
 	views := []engineView{}
 	for _, id := range []string{"dsh", "fake"} {
 		view := engineView{ID: id, DefaultName: id, Reason: "尚未连接执行节点"}
-		for _, node := range a.hub.Snapshot().Nodes {
+		for _, node := range nodes {
 			if !node.Ready {
 				continue
 			}
@@ -239,33 +289,22 @@ func (a *API) nodeProjects(w http.ResponseWriter, r *http.Request) {
 	a.reply(w, projects, err, 200)
 }
 
-func (a *API) enrollNode(w http.ResponseWriter, r *http.Request) {
-	host, _, err := net.SplitHostPort(r.RemoteAddr)
-	if err != nil || !net.ParseIP(host).IsLoopback() {
-		writeError(w, 403, "local_administration_required", "请在控制面主机登记节点")
-		return
-	}
+func (a *API) createNode(w http.ResponseWriter, r *http.Request) {
 	var input struct {
-		NodeID string `json:"nodeId"`
-		Name   string `json:"name"`
-		Token  string `json:"token"`
-		Local  bool   `json:"local,omitempty"`
+		Name string `json:"name"`
 	}
 	if !decodeBody(w, r, &input) {
 		return
 	}
-	err = a.projects.EnrollNode(r.Context(), input.NodeID, input.Name, input.Token, input.Local)
+	credentials, err := a.projects.CreateNode(r.Context(), input.Name)
 	if err == nil {
 		a.hub.mu.Lock()
-		node := a.hub.nodes[input.NodeID]
-		if node == nil {
-			node = &Node{ID: input.NodeID}
-			a.hub.nodes[input.NodeID] = node
+		if a.hub.nodes[credentials.NodeID] == nil {
+			a.hub.nodes[credentials.NodeID] = &Node{ID: credentials.NodeID, Name: credentials.Name}
 		}
-		node.Name = input.Name
 		a.hub.mu.Unlock()
 	}
-	a.reply(w, map[string]bool{"enrolled": err == nil}, err, 200)
+	a.reply(w, credentials, err, 201)
 }
 
 func (a *API) reply(w http.ResponseWriter, value any, err error, status int) {

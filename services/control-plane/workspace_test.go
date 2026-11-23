@@ -17,7 +17,7 @@ func TestWorkspaceConnectionPersistsResultsBeforeAcknowledgement(t *testing.T) {
 	ctx, cancel := context.WithTimeout(project.WithUser(context.Background(), user), 8*time.Second)
 	defer cancel()
 	token := strings.Repeat("t", 32)
-	if err := store.EnrollNode(ctx, "node", "Local", token, true); err != nil {
+	if err := store.EnrollNode(ctx, "node", "Local", token); err != nil {
 		t.Fatal(err)
 	}
 	created, err := store.CreateProject(ctx, project.ProjectInput{Name: "A", Repository: "/repo"})

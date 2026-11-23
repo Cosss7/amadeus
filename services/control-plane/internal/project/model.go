@@ -46,9 +46,14 @@ type ProjectMember struct {
 }
 
 type NodeIdentity struct {
-	ID    string `json:"id"`
-	Name  string `json:"name"`
-	Local bool   `json:"local"`
+	ID   string
+	Name string
+}
+
+type NodeCredentials struct {
+	NodeID string `json:"nodeId"`
+	Name   string `json:"name"`
+	Token  string `json:"token"`
 }
 
 type Author struct {
