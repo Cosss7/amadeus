@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent, type RefObject } from 'react';
 import Markdown from 'react-markdown';
 import {
+  APIError,
   type AgentView,
   type NodeView,
   type ParticipantView,
@@ -112,8 +113,10 @@ function WorkspaceFeedback({
 }
 
 function queuedWorkLabel(work: WorkView, detail: ThreadDetail, nodes: NodeView[] | null) {
-  if (nodes !== null && !nodes.find((node) => node.id === detail.project.nodeId)?.online) return '等待执行节点连接';
-  if (detail.workspace.state !== 'ready') return '等待工作区准备';
+  const workspace = detail.workspace;
+  if (workspace && nodes !== null && !nodes.find((node) => node.id === workspace.nodeId)?.online)
+    return '等待执行节点连接';
+  if (workspace && workspace.state !== 'ready') return '等待工作区准备';
   const earlierWork = detail.posts.some((post) => {
     const earlier = post.work;
     return (
@@ -129,12 +132,14 @@ function queuedWorkLabel(work: WorkView, detail: ThreadDetail, nodes: NodeView[]
 
 function WorkFeedback({
   work,
+  canManage,
   queuedLabel,
   nodeOnline,
   onCancel,
   onStop,
 }: {
   work: WorkView;
+  canManage: boolean;
   queuedLabel: string;
   nodeOnline: boolean | null;
   onCancel: (workId: string) => Promise<void>;
@@ -179,7 +184,7 @@ function WorkFeedback({
         {work.participantName} {label}
         {work.state === 'failed' && work.failure?.message ? `：${work.failure.message}` : ''}
       </span>
-      {work.state === 'queued' && (
+      {canManage && work.state === 'queued' && (
         <button
           type="button"
           disabled={pending}
@@ -189,7 +194,7 @@ function WorkFeedback({
           {pending ? '取消中…' : '取消'}
         </button>
       )}
-      {work.canStop && work.state !== 'queued' && work.state !== 'stopping' && (
+      {canManage && work.canStop && work.state !== 'queued' && work.state !== 'stopping' && (
         <button
           type="button"
           disabled={pending}
@@ -366,6 +371,7 @@ function NewThread({
 }) {
   const submitting = useRef(false);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const project = projects.find((item) => item.id === draft.projectId);
   const edit = (key: 'title' | 'projectId' | 'body', value: string) =>
     updateDraft((current) => ({ ...current, [key]: value, version: current.version + 1, clientId: null, error: '' }));
   const submit = async (event: FormEvent<HTMLFormElement>) => {
@@ -432,12 +438,14 @@ function NewThread({
           )}
           <div className="post-label-row">
             <label htmlFor="thread-body">首条 Post</label>
-            <MentionPicker
-              agents={agents}
-              body={draft.body}
-              textareaRef={textareaRef}
-              onInsert={(body) => edit('body', body)}
-            />
+            {project?.repository && (
+              <MentionPicker
+                agents={agents}
+                body={draft.body}
+                textareaRef={textareaRef}
+                onInsert={(body) => edit('body', body)}
+              />
+            )}
           </div>
           <textarea
             ref={textareaRef}
@@ -465,6 +473,7 @@ function NewThread({
 function ThreadPage({
   api,
   id,
+  userId,
   agents,
   nodes,
   draft,
@@ -472,6 +481,7 @@ function ThreadPage({
 }: {
   api: WorkspaceAPI;
   id: string;
+  userId: string;
   agents: AgentView[];
   nodes: NodeView[] | null;
   draft: PostDraft;
@@ -503,12 +513,17 @@ function ThreadPage({
         const next = await api.thread(id, requestController.signal);
         if (alive && request === latestRequest && startedAtRevision === revision.current) {
           setDetail((current) =>
-            current ? { ...next, workspace: newerWorkspace(current.workspace, next.workspace) } : next,
+            current?.workspace && next.workspace
+              ? { ...next, workspace: newerWorkspace(current.workspace, next.workspace) }
+              : next,
           );
           setError('');
         }
       } catch (cause) {
-        if (alive && request === latestRequest && startedAtRevision === revision.current) setError(message(cause));
+        if (alive && request === latestRequest && startedAtRevision === revision.current) {
+          if (cause instanceof APIError && cause.status === 404) setDetail(null);
+          setError(message(cause));
+        }
       } finally {
         clearTimeout(timeout);
         requestController.abort();
@@ -573,8 +588,10 @@ function ThreadPage({
     const workspace = await api.retryWorkspace(id, commandId);
     if (active.current) {
       revision.current++;
-      setDetail(
-        (current) => current && { ...current, workspace: newerWorkspace(current.workspace, workspace, commandId) },
+      setDetail((current) =>
+        current?.workspace
+          ? { ...current, workspace: newerWorkspace(current.workspace, workspace, commandId) }
+          : current,
       );
       refresh.current();
     }
@@ -608,6 +625,8 @@ function ThreadPage({
     }
   };
 
+  const workspace = detail?.workspace;
+  const nodeOnline = workspace && nodes ? (nodes.find((node) => node.id === workspace.nodeId)?.online ?? false) : null;
   return (
     <div className="thread-container">
       <a className="back-link" href="#threads">
@@ -640,16 +659,15 @@ function ThreadPage({
                 <div className="post-body">
                   <Markdown skipHtml>{post.body}</Markdown>
                 </div>
-                {index === 0 && (
-                  <WorkspaceFeedback workspace={detail.workspace} nodes={nodes} onRetry={retryWorkspace} />
+                {index === 0 && workspace && (
+                  <WorkspaceFeedback workspace={workspace} nodes={nodes} onRetry={retryWorkspace} />
                 )}
                 {post.work && (
                   <WorkFeedback
                     work={post.work}
+                    canManage={post.work.initiatorId === userId}
                     queuedLabel={queuedWorkLabel(post.work, detail, nodes)}
-                    nodeOnline={
-                      nodes ? (nodes.find((node) => node.id === detail.project.nodeId)?.online ?? false) : null
-                    }
+                    nodeOnline={nodeOnline}
                     onCancel={(workId) => changeWork(workId, 'cancel')}
                     onStop={(workId) => changeWork(workId, 'stop')}
                   />
@@ -660,21 +678,23 @@ function ThreadPage({
           <form className="post-composer" onSubmit={(event) => void submit(event)}>
             <div className="post-label-row">
               <label htmlFor="post-body">回复</label>
-              <MentionPicker
-                agents={agents}
-                participants={detail.participants}
-                body={draft.body}
-                textareaRef={textareaRef}
-                onInsert={(body) =>
-                  updateDraft((current) => ({
-                    ...current,
-                    body,
-                    version: current.version + 1,
-                    clientId: null,
-                    error: '',
-                  }))
-                }
-              />
+              {workspace && detail.thread.creatorId === userId && (
+                <MentionPicker
+                  agents={agents}
+                  participants={detail.participants}
+                  body={draft.body}
+                  textareaRef={textareaRef}
+                  onInsert={(body) =>
+                    updateDraft((current) => ({
+                      ...current,
+                      body,
+                      version: current.version + 1,
+                      clientId: null,
+                      error: '',
+                    }))
+                  }
+                />
+              )}
             </div>
             <textarea
               ref={textareaRef}
@@ -713,12 +733,14 @@ function ThreadPage({
 
 export function ThreadPages({
   api,
+  userId,
   route,
   projects,
   agents,
   nodes,
 }: {
   api: WorkspaceAPI;
+  userId: string;
   route: Route;
   projects: ProjectView[];
   agents: AgentView[];
@@ -747,6 +769,7 @@ export function ThreadPages({
         api={api}
         key={id}
         id={id}
+        userId={userId}
         agents={agents}
         nodes={nodes}
         draft={postDrafts[id] ?? emptyDraft}

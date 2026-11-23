@@ -68,13 +68,20 @@ export async function collaborationRegression(browser) {
   await wait(
     () =>
       evaluate(
-        `Array.from(document.querySelectorAll('#thread-project option')).some(option => option.value === ${JSON.stringify(project.id)}) && Array.from(document.querySelectorAll('.mention-picker option')).some(option => option.value === ${JSON.stringify('agent:' + agents.helper.id)})`,
+        `Array.from(document.querySelectorAll('#thread-project option')).some(option => option.value === ${JSON.stringify(project.id)})`,
       ),
-    'new Thread project and registered Agent',
+    'new Thread project',
   );
   const title = '浏览器回归：邀请和会话接续';
   await fill('#thread-title', title);
   await select('#thread-project', project.id);
+  await wait(
+    () =>
+      evaluate(
+        `Array.from(document.querySelectorAll('.mention-picker option')).some(option => option.value === ${JSON.stringify('agent:' + agents.helper.id)})`,
+      ),
+    'registered Agent for the selected project',
+  );
   const markdown =
     '联系 dev@example.com，保留普通项目背景。\n\n- 一起阅读 Thread\n- 继续原会话\n\n```js\nconst mention = "@waiting";\n```\n\n';
   await fill('#thread-body', markdown);

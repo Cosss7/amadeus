@@ -99,8 +99,8 @@ func TestRegistryAPIRejectsInvalidWritesWithoutChangingRecords(t *testing.T) {
 }
 
 func TestNodeConnectionRequiresEnrollmentAndUsesProjectAuthorization(t *testing.T) {
-	store, server, _ := testAPI(t)
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	store, server, user := testAPI(t)
+	ctx, cancel := context.WithTimeout(project.WithUser(context.Background(), user), 5*time.Second)
 	defer cancel()
 	token := strings.Repeat("t", 32)
 	if err := store.EnrollNode(ctx, "node", "Local", token, true); err != nil {
@@ -159,10 +159,12 @@ func TestNodeConnectionRequiresEnrollmentAndUsesProjectAuthorization(t *testing.
 	registration := p.Register{NodeID: "node", Name: "Local", Version: "test", MaxConcurrent: 1, Projects: []p.ProjectAuthorization{{ID: created.ID, Repository: created.Repository}}, Engines: []p.EngineRegistration{{ID: "dsh", Available: true, Capabilities: p.Capabilities{Interrupt: p.InterruptNone}}}}
 	conn := connect()
 	write(conn, registration)
-	var state struct {
+	type stateView struct {
 		Snapshot
-		LocalNodeID string `json:"localNodeId"`
+		Projects    []project.Project `json:"projects"`
+		LocalNodeID string            `json:"localNodeId"`
 	}
+	var state stateView
 	for {
 		call(t, server, "GET", "/api/state", "", 200, &state)
 		if len(state.Nodes) == 1 && state.Nodes[0].Ready {
@@ -181,6 +183,24 @@ func TestNodeConnectionRequiresEnrollmentAndUsesProjectAuthorization(t *testing.
 	call(t, server, "GET", "/api/engines", "", 200, &engines)
 	if len(engines) != 2 || !engines[0].Available {
 		t.Fatal(engines)
+	}
+	bob, err := store.CreateAccount(ctx, "bob", "Bob")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.AddProjectMember(ctx, created.ID, bob.Login); err != nil {
+		t.Fatal(err)
+	}
+	credentials, err := json.Marshal(map[string]string{"login": bob.Login, "password": bob.Password})
+	if err != nil {
+		t.Fatal(err)
+	}
+	call(t, server, "POST", "/api/session", string(credentials), 200, nil)
+	var bobState stateView
+	call(t, server, "GET", "/api/state", "", 200, &bobState)
+	if len(bobState.Projects) != 1 || bobState.Projects[0].ID != created.ID || bobState.Projects[0].Repository != "" ||
+		len(bobState.Nodes) != 1 || len(bobState.Nodes[0].Projects) != 0 {
+		t.Fatal("node registration leaked another member's local path", bobState)
 	}
 	bad := connect()
 	registration.Projects[0].Repository = "/another"

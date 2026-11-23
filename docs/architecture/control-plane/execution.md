@@ -42,7 +42,9 @@ completed 的原始 output 通过与用户发帖相同的 [Post 发布规则](th
 
 `CancelQueuedWork` 与领取使用同一事务，只取消仍为 queued 且没有节点或 Thread 占用的 Work。取消保留触发 Post、参与者和 Session。重复取消返回原状态。
 
-用户操作通过 `POST /api/threads/{id}/works/{workId}/cancel` 或 `POST /api/threads/{id}/works/{workId}/stop` 提交空 JSON 对象。两个入口都检查 Work 属于当前 Thread，并返回该 Work 的状态。
+用户操作通过 `POST /api/threads/{id}/works/{workId}/cancel` 或 `POST /api/threads/{id}/works/{workId}/stop` 提交空 JSON 对象。两个入口都检查项目成员关系、Work 是否属于当前 Thread 以及当前用户是否为发起人。
+
+[移除项目成员](project-node-binding.md#项目成员)时，控制面在同一事务取消未发送的工作，并对已派发的在途工作保存停止请求。相关 Work 标记访问撤销，原节点可继续回传执行和停止证据。撤销后到达的 Agent 内容无法发布为正式 Post。
 
 `StopWork` 对当前占用的 Work 保存 stopId 和 WorkStop，冻结原 Run、Execution、已知实例和独立 Cancel 命令。重复操作沿用该记录。尚未标记发送的 Run 可在控制面结算。已发送且缺少可靠停止证据时保留占用并进入 stopping。停止清除待修正标记并阻止后续领取或发送。
 

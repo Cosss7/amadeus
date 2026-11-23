@@ -17,7 +17,8 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-const schemaVersion = 11
+// Keep the initial version until a release decision. Recreate development databases after schema changes.
+const schemaVersion = 1
 const applicationID = 0x414d4144
 const accountSessionsTable = "account_session"
 const schema = `
@@ -31,7 +32,15 @@ create table if not exists user_account (
 create table if not exists ` + accountSessionsTable + ` (
  token text primary key not null, data blob not null, expiry real not null);
 create index if not exists account_session_expiry on ` + accountSessionsTable + `(expiry);
-create table if not exists project (id text primary key, name text not null, body text not null);
+create table if not exists project (
+ id text primary key, name text not null, creator_id text not null references user_account(id), body text not null);
+create table if not exists project_execution_location (
+ project_id text primary key not null references project(id), node_id text not null, repository text not null);
+create index if not exists project_execution_location_node on project_execution_location(node_id);
+create table if not exists project_member (
+ project_id text not null references project(id), user_id text not null references user_account(id),
+ primary key(project_id,user_id));
+create index if not exists project_member_user on project_member(user_id,project_id);
 create table if not exists registered_agent (
  id text primary key, owner_id text not null, name text not null, body text not null,
  unique(owner_id,name));

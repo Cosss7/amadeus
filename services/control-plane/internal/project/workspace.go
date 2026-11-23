@@ -44,15 +44,22 @@ func saveWorkspace(ctx context.Context, tx *sql.Tx, workspace Workspace) error {
 // retry, including after another attempt fails, cannot start a third attempt.
 func (s *Service) RetryWorkspace(ctx context.Context, threadID string, input RetryWorkspaceInput) (Workspace, error) {
 	var workspace Workspace
+	user, err := requestUser(ctx)
+	if err != nil {
+		return workspace, err
+	}
 	input.CommandID = strings.TrimSpace(input.CommandID)
 	if input.CommandID == "" {
 		return workspace, problem("invalid_argument", "重试必须指定当前准备请求")
 	}
-	err := s.change(ctx, func(tx *sql.Tx) error {
-		if _, err := one[Thread](ctx, tx, "select body from thread where id=?", threadID); err != nil {
+	err = s.change(ctx, func(tx *sql.Tx) error {
+		thread, err := memberThread(ctx, tx, threadID, user.ID)
+		if err != nil {
 			return err
 		}
-		var err error
+		if thread.CreatorID != user.ID {
+			return problem("forbidden", "只有工作区所属成员可以重试准备")
+		}
 		workspace, err = one[Workspace](ctx, tx, "select body from workspace where thread_id=?", threadID)
 		if err != nil {
 			return err
@@ -80,7 +87,10 @@ func (s *Service) RetryWorkspace(ctx context.Context, threadID string, input Ret
 // PendingWorkspaceRequests only exposes the authenticated node's current grants.
 // A newly saved project can wait for the CLI authorization sync without failing.
 func (s *Service) PendingWorkspaceRequests(ctx context.Context, registration p.Register) ([]p.PrepareWorkspace, error) {
-	workspaces, err := many[Workspace](ctx, s.db, "select body from workspace where node_id=? and state in ('queued','preparing') order by rowid", registration.NodeID)
+	workspaces, err := many[Workspace](ctx, s.db, `select workspace.body from workspace
+ join thread on thread.id=workspace.thread_id join project_member
+ on project_member.project_id=thread.project_id and project_member.user_id=thread.owner_id
+ where workspace.node_id=? and workspace.state in ('queued','preparing') order by workspace.rowid`, registration.NodeID)
 	if err != nil {
 		return nil, err
 	}
@@ -104,6 +114,15 @@ func (s *Service) MarkWorkspaceDispatched(ctx context.Context, request p.Prepare
 			return err
 		}
 		if workspaceRequest(workspace) != request || (workspace.State != "queued" && workspace.State != "preparing") {
+			return nil
+		}
+		var allowed bool
+		if err := tx.QueryRowContext(ctx, `select exists(select 1 from thread join project_member
+ on project_member.project_id=thread.project_id and project_member.user_id=thread.owner_id where thread.id=?)`,
+			workspace.ThreadID).Scan(&allowed); err != nil {
+			return err
+		}
+		if !allowed {
 			return nil
 		}
 		if _, err := tx.ExecContext(ctx, "update workspace_attempt set dispatched=1 where command_id=?", request.CommandID); err != nil {

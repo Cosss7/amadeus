@@ -19,6 +19,10 @@ func testStore(t *testing.T, filename string) *Service {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { s.Close() })
+	if _, err := s.db.Exec(`insert into user_account(id,login,display_name,password_salt,password_hash,password_memory,password_iterations,password_parallelism)
+ values(?,?,?,zeroblob(16),zeroblob(32),1,1,1) on conflict(id) do nothing`, testUser.ID, testUser.ID, testUser.DisplayName); err != nil {
+		t.Fatal(err)
+	}
 	return s
 }
 

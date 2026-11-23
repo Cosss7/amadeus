@@ -7,11 +7,13 @@ import (
 )
 
 type Project struct {
-	ID         string `json:"id"`
-	Name       string `json:"name"`
-	Repository string `json:"repository"`
-	NodeID     string `json:"nodeId"`
-	CreatedAt  string `json:"createdAt"`
+	ID               string `json:"id"`
+	Name             string `json:"name"`
+	CreatorID        string `json:"creatorId"`
+	RemoteRepository string `json:"remoteRepository,omitempty"`
+	Repository       string `json:"repository,omitempty"`
+	NodeID           string `json:"nodeId,omitempty"`
+	CreatedAt        string `json:"createdAt"`
 }
 
 type RegisteredAgent struct {
@@ -32,9 +34,15 @@ type AgentInput struct {
 }
 
 type ProjectInput struct {
-	Name       string `json:"name"`
-	Repository string `json:"repository"`
-	NodeID     string `json:"nodeId,omitempty"`
+	Name             string `json:"name"`
+	RemoteRepository string `json:"remoteRepository,omitempty"`
+	Repository       string `json:"repository,omitempty"`
+	NodeID           string `json:"nodeId,omitempty"`
+}
+
+type ProjectMember struct {
+	User
+	Login string `json:"login"`
 }
 
 type NodeIdentity struct {
@@ -91,6 +99,7 @@ type Work struct {
 	ID                 string     `json:"id"`
 	ThreadID           string     `json:"threadId"`
 	PostID             string     `json:"postId"`
+	InitiatorID        string     `json:"initiatorId"`
 	ParticipantID      string     `json:"participantId"`
 	ParticipantName    string     `json:"participantName"`
 	SessionID          string     `json:"sessionId"`
@@ -101,6 +110,7 @@ type Work struct {
 	PendingFeedbackFor string     `json:"pendingFeedbackFor,omitempty"`
 	StopID             string     `json:"stopId,omitempty"`
 	CanStop            bool       `json:"canStop,omitempty"`
+	AccessRevoked      bool       `json:"accessRevoked,omitempty"`
 }
 
 type Run struct {
@@ -151,6 +161,7 @@ type WorkStop struct {
 type Thread struct {
 	ID        string `json:"id"`
 	ProjectID string `json:"projectId"`
+	CreatorID string `json:"creatorId"`
 	Title     string `json:"title"`
 	CreatedAt string `json:"createdAt"`
 }
@@ -173,7 +184,7 @@ type ThreadDetail struct {
 	Project      Project       `json:"project"`
 	Posts        []Post        `json:"posts"`
 	Participants []Participant `json:"participants"`
-	Workspace    Workspace     `json:"workspace"`
+	Workspace    Workspace     `json:"workspace,omitzero"`
 }
 
 type Workspace struct {

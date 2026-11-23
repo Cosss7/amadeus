@@ -3,7 +3,7 @@
 类型：产品需求
 对应用户故事：[US-007](../../vision.md#us-007)、[US-008](../../vision.md#us-008)
 
-本需求属于[同一实例中的两人协作](2026-11-20-multi-user-collaboration.md)，依赖[项目访问隔离](2026-11-20-multi-user-project-access.md)提供的账号身份和项目成员授权。
+本需求属于[同一实例中的两人协作](2026-11-20-multi-user-collaboration.md)，依赖[项目访问隔离](../implemented/2026-11-20-multi-user-project-access.md)提供的账号身份和项目成员授权。
 
 ## 解决的问题
 

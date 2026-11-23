@@ -76,6 +76,8 @@ func (s *Service) ClaimNextRun(ctx context.Context, registration p.Register) (*R
 			return nil
 		}
 		works, err := many[Work](ctx, tx, `select work.body from work join workspace on workspace.thread_id=work.thread_id
+ join thread on thread.id=work.thread_id join project_member
+ on project_member.project_id=thread.project_id and project_member.user_id=thread.owner_id
  where workspace.state='ready' and workspace.node_id=? and work.stop_id='' and (
  (work.state='queued' and not exists(select 1 from execution_run where execution_run.thread_id=work.thread_id and thread_held=1)
  and not exists(select 1 from work earlier where earlier.thread_id=work.thread_id and earlier.sequence<work.sequence and earlier.state='queued'))
@@ -85,11 +87,14 @@ func (s *Service) ClaimNextRun(ctx context.Context, registration p.Register) (*R
 			return err
 		}
 		for _, work := range works {
+			if work.AccessRevoked {
+				continue
+			}
 			thread, err := one[Thread](ctx, tx, "select body from thread where id=?", work.ThreadID)
 			if err != nil {
 				return err
 			}
-			project, err := one[Project](ctx, tx, "select body from project where id=?", thread.ProjectID)
+			project, err := loadProject(ctx, tx, thread.ProjectID)
 			if err != nil {
 				return err
 			}
@@ -239,7 +244,7 @@ func (s *Service) MarkRunDispatched(ctx context.Context, runID string) (bool, er
 		if err != nil {
 			return err
 		}
-		if work.StopID != "" {
+		if work.StopID != "" || work.AccessRevoked {
 			return nil
 		}
 		if !run.Sent {

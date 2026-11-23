@@ -1,0 +1,212 @@
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { mkdirSync } from 'node:fs';
+import path from 'node:path';
+import { test } from 'node:test';
+import { openSession, provisionAccount } from '../../scripts/session-fixture.ts';
+import { fixture, freePort, ROOT, stop } from './helpers.ts';
+
+interface Project {
+  id: string;
+  creatorId: string;
+  name: string;
+  remoteRepository?: string;
+  repository?: string;
+  nodeId?: string;
+}
+
+interface Post {
+  id: string;
+  body: string;
+  author: { id: string; name: string };
+  work?: { id: string; state: string };
+}
+
+interface Thread {
+  id: string;
+  creatorId: string;
+  projectId: string;
+}
+
+interface Detail {
+  thread: Thread;
+  project: Project;
+  posts: Post[];
+  workspace?: { commandId: string };
+}
+
+test('项目成员隔离目录、直达访问和重放，撤权不影响已登录会话', async (t) => {
+  const env = fixture(t, 'project-access');
+  const port = await freePort();
+  const database = path.join(env.directory, 'control data.db');
+  const control = await env.startAnonymousControl(port, database);
+  const provision = (login: string, displayName: string) =>
+    provisionAccount(env.binary('control-plane'), ROOT, database, login, displayName);
+  const alice = provision('alice', 'Alice');
+  const bob = provision('bob', 'Bob');
+
+  const client = async (account: typeof alice) => {
+    const { cookie } = await openSession(control.base, account);
+    const request = (endpoint: string, body?: object) =>
+      fetch(control.base + endpoint, {
+        headers: { cookie, ...(body === undefined ? {} : { 'content-type': 'application/json' }) },
+        ...(body === undefined ? {} : { method: 'POST', body: JSON.stringify(body) }),
+        signal: AbortSignal.timeout(5000),
+      });
+    return {
+      async json<T>(endpoint: string, body?: object): Promise<T> {
+        const result = await request(endpoint, body);
+        const payload = await result.text();
+        assert.ok(result.ok, `${endpoint}: ${result.status} ${payload}`);
+        return JSON.parse(payload) as T;
+      },
+      async expectStatus(endpoint: string, status: number, body?: object) {
+        const result = await request(endpoint, body);
+        assert.equal(result.status, status, `${endpoint}: ${await result.text()}`);
+      },
+    };
+  };
+  const [asAlice, asBob] = await Promise.all([client(alice), client(bob)]);
+  const member = ({ userId, login, displayName }: typeof alice) => ({ userId, login, displayName });
+  const memberEndpoint = (project: Project) => `/api/projects/${project.id}/members`;
+  const details = ({ thread }: Detail) => `/api/threads/${thread.id}`;
+  const newThread = (project: Project, body = '普通交流') => ({
+    projectId: project.id,
+    clientId: randomUUID(),
+    title: '项目背景',
+    body,
+  });
+  const adminMember = async (action: 'add' | 'remove', project: Project, login: string) => {
+    const command = env.launch(process.execPath, [
+      'apps/cli/src/main.ts',
+      'project',
+      'member',
+      action,
+      '--project-id',
+      project.id,
+      '--login',
+      login,
+      '--db',
+      database,
+    ]);
+    await command.closed;
+    assert.equal(command.failure(), undefined);
+    assert.equal(command.child.exitCode, 0, command.log());
+  };
+
+  const shared = await asAlice.json<Project>('/api/projects', {
+    name: '共享项目',
+    remoteRepository: 'https://example.invalid/shared.git',
+  });
+  const privateProject = await asAlice.json<Project>('/api/projects', { name: 'Alice 私有项目' });
+  assert.equal(shared.creatorId, alice.userId);
+  assert.equal(shared.remoteRepository, 'https://example.invalid/shared.git');
+  assert.equal(privateProject.creatorId, alice.userId);
+  assert.equal(privateProject.repository, undefined);
+  assert.equal(privateProject.nodeId, undefined);
+  assert.deepEqual(await asAlice.json(memberEndpoint(shared)), [member(alice)]);
+  assert.deepEqual(await asBob.json('/api/projects'), []);
+  await asBob.expectStatus(memberEndpoint(shared), 404);
+  await asAlice.json(memberEndpoint(shared), { login: 'BOB' });
+  await asAlice.json(memberEndpoint(shared), { login: 'bob' });
+  assert.deepEqual(await asBob.json(memberEndpoint(shared)), [member(alice), member(bob)]);
+  await asBob.expectStatus(memberEndpoint(shared), 403, { login: 'alice' });
+  assert.deepEqual(await asBob.json('/api/projects'), [shared]);
+
+  const sharedCreate = newThread(shared);
+  const privateCreate = newThread(privateProject);
+  const aliceThread = await asAlice.json<Detail>('/api/threads', sharedCreate);
+  const privateThread = await asAlice.json<Detail>('/api/threads', privateCreate);
+  assert.equal(aliceThread.thread.creatorId, alice.userId);
+  assert.equal(aliceThread.workspace, undefined);
+  assert.equal(privateThread.workspace, undefined);
+  assert.equal((await asBob.json<Detail>(details(aliceThread))).posts[0]?.author.id, alice.userId);
+  const bobThread = await asBob.json<Detail>('/api/threads', newThread(shared));
+  assert.equal(bobThread.thread.creatorId, bob.userId);
+  assert.equal(bobThread.workspace, undefined);
+  const bobReply = await asBob.json<Post>(details(aliceThread) + '/posts', {
+    clientId: randomUUID(),
+    body: 'Bob 的普通回复',
+  });
+  assert.equal(bobReply.author.id, bob.userId);
+  assert.equal(bobReply.author.name, 'Bob');
+
+  const privateReply = { clientId: randomUUID(), body: 'Alice 的私有回复' };
+  const ownReply = await asAlice.json<Post>(details(privateThread) + '/posts', privateReply);
+  const listBeforeDenials = await asAlice.json('/api/threads');
+  const bobList = await asBob.json<Thread[]>('/api/threads');
+  assert.deepEqual(new Set(bobList.map(({ id }) => id)), new Set([aliceThread.thread.id, bobThread.thread.id]));
+  assert.ok(!JSON.stringify(await asBob.json('/api/state')).includes(privateProject.id));
+  await asBob.expectStatus(details(privateThread), 404);
+  await asBob.expectStatus('/api/threads', 404, { ...privateCreate, clientId: randomUUID() });
+  await asBob.expectStatus('/api/threads', 404, privateCreate);
+  await asBob.expectStatus(details(privateThread) + '/posts', 404, privateReply);
+  assert.deepEqual(await asAlice.json('/api/threads'), listBeforeDenials);
+  assert.deepEqual((await asAlice.json<Detail>(details(privateThread))).posts, [...privateThread.posts, ownReply]);
+
+  const repository = path.join(env.directory, 'Alice private worktree');
+  mkdirSync(repository);
+  const placed = await asAlice.json<Project>('/api/projects', {
+    name: 'Alice 配置执行位置的项目',
+    repository,
+    nodeId: 'offline-node',
+  });
+  await asAlice.json(memberEndpoint(placed), { login: 'bob' });
+  await asAlice.json('/api/agents', { name: 'helper', engineId: 'fake' });
+  const queuedThread = await asAlice.json<Detail>('/api/threads', newThread(placed, '@helper 处理'));
+  const work = queuedThread.posts[0]?.work;
+  assert.ok(work);
+  assert.ok(queuedThread.workspace);
+  assert.equal(work.state, 'queued');
+  const bobPlacedProject = (await asBob.json<{ projects: Project[] }>('/api/state')).projects.find(
+    ({ id }) => id === placed.id,
+  );
+  assert.ok(bobPlacedProject);
+  assert.equal(bobPlacedProject.repository, undefined);
+  assert.equal(bobPlacedProject.nodeId, undefined);
+  const bobDetail = await asBob.json<Detail>(details(queuedThread));
+  assert.equal(bobDetail.project.repository, undefined);
+  assert.equal(bobDetail.project.nodeId, undefined);
+  assert.equal(bobDetail.workspace, undefined);
+  assert.equal(bobDetail.posts[0]?.work?.state, 'queued');
+  await asBob.json('/api/agents', { name: 'helper', engineId: 'fake' });
+  const ordinaryMention = await asBob.json<Post>(details(queuedThread) + '/posts', {
+    clientId: randomUUID(),
+    body: '@helper 这里只是一条回复',
+  });
+  assert.equal(ordinaryMention.body, '@helper 这里只是一条回复');
+  assert.equal(ordinaryMention.work, undefined);
+  await asBob.expectStatus(`${details(queuedThread)}/works/${work.id}/cancel`, 403, {});
+  await asBob.expectStatus(`${details(queuedThread)}/works/${work.id}/stop`, 403, {});
+  await asBob.expectStatus(`${details(queuedThread)}/workspace/retry`, 403, {
+    commandId: queuedThread.workspace.commandId,
+  });
+  assert.equal((await asAlice.json<Detail>(details(queuedThread))).posts[0]?.work?.state, 'queued');
+
+  await stop(control);
+  await env.startAnonymousControl(port, database);
+  assert.deepEqual(await asBob.json(memberEndpoint(shared)), [member(alice), member(bob)]);
+  assert.deepEqual((await asAlice.json<Detail>(details(aliceThread))).posts, [...aliceThread.posts, bobReply]);
+  const aliceReply = { clientId: randomUUID(), body: 'Alice 移出项目之前的回复' };
+  const history = await asAlice.json<Post>(details(aliceThread) + '/posts', aliceReply);
+  await adminMember('remove', shared, 'ALICE');
+  assert.deepEqual(await asAlice.json('/api/session'), { userId: alice.userId, displayName: 'Alice' });
+  assert.ok(!(await asAlice.json<Project[]>('/api/projects')).some(({ id }) => id === shared.id));
+  await asAlice.expectStatus(memberEndpoint(shared), 404, { login: 'alice' });
+  await asAlice.expectStatus(details(aliceThread), 404);
+  await asAlice.expectStatus('/api/threads', 404, sharedCreate);
+  await asAlice.expectStatus('/api/threads', 404, { ...sharedCreate, projectId: privateProject.id });
+  await asAlice.expectStatus(details(aliceThread) + '/posts', 404, aliceReply);
+  assert.deepEqual((await asBob.json<Detail>(details(aliceThread))).posts, [...aliceThread.posts, bobReply, history]);
+  const continued = await asBob.json<Post>(details(aliceThread) + '/posts', {
+    clientId: randomUUID(),
+    body: 'Bob 在 Alice 移出项目后继续回复',
+  });
+  assert.equal(continued.author.id, bob.userId);
+  await adminMember('remove', shared, 'bob');
+  await asBob.expectStatus(details(aliceThread), 404);
+  assert.ok(!(await asBob.json<Project[]>('/api/projects')).some(({ id }) => id === shared.id));
+  await adminMember('add', shared, 'bob');
+  assert.deepEqual(await asBob.json(memberEndpoint(shared)), [member(bob)]);
+  assert.equal((await asBob.json<Detail>(details(aliceThread))).thread.creatorId, alice.userId);
+});

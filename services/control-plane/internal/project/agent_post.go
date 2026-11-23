@@ -98,6 +98,10 @@ func (s *Service) AcceptPostRequest(ctx context.Context, nodeID, messageID strin
 		if run.Result != nil && run.Result.SessionNotCreated {
 			return problem("conflict", "未创建的工作会话不能调用发帖工具")
 		}
+		work, err := one[Work](ctx, tx, "select body from work where id=?", run.WorkID)
+		if err != nil {
+			return err
+		}
 		participant, err := one[Participant](ctx, tx, "select body from participant where id=? and thread_id=? and session_id=?", request.Execution.AgentID, run.ThreadID, request.Execution.SessionID)
 		if err != nil {
 			return err
@@ -117,10 +121,15 @@ func (s *Service) AcceptPostRequest(ctx context.Context, nodeID, messageID strin
 			return err
 		}
 		clientID := fmt.Sprintf("active:%x", sha256.Sum256(identity))
-		post, err := publishPost(ctx, tx, run.ThreadID, Author{Kind: "agent", ID: participant.ID, Name: participant.Name}, clientID, request.Body)
+		var post Post
+		if work.AccessRevoked {
+			err = problem("forbidden", "项目成员权限已撤销")
+		} else {
+			post, err = publishPost(ctx, tx, run.ThreadID, Author{Kind: "agent", ID: participant.ID, Name: participant.Name}, work.InitiatorID, clientID, request.Body)
+		}
 		if err != nil {
 			var business *Error
-			if !errors.As(err, &business) || business.Code != "invalid_argument" && business.Code != "conflict" {
+			if !errors.As(err, &business) || business.Code != "invalid_argument" && business.Code != "conflict" && business.Code != "forbidden" {
 				return err
 			}
 			if _, err := tx.ExecContext(ctx, "rollback to agent_post_publication"); err != nil {

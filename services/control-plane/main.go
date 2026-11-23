@@ -39,7 +39,9 @@ func main() {
 	resolved := flag.Bool("resolved", false, "Start from an already resolved listen address and database path")
 	enrollConfig := flag.String("enroll-config", "", "Enroll node identity from a private deployment YAML file and exit")
 	createAccount := flag.Bool("create-account", false, "Create a Web account in the selected database and exit")
-	login := flag.String("login", "", "Login name for -create-account")
+	projectMember := flag.String("project-member", "", "Add or remove a project member in the selected database and exit")
+	projectID := flag.String("project-id", "", "Project ID for -project-member")
+	login := flag.String("login", "", "Login name for -create-account or -project-member")
 	displayName := flag.String("display-name", "", "Display name for -create-account")
 	flag.Parse()
 	if flag.NArg() != 0 {
@@ -51,11 +53,21 @@ func main() {
 	if *resolved && (*resolveConfig || *resolveAuthorization || options.File != "") {
 		log.Fatal("-resolved requires an already resolved -addr and -db without a config file")
 	}
-	if *createAccount && (*resolveConfig || *resolveAuthorization || *resolved || *enrollConfig != "") {
-		log.Fatal("-create-account cannot be combined with another control-plane mode")
+	if *createAccount && *projectMember != "" ||
+		(*createAccount || *projectMember != "") && (*resolveConfig || *resolveAuthorization || *resolved || *enrollConfig != "") {
+		log.Fatal("Local administration commands cannot be combined with another control-plane mode")
 	}
-	if !*createAccount && (*login != "" || *displayName != "") {
-		log.Fatal("-login and -display-name require -create-account")
+	if !*createAccount && *displayName != "" {
+		log.Fatal("-display-name requires -create-account")
+	}
+	if !*createAccount && *projectMember == "" && *login != "" {
+		log.Fatal("-login requires -create-account or -project-member")
+	}
+	if *projectMember != "" && *projectMember != "add" && *projectMember != "remove" {
+		log.Fatal("-project-member expects add or remove")
+	}
+	if *projectMember == "" && *projectID != "" {
+		log.Fatal("-project-id requires -project-member")
 	}
 	var config startup.Config
 	if *resolved {
@@ -88,6 +100,9 @@ func main() {
 	if *createAccount && config.ControlPlane.Database == ":memory:" {
 		log.Fatal("-create-account requires a persistent control-plane database")
 	}
+	if *projectMember != "" && config.ControlPlane.Database == ":memory:" {
+		log.Fatal("-project-member requires a persistent control-plane database")
+	}
 	projects, err := project.Open(config.ControlPlane.Database)
 	if err != nil {
 		log.Fatalf("Open project store %q: %v", config.ControlPlane.Database, err)
@@ -100,6 +115,20 @@ func main() {
 		}
 		if err := json.NewEncoder(os.Stdout).Encode(created); err != nil {
 			log.Fatal("Could not write account credentials to standard output")
+		}
+		return
+	}
+	if *projectMember != "" {
+		operation := projects.AdminAddProjectMember
+		if *projectMember == "remove" {
+			operation = projects.AdminRemoveProjectMember
+		}
+		member, err := operation(context.Background(), *projectID, *login)
+		if err != nil {
+			log.Fatal(err)
+		}
+		if err := json.NewEncoder(os.Stdout).Encode(member); err != nil {
+			log.Fatal("Could not write project member to standard output")
 		}
 		return
 	}

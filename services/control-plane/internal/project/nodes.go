@@ -55,7 +55,7 @@ func (s *Service) RegisterNode(ctx context.Context, registration p.Register) err
 	}
 	return s.change(ctx, func(tx *sql.Tx) error {
 		for _, grant := range registration.Projects {
-			project, err := one[Project](ctx, tx, "select body from project where id=?", grant.ID)
+			project, err := loadProject(ctx, tx, grant.ID)
 			if err != nil {
 				return err
 			}

@@ -81,15 +81,25 @@ func (s *Service) Agent(ctx context.Context, agentID string) (RegisteredAgent, e
 }
 
 func (s *Service) CreateProject(ctx context.Context, input ProjectInput) (Project, error) {
-	p := Project{ID: id("project"), Name: strings.TrimSpace(input.Name), Repository: strings.TrimSpace(input.Repository), NodeID: strings.TrimSpace(input.NodeID), CreatedAt: now()}
+	user, err := requestUser(ctx)
+	if err != nil {
+		return Project{}, err
+	}
+	p := Project{
+		ID: id("project"), Name: strings.TrimSpace(input.Name), CreatorID: user.ID,
+		RemoteRepository: strings.TrimSpace(input.RemoteRepository),
+		Repository:       strings.TrimSpace(input.Repository), NodeID: strings.TrimSpace(input.NodeID), CreatedAt: now(),
+	}
 	if p.Name == "" {
 		return p, problem("invalid_argument", "项目名称不能为空")
 	}
-	if p.Repository == "" || !(strings.HasPrefix(p.Repository, "/") || drivePath.MatchString(p.Repository) || strings.HasPrefix(p.Repository, `\\`)) {
+	if p.Repository == "" && p.NodeID != "" {
+		return p, problem("invalid_argument", "指定执行节点时必须填写本地仓库路径")
+	}
+	if p.Repository != "" && !(strings.HasPrefix(p.Repository, "/") || drivePath.MatchString(p.Repository) || strings.HasPrefix(p.Repository, `\\`)) {
 		return p, problem("invalid_argument", "仓库必须是执行机器上的绝对路径")
 	}
-	if p.NodeID == "" {
-		var err error
+	if p.Repository != "" && p.NodeID == "" {
 		p.NodeID, err = s.LocalNodeID(ctx)
 		if err != nil {
 			return p, err
@@ -98,20 +108,53 @@ func (s *Service) CreateProject(ctx context.Context, input ProjectInput) (Projec
 			return p, problem("invalid_argument", "尚未登记本机节点，请填写执行节点")
 		}
 	}
-	err := s.change(ctx, func(tx *sql.Tx) error {
-		return save(ctx, tx, "insert into project(id,name,body) values(?,?,?)", p, p.ID, p.Name)
+	err = s.change(ctx, func(tx *sql.Tx) error {
+		stored := p
+		stored.Repository, stored.NodeID = "", ""
+		if err := save(ctx, tx, "insert into project(id,name,creator_id,body) values(?,?,?,?)", stored, p.ID, p.Name, p.CreatorID); err != nil {
+			return err
+		}
+		if p.Repository != "" {
+			if _, err := tx.ExecContext(ctx, "insert into project_execution_location(project_id,node_id,repository) values(?,?,?)",
+				p.ID, p.NodeID, p.Repository); err != nil {
+				return err
+			}
+		}
+		_, err := tx.ExecContext(ctx, "insert into project_member(project_id,user_id) values(?,?)", p.ID, user.ID)
+		return err
 	})
 	return p, err
 }
 
+const selectProjectWithLocation = `select json_patch(project.body,json_object('nodeId',location.node_id,'repository',location.repository))
+ from project left join project_execution_location location on location.project_id=project.id`
+
 func (s *Service) Projects(ctx context.Context) ([]Project, error) {
-	return many[Project](ctx, s.db, "select body from project order by rowid")
+	user, err := requestUser(ctx)
+	if err != nil {
+		return nil, err
+	}
+	projects, err := many[Project](ctx, s.db, selectProjectWithLocation+`
+ join project_member on project_member.project_id=project.id
+ where project_member.user_id=? order by project.rowid`, user.ID)
+	if err != nil {
+		return nil, err
+	}
+	for i := range projects {
+		projects[i] = visibleProject(projects[i], user.ID)
+	}
+	return projects, nil
 }
 
 func (s *Service) NodeProjects(ctx context.Context, nodeID string) ([]p.ProjectAuthorization, error) {
-	return many[p.ProjectAuthorization](ctx, s.db, "select body from project where json_extract(body,'$.nodeId')=? order by rowid", nodeID)
+	return many[p.ProjectAuthorization](ctx, s.db, `select json_object('id',project_id,'repository',repository)
+ from project_execution_location where node_id=? order by rowid`, nodeID)
 }
 
 func (s *Service) Project(ctx context.Context, projectID string) (Project, error) {
-	return one[Project](ctx, s.db, "select body from project where id=?", projectID)
+	return loadProject(ctx, s.db, projectID)
+}
+
+func loadProject(ctx context.Context, q queryer, projectID string) (Project, error) {
+	return one[Project](ctx, q, selectProjectWithLocation+" where project.id=?", projectID)
 }

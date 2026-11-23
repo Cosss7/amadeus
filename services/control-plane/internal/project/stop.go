@@ -59,45 +59,23 @@ func (s *Service) MarkStopDispatched(ctx context.Context, stopID string) (bool, 
 func (s *Service) StopWork(ctx context.Context, threadID, workID string) (Work, error) {
 	var work Work
 	err := s.change(ctx, func(tx *sql.Tx) error {
-		if _, err := one[Thread](ctx, tx, "select body from thread where id=?", threadID); err != nil {
-			return err
-		}
 		var err error
-		work, err = one[Work](ctx, tx, "select body from work where id=? and thread_id=?", workID, threadID)
+		work, err = workForInitiator(ctx, tx, threadID, workID)
 		if err != nil {
 			return err
 		}
 		if work.StopID != "" {
 			return nil
 		}
-		runs, err := many[Run](ctx, tx, "select body from execution_run where work_id=? order by rowid desc limit 1", workID)
+		stopped, err := requestWorkStop(ctx, tx, &work, "用户停止本轮工作")
 		if err != nil {
 			return err
 		}
-		if len(runs) == 0 || !runs[0].NodeHeld && !runs[0].ThreadHeld {
+		if !stopped {
 			if work.State == "queued" {
 				return problem("conflict", "工作仍在排队，请取消该排队项")
 			}
 			return nil
-		}
-		run := runs[0]
-		stop := WorkStop{ID: id("stop"), WorkID: work.ID, RunID: run.ID, ThreadID: threadID, State: "pending", CreatedAt: now()}
-		stop.Request = p.Cancel{CommandID: stop.ID, Execution: run.Dispatch.Execution, InstanceID: run.InstanceID, Reason: "用户停止本轮工作"}
-		if err := stop.Request.Validate(); err != nil {
-			return err
-		}
-		work.StopID, work.PendingFeedbackFor = stop.ID, ""
-		if !run.Sent {
-			run.NodeHeld = false
-		}
-		if err := save(ctx, tx, "insert into work_stop(id,work_id,run_id,node_id,state,body) values(?,?,?,?,?,?)", stop, stop.ID, work.ID, run.ID, run.Dispatch.Execution.NodeID, stop.State); err != nil {
-			return err
-		}
-		if err := projectStoppedWork(ctx, tx, &run, &work); err != nil {
-			return err
-		}
-		if err := saveRun(ctx, tx, run); err != nil {
-			return err
 		}
 		return saveWork(ctx, tx, work)
 	})
@@ -105,6 +83,33 @@ func (s *Service) StopWork(ctx context.Context, threadID, workID string) (Work, 
 		return Work{}, err
 	}
 	return work, nil
+}
+
+func requestWorkStop(ctx context.Context, tx *sql.Tx, work *Work, reason string) (bool, error) {
+	runs, err := many[Run](ctx, tx, "select body from execution_run where work_id=? order by rowid desc limit 1", work.ID)
+	if err != nil {
+		return false, err
+	}
+	if len(runs) == 0 || !runs[0].NodeHeld && !runs[0].ThreadHeld {
+		return false, nil
+	}
+	run := runs[0]
+	stop := WorkStop{ID: id("stop"), WorkID: work.ID, RunID: run.ID, ThreadID: work.ThreadID, State: "pending", CreatedAt: now()}
+	stop.Request = p.Cancel{CommandID: stop.ID, Execution: run.Dispatch.Execution, InstanceID: run.InstanceID, Reason: reason}
+	if err := stop.Request.Validate(); err != nil {
+		return false, err
+	}
+	work.StopID, work.PendingFeedbackFor = stop.ID, ""
+	if !run.Sent {
+		run.NodeHeld = false
+	}
+	if err := save(ctx, tx, "insert into work_stop(id,work_id,run_id,node_id,state,body) values(?,?,?,?,?,?)", stop, stop.ID, work.ID, run.ID, run.Dispatch.Execution.NodeID, stop.State); err != nil {
+		return false, err
+	}
+	if err := projectStoppedWork(ctx, tx, &run, work); err != nil {
+		return false, err
+	}
+	return true, saveRun(ctx, tx, run)
 }
 
 // A stop request does not settle the activity. Only persisted release evidence

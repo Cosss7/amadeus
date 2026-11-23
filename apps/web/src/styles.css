@@ -494,6 +494,31 @@ td:last-child {
   font-size: 12px;
   overflow-wrap: anywhere;
 }
+.project-members-toggle {
+  display: block;
+  margin-top: 5px;
+  padding: 3px 8px;
+  font-size: 12px;
+  font-weight: 400;
+}
+.project-members {
+  margin-top: 16px;
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  overflow-wrap: anywhere;
+}
+.project-members ul {
+  margin: 0;
+  padding-left: 20px;
+}
+.project-member-fields {
+  display: flex;
+  gap: 8px;
+}
+.project-member-fields button {
+  flex-shrink: 0;
+}
 .option-value {
   display: block;
   margin-top: 3px;

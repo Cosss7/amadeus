@@ -10,8 +10,10 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"slices"
 	"strings"
 
+	p "github.com/Cosss7/amadeus/packages/protocol"
 	"github.com/Cosss7/amadeus/services/control-plane/internal/project"
 )
 
@@ -77,6 +79,20 @@ func newHandler(projects *project.Service, hub *Hub, static fs.FS) http.Handler 
 		}
 		v, err := projects.CreateProject(r.Context(), input)
 		a.reply(w, v, err, 201)
+	})
+	userRoute("GET /api/projects/{id}/members", func(w http.ResponseWriter, r *http.Request) {
+		v, err := projects.ProjectMembers(r.Context(), r.PathValue("id"))
+		a.reply(w, v, err, 200)
+	})
+	userRoute("POST /api/projects/{id}/members", func(w http.ResponseWriter, r *http.Request) {
+		var input struct {
+			Login string `json:"login"`
+		}
+		if !decodeBody(w, r, &input) {
+			return
+		}
+		v, err := projects.AddProjectMember(r.Context(), r.PathValue("id"), input.Login)
+		a.reply(w, v, err, 200)
 	})
 	userRoute("GET /api/threads", func(w http.ResponseWriter, r *http.Request) {
 		v, err := projects.Threads(r.Context())
@@ -145,11 +161,25 @@ func (a *API) state(w http.ResponseWriter, r *http.Request) {
 		a.reply(w, nil, err, 200)
 		return
 	}
-	writeJSON(w, struct {
+	snapshot := a.hub.Snapshot()
+	localProjects := make(map[string]project.Project, len(projects))
+	for _, project := range projects {
+		if project.Repository != "" {
+			localProjects[project.ID] = project
+		}
+	}
+	for i := range snapshot.Nodes {
+		node := &snapshot.Nodes[i]
+		node.Projects = slices.DeleteFunc(node.Projects, func(grant p.ProjectAuthorization) bool {
+			project, allowed := localProjects[grant.ID]
+			return !allowed || project.NodeID != node.ID || project.Repository != grant.Repository
+		})
+	}
+	a.reply(w, struct {
 		Snapshot
 		Projects    []project.Project `json:"projects"`
 		LocalNodeID string            `json:"localNodeId"`
-	}{a.hub.Snapshot(), projects, local})
+	}{snapshot, projects, local}, nil, 200)
 }
 
 type engineView struct {
@@ -246,6 +276,8 @@ func (a *API) reply(w http.ResponseWriter, value any, err error, status int) {
 			switch business.Code {
 			case "unauthorized":
 				status = 401
+			case "forbidden":
+				status = 403
 			case "not_found":
 				status = 404
 			case "conflict":

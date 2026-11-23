@@ -15,9 +15,16 @@ import (
 
 var emailAddress = regexp.MustCompile("[A-Za-z0-9][A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]*@[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?")
 
-func postMentions(body string) ([]string, error) {
+func validatePostBody(body string) error {
 	if strings.TrimSpace(body) == "" || !utf8.ValidString(body) {
-		return nil, problem("invalid_argument", "Post 正文不能为空")
+		return problem("invalid_argument", "Post 正文不能为空")
+	}
+	return nil
+}
+
+func postMentions(body string) ([]string, error) {
+	if err := validatePostBody(body); err != nil {
+		return nil, err
 	}
 	source := []byte(body)
 	emails := completeEmailRanges(source)

@@ -20,9 +20,17 @@ export interface NodeView {
 export interface ProjectView {
   id: string;
   name: string;
-  repository: string;
-  nodeId: string;
+  creatorId: string;
+  remoteRepository?: string;
+  repository?: string;
+  nodeId?: string;
   createdAt: string;
+}
+
+export interface ProjectMember {
+  userId: string;
+  login: string;
+  displayName: string;
 }
 
 export interface StateView {
@@ -59,13 +67,15 @@ export interface AgentInput {
 
 export interface ProjectInput {
   name: string;
-  repository: string;
+  remoteRepository?: string;
+  repository?: string;
   nodeId?: string;
 }
 
 export interface ThreadView {
   id: string;
   projectId: string;
+  creatorId: string;
   title: string;
   createdAt: string;
 }
@@ -89,6 +99,7 @@ export interface WorkView {
   id: string;
   threadId: string;
   postId: string;
+  initiatorId: string;
   participantId: string;
   participantName: string;
   sessionId: string;
@@ -131,7 +142,7 @@ export interface ThreadDetail {
   project: ProjectView;
   posts: PostView[];
   participants: ParticipantView[];
-  workspace: WorkspaceView;
+  workspace?: WorkspaceView;
 }
 
 export interface WorkspaceView {
@@ -219,6 +230,13 @@ export function createWorkspaceAPI(lifetime: AbortSignal, onUnauthorized: () => 
       request<AgentView>('/api/agents', { method: 'POST', body: JSON.stringify(input) }),
     createProject: (input: ProjectInput) =>
       request<ProjectView>('/api/projects', { method: 'POST', body: JSON.stringify(input) }),
+    projectMembers: (projectId: string, signal: AbortSignal) =>
+      request<ProjectMember[]>(`/api/projects/${encodeURIComponent(projectId)}/members`, { signal }),
+    addProjectMember: (projectId: string, login: string) =>
+      request<ProjectMember>(`/api/projects/${encodeURIComponent(projectId)}/members`, {
+        method: 'POST',
+        body: JSON.stringify({ login }),
+      }),
     threads: (signal?: AbortSignal) => request<ThreadSummary[]>('/api/threads', signal ? { signal } : undefined),
     createThread: (input: ThreadInput) =>
       request<ThreadDetail>('/api/threads', { method: 'POST', body: JSON.stringify(input) }),

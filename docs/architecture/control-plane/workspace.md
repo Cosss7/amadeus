@@ -9,7 +9,7 @@
 | `workspace` | 以 Thread ID 为稳定 workspaceId，关联项目、节点、仓库、当前命令及准备状态 |
 | `workspace_attempt` | 以 commandId 区分每次尝试，保存原请求、是否已派发、已接受结果和结果消息 ID |
 
-[创建 Thread](thread-posts.md#创建-thread) 时，同一事务登记工作区和首次准备请求，状态为 queued。没有提及的 Thread 也会准备工作区。ready 记录节点返回的实际目录和基准提交，failed 记录该次失败原因。
+项目创建者使用已配置执行位置的项目[创建 Thread](thread-posts.md#创建-thread)时，同一事务登记工作区和首次准备请求，状态为 queued。ready 记录节点返回的实际目录和基准提交，failed 记录该次失败原因。没有执行配置时，普通 Thread 可以独立创建。
 
 ## 请求与结果
 
@@ -19,7 +19,7 @@
 
 ## 失败重试
 
-重试入口 `POST /api/threads/{id}/workspace/retry` 接收 `{commandId}`，指向用户看到的失败尝试。只有该命令仍是当前失败尝试时，才生成新 commandId 并回到 queued。workspaceId 沿用 Thread ID。重放针对同一 Thread 历史命令的重试请求时返回当前状态。
+重试入口 `POST /api/threads/{id}/workspace/retry` 接收 `{commandId}`，指向用户看到的失败尝试。控制面检查当前项目成员关系和该 Thread 的创建者身份。只有该命令仍是当前失败尝试时，才生成新 commandId 并回到 queued。workspaceId 沿用 Thread ID。重放针对同一 Thread 历史命令的重试请求时返回当前状态。
 
 如果第一次准备的失败结果已保存但 ack 丢失，重试会创建新尝试。之后收到完全相同的旧失败结果及消息 ID，控制面可以补发确认，当前状态仍由新命令及其结果推进。
 

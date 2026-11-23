@@ -363,6 +363,42 @@ export async function runBrowserRegression(check) {
       await waitForAccount(secondary, bob);
       assert.deepEqual(await sessionUser(primary), { userId: alice.userId, displayName: alice.displayName });
       assert.notEqual(alice.userId, bob.userId);
+
+      const sharedName = '浏览器成员权限回归';
+      const membersButton = `button[aria-label="${sharedName}的成员"]`;
+      await primary.evaluate(`location.hash = 'projects'`);
+      await wait(() => primary.evaluate(`Boolean(document.querySelector('#project-name'))`), 'project form');
+      await primary.fill('#project-name', sharedName);
+      await primary.evaluate(`document.querySelector('#project-name').form.requestSubmit()`);
+      await wait(
+        () => primary.evaluate(`Boolean(document.querySelector(${JSON.stringify(membersButton)}))`),
+        'new project in the creator directory',
+      );
+      await secondary.evaluate(`location.hash = 'projects'`);
+      await wait(() => secondary.evaluate(`Boolean(document.querySelector('#project-name'))`), 'Bob project page');
+      assert.equal(
+        await secondary.evaluate(`Boolean(document.querySelector(${JSON.stringify(membersButton)}))`),
+        false,
+      );
+
+      await primary.evaluate(`document.querySelector(${JSON.stringify(membersButton)}).click()`);
+      await wait(() => primary.evaluate(`Boolean(document.querySelector('#project-member-login'))`), 'member form');
+      await primary.fill('#project-member-login', bob.login);
+      await primary.evaluate(`document.querySelector('#project-member-login').form.requestSubmit()`);
+      await wait(
+        () => secondary.evaluate(`Boolean(document.querySelector(${JSON.stringify(membersButton)}))`),
+        'member sees the shared project',
+      );
+      await secondary.evaluate(`document.querySelector(${JSON.stringify(membersButton)}).click()`);
+      await wait(
+        () => secondary.evaluate(`document.querySelector('#project-members ul')?.children.length === 2`),
+        'member sees the two project members',
+      );
+      assert.equal(await secondary.evaluate(`Boolean(document.querySelector('#project-member-login'))`), false);
+      results.push({ name: 'project creator grants another browser session access' });
+      console.log('PASS browser: project creator grants another browser session access');
+      await primary.evaluate(`location.hash = 'threads'`);
+
       await primary.evaluate(
         `[...document.querySelectorAll('button')].find(button => button.textContent.trim() === '退出').click()`,
       );

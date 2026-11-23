@@ -16,19 +16,19 @@ Post 保存发布时的提及目标。详情中的 `Post.work` 从 Work 权威�
 
 ## 创建 Thread
 
-创建提交包含 clientId、标题、[已保存项目](project-node-binding.md#保存项目)和首条正文。Thread、首 Post、首 Post 提及所派生的记录、稳定工作区和首次准备请求同事务提交。正文校验或任一持久化步骤失败时整笔回滚，原 clientId 可再次使用。[控制面工作区准备](workspace.md#状态归属)
+创建提交包含 clientId、标题、[已保存项目](project-node-binding.md#保存项目)和首条正文。Thread 和首 Post 同事务提交。项目创建者有配置执行位置时，同一事务保存首 Post 提及派生的记录、工作区和首次准备请求。正文校验或任一持久化步骤失败时整笔回滚，原 clientId 可再次使用。[控制面工作区准备](workspace.md#状态归属)
 
-创建按会话对应的用户 ID 和 clientId 去重。相同提交返回同一 Thread 的当前详情，修改标题、项目或首条正文后沿用原 clientId 会产生冲突。首 Post 随 Thread 创建，普通发帖使用自己的操作身份范围。[控制面请求身份](accounts.md#会话与请求身份)
+创建按会话对应的用户 ID 和 clientId 去重。控制面先查当前用户在请求项目和原 Thread 项目的[成员关系](project-node-binding.md#项目成员)，再返回重放结果。相同提交返回同一 Thread 的当前详情，修改标题、项目或首条正文后沿用原 clientId 会产生冲突。首 Post 随 Thread 创建，普通发帖使用自己的操作身份范围。[控制面请求身份](accounts.md#会话与请求身份)
 
 ## Post 发布
 
-普通发帖的操作身份由 Thread、作者种类、作者 ID 和 clientId 组成。用户作者由控制面生成，内部 `PublishAgentPost` 根据当前 Thread 的既有参与者确定作者。重放时先查找已提交操作。正文相同则返回原 Post，并从 Work 记录读取持久状态。正文不同则拒绝冲突。新的 clientId 表示新的发布操作，相同正文也可以再次发布。
+普通发帖的操作身份由 Thread、作者种类、作者 ID 和 clientId 组成。用户作者由控制面从会话确定，内部 `PublishAgentPost` 根据当前 Thread 的既有参与者确定作者。控制面检查项目成员资格后查找已提交操作。同一正文重放返回原 Post 和持久的 Work 状态，正文不同则拒绝冲突。新的 clientId 表示新的发布操作，相同正文也可以再次发布。
 
 新发布要求有效的非空 UTF-8 正文。CommonMark 代码、邮箱和转义中的普通 `@` 不算提及。每条正文允许零个或一个实际提及，多个提及（含重复同目标）或未知名字会使发布失败。成功发布后保留原正文，分配 Thread 内 Post 序号和全局发布顺序。[Post 发布事务](../../../services/control-plane/internal/project/thread.go) · [提及解析](../../../services/control-plane/internal/project/post_body.go)
 
 ## Thread 参与者与会话
 
-提及按完整名字精确查找当前用户的注册 Agent 和当前 Thread 中绑定到该用户注册的参与者。Agent 发帖使用其注册所有者的提及范围。若名字无法唯一寻址，发布拒绝。
+本阶段只有具备项目执行配置的 Thread 创建者可以通过正文提及发起 Agent 工作。其他成员的提及作为普通文本保存。提及按完整名字精确查找发起人的注册 Agent 和当前 Thread 中绑定到该用户注册的参与者，Agent 发帖从原 Work 继承发起身份。若名字无法唯一寻址，发布拒绝。
 
 - 提及注册名时，新建 Participant 和独立的逻辑 Session。名字以实际注册名加 `-` 开头，避开已注册的名字和当前 Thread 的参与者名。Post 的 Mention 保存注册目标，派生 Work 保存具体的参与者和 Session。
 - 提及参与者名时，沿用原 Participant 与 Session。Post 的 Mention 和 Work 都指向该参与者。
@@ -47,7 +47,7 @@ Post 保存发布时的提及目标。详情中的 `Post.work` 从 Work 权威�
 
 ## 读取与 HTTP 入口
 
-Thread 详情在同一个只读事务中返回项目、工作区、参与者目录及按 Thread 内序号排列的 Post。触发 Post 附带其 Work 的当前状态。列表按各 Thread 最后一个正式 Post 的全局发布顺序排序。摘要折叠空白，超过 120 字符时保留前 120 字符并追加省略号。[Web 草稿与提交身份](../web.md#草稿与提交身份) · [Web 详情刷新与写入响应](../web.md#详情刷新与写入响应)
+Thread 详情按项目成员关系授权，在同一个只读事务中返回项目、参与者目录及按 Thread 内序号排列的 Post。符合执行权限的创建者可以看到已有工作区，其他成员可以看到 Work 状态及正式回复。列表只包含可访问项目的 Thread，并按各 Thread 最后一个正式 Post 的全局发布顺序排序。摘要折叠空白，超过 120 字符时保留前 120 字符并追加省略号。[Web 草稿与提交身份](../web.md#草稿与提交身份) · [Web 详情刷新与写入响应](../web.md#详情刷新与写入响应)
 
 | 入口 | 行为 |
 |---|---|

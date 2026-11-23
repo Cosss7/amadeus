@@ -30,6 +30,10 @@
 
 `amadeus account create` 使用控制面二进制的开户模式。命令接受登录名、显示名，以及用于定位实例数据的 `--config` 和 `--db`。操作者的系统账号需要有目标部署配置和数据库的访问权限。开户结果写入当前终端。[本地运行](../../README.md#本地运行) · [控制面开户与存储](control-plane/accounts.md#账号开通)
 
+## 管理项目成员
+
+`amadeus project member add|remove --project-id ID --login LOGIN` 由控制面主机的管理员执行。命令使用和开户相同的实例配置及系统权限，接受 `--config` 和 `--db` 覆盖。成员变更提交后返回账号 ID、登录名和显示名。 [项目成员与工作撤销](control-plane/project-node-binding.md#项目成员)
+
 ## 停止与确认
 
 `amadeus down --addr HOST:PORT` 从当前仓库和地址定位实例，默认地址为 127.0.0.1:7801。命令使用记录中的专用凭据向原启动器请求状态和停止，PID 用于观察该启动器是否存活。停止请求的成功响应表示启动器已接纳关闭请求。

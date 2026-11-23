@@ -15,7 +15,7 @@
 
 ## 数据与事务
 
-SQLite 启用 WAL、外键和 busy timeout，单连接顺序处理事务。控制面数据库使用 application_id=AMAD、user_version=11，仅接受空库或当前格式。索引用的关联字段与完整 JSON body 同事务保存。具体记录与约束从各主题进入，表定义见 [控制面存储](../../services/control-plane/internal/project/store.go)。
+SQLite 启用 WAL、外键和 busy timeout，单连接顺序处理事务。控制面初始化空库时写入 `application_id=AMAD` 和 `user_version=1`，打开已有库时核对这两个标记。开发期间数据库结构变化后使用新库，发版时再决定是否提升版本。索引用的关联字段与完整 JSON body 同事务保存。 [控制面存储](../../services/control-plane/internal/project/store.go) · [开发期数据库版本](../../.agents/notes/implemented/architecture/2026-11-23-pre-release-database-version.md)
 
 ## HTTP API
 

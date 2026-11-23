@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import type { AgentView, EngineView, ProjectView, SessionView, StateView, WorkspaceAPI } from './api.ts';
+import type { AgentView, EngineView, ProjectMember, ProjectView, SessionView, StateView, WorkspaceAPI } from './api.ts';
 import { ThreadPages } from './Threads.tsx';
 import { currentRoute, type Route } from './thread-route.ts';
 
@@ -182,6 +182,7 @@ function ProjectForm({
   onCreated: (project: ProjectView) => void;
 }) {
   const [name, setName] = useState('');
+  const [remoteRepository, setRemoteRepository] = useState('');
   const [repository, setRepository] = useState('');
   const [nodeId, setNodeId] = useState('');
   const [saving, setSaving] = useState(false);
@@ -200,12 +201,15 @@ function ProjectForm({
     try {
       const project = await api.createProject({
         name: name.trim(),
-        repository: repository.trim(),
-        ...(nodeId.trim() ? { nodeId: nodeId.trim() } : {}),
+        ...(remoteRepository.trim() ? { remoteRepository: remoteRepository.trim() } : {}),
+        ...(repository.trim() ? { repository: repository.trim() } : {}),
+        ...(repository.trim() && nodeId.trim() ? { nodeId: nodeId.trim() } : {}),
       });
       onCreated(project);
       setName('');
+      setRemoteRepository('');
       setRepository('');
+      setNodeId('');
       setNotice(`已创建 ${project.name}`);
     } catch (cause) {
       setError(errorMessage(cause));
@@ -228,34 +232,47 @@ function ProjectForm({
           autoComplete="off"
           onChange={(event) => setName(event.target.value)}
         />
-        <label htmlFor="project-repository">Git 仓库路径</label>
+        <label htmlFor="project-remote">远程仓库地址</label>
         <input
-          id="project-repository"
-          name="repository"
-          value={repository}
-          required
+          id="project-remote"
+          name="remoteRepository"
+          value={remoteRepository}
+          placeholder="选填"
           autoComplete="off"
           spellCheck={false}
-          onChange={(event) => setRepository(event.target.value)}
+          onChange={(event) => setRemoteRepository(event.target.value)}
         />
-        <label htmlFor="project-node">执行位置</label>
-        <input
-          id="project-node"
-          name="nodeId"
-          list="execution-nodes"
-          value={nodeId}
-          placeholder={localNode ? `${localNode.name}（本机）` : '本机，或填写节点 ID'}
-          autoComplete="off"
-          spellCheck={false}
-          onChange={(event) => setNodeId(event.target.value)}
-        />
-        <datalist id="execution-nodes">
-          {state.nodes.map((node) => (
-            <option key={node.id} value={node.id}>
-              {node.name}
-            </option>
-          ))}
-        </datalist>
+        <details>
+          <summary>本地执行</summary>
+          <label htmlFor="project-repository">本地 Git 仓库路径</label>
+          <input
+            id="project-repository"
+            name="repository"
+            value={repository}
+            autoComplete="off"
+            spellCheck={false}
+            onChange={(event) => setRepository(event.target.value)}
+          />
+          <label htmlFor="project-node">执行位置</label>
+          <input
+            id="project-node"
+            name="nodeId"
+            list="execution-nodes"
+            value={nodeId}
+            disabled={!repository.trim()}
+            placeholder={localNode ? `${localNode.name}（本机）` : '本机，或填写节点 ID'}
+            autoComplete="off"
+            spellCheck={false}
+            onChange={(event) => setNodeId(event.target.value)}
+          />
+          <datalist id="execution-nodes">
+            {state.nodes.map((node) => (
+              <option key={node.id} value={node.id}>
+                {node.name}
+              </option>
+            ))}
+          </datalist>
+        </details>
         <button className="primary" type="submit">
           {saving ? '保存中…' : '新增项目'}
         </button>
@@ -274,45 +291,157 @@ function ProjectForm({
   );
 }
 
-function Projects({ state }: { state: StateView }) {
+function ProjectMembers({ api, project, userId }: { api: WorkspaceAPI; project: ProjectView; userId: string }) {
+  const [members, setMembers] = useState<ProjectMember[] | null>(null);
+  const [login, setLogin] = useState('');
+  const [error, setError] = useState('');
+  const [saving, setSaving] = useState(false);
+  const submitting = useRef(false);
+  const projectId = project.id;
+  useEffect(() => {
+    const controller = new AbortController();
+    void api.projectMembers(projectId, AbortSignal.any([controller.signal, AbortSignal.timeout(10_000)])).then(
+      (result) => {
+        if (!controller.signal.aborted) setMembers(result);
+      },
+      (cause: unknown) => {
+        if (!controller.signal.aborted) setError(errorMessage(cause));
+      },
+    );
+    return () => controller.abort();
+  }, [api, projectId]);
+
+  const addMember = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (submitting.current || !login.trim()) return;
+    submitting.current = true;
+    setSaving(true);
+    setError('');
+    try {
+      const member = await api.addProjectMember(projectId, login.trim());
+      setMembers((current) =>
+        current?.some((item) => item.userId === member.userId) ? current : [...(current ?? []), member],
+      );
+      setLogin('');
+    } catch (cause) {
+      setError(errorMessage(cause));
+    } finally {
+      submitting.current = false;
+      setSaving(false);
+    }
+  };
+
+  return (
+    <section className="project-members" id="project-members" aria-labelledby="project-members-heading">
+      <h2 id="project-members-heading">{project.name}的成员</h2>
+      {members ? (
+        <>
+          <ul>
+            {members.map((member) => (
+              <li key={member.userId}>
+                {member.displayName} <span className="status">({member.login})</span>
+              </li>
+            ))}
+          </ul>
+          {userId === project.creatorId && (
+            <form onSubmit={(event) => void addMember(event)}>
+              <label htmlFor="project-member-login">成员登录名</label>
+              <div className="project-member-fields">
+                <input
+                  id="project-member-login"
+                  name="login"
+                  value={login}
+                  required
+                  disabled={saving}
+                  autoComplete="off"
+                  autoCapitalize="none"
+                  spellCheck={false}
+                  onChange={(event) => setLogin(event.target.value)}
+                />
+                <button type="submit" disabled={saving}>
+                  {saving ? '正在添加…' : '添加成员'}
+                </button>
+              </div>
+            </form>
+          )}
+        </>
+      ) : (
+        !error && <p role="status">正在读取成员…</p>
+      )}
+      {error && (
+        <p className="error" role="alert">
+          {error}
+        </p>
+      )}
+    </section>
+  );
+}
+
+function Projects({ api, state, userId }: { api: WorkspaceAPI; state: StateView; userId: string }) {
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const selected = state.projects.find((project) => project.id === selectedId);
   if (!state.projects.length) return <p className="empty">还没有项目</p>;
   return (
-    <div className="table-scroll">
-      <table className="projects-table">
-        <thead>
-          <tr>
-            <th>项目</th>
-            <th>Git 仓库</th>
-            <th>执行位置</th>
-          </tr>
-        </thead>
-        <tbody>
-          {state.projects.map((project) => {
-            const node = state.nodes.find((item) => item.id === project.nodeId);
-            const authorized = node?.projects.some(
-              (grant) => grant.id === project.id && grant.repository === project.repository,
-            );
-            const reason = !node?.online
-              ? '节点离线'
-              : !node.ready
-                ? '等待登记'
-                : !authorized
-                  ? '仓库未授权'
-                  : '已授权';
-            return (
-              <tr key={project.id}>
-                <td className="name-cell">{project.name}</td>
-                <td className="repository">{project.repository}</td>
-                <td>
-                  <span>{node?.name ?? project.nodeId}</span>
-                  <span className={`status line-status ${node?.ready && authorized ? 'available' : ''}`}>{reason}</span>
-                </td>
-              </tr>
-            );
-          })}
-        </tbody>
-      </table>
-    </div>
+    <>
+      <div className="table-scroll">
+        <table className="projects-table">
+          <thead>
+            <tr>
+              <th>项目</th>
+              <th>Git 仓库</th>
+              <th>执行位置</th>
+            </tr>
+          </thead>
+          <tbody>
+            {state.projects.map((project) => {
+              const node = state.nodes.find((item) => item.id === project.nodeId);
+              const authorized = node?.projects.some(
+                (grant) => grant.id === project.id && grant.repository === project.repository,
+              );
+              const reason = !node?.online
+                ? '节点离线'
+                : !node.ready
+                  ? '等待登记'
+                  : !authorized
+                    ? '仓库未授权'
+                    : '已授权';
+              return (
+                <tr key={project.id}>
+                  <td className="name-cell">
+                    {project.name}
+                    <button
+                      type="button"
+                      className="project-members-toggle"
+                      aria-label={`${project.name}的成员`}
+                      aria-expanded={selected?.id === project.id}
+                      aria-controls={selected?.id === project.id ? 'project-members' : undefined}
+                      onClick={() => setSelectedId((current) => (current === project.id ? null : project.id))}
+                    >
+                      成员
+                    </button>
+                  </td>
+                  <td className="repository">
+                    {project.remoteRepository && <div>{project.remoteRepository}</div>}
+                    {project.repository && <div>{project.repository}</div>}
+                  </td>
+                  <td>
+                    {project.nodeId && (
+                      <>
+                        <span>{node?.name ?? project.nodeId}</span>
+                        <span className={`status line-status ${node?.ready && authorized ? 'available' : ''}`}>
+                          {reason}
+                        </span>
+                      </>
+                    )}
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+      {selected && <ProjectMembers key={selected.id} api={api} project={selected} userId={userId} />}
+    </>
   );
 }
 
@@ -480,6 +609,7 @@ export function App({
         )}
         <ThreadPages
           api={api}
+          userId={account.userId}
           route={route}
           projects={directory?.state.projects ?? []}
           agents={directory?.agents ?? []}
@@ -496,7 +626,7 @@ export function App({
               <div className="workspace">
                 <section className="collection" aria-label={settingsPage === 'projects' ? '项目列表' : '已注册 Agent'}>
                   {settingsPage === 'projects' ? (
-                    <Projects state={directory.state} />
+                    <Projects api={api} state={directory.state} userId={account.userId} />
                   ) : (
                     <Agents agents={directory.agents} engines={directory.engines} />
                   )}
