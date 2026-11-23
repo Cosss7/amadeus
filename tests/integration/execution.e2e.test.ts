@@ -8,11 +8,14 @@ test('开工时冻结排队背景，结果自动发布后依次执行并接续�
   const env = await executionFixture(t, 'execution-background');
   const runner = await env.agent('runner', 'test/slow');
   const helper = await env.agent('helper', 'independent-config');
-  const first = await env.createThread('背景冻结与排队', '@runner 分析登录问题。');
+  const first = await env.createThread('背景冻结与排队', '@runner 分析登录问题。', env.invite('runner'));
   const firstWork = work(first.posts[0]!);
   const ordinary = await env.post(first.thread.id, '排队期间补充：只修改后端。');
-  const secondInvitation = await env.post(first.thread.id, '@runner 再邀请一个独立参与者。');
-  const continuation = await env.post(first.thread.id, `@${firstWork.participantName} 在后续一轮继续。`);
+  const secondInvitation = await env.post(first.thread.id, '@runner 再邀请一个独立参与者。', env.invite('runner'));
+  const continuation = await env.post(first.thread.id, `@${firstWork.participantName} 在后续一轮继续。`, {
+    kind: 'participant',
+    id: firstWork.participantId,
+  });
   assert.equal(env.runs().length, 0, '执行节点离线期间不应冻结输入或提前派发');
   const node = await env.startNode();
   const started = await env.waitRun(firstWork.id, (run) => run.started && !run.result, node);
@@ -95,7 +98,7 @@ test('开工时冻结排队背景，结果自动发布后依次执行并接续�
     [firstWork.id, work(secondInvitation).id, work(continuation).id],
   );
   assert.equal(env.commands().length, 3);
-  const other = await env.createThread('独立配置与节点容量', '@helper 使用另一份独立配置工作。');
+  const other = await env.createThread('独立配置与节点容量', '@helper 使用另一份独立配置工作。', env.invite('helper'));
   const otherRun = await env.waitRun(
     work(other.posts[0]!).id,
     (run) => run.state === 'completed' && !run.nodeHeld && !run.threadHeld,
@@ -113,7 +116,7 @@ test('开工时冻结排队背景，结果自动发布后依次执行并接续�
 test('确认失败后按序运行其他参与者，并以原 nativeId 接续原参与者和新增背景', async (t) => {
   const env = await executionFixture(t, 'execution-resume');
   const registered = await env.agent('worker', 'test/fail-once');
-  const created = await env.createThread('失败后原会话接续', '@worker 首次处理。');
+  const created = await env.createThread('失败后原会话接续', '@worker 首次处理。', env.invite('worker'));
   const firstWork = work(created.posts[0]!);
   const node = await env.startNode();
   const first = await env.waitRun(firstWork.id, (run) => run.started && !run.result, node);
@@ -123,8 +126,11 @@ test('确认失败后按序运行其他参与者，并以原 nativeId 接续原�
   const retained = path.join(workspace.cwd, 'retained.txt');
   writeFileSync(retained, 'retain shared worktree changes\n');
   const newBackground = await env.post(created.thread.id, '第一轮开始后补充：只修改后端。');
-  const invited = await env.post(created.thread.id, '@worker 邀请另一个会话检查。');
-  const continued = await env.post(created.thread.id, `@${firstWork.participantName} 使用原会话继续。`);
+  const invited = await env.post(created.thread.id, '@worker 邀请另一个会话检查。', env.invite('worker'));
+  const continued = await env.post(created.thread.id, `@${firstWork.participantName} 使用原会话继续。`, {
+    kind: 'participant',
+    id: firstWork.participantId,
+  });
   const failed = await env.waitRun(
     firstWork.id,
     (run) => run.state === 'failed' && !run.nodeHeld && !run.threadHeld,

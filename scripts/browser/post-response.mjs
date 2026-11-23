@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
+import { selectMention } from './mentions.mjs';
 
 export async function postResponseRegression({
   project,
@@ -9,7 +10,6 @@ export async function postResponseRegression({
   command,
   evaluate,
   fill,
-  select,
   wait,
   screenshot,
   record,
@@ -28,14 +28,7 @@ export async function postResponseRegression({
     assert.deepEqual(detail.workspaces ?? [], []);
     const threadPath = '/api/threads/' + detail.thread.id;
     await command('Page.navigate', { url: base + '/#threads/' + detail.thread.id });
-    const target = 'agent:' + agents[agent].id;
-    await wait(
-      () =>
-        evaluate(
-          `Array.from(document.querySelectorAll('.post-composer .mention-picker option')).some(option => option.value === ${JSON.stringify(target)})`,
-        ),
-      name + ' Agent in reply composer before preparation',
-    );
+    await selectMention({ evaluate }, wait, 'registered_agent', agents[agent].id);
     await evaluate(`(() => {
         const original = window.fetch.bind(window);
         const gate = window.__regression = { holdReads: false, readRequests: 0, readResolvers: [] };
@@ -57,14 +50,13 @@ export async function postResponseRegression({
           return response;
         };
       })()`);
-    await select('.mention-picker', target);
-    const mention = await evaluate(`document.querySelector('#post-body').value`);
-    assert.equal(mention.trim(), '@' + agent);
-    await fill('#post-body', mention + '本轮用于验证旧响应不会覆盖新的工作状态。');
+    assert.ok((await evaluate(`document.querySelector('.selected-mention').textContent`)).includes('@' + agent));
+    await fill('#post-body', '本轮用于验证旧响应不会覆盖新的工作状态。');
     await evaluate(`document.querySelector('.post-composer').requestSubmit()`);
     await wait(() => evaluate(`Boolean(window.__regression.post)`), name + ' saved response held');
     const held = await evaluate(`window.__regression.post`);
     assert.equal(held.work.state, 'queued', name + ' freezes the original queued response');
+    assert.equal(held.mention.id, agents[agent].id);
     const selector = '#post-' + held.id;
     const draft = name + '：这是一份后来输入、尚未提交的新草稿。';
     await fill('#post-body', draft);

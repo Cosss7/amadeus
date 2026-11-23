@@ -20,14 +20,15 @@ func TestAgentPostDecisionSurvivesLostResponseAndActivityEnd(t *testing.T) {
 	if err := store.EnrollNode(ctx, "node", "Local", token); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.CreateAgent(ctx, project.AgentInput{Name: "helper", EngineID: "fake"}); err != nil {
+	helper, err := store.CreateAgent(ctx, project.AgentInput{Name: "helper", EngineID: "fake", NodeID: "node"})
+	if err != nil {
 		t.Fatal(err)
 	}
 	configured, err := store.CreateProject(ctx, project.ProjectInput{Name: "A"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	thread, err := store.CreateThread(ctx, project.CreateThreadInput{ClientID: "create", ProjectID: configured.ID, Title: "工作中发帖", Body: "@helper 执行"})
+	thread, err := store.CreateThread(ctx, project.CreateThreadInput{ClientID: "create", ProjectID: configured.ID, Title: "工作中发帖", Body: "执行", Mention: registeredAgentTarget(helper.ID)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -100,12 +101,17 @@ func TestAgentPostDecisionSurvivesLostResponseAndActivityEnd(t *testing.T) {
 	if rejected.Failure == nil || rejected.PostID != "" {
 		t.Fatal(rejected)
 	}
-	if _, err := store.CreateAgent(ctx, project.AgentInput{Name: "missing", EngineID: "fake"}); err != nil {
+	if _, err := store.CreateAgent(ctx, project.AgentInput{Name: "missing", EngineID: "fake", NodeID: "node"}); err != nil {
 		t.Fatal(err)
 	}
 	wire.send("replayed-rejection", bad)
 	if replay := decision(); replay.Failure == nil || replay.Failure.Message != rejected.Failure.Message || replay.PostID != "" {
 		t.Fatal("rejected operation was reevaluated", replay)
+	}
+	bad.RequestID = "new-request-after-registration"
+	wire.send("after-registering-target", bad)
+	if frozen := decision(); frozen.Failure == nil || frozen.PostID != "" {
+		t.Fatal("original run accepted a newly registered target", frozen)
 	}
 	result := p.Result{Execution: dispatch.Execution, CommandID: dispatch.CommandID, InstanceID: "instance", Seq: 2, OccurredAt: time.Now().UTC(), State: p.Completed, Output: "最终回复。", Handle: handle, Stop: &p.StopEvidence{Mode: p.InterruptProcess, ActivityStopped: true, Root: p.ExitNotApplicable, Workload: p.ExitNotApplicable}}
 	wire.send("terminal", result)

@@ -20,7 +20,7 @@ func TestFinalReplyAndNextWorkAreOneDurablePublication(t *testing.T) {
 	s := testStore(t, ":memory:")
 	project, registration := executionProject(t, s)
 	detail := executionThread(t, s, project, "first")
-	queued, err := s.CreatePost(ctx, detail.Thread.ID, CreatePostInput{ClientID: "queued", Body: "@helper 用户先排队"})
+	queued, err := s.CreatePost(ctx, detail.Thread.ID, CreatePostInput{ClientID: "queued", Mention: registeredMention(t, s, "helper"), Body: "用户先排队"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -51,7 +51,7 @@ func TestInvalidFinalReplyCreatesSameWorkCorrectionAndNoPost(t *testing.T) {
 	s := testStore(t, ":memory:")
 	project, registration := executionProject(t, s)
 	detail := executionThread(t, s, project, "first")
-	queued, err := s.CreatePost(ctx, detail.Thread.ID, CreatePostInput{ClientID: "later", Body: "@helper 后面的工作"})
+	queued, err := s.CreatePost(ctx, detail.Thread.ID, CreatePostInput{ClientID: "later", Mention: registeredMention(t, s, "helper"), Body: "后面的工作"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -268,7 +268,7 @@ func TestRestartAndDuplicateOutputDoNotRepeatFinalPost(t *testing.T) {
 	if len(thread.Posts) != 2 || thread.Posts[0].Work.State != "completed" {
 		t.Fatal(thread)
 	}
-	_, err := s.CreatePost(ctx, detail.Thread.ID, CreatePostInput{ClientID: "continue", Body: "@" + detail.Participants[0].Name + " 继续"})
+	_, err := s.CreatePost(ctx, detail.Thread.ID, CreatePostInput{ClientID: "continue", Mention: participantMention(detail.Participants[0].ID), Body: "继续"})
 	if err != nil {
 		t.Fatal(err)
 	}

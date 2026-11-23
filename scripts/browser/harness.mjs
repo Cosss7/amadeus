@@ -1,11 +1,13 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { openSession, provisionAccount } from '../session-fixture.ts';
+import { mentionButton, selectMention } from './mentions.mjs';
 
 const root = fileURLToPath(new URL('../..', import.meta.url));
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -72,6 +74,7 @@ export async function runBrowserRegression(check) {
   let evaluate;
   let nodeConfig;
   let node;
+  let secondaryNode;
   let control;
   let chrome;
   let failure;
@@ -206,7 +209,6 @@ export async function runBrowserRegression(check) {
     await startNode();
     const agents = {};
     for (const [name, model] of [
-      ['helper', undefined],
       ['failer', 'test/fail-once'],
       ['waiting', 'test/wait'],
     ])
@@ -390,17 +392,17 @@ export async function runBrowserRegression(check) {
           ),
         'Bob downloads his node configuration',
       );
-      assert.ok(
-        await secondary.evaluate(`(async () => {
+      const bobCredentials = await secondary.evaluate(`(async () => {
           const link = document.querySelector('a[download^="amadeusd-"]');
-          const id = link.download.slice('amadeusd-'.length, -'.yaml'.length);
           const yaml = await fetch(link.href).then(response => response.text());
-          return yaml.includes('nodeId: ' + JSON.stringify(id)) &&
-            yaml.includes('name: ' + JSON.stringify(${JSON.stringify(bobNodeName)})) &&
-            yaml.includes('/ws/amadeusd') && yaml.includes('token: "');
-        })()`),
-        'downloaded configuration carries the registered node identity',
-      );
+          return Object.fromEntries(yaml.trimEnd().split(String.fromCharCode(10)).slice(1).map(line => {
+            const separator = line.indexOf(': ');
+            return [line.slice(0, separator).trim(), JSON.parse(line.slice(separator + 2))];
+          }));
+        })()`);
+      assert.equal(bobCredentials.name, bobNodeName);
+      assert.match(bobCredentials.url, /\/ws\/amadeusd$/);
+      assert.ok(bobCredentials.nodeId && bobCredentials.token, 'downloaded configuration carries the node identity');
       await wait(async () => (await nodeNames(secondary)).includes(bobNodeName), 'Bob sees his registered node');
       await primary.command('Page.reload');
       await wait(async () => (await nodeNames(primary)).includes(name), 'Alice reloads her node directory');
@@ -458,7 +460,8 @@ export async function runBrowserRegression(check) {
         () => secondary.evaluate(`Boolean(document.querySelector('#location-path'))`),
         'Bob project directory form',
       );
-      const bobPath = path.join(directory, 'Bob working directory');
+      const bobRoot = path.join(directory, 'Bob node');
+      const bobPath = path.join(bobRoot, 'working directory');
       await secondary.fill('#location-path', bobPath);
       await secondary.evaluate(`document.querySelector('#location-path').form.requestSubmit()`);
       const [bobLocation] = await wait(async () => {
@@ -537,7 +540,174 @@ export async function runBrowserRegression(check) {
       assert.deepEqual(sharedThread.workspaces ?? [], []);
       results.push({ name: 'shared Thread preserves both Post authors and the original creator' });
       console.log('PASS browser: shared Thread preserves both Post authors and the original creator');
-      await primary.evaluate(`location.hash = 'threads'`);
+
+      const browserRequest = (page, endpoint, body) =>
+        page.evaluate(`(async () => {
+          const body = ${JSON.stringify(body)};
+          const response = await fetch(${JSON.stringify(endpoint)}, body === undefined ? undefined : {
+            method: 'POST', headers: {'content-type': 'application/json'}, body: JSON.stringify(body)
+          });
+          return {status: response.status, value: await response.json()};
+        })()`);
+      secondaryNode = launch('Bob amadeusd', nodeBinary, ['-managed'], true);
+      mkdirSync(bobRoot);
+      secondaryNode.child.stdin.write(
+        JSON.stringify({
+          type: 'start',
+          node: {
+            ...bobCredentials,
+            database: path.join(directory, 'bob-amadeusd.db'),
+            roots: [bobRoot],
+            engine: 'fake',
+            gitBin: nodeConfig.gitBin,
+            maxConcurrent: 1,
+          },
+        }) + '\n',
+      );
+      await wait(
+        async () => (await browserRequest(secondary, '/api/nodes/' + bobCredentials.nodeId)).value?.ready,
+        'Bob connects his own node using the downloaded configuration',
+      );
+
+      const registerHelper = async (page) => {
+        await page.evaluate(`location.hash = 'agents'`);
+        await wait(() => page.evaluate(`Boolean(document.querySelector('#agent-name'))`), 'Agent registration form');
+        await page.select('#agent-engine', 'fake');
+        await page.fill('#agent-name', 'helper');
+        await page.evaluate(`document.querySelector('#agent-name').form.requestSubmit()`);
+        return wait(async () => {
+          const directory = await browserRequest(page, '/api/agents');
+          return directory.value.find((agent) => agent.name === 'helper');
+        }, 'separate helper registration');
+      };
+      const [aliceHelper, bobHelper] = await Promise.all([registerHelper(primary), registerHelper(secondary)]);
+      agents.helper = aliceHelper;
+      assert.notEqual(aliceHelper.id, bobHelper.id);
+      assert.equal(aliceHelper.nodeId, nodeId);
+      assert.equal(bobHelper.nodeId, bobCredentials.nodeId);
+      assert.equal((await browserRequest(primary, '/api/agents/' + bobHelper.id)).status, 404);
+      assert.equal((await browserRequest(secondary, '/api/agents/' + aliceHelper.id)).status, 404);
+
+      const createInvitation = async (page, title, agent) => {
+        await page.evaluate(`location.hash = 'threads/new'`);
+        await wait(
+          () =>
+            page.evaluate(
+              `[...document.querySelectorAll('#thread-project option')].some(option => option.value === ${JSON.stringify(sharedProjectId)})`,
+            ),
+          'shared project in the invitation composer',
+        );
+        await page.select('#thread-project', sharedProjectId);
+        await page.fill('#thread-title', title);
+        await page.fill('#thread-body', '请在我的节点上准备工作目录并处理。');
+        await page.evaluate(`document.querySelector(${JSON.stringify(mentionButton)}).click()`);
+        assert.equal(
+          await page.evaluate(
+            `Boolean(document.querySelector('button[data-mention-id="${agent.id === aliceHelper.id ? bobHelper.id : aliceHelper.id}"]'))`,
+          ),
+          false,
+        );
+        await selectMention(page, wait, 'registered_agent', agent.id, true);
+        await page.evaluate(`document.querySelector('.thread-create').requestSubmit()`);
+        const ownHash = await wait(
+          () =>
+            page.evaluate(
+              `document.querySelector('main h1')?.textContent === ${JSON.stringify(title)} && location.hash`,
+            ),
+          'creation navigates to own Thread',
+        );
+        const endpoint = '/api/threads/' + ownHash.split('/')[1];
+        const detail = await wait(async () => {
+          const { value } = await browserRequest(page, endpoint);
+          return value?.posts.length === 2 && value.posts[0].work?.state === 'completed' ? value : undefined;
+        }, 'own smart reply and work completion');
+        assert.equal(detail.posts[0].mention.id, agent.id);
+        assert.equal(detail.posts[1].author.id, detail.posts[0].work.participantId);
+        return { detail, endpoint, hash: ownHash };
+      };
+      const [aliceWork, bobWork] = await Promise.all([
+        createInvitation(primary, 'Alice 调用自己的同名 Agent', aliceHelper),
+        createInvitation(secondary, 'Bob 调用自己的同名 Agent', bobHelper),
+      ]);
+      for (const [own, reader, local, agent] of [
+        [aliceWork, secondary, aliceLocation.resolvedPath, aliceHelper],
+        [bobWork, primary, bobPath, bobHelper],
+      ]) {
+        const [workspace] = own.detail.workspaces;
+        assert.equal(workspace.nodeId, agent.nodeId);
+        const relative = path.relative(local, workspace.cwd);
+        assert.ok(relative && !relative.startsWith('..') && !path.isAbsolute(relative));
+        assert.equal(git(workspace.cwd, 'rev-parse', 'HEAD'), git(repository, 'rev-parse', 'HEAD'));
+        await reader.evaluate(`location.hash = ${JSON.stringify(own.hash)}`);
+        await wait(
+          async () =>
+            (await readPosts(reader)).some(
+              ({ author, body }) => author === own.detail.posts[1].author.name && body === own.detail.posts[1].body,
+            ),
+          'other browser sees the formal Agent reply',
+        );
+        assert.equal(await reader.evaluate(`Boolean(document.querySelector(${JSON.stringify(mentionButton)}))`), false);
+      }
+      const beforeBobReply = (await browserRequest(secondary, aliceWork.endpoint)).value.posts;
+      const forbiddenMention = await browserRequest(secondary, aliceWork.endpoint + '/posts', {
+        clientId: randomUUID(),
+        body: '尝试直接调用 Agent',
+        mention: { kind: 'registered_agent', id: bobHelper.id },
+      });
+      assert.equal(forbiddenMention.status, 403);
+      assert.deepEqual((await browserRequest(secondary, aliceWork.endpoint)).value.posts, beforeBobReply);
+      await secondary.fill('#post-body', '@helper 这里是 Bob 的普通回复。');
+      await secondary.evaluate(`document.querySelector('.post-composer').requestSubmit()`);
+      const bobLiteral = await wait(async () => {
+        const { value } = await browserRequest(secondary, aliceWork.endpoint);
+        const latest = value.posts.at(-1);
+        return latest?.author.id === bob.userId ? latest : undefined;
+      }, 'a body-only mention is an ordinary reply');
+      assert.equal(bobLiteral.work, undefined);
+      assert.equal(bobLiteral.body, '@helper 这里是 Bob 的普通回复。');
+      await primary.evaluate(`location.hash = ${JSON.stringify(aliceWork.hash)}`);
+      await wait(
+        () => primary.evaluate(`Boolean(document.querySelector(${JSON.stringify(mentionButton)}))`),
+        'creator can continue her own participant',
+      );
+      await primary.fill('#post-body', '接续原来的工作。');
+      await selectMention(primary, wait, 'participant', aliceWork.detail.participants[0].id);
+      await primary.evaluate(`document.querySelector('.post-composer').requestSubmit()`);
+      const continued = await wait(async () => {
+        const { value } = await browserRequest(primary, aliceWork.endpoint);
+        return value.posts.length === 5 && value.posts[3].work?.state === 'completed' ? value : undefined;
+      }, 'Alice resumes the original participant');
+      assert.equal(continued.posts[3].work.sessionId, aliceWork.detail.posts[0].work.sessionId);
+      assert.equal(continued.posts[4].author.id, aliceWork.detail.posts[1].author.id);
+
+      const privateThread = await request(base, '/api/threads', {
+        clientId: randomUUID(),
+        projectId: project.id,
+        title: '只有 Alice 可见',
+        body: '私有项目记录。',
+      });
+      const privateEndpoint = `/api/threads/${privateThread.thread.id}`;
+      const privateHash = '#threads/' + privateThread.thread.id;
+      assert.ok(!(await browserRequest(secondary, '/api/projects')).value.some(({ id }) => id === project.id));
+      assert.ok(
+        !(await browserRequest(secondary, '/api/threads')).value.some(({ id }) => id === privateThread.thread.id),
+      );
+      assert.equal((await browserRequest(secondary, privateEndpoint)).status, 404);
+      assert.equal(
+        (await browserRequest(secondary, privateEndpoint + '/posts', { clientId: randomUUID(), body: '越界回复' }))
+          .status,
+        404,
+      );
+      await secondary.command('Page.navigate', { url: base + '/' + privateHash });
+      await wait(
+        () => secondary.evaluate(`Boolean(document.querySelector('main [role="alert"]'))`),
+        'Bob cannot open a private Thread by direct link',
+      );
+      assert.ok(!(await secondary.evaluate('document.body.innerText')).includes('私有项目记录。'));
+      results.push({ name: 'two accounts execute their own Agent in one shared project and preserve private Threads' });
+      console.log(
+        'PASS browser: two accounts execute their own Agent in one shared project and preserve private Threads',
+      );
 
       await primary.evaluate(
         `[...document.querySelectorAll('button')].find(button => button.textContent.trim() === '退出').click()`,
@@ -675,13 +845,14 @@ export async function runBrowserRegression(check) {
         chrome.child.kill();
       }
     }
-    if (node && !hasExited(node)) {
-      node.expectedExit = true;
-      node.child.stdin.end('{"type":"stop"}\n');
+    for (const ownedNode of [node, secondaryNode]) {
+      if (!ownedNode || hasExited(ownedNode)) continue;
+      ownedNode.expectedExit = true;
+      ownedNode.child.stdin.end('{"type":"stop"}\n');
       try {
-        await waitForExit(node, 8000);
+        await waitForExit(ownedNode, 8000);
       } catch {
-        node.child.kill();
+        ownedNode.child.kill();
       }
     }
     if (control && !hasExited(control)) control.child.kill();

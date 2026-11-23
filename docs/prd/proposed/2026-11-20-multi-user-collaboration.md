@@ -24,7 +24,7 @@
 | [个人执行节点](../implemented/2026-11-23-personal-execution-nodes.md) | 依赖账号与登录。用户注册个人节点，为自己的 Agent 提供可选的执行位置。 |
 | [共享 Thread 与作者](../implemented/2026-11-20-multi-user-thread-collaboration.md) | 依赖项目访问隔离，在共享项目内记录 Thread 创建者和每条 Post 的实际作者，让两名成员在同一 Thread 交流。 |
 | [个人项目目录与工作区](../implemented/2026-11-23-personal-project-workspaces.md) | 依赖项目成员关系与个人节点，在目标节点上复用目录或克隆远程仓库。 |
-| [各自发起 Agent 工作](2026-11-20-multi-user-agent-work.md) | 使用 Thread 创建者的 Agent 注册、节点和本地目录，执行结果回到发起工作的 Thread。 |
+| [各自发起 Agent 工作](../implemented/2026-11-20-multi-user-agent-work.md) | 使用 Thread 创建者的 Agent 注册、节点和本地目录，执行结果回到发起工作的 Thread。 |
 
 ## 验收条件
 

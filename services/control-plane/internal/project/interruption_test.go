@@ -13,7 +13,7 @@ func TestQueuedCancellationWorksWithoutReadyWorkspaceOrOnlineNode(t *testing.T) 
 	ctx := testUserContext()
 	s := testStore(t, ":memory:")
 	project, registration := executionProject(t, s)
-	detail, err := s.CreateThread(ctx, CreateThreadInput{ClientID: "offline", ProjectID: project.ID, Title: "等待环境", Body: "@helper 尚未准备工作区"})
+	detail, err := s.CreateThread(ctx, CreateThreadInput{ClientID: "offline", ProjectID: project.ID, Title: "等待环境", Mention: registeredMention(t, s, "helper"), Body: "尚未准备工作区"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -42,11 +42,11 @@ func TestCancelledQueueSurvivesRestartAndParticipantCanStartLater(t *testing.T) 
 	s := testStore(t, filename)
 	project, registration := executionProject(t, s)
 	detail := executionThread(t, s, project, "first")
-	b, err := s.CreatePost(ctx, detail.Thread.ID, CreatePostInput{ClientID: "b", Body: "@helper 取消这项工作"})
+	b, err := s.CreatePost(ctx, detail.Thread.ID, CreatePostInput{ClientID: "b", Mention: registeredMention(t, s, "helper"), Body: "取消这项工作"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	c, err := s.CreatePost(ctx, detail.Thread.ID, CreatePostInput{ClientID: "c", Body: "@helper 保留这项工作"})
+	c, err := s.CreatePost(ctx, detail.Thread.ID, CreatePostInput{ClientID: "c", Mention: registeredMention(t, s, "helper"), Body: "保留这项工作"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -86,7 +86,7 @@ func TestCancelledQueueSurvivesRestartAndParticipantCanStartLater(t *testing.T) 
 	if participant.ID == "" {
 		t.Fatal("cancel removed participant", thread)
 	}
-	continued, err := s.CreatePost(ctx, detail.Thread.ID, CreatePostInput{ClientID: "continue-b", Body: "@" + participant.Name + " 现在开始"})
+	continued, err := s.CreatePost(ctx, detail.Thread.ID, CreatePostInput{ClientID: "continue-b", Mention: participantMention(participant.ID), Body: "现在开始"})
 	if err != nil {
 		t.Fatal(err)
 	}

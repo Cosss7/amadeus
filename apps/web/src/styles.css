@@ -194,7 +194,7 @@ time {
 .thread-create {
   max-width: 760px;
 }
-.create-form.thread-create button {
+.create-form.thread-create button[type='submit'] {
   width: auto;
   min-width: 150px;
 }
@@ -316,11 +316,65 @@ time {
   margin: 0;
   white-space: nowrap;
 }
-.post-label-row .mention-picker {
-  width: auto;
-  max-width: min(260px, 65%);
-  min-height: 34px;
+.mention-picker {
+  position: relative;
+}
+.mention-trigger {
+  min-width: 34px;
+  padding: 4px 8px;
+  color: var(--accent);
+}
+.mention-options {
+  position: absolute;
+  z-index: 1;
+  top: calc(100% + 6px);
+  right: 0;
+  width: min(230px, calc(100vw - 96px));
+  max-height: 240px;
+  overflow: auto;
+  padding: 6px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--bg);
+}
+.mention-options button {
+  display: block;
+  width: 100%;
   padding: 5px 8px;
+  border-color: transparent;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.mention-options button:hover {
+  background: var(--panel);
+}
+.mention-group-name {
+  display: block;
+  padding: 4px 8px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.selected-mention {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+  margin-bottom: 8px;
+  padding: 2px 4px 2px 9px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.selected-mention button {
+  border: 0;
+  padding: 0 7px;
+  color: var(--muted);
+}
+.post-mention {
+  display: inline-block;
+  margin-bottom: 4px;
+  color: var(--accent);
   font-size: 12px;
 }
 .post-composer .post-label-row {
@@ -606,7 +660,7 @@ summary {
 details[open] summary {
   color: var(--ink);
 }
-.create-form button {
+.create-form button[type='submit'] {
   display: block;
   width: 100%;
   margin-top: 26px;
@@ -731,7 +785,7 @@ details[open] summary {
   .create-form.thread-create {
     padding: 18px;
   }
-  .create-form.thread-create button {
+  .create-form.thread-create button[type='submit'] {
     width: 100%;
   }
   .post {

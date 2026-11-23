@@ -35,10 +35,14 @@ for (const fault of ['checkpoint-and-result', 'result-outbox'] as const) {
           begin select raise(fail, '${persistenceFailure}'); end;
         `);
       }
-      const created = await env.createThread('终态落盘失败后的持续协作', '@runner 完成本轮并可靠保存最终回复。');
+      const created = await env.createThread(
+        '终态落盘失败后的持续协作',
+        '@runner 完成本轮并可靠保存最终回复。',
+        env.invite('runner'),
+      );
       const original = work(created.posts[0]!);
       const started = await env.waitRun(original.id, (run) => run.started && !run.result, node);
-      const queued = await env.post(created.thread.id, '@helper 在原工作确认结束后继续。');
+      const queued = await env.post(created.thread.id, '@helper 在原工作确认结束后继续。', env.invite('helper'));
       await waitFor(
         async () => {
           assertRunning(node);
@@ -134,10 +138,10 @@ test('终态持续无法保存时有界关闭并报错，不将未保存事实�
         or json_extract(new.body, '$.result') is not null
       begin select raise(fail, '${persistenceFailure}'); end;
     `);
-    const created = await env.createThread('持久终态保存故障时关闭', '@runner 完成本轮。');
+    const created = await env.createThread('持久终态保存故障时关闭', '@runner 完成本轮。', env.invite('runner'));
     const original = work(created.posts[0]!);
     const started = await env.waitRun(original.id, (run) => run.started && !run.result, node);
-    const queued = await env.post(created.thread.id, '@helper 原工作结束前保持等待。');
+    const queued = await env.post(created.thread.id, '@helper 原工作结束前保持等待。', env.invite('helper'));
     await waitFor(
       async () => {
         assertRunning(node);

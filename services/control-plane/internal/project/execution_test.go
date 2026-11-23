@@ -17,7 +17,7 @@ func executionProject(t *testing.T, s *Service) (Project, p.Register) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = s.CreateAgent(testUserContext(), AgentInput{Name: "helper", EngineID: "fake", Model: "model-one"})
+	_, err = s.CreateAgent(testUserContext(), AgentInput{NodeID: "node", Name: "helper", EngineID: "fake", Model: "model-one"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -26,7 +26,7 @@ func executionProject(t *testing.T, s *Service) (Project, p.Register) {
 
 func executionThread(t *testing.T, s *Service, project Project, clientID string) ThreadDetail {
 	t.Helper()
-	detail, err := s.CreateThread(testUserContext(), CreateThreadInput{ClientID: clientID, ProjectID: project.ID, Title: clientID, Body: "@helper 第一项"})
+	detail, err := s.CreateThread(testUserContext(), CreateThreadInput{ClientID: clientID, ProjectID: project.ID, Title: clientID, Mention: registeredMention(t, s, "helper"), Body: "第一项"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -132,7 +132,7 @@ func TestClaimIsAtomicAcrossThreadsAndRespectsNodeCapacity(t *testing.T) {
 func TestClaimRequiresReadyWorkspaceAndRegisteredEngine(t *testing.T) {
 	s := testStore(t, ":memory:")
 	project, registration := executionProject(t, s)
-	detail, err := s.CreateThread(testUserContext(), CreateThreadInput{ClientID: "not-ready", Title: "title", ProjectID: project.ID, Body: "@helper work"})
+	detail, err := s.CreateThread(testUserContext(), CreateThreadInput{ClientID: "not-ready", Title: "title", ProjectID: project.ID, Mention: registeredMention(t, s, "helper"), Body: "work"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -193,7 +193,7 @@ func TestFrozenBackgroundAndNativeSessionBindingSurviveRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	s = testStore(t, filename)
-	_, err = s.CreatePost(testUserContext(), detail.Thread.ID, CreatePostInput{ClientID: "continue", Body: "@" + detail.Participants[0].Name + " 继续"})
+	_, err = s.CreatePost(testUserContext(), detail.Thread.ID, CreatePostInput{ClientID: "continue", Mention: participantMention(detail.Participants[0].ID), Body: "继续"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -213,7 +213,7 @@ func TestPublishedResultStillWaitsForCleanupBeforeNextWork(t *testing.T) {
 	s := testStore(t, ":memory:")
 	project, registration := executionProject(t, s)
 	detail := executionThread(t, s, project, "first")
-	nextPost, err := s.CreatePost(testUserContext(), detail.Thread.ID, CreatePostInput{ClientID: "queued", Body: "@helper next"})
+	nextPost, err := s.CreatePost(testUserContext(), detail.Thread.ID, CreatePostInput{ClientID: "queued", Mention: registeredMention(t, s, "helper"), Body: "next"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -323,7 +323,7 @@ func TestUnsubmittedCancelDoesNotAdvanceBackgroundAndLostHandleCannotBeReplaced(
 	if session.LastPostSequence != 0 {
 		t.Fatal("unsubmitted cancellation skipped background", session)
 	}
-	_, err := s.CreatePost(testUserContext(), detail.Thread.ID, CreatePostInput{ClientID: "continue", Body: "@" + detail.Participants[0].Name + " 继续"})
+	_, err := s.CreatePost(testUserContext(), detail.Thread.ID, CreatePostInput{ClientID: "continue", Mention: participantMention(detail.Participants[0].ID), Body: "继续"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -392,7 +392,7 @@ func TestClaimRollbackAndEarliestQueuedWork(t *testing.T) {
 	s := testStore(t, ":memory:")
 	project, registration := executionProject(t, s)
 	detail := executionThread(t, s, project, "first")
-	post, err := s.CreatePost(testUserContext(), detail.Thread.ID, CreatePostInput{ClientID: "next", Body: "@helper another participant"})
+	post, err := s.CreatePost(testUserContext(), detail.Thread.ID, CreatePostInput{ClientID: "next", Mention: registeredMention(t, s, "helper"), Body: "another participant"})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -113,6 +113,15 @@ export interface ParticipantView {
   createdAt: string;
 }
 
+export interface MentionInput {
+  kind: 'registered_agent' | 'participant';
+  id: string;
+}
+
+export interface MentionView extends MentionInput {
+  name: string;
+}
+
 export interface WorkView {
   id: string;
   threadId: string;
@@ -147,7 +156,7 @@ export interface PostView {
   author: PostAuthor;
   body: string;
   createdAt: string;
-  mention?: { kind: 'registered_agent' | 'participant'; id: string; name: string };
+  mention?: MentionView;
   work?: WorkView;
 }
 
@@ -184,6 +193,7 @@ export interface ThreadInput {
   title: string;
   projectId: string;
   body: string;
+  mention?: MentionInput;
 }
 
 export interface SessionView {
@@ -277,10 +287,10 @@ export function createWorkspaceAPI(lifetime: AbortSignal, onUnauthorized: () => 
       request<ThreadDetail>('/api/threads', { method: 'POST', body: JSON.stringify(input) }),
     thread: (id: string, signal?: AbortSignal) =>
       request<ThreadDetail>(`/api/threads/${encodeURIComponent(id)}`, signal ? { signal } : undefined),
-    createPost: (threadId: string, clientId: string, body: string) =>
+    createPost: (threadId: string, clientId: string, body: string, mention?: MentionInput) =>
       request<PostView>(`/api/threads/${encodeURIComponent(threadId)}/posts`, {
         method: 'POST',
-        body: JSON.stringify({ clientId, body }),
+        body: JSON.stringify({ clientId, body, mention }),
       }),
     retryWorkspace: (threadId: string, nodeId: string, commandId: string) =>
       request<WorkspaceView>(`/api/threads/${encodeURIComponent(threadId)}/workspace/retry`, {

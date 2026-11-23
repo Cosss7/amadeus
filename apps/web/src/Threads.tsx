@@ -1,10 +1,9 @@
-import { useEffect, useRef, useState, type FormEvent, type RefObject } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import Markdown from 'react-markdown';
 import {
   APIError,
   type AgentView,
   type NodeView,
-  type ParticipantView,
   type PostView,
   type ProjectView,
   type ThreadDetail,
@@ -13,26 +12,35 @@ import {
   type WorkspaceView,
   type WorkView,
 } from './api.ts';
+import { PostComposerField, type PostContent } from './PostComposerField.tsx';
 import { currentRoute, threadURL, type Route } from './thread-route.ts';
 
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
 const formatTime = (value: string) =>
   new Date(value).toLocaleString('zh-CN', { dateStyle: 'medium', timeStyle: 'short' });
 
-interface PostDraft {
-  body: string;
+interface PostDraft extends PostContent {
   version: number;
   clientId: string | null;
   pending: boolean;
   error: string;
 }
-const emptyDraft: PostDraft = { body: '', version: 0, clientId: null, pending: false, error: '' };
+const emptyDraft: PostDraft = { body: '', mention: null, version: 0, clientId: null, pending: false, error: '' };
 interface NewThreadDraft extends PostDraft {
   title: string;
   projectId: string;
 }
 const emptyThreadDraft: NewThreadDraft = { ...emptyDraft, title: '', projectId: '' };
 type UpdateDraft = (update: (draft: PostDraft) => PostDraft) => void;
+
+function editDraft<T extends PostDraft>(current: T, content: Partial<T>): T {
+  return { ...current, ...content, version: current.version + 1, clientId: null, error: '' };
+}
+
+function mentionInput(draft: PostDraft) {
+  const mention = draft.mention;
+  return mention ? { kind: mention.kind, id: mention.id } : undefined;
+}
 
 function newerWorkspace(current: WorkspaceView, incoming: WorkspaceView, retriedCommandId?: string) {
   // 控制面使用 UTC RFC3339Nano；补齐小数位，保留同一毫秒内的状态顺序。
@@ -225,70 +233,6 @@ function WorkFeedback({
   );
 }
 
-function MentionPicker({
-  agents,
-  participants = [],
-  body,
-  textareaRef,
-  onInsert,
-}: {
-  agents: AgentView[];
-  participants?: ParticipantView[];
-  body: string;
-  textareaRef: RefObject<HTMLTextAreaElement | null>;
-  onInsert: (body: string) => void;
-}) {
-  const available = agents.length > 0 || participants.length > 0;
-  return (
-    <select
-      className="mention-picker"
-      aria-label="提及对象"
-      value=""
-      disabled={!available}
-      onChange={(event) => {
-        const selected = event.target.value;
-        const name = selected.startsWith('agent:')
-          ? agents.find((agent) => agent.id === selected.slice(6))?.name
-          : participants.find((participant) => participant.id === selected.slice(12))?.name;
-        if (!name) return;
-        const textarea = textareaRef.current;
-        const start = textarea?.selectionStart ?? body.length;
-        const end = textarea?.selectionEnd ?? body.length;
-        const before = body.slice(0, start);
-        const after = body.slice(end);
-        const token = `${before && !/\s$/.test(before) ? ' ' : ''}@${name}${/^\s/.test(after) ? '' : ' '}`;
-        onInsert(before + token + after);
-        requestAnimationFrame(() => {
-          if (textarea?.isConnected) {
-            textarea.focus();
-            textarea.setSelectionRange(start + token.length, start + token.length);
-          }
-        });
-      }}
-    >
-      <option value="">{available ? '插入 @' : '暂无可提及对象'}</option>
-      {participants.length > 0 && (
-        <optgroup label="继续已有参与者">
-          {participants.map((participant) => (
-            <option key={participant.id} value={`participant:${participant.id}`}>
-              @{participant.name}
-            </option>
-          ))}
-        </optgroup>
-      )}
-      {agents.length > 0 && (
-        <optgroup label="邀请注册 Agent">
-          {agents.map((agent) => (
-            <option key={agent.id} value={`agent:${agent.id}`}>
-              @{agent.name} · {agent.engineId}
-            </option>
-          ))}
-        </optgroup>
-      )}
-    </select>
-  );
-}
-
 function ThreadList({ api }: { api: WorkspaceAPI }) {
   const [threads, setThreads] = useState<ThreadSummary[] | null>(null);
   const [error, setError] = useState('');
@@ -382,10 +326,8 @@ function NewThread({
   onCreated: (id: string) => void;
 }) {
   const submitting = useRef(false);
-  const textareaRef = useRef<HTMLTextAreaElement>(null);
   const project = projects.find((item) => item.id === draft.projectId);
-  const edit = (key: 'title' | 'projectId' | 'body', value: string) =>
-    updateDraft((current) => ({ ...current, [key]: value, version: current.version + 1, clientId: null, error: '' }));
+  const edit = (content: Partial<NewThreadDraft>) => updateDraft((current) => editDraft(current, content));
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (submitting.current || draft.pending) return;
@@ -395,6 +337,7 @@ function NewThread({
     }
     submitting.current = true;
     const clientId = draft.clientId ?? crypto.randomUUID();
+    const mention = mentionInput(draft);
     updateDraft((current) => ({ ...current, clientId, pending: true, error: '' }));
     try {
       const created = await api.createThread({
@@ -402,6 +345,7 @@ function NewThread({
         title: draft.title.trim(),
         projectId: draft.projectId,
         body: draft.body,
+        ...(mention ? { mention } : {}),
       });
       updateDraft(() => ({ ...emptyThreadDraft }));
       onCreated(created.thread.id);
@@ -426,7 +370,7 @@ function NewThread({
             value={draft.title}
             required
             autoComplete="off"
-            onChange={(event) => edit('title', event.target.value)}
+            onChange={(event) => edit({ title: event.target.value })}
           />
           <label htmlFor="thread-project">项目</label>
           <select
@@ -434,7 +378,7 @@ function NewThread({
             name="projectId"
             value={draft.projectId}
             required
-            onChange={(event) => edit('projectId', event.target.value)}
+            onChange={(event) => edit({ projectId: event.target.value })}
           >
             <option value="">选择项目</option>
             {projects.map((project) => (
@@ -448,25 +392,14 @@ function NewThread({
               <a href="#projects">先添加项目</a>
             </p>
           )}
-          <div className="post-label-row">
-            <label htmlFor="thread-body">首条 Post</label>
-            {project && agents.length > 0 && (
-              <MentionPicker
-                agents={agents}
-                body={draft.body}
-                textareaRef={textareaRef}
-                onInsert={(body) => edit('body', body)}
-              />
-            )}
-          </div>
-          <textarea
-            ref={textareaRef}
+          <PostComposerField
             id="thread-body"
-            name="body"
-            value={draft.body}
-            required
+            label="首条 Post"
             rows={9}
-            onChange={(event) => edit('body', event.target.value)}
+            content={draft}
+            canMention={Boolean(project)}
+            agents={agents}
+            onEdit={edit}
           />
           <button className="primary" type="submit" disabled={projects.length === 0}>
             {draft.pending ? '创建中…' : '创建 Thread'}
@@ -504,7 +437,6 @@ function ThreadPage({
   const revision = useRef(0);
   const active = useRef(false);
   const submitting = useRef(false);
-  const textareaRef = useRef<HTMLTextAreaElement>(null);
   const refresh = useRef<() => void>(() => {});
   useEffect(() => {
     let alive = true;
@@ -568,7 +500,7 @@ function ThreadPage({
     const submittedVersion = draft.version;
     updateDraft((current) => ({ ...current, clientId, pending: true, error: '' }));
     try {
-      const post = await api.createPost(id, clientId, draft.body);
+      const post = await api.createPost(id, clientId, draft.body, mentionInput(draft));
       if (active.current) {
         revision.current++;
         setDetail(
@@ -679,6 +611,11 @@ function ThreadPage({
                     <time dateTime={post.createdAt}>{formatTime(post.createdAt)}</time>
                   </header>
                   <div className="post-body">
+                    {post.author.kind === 'user' && post.mention && (
+                      <span className="post-mention" aria-label={`提及 ${post.mention.name}`}>
+                        @{post.mention.name}
+                      </span>
+                    )}
                     <Markdown skipHtml>{post.body}</Markdown>
                   </div>
                   {index === 0 &&
@@ -707,43 +644,15 @@ function ThreadPage({
             })}
           </section>
           <form className="post-composer" onSubmit={(event) => void submit(event)}>
-            <div className="post-label-row">
-              <label htmlFor="post-body">回复</label>
-              {isCreator && agents.length > 0 && (
-                <MentionPicker
-                  agents={agents}
-                  participants={detail.participants}
-                  body={draft.body}
-                  textareaRef={textareaRef}
-                  onInsert={(body) =>
-                    updateDraft((current) => ({
-                      ...current,
-                      body,
-                      version: current.version + 1,
-                      clientId: null,
-                      error: '',
-                    }))
-                  }
-                />
-              )}
-            </div>
-            <textarea
-              ref={textareaRef}
+            <PostComposerField
               id="post-body"
-              name="body"
-              value={draft.body}
-              required
+              label="回复"
               rows={6}
-              onChange={(event) => {
-                const body = event.target.value;
-                updateDraft((current) => ({
-                  ...current,
-                  body,
-                  version: current.version + 1,
-                  clientId: null,
-                  error: '',
-                }));
-              }}
+              content={draft}
+              canMention={isCreator}
+              agents={agents}
+              participants={detail.participants}
+              onEdit={(content) => updateDraft((current) => editDraft(current, content))}
             />
             <div className="composer-actions">
               <button className="primary" type="submit" disabled={draft.pending}>

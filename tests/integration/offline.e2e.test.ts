@@ -44,7 +44,7 @@ node:
     name: '节点绑定的项目',
     location: { nodeId, path: env.directory },
   });
-  const agent = await json<{ id: string }>(control.base, '/api/agents', { name: 'dsh', engineId: 'dsh' });
+  const agent = await json<{ id: string }>(control.base, '/api/agents', { name: 'dsh', engineId: 'dsh', nodeId });
   const killedAt = Date.now();
   await stop(node);
   const offline = await waitFor(
@@ -57,7 +57,7 @@ node:
   );
   assert.ok(Date.now() - killedAt <= 3000);
   assert.equal(offline.projects[0]?.id, project.id);
-  await json(control.base, '/api/agents', { name: 'helper', engineId: 'dsh' });
+  await json(control.base, '/api/agents', { name: 'helper', engineId: 'dsh', nodeId });
   assert.deepEqual(
     (await json<Array<{ id: string }>>(control.base, '/api/agents')).find((item) => item.id === agent.id),
     agent,

@@ -8,15 +8,18 @@ import { pathToFileURL } from 'node:url';
 import { openSession, provisionAccount, registerNode } from '../../scripts/session-fixture.ts';
 import {
   assertRunning,
+  participantMention,
   readBodies,
+  registeredMention,
   snapshot,
   work,
+  type Mention,
   type NodeCommand,
   type Post,
   type Run,
 } from './execution-fixture.ts';
 import { git, gitExecutable, initializeRepository } from './git.ts';
-import { fixture, freePort, ROOT, sendNodeControl, waitFor } from './helpers.ts';
+import { fixture, freePort, ROOT, sendNodeControl, stop, waitFor } from './helpers.ts';
 
 interface Project {
   id: string;
@@ -102,6 +105,7 @@ async function environment(t: TestContext, label: string) {
           },
           () => `${name} did not connect: ${process.log()}`,
         );
+        return process;
       };
       return { id: credentials.nodeId, root, start, commands: () => readBodies<NodeCommand>(journal, 'command') };
     };
@@ -112,6 +116,23 @@ async function environment(t: TestContext, label: string) {
     database,
     account,
     runs: () => readBodies<Run>(database, 'execution_run'),
+    async removeMember(project: Project, login: string) {
+      const command = env.launch(process.execPath, [
+        'apps/cli/src/main.ts',
+        'project',
+        'member',
+        'remove',
+        '--project-id',
+        project.id,
+        '--login',
+        login,
+        '--db',
+        database,
+      ]);
+      await command.closed;
+      assert.equal(command.failure(), undefined);
+      assert.equal(command.child.exitCode, 0, command.log());
+    },
   };
 }
 
@@ -121,12 +142,12 @@ const locations = (project: Project) => `/api/projects/${project.id}/locations`;
 const location = (project: Project, nodeId: string) => `${locations(project)}/${nodeId}`;
 const detail = (api: Client, id: string) => api.json<Thread>(`/api/threads/${id}`);
 const createProject = (api: Client, input: object) => api.json<Project>('/api/projects', input);
-const createThread = (api: Client, project: Project, body: string) =>
-  api.json<Thread>('/api/threads', { clientId: randomUUID(), projectId: project.id, title: body, body });
-const reply = (api: Client, id: string, body: string) =>
-  api.json<Post>(`/api/threads/${id}/posts`, { clientId: randomUUID(), body });
+const createThread = (api: Client, project: Project, body: string, mention?: Mention) =>
+  api.json<Thread>('/api/threads', { clientId: randomUUID(), projectId: project.id, title: body, body, mention });
+const reply = (api: Client, id: string, body: string, mention?: Mention) =>
+  api.json<Post>(`/api/threads/${id}/posts`, { clientId: randomUUID(), body, mention });
 const agent = (api: Client, name: string, nodeId: string) =>
-  api.json('/api/agents', { name, nodeId, engineId: 'fake' });
+  api.json<{ id: string; nodeId: string; name: string }>('/api/agents', { name, nodeId, engineId: 'fake' });
 
 async function settledLocation(api: Client, project: Project, nodeId: string, expected: 'ready' | 'failed') {
   return waitFor(async () => {
@@ -182,7 +203,7 @@ test('创建项目时等待节点克隆，项目成员准备各自仓库并读�
   await bob.deny(location(project, aliceNode.id) + '/retry', 403, { commandId: waiting!.commandId });
   assert.equal(existsSync(explicit), false);
 
-  await Promise.all([aliceNode.start(), bobNode.start()]);
+  const [, bobProcess] = await Promise.all([aliceNode.start(), bobNode.start()]);
   const cloned = await settledLocation(alice, project, aliceNode.id, 'ready');
   assert.equal(cloned.commandId, waiting!.commandId);
   assert.equal(cloned.resolvedPath, realpathSync(explicit));
@@ -190,10 +211,15 @@ test('创建项目时等待节点克隆，项目成员准备各自仓库并读�
   assert.equal(git(explicit, 'remote', 'get-url', 'origin'), remoteRepository);
   assert.equal(env.runs().length, 0, '创建时的克隆在发起 Agent 工作以前完成');
 
-  await Promise.all([agent(alice, 'helper', aliceNode.id), agent(bob, 'helper', bobNode.id)]);
+  const [aliceHelper, bobHelper, aliceOnly, bobOnly] = await Promise.all([
+    agent(alice, 'helper', aliceNode.id),
+    agent(bob, 'helper', bobNode.id),
+    agent(alice, 'alice-only', aliceNode.id),
+    agent(bob, 'bob-only', bobNode.id),
+  ]);
   const [onAlice, onBob] = await Promise.all([
-    createThread(alice, project, '@helper 检查 Alice 的副本'),
-    createThread(bob, project, '@helper 检查 Bob 的副本'),
+    createThread(alice, project, '检查 Alice 的副本', registeredMention(aliceHelper)),
+    createThread(bob, project, '检查 Bob 的副本', registeredMention(bobHelper)),
   ]);
   const [aliceReply, bobReply, bobCloned] = await Promise.all([
     completed(alice, onAlice.thread.id, work(onAlice.posts[0]!).id),
@@ -211,12 +237,21 @@ test('创建项目时等待节点克隆，项目成员准备各自仓库并读�
     (await alice.json<Location[]>(locations(project))).map(({ nodeId }) => nodeId),
     [aliceNode.id],
   );
-  for (const [node, base, result] of [
-    [aliceNode, explicit, aliceReply],
-    [bobNode, defaultDirectory, bobReply],
+  for (const [node, base, result, ownAgents] of [
+    [aliceNode, explicit, aliceReply, [aliceHelper, aliceOnly]],
+    [bobNode, defaultDirectory, bobReply, [bobHelper, bobOnly]],
   ] as const) {
     const run = env.runs().find(({ finalPostId }) => finalPostId === result.id);
     assert.ok(run);
+    assert.equal(run.registeredAgentId, ownAgents[0]!.id);
+    assert.deepEqual(
+      new Set(
+        snapshot(run)
+          .mentionTargets?.filter(({ kind }) => kind === 'registered_agent')
+          .map(({ id }) => id),
+      ),
+      new Set(ownAgents.map(({ id }) => id)),
+    );
     const cwd = snapshot(run).workingDirectory;
     assertBelow(base, cwd);
     assert.equal(git(cwd, 'rev-parse', 'HEAD'), head);
@@ -227,6 +262,21 @@ test('创建项目时等待节点克隆，项目成员准备各自仓库并读�
   assert.ok(asAlice.posts.some(({ id }) => id === bobReply.id));
   assert.deepEqual(asBob.workspaces, []);
   assert.deepEqual(asAlice.workspaces, []);
+
+  await stop(bobProcess);
+  await waitFor(async () => {
+    const status = await bob.json<{ online: boolean }>(`/api/nodes/${bobNode.id}`);
+    return !status.online || undefined;
+  }, 'Bob node is offline');
+  const pending = await reply(bob, onBob.thread.id, '请用另一个会话接着处理。', registeredMention(bobHelper));
+  assert.equal(work(pending).state, 'queued');
+  await env.removeMember(project, alice.login);
+  const retained = (await detail(bob, onBob.thread.id)).posts.at(-1);
+  assert.equal(retained?.work?.id, work(pending).id);
+  assert.equal(retained?.work?.state, 'queued');
+  await bobNode.start();
+  const afterRemoval = await completed(bob, onBob.thread.id, work(pending).id);
+  assert.equal(afterRemoval.author.id, work(pending).participantId);
 });
 
 test('节点复用已有 Git 仓库、拒绝重复和越界路径，并安全重试克隆', async (t) => {
@@ -308,13 +358,17 @@ test('非 Git 项目按 Thread 隔离目录，跳过离线节点并为稍后执�
   const offline = await alice.node('先离线的节点');
   const online = await alice.node('在线节点');
   await online.start();
-  await Promise.all([agent(alice, 'offline', offline.id), agent(alice, 'online', online.id)]);
+  const [offlineAgent, onlineAgent] = await Promise.all([
+    agent(alice, 'offline', offline.id),
+    agent(alice, 'online', online.id),
+  ]);
   const project = await createProject(alice, { name: '非 Git 项目' });
   const input = {
     clientId: randomUUID(),
     projectId: project.id,
     title: '可在离线节点上线后执行',
-    body: '@offline 先提交',
+    body: '先提交',
+    mention: registeredMention(offlineAgent),
   };
   const db = new DatabaseSync(env.database);
   try {
@@ -340,7 +394,7 @@ test('非 Git 项目按 Thread 隔离目录，跳过离线节点并为稍后执�
   assert.equal(replay.workspaces[0]?.commandId, slower.workspaces[0]?.commandId);
   assert.equal(work(replay.posts[0]!).state, 'queued');
 
-  const onlineWork = work(await reply(alice, threadId, '@online 后提交但节点已经连接'));
+  const onlineWork = work(await reply(alice, threadId, '后提交但节点已经连接', registeredMention(onlineAgent)));
   const earlierReply = await completed(alice, threadId, onlineWork.id);
   assert.equal(earlierReply.author.id, onlineWork.participantId);
   assert.equal(
@@ -376,14 +430,14 @@ test('非 Git 项目按 Thread 隔离目录，跳过离线节点并为稍后执�
 
   const onlineCwd = snapshot(byWork(onlineWork.id)).workingDirectory;
   writeFileSync(path.join(onlineCwd, 'retained.txt'), '本 Thread 的工作文件');
-  const independent = await createThread(alice, project, '@online 为另一个 Thread 工作');
+  const independent = await createThread(alice, project, '为另一个 Thread 工作', registeredMention(onlineAgent));
   const independentWork = work(independent.posts[0]!);
   await completed(alice, independent.thread.id, independentWork.id);
   const independentCwd = snapshot(byWork(independentWork.id)).workingDirectory;
   assert.equal(path.basename(independentCwd), independent.thread.id);
   assert.notEqual(independentCwd, onlineCwd);
   assert.equal(existsSync(path.join(independentCwd, 'retained.txt')), false);
-  const continuation = work(await reply(alice, threadId, `@${onlineWork.participantName} 继续`));
+  const continuation = work(await reply(alice, threadId, '继续', participantMention(onlineWork)));
   await waitFor(async () => {
     const run = env.runs().find(({ workId }) => workId === continuation.id);
     return run?.finalPostId ? run : undefined;
@@ -395,13 +449,13 @@ test('非 Git 项目按 Thread 隔离目录，跳过离线节点并为稍后执�
   await alice.json(location(project, online.id), { path: changedDirectory }, 'PUT');
   const changed = await settledLocation(alice, project, online.id, 'ready');
   assert.equal(changed.resolvedPath, realpathSync(changedDirectory));
-  const next = work(await reply(alice, threadId, `@${onlineWork.participantName} 仍沿用原工作目录`));
+  const next = work(await reply(alice, threadId, '仍沿用原工作目录', participantMention(onlineWork)));
   await waitFor(async () => {
     const run = env.runs().find(({ workId }) => workId === next.id);
     return run?.finalPostId ? run : undefined;
   }, 'existing participant still uses its original workspace after a directory change');
   assert.equal(snapshot(byWork(next.id)).workingDirectory, onlineCwd);
-  const moved = await createThread(alice, project, '@online 新 Thread 使用更新后的目录');
+  const moved = await createThread(alice, project, '新 Thread 使用更新后的目录', registeredMention(onlineAgent));
   const movedWork = work(moved.posts[0]!);
   await completed(alice, moved.thread.id, movedWork.id);
   assert.equal(snapshot(byWork(movedWork.id)).workingDirectory, path.join(changedDirectory, moved.thread.id));

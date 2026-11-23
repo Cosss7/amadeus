@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import path from 'node:path';
 import { git, initializeRepository } from '../../tests/integration/git.ts';
+import { mentionButton, removeMention, selectMention } from './mentions.mjs';
 
 export async function collaborationRegression(browser) {
   const {
@@ -26,7 +27,9 @@ export async function collaborationRegression(browser) {
     runs,
   } = browser;
   const read = (thread) => request('/api/threads/' + thread.id);
-  const post = (thread, body) => request('/api/threads/' + thread.id + '/posts', { clientId: randomUUID(), body });
+  const target = (agent) => ({ kind: 'registered_agent', id: agents[agent].id });
+  const post = (thread, body, mention) =>
+    request('/api/threads/' + thread.id + '/posts', { clientId: randomUUID(), body, mention });
   const article = (item) => '#post-' + item.id;
   const articleContains = (item, text) =>
     evaluate(
@@ -46,10 +49,9 @@ export async function collaborationRegression(browser) {
       'all formal Posts rendered',
     );
   const done = (detail) => detail.posts.every((item) => !item.work || item.work.state === 'completed');
-  const choose = async (target, text) => {
-    await fill('#post-body', '');
-    await select('.mention-picker', target);
-    await fill('#post-body', (await value('#post-body')) + text);
+  const choose = async ({ kind, id }, text) => {
+    await fill('#post-body', text);
+    await selectMention(browser, wait, kind, id);
     await submit('.post-composer');
   };
   const chooseAndFinish = async (thread, target, text) => {
@@ -78,23 +80,19 @@ export async function collaborationRegression(browser) {
   const title = '浏览器回归：邀请和会话接续';
   await fill('#thread-title', title);
   await select('#thread-project', project.id);
-  await wait(
-    () =>
-      evaluate(
-        `Array.from(document.querySelectorAll('.mention-picker option')).some(option => option.value === ${JSON.stringify('agent:' + agents.helper.id)})`,
-      ),
-    'registered Agent for the selected project',
-  );
   const markdown =
     '联系 dev@example.com，保留普通项目背景。\n\n- 一起阅读 Thread\n- 继续原会话\n\n```js\nconst mention = "@waiting";\n```\n\n';
   await fill('#thread-body', markdown);
-  await select('.mention-picker', 'agent:' + agents.helper.id);
-  const initialBody = await value('#thread-body');
-  assert.ok(initialBody.includes('@helper'));
+  await command('Input.insertText', { text: '@' });
+  await wait(() => evaluate(`Boolean(document.querySelector('.mention-options'))`), 'typing @ opens candidates');
   assert.deepEqual(
-    await evaluate(`Array.from(document.querySelectorAll('.mention-picker optgroup')).map(group => group.label)`),
+    await evaluate(`[...document.querySelectorAll('.mention-options [role="group"]')].map(group => group.ariaLabel)`),
     ['邀请注册 Agent'],
   );
+  await selectMention(browser, wait, 'registered_agent', agents.helper.id, true);
+  const initialBody = await value('#thread-body');
+  assert.equal(initialBody, markdown);
+  assert.match(await evaluate(`document.querySelector('.selected-mention').textContent`), /@helper/);
   await submit();
   await wait(
     async () => (await heading()) === title && (await evaluate(`Boolean(document.querySelector('#post-body'))`)),
@@ -108,6 +106,8 @@ export async function collaborationRegression(browser) {
   }, 'first invited participant replies');
   await rendered(detail);
   assert.equal(detail.posts[0].body, initialBody);
+  assert.equal(detail.posts[0].mention.id, agents.helper.id);
+  assert.equal(await evaluate(`document.querySelector('.post-mention').textContent`), '@helper');
   assert.equal(await evaluate(`document.querySelector('.post-heading strong').textContent`), browser.user.displayName);
   assert.ok(await evaluate(`Boolean(document.querySelector('.post-heading time').dateTime)`));
   assert.equal(await evaluate(`document.querySelectorAll('.post-body ul li').length`), 2);
@@ -115,18 +115,28 @@ export async function collaborationRegression(browser) {
   const original = detail.participants[0];
   const originalRun = runs(thread.id).find((run) => run.workId === detail.posts[0].work.id);
   assert.equal(detail.posts[1].author.name, original.name);
-  detail = await chooseAndFinish(thread, 'agent:' + agents.helper.id, '请作为新的参与者工作。');
+  const sameName = await request('/api/agents', { name: original.name, engineId: 'fake', nodeId: node.id });
+  detail = await chooseAndFinish(thread, { kind: 'registered_agent', id: sameName.id }, '请选择同名注册以创建新会话。');
   const invited = detail.participants.find((participant) => participant.id !== original.id);
   assert.ok(invited);
   assert.notEqual(invited.sessionId, original.sessionId);
   assert.notEqual(invited.name, original.name);
   const invitedRun = runs(thread.id).find((run) => run.workId === detail.posts.at(-2).work.id);
   assert.notEqual(invitedRun.result.handle.nativeId, originalRun.result.handle.nativeId);
+  assert.equal(invited.registeredAgentId, sameName.id);
+  await evaluate(`document.querySelector(${JSON.stringify(mentionButton)}).click()`);
   assert.deepEqual(
-    await evaluate(`Array.from(document.querySelectorAll('.mention-picker optgroup')).map(group => group.label)`),
+    await evaluate(`[...document.querySelectorAll('.mention-options [role="group"]')].map(group => group.ariaLabel)`),
     ['继续已有参与者', '邀请注册 Agent'],
   );
-  detail = await chooseAndFinish(thread, 'participant:' + original.id, '继续最初绑定的工作会话。');
+  assert.equal(
+    await evaluate(
+      `[...document.querySelectorAll('.mention-options button')].filter(button => button.textContent.trim().split(' ')[0] === ${JSON.stringify('@' + original.name)}).length`,
+    ),
+    2,
+  );
+  await evaluate(`document.querySelector(${JSON.stringify(mentionButton)}).click()`);
+  detail = await chooseAndFinish(thread, { kind: 'participant', id: original.id }, '继续最初绑定的工作会话。');
   const resumed = detail.posts.at(-2);
   const resumedRun = runs(thread.id).find((run) => run.workId === resumed.work.id);
   assert.equal(resumed.work.sessionId, original.sessionId);
@@ -141,9 +151,12 @@ export async function collaborationRegression(browser) {
       body: '保留另一条 Thread 的交流背景。',
     })
   ).thread;
-  const ordinary = '普通交流仍可包含 dev@example.com 和 `@helper`。\n\n```text\n' + 'x'.repeat(180) + '\n```';
+  const ordinary = '@helper 普通交流仍可包含 dev@example.com 和 `@helper`。\n\n```text\n' + 'x'.repeat(180) + '\n```';
   const previousCount = detail.posts.length;
   await fill('#post-body', ordinary);
+  await selectMention(browser, wait, 'registered_agent', agents.helper.id);
+  await evaluate(`document.querySelector(${JSON.stringify(removeMention)}).click()`);
+  assert.equal(await value('#post-body'), ordinary);
   await submit('.post-composer');
   detail = await wait(async () => {
     const current = await read(thread);
@@ -186,41 +199,58 @@ export async function collaborationRegression(browser) {
   const rejectedTitle = '非法邀请不能留下空 Thread';
   await fill('#thread-title', rejectedTitle);
   await select('#thread-project', project.id);
-  for (const body of ['@missing 目标不存在。', '@helper @waiting 一条 Post 包含两个实际提及。']) {
-    await fill('#thread-body', body);
-    await submit();
-    await wait(
-      () => evaluate(`Boolean(document.querySelector('main [role="alert"]'))`),
-      'invalid initial Post rejected',
-    );
-    assert.equal(await value('#thread-title'), rejectedTitle);
-    assert.equal(await value('#thread-project'), project.id);
-    assert.equal(await value('#thread-body'), body);
-    assert.deepEqual(
-      (await request('/api/threads')).map((item) => item.id),
-      beforeInvalid.map((item) => item.id),
-    );
-  }
+  const redirectMention = (endpoint) =>
+    evaluate(`(() => {
+    const fetchOriginal = window.fetch.bind(window);
+    window.fetch = (input, init = {}) => {
+      if (new URL(typeof input === 'string' ? input : input.url, location.origin).pathname === ${JSON.stringify(endpoint)} && init.method === 'POST') {
+        const data = JSON.parse(init.body);
+        data.mention = {kind: 'registered_agent', id: 'missing-registration'};
+        return fetchOriginal(input, {...init, body: JSON.stringify(data)});
+      }
+      return fetchOriginal(input, init);
+    };
+  })()`);
+  const draft = '目标不再可用时保留草稿。';
+  await fill('#thread-body', draft);
+  await selectMention(browser, wait, 'registered_agent', agents.helper.id);
+  await redirectMention('/api/threads');
+  await submit();
+  await wait(
+    () => evaluate(`Boolean(document.querySelector('main [role="alert"]'))`),
+    'invalid initial mention rejected',
+  );
+  assert.equal(await value('#thread-title'), rejectedTitle);
+  assert.equal(await value('#thread-project'), project.id);
+  assert.equal(await value('#thread-body'), draft);
+  assert.match(await evaluate(`document.querySelector('.selected-mention').textContent`), /@helper/);
+  assert.deepEqual(
+    (await request('/api/threads')).map((item) => item.id),
+    beforeInvalid.map((item) => item.id),
+  );
   await layout('invalid-create');
   await open(comparison);
   assert.equal(await value('#post-body'), draftB);
   const beforeReply = await read(comparison);
-  const multiple = '@helper @waiting 拒绝这条回复并保留正文。';
-  await fill('#post-body', multiple);
+  const replyDraft = '保留这份提交失败的正文。';
+  await fill('#post-body', replyDraft);
+  await selectMention(browser, wait, 'registered_agent', agents.helper.id);
+  await redirectMention('/api/threads/' + comparison.id + '/posts');
   await submit('.post-composer');
   await wait(
     () => evaluate(`Boolean(document.querySelector('.post-composer [role="alert"]'))`),
-    'multiple reply mentions rejected',
+    'invalid reply mention rejected',
   );
-  assert.equal(await value('#post-body'), multiple);
+  assert.equal(await value('#post-body'), replyDraft);
+  assert.match(await evaluate(`document.querySelector('.selected-mention').textContent`), /@helper/);
   const afterReply = await read(comparison);
   assert.deepEqual(afterReply.posts, beforeReply.posts);
   assert.deepEqual(afterReply.participants, beforeReply.participants);
   await open(thread);
   assert.equal(await value('#post-body'), draftA);
   await open(comparison);
-  assert.equal(await value('#post-body'), multiple);
-  record('invalid-create-multiple-mentions-and-thread-drafts', {
+  assert.equal(await value('#post-body'), replyDraft);
+  record('invalid-mention-retains-target-and-thread-draft', {
     noOrphanThread: true,
     rejectedInputPreserved: true,
     draftsScopedToThread: true,
@@ -237,7 +267,8 @@ export async function collaborationRegression(browser) {
     clientId: randomUUID(),
     projectId: awaitingProject.id,
     title: '浏览器回归：等待、取消和停止',
-    body: '@waiting 保持当前工作，直到明确停止。',
+    body: '保持当前工作，直到明确停止。',
+    mention: target('waiting'),
   });
   const waitingThread = waitingDetail.thread;
   const current = waitingDetail.posts[0];
@@ -262,8 +293,8 @@ export async function collaborationRegression(browser) {
     const value = await read(waitingThread);
     return value.workspaces[0]?.state === 'ready' && value.posts[0].work.state === 'running';
   }, 'retried workspace begins current Work');
-  const cancelled = await post(waitingThread, '@helper 仅取消这一项排队工作。');
-  const kept = await post(waitingThread, '@helper 保留这一项，等待原工作确认停止。');
+  const cancelled = await post(waitingThread, '仅取消这一项排队工作。', target('helper'));
+  const kept = await post(waitingThread, '保留这一项，等待原工作确认停止。', target('helper'));
   await wait(() => articleContains(kept, '等待前一项工作结束'), 'later Work explains prior unfinished Work');
   assert.ok(await articleContains(current, '正在处理'));
   const lastBeforeCancel = (await request('/api/threads')).find((item) => item.id === waitingThread.id).lastPost;
@@ -300,7 +331,7 @@ export async function collaborationRegression(browser) {
     0,
     'stop does not fabricate a final reply',
   );
-  const failed = await post(waitingThread, '@failer 明确失败后保留原因。');
+  const failed = await post(waitingThread, '明确失败后保留原因。', target('failer'));
   settled = await wait(async () => {
     const value = await read(waitingThread);
     const work = value.posts.find((item) => item.id === failed.id)?.work;
@@ -313,7 +344,7 @@ export async function collaborationRegression(browser) {
   assert.equal(await value('#post-body'), workDraft);
   await layout('stopped-completed-and-failed');
   await node.stop();
-  const offline = await post(waitingThread, '@helper 已有 ready 工作区，等待节点重新连接。');
+  const offline = await post(waitingThread, '已有 ready 工作区，等待节点重新连接。', target('helper'));
   assert.equal((await read(waitingThread)).workspaces[0]?.state, 'ready');
   await wait(() => articleContains(offline, '等待执行节点连接'), 'ready workspace still explains offline queued Work');
   await layout('ready-workspace-offline');

@@ -142,33 +142,33 @@ try {
     }
   });
   const registerAgent = (config: Record<string, unknown>) => request('/api/agents', { ...config, nodeId: node.nodeId });
-  await registerAgent({
+  const dsh = await registerAgent({
     name: 'dsh',
     engineId: 'dsh',
     model: 'deepseek-flash',
     options: { reasoningEffort: 'off', maxTokens: 4096 },
   });
-  await registerAgent({
+  const helper = await registerAgent({
     name: 'helper',
     engineId: 'dsh',
     model: 'deepseek-flash',
     options: { reasoningEffort: 'off', maxTokens: 8192 },
   });
-  await registerAgent({ name: 'fake', engineId: 'fake' });
+  const fake = await registerAgent({ name: 'fake', engineId: 'fake' });
   const collaborator = await registerAgent({
     name: 'collaborator',
     engineId: 'fake',
     model: 'test/handoff/reviewer',
   });
   await registerAgent({ name: 'reviewer', engineId: 'fake', model: 'test/handoff-author' });
-  await registerAgent({ name: 'editor', engineId: 'fake', model: 'test/demo/correct-twice' });
+  const editor = await registerAgent({ name: 'editor', engineId: 'fake', model: 'test/demo/correct-twice' });
   const poster = await registerAgent({
     name: 'poster',
     engineId: 'fake',
     model: 'test/demo/post-collaboration/post-helper',
   });
   await registerAgent({ name: 'post-helper', engineId: 'fake' });
-  await registerAgent({ name: 'waiter', engineId: 'fake', model: 'test/wait' });
+  const waiter = await registerAgent({ name: 'waiter', engineId: 'fake', model: 'test/wait' });
   const registeredBeforeInvitations = await request('/api/agents');
   const project = await request('/api/projects', {
     name: 'Amadeus 演示项目',
@@ -190,11 +190,14 @@ try {
     clientId: randomUUID(),
     body: '补充：下次打开这条 Thread 时，可以沿用这些背景继续交流。',
   });
-  const post = (body: string) => request(`/api/threads/${created.thread.id}/posts`, { clientId: randomUUID(), body });
-  const invited = await post('@dsh 分析这条 Thread 中记录的项目背景。');
-  await post('@dsh 分析这条 Thread 中记录的项目背景。');
-  await post(`@${invited.work.participantName} 根据补充信息继续分析。`);
-  await post('@helper 从另一个角度检查这些背景。');
+  const invite = (id: string) => ({ kind: 'registered_agent', id }) as const;
+  const resume = (id: string) => ({ kind: 'participant', id }) as const;
+  const post = (body: string, mention: ReturnType<typeof invite> | ReturnType<typeof resume>) =>
+    request(`/api/threads/${created.thread.id}/posts`, { clientId: randomUUID(), body, mention });
+  const invited = await post('分析这条 Thread 中记录的项目背景。', invite(dsh.id));
+  await post('分析这条 Thread 中记录的项目背景。', invite(dsh.id));
+  await post('根据补充信息继续分析。', resume(invited.work.participantId));
+  await post('从另一个角度检查这些背景。', invite(helper.id));
   const { thread, workspace } = await wait(async () => {
     const detail = await request(`/api/threads/${created.thread.id}`);
     const workspace = detail.workspaces.find((item: any) => item.nodeId === node.nodeId);
@@ -205,7 +208,8 @@ try {
     clientId: randomUUID(),
     title: '同一注册 Agent 的独立会话与接续',
     projectId: project.id,
-    body: '@fake 读取这条 Thread 的背景并给出普通回复。',
+    body: '读取这条 Thread 的背景并给出普通回复。',
+    mention: invite(fake.id),
   });
   const executionInitial = await wait(async () => {
     const detail = await request(`/api/threads/${executionCreated.thread.id}`);
@@ -251,18 +255,21 @@ try {
     });
   await request(`/api/threads/${executionCreated.thread.id}/posts`, {
     clientId: randomUUID(),
-    body: '@fake 再邀请一个独立会话，检查这条 Thread 的背景。',
+    body: '检查这条 Thread 的背景。',
+    mention: invite(fake.id),
   });
   await request(`/api/threads/${executionCreated.thread.id}/posts`, {
     clientId: randomUUID(),
-    body: `@${executionInitial.posts[0].work.participantName} 在原会话继续处理补充信息。`,
+    body: '在原会话继续处理补充信息。',
+    mention: resume(executionInitial.posts[0].work.participantId),
   });
   const executionThread = await waitPublished(executionCreated.thread.id, 3);
   const collaborationCreated = await request('/api/threads', {
     clientId: randomUUID(),
     title: '多个参与者交接并接续原会话',
     projectId: project.id,
-    body: '@collaborator 先处理，再交给另一位参与者检查。',
+    body: '先处理，再交给另一位参与者检查。',
+    mention: invite(collaborator.id),
   });
   const collaborationInitial = await waitPublished(collaborationCreated.thread.id, 3);
   const continuing = collaborationInitial.participants.find(
@@ -270,34 +277,39 @@ try {
   );
   await request(`/api/threads/${collaborationCreated.thread.id}/posts`, {
     clientId: randomUUID(),
-    body: `@${continuing.name} 请在原会话补充最后的说明。`,
+    body: '请在原会话补充最后的说明。',
+    mention: resume(continuing.id),
   });
   const collaborationThread = await waitPublished(collaborationCreated.thread.id, 4);
   const correctionCreated = await request('/api/threads', {
     clientId: randomUUID(),
     title: '最终回复发布失败后原会话修正',
     projectId: project.id,
-    body: '@editor 在原会话修正两次非法提及后回复。',
+    body: '在原会话修正两次非法提及后回复。',
+    mention: invite(editor.id),
   });
   const correctionThread = await waitPublished(correctionCreated.thread.id, 1);
   const activeCreated = await request('/api/threads', {
     clientId: randomUUID(),
     title: '工作中主动发帖、修正和提问',
     projectId: project.id,
-    body: '@poster 通过发帖工具报告进展并提出问题，结束本轮后等待回答。',
+    body: '通过发帖工具报告进展并提出问题，结束本轮后等待回答。',
+    mention: invite(poster.id),
   });
   const asked = await waitPublished(activeCreated.thread.id, 7);
   const questioner = asked.participants.find((participant: any) => participant.registeredAgentId === poster.id);
   await request(`/api/threads/${activeCreated.thread.id}/posts`, {
     clientId: randomUUID(),
-    body: `@${questioner.name} 我的回答是采用方案一，请在原会话继续。`,
+    body: '我的回答是采用方案一，请在原会话继续。',
+    mention: resume(questioner.id),
   });
   const activeThread = await waitPublished(activeCreated.thread.id, 8);
   const interruptionCreated = await request('/api/threads', {
     clientId: randomUUID(),
     title: '取消排队项并停止当前工作',
     projectId: project.id,
-    body: '@waiter 保持本轮工作，等待用户停止。',
+    body: '保持本轮工作，等待用户停止。',
+    mention: invite(waiter.id),
   });
   await wait(async () => {
     const detail = await request(`/api/threads/${interruptionCreated.thread.id}`);
@@ -305,11 +317,13 @@ try {
   });
   const cancelQueued = await request(`/api/threads/${interruptionCreated.thread.id}/posts`, {
     clientId: randomUUID(),
-    body: '@fake 这一项将单独取消。',
+    body: '这一项将单独取消。',
+    mention: invite(fake.id),
   });
   const retainedQueued = await request(`/api/threads/${interruptionCreated.thread.id}/posts`, {
     clientId: randomUUID(),
-    body: '@fake 原活动确认停止后，保留并继续这一项。',
+    body: '原活动确认停止后，保留并继续这一项。',
+    mention: invite(fake.id),
   });
   await request(`/api/threads/${interruptionCreated.thread.id}/works/${cancelQueued.work.id}/cancel`, {});
   await request(`/api/threads/${interruptionCreated.thread.id}/works/${interruptionCreated.posts[0].work.id}/stop`, {});

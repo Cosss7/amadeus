@@ -62,7 +62,7 @@ func TestWorkspacePreparationStartsOnFirstWorkAndIsDurable(t *testing.T) {
 	filename := filepath.Join(t.TempDir(), "workspace.db")
 	s := testStore(t, filename)
 	project := threadProject(t, s)
-	if _, err := s.CreateAgent(ctx, AgentInput{Name: "helper", EngineID: "fake"}); err != nil {
+	if _, err := s.CreateAgent(ctx, AgentInput{NodeID: "offline", Name: "helper", EngineID: "fake"}); err != nil {
 		t.Fatal(err)
 	}
 	input := threadInput(project, "ordinary-thread")
@@ -77,7 +77,7 @@ func TestWorkspacePreparationStartsOnFirstWorkAndIsDurable(t *testing.T) {
 	if requests, err := s.PendingWorkspaceRequests(ctx, registration); err != nil || len(requests) != 0 {
 		t.Fatal("ordinary Thread queued preparation", requests, err)
 	}
-	reply, err := s.CreatePost(ctx, detail.Thread.ID, CreatePostInput{ClientID: "first-work", Body: "@helper work"})
+	reply, err := s.CreatePost(ctx, detail.Thread.ID, CreatePostInput{ClientID: "first-work", Mention: registeredMention(t, s, "helper"), Body: "work"})
 	if err != nil || reply.Work == nil {
 		t.Fatal("first Work could not be submitted", reply, err)
 	}
@@ -146,11 +146,12 @@ func TestFailedWorkspaceRetryIsIdempotentAndPreservesCollaboration(t *testing.T)
 	ctx := testUserContext()
 	s := testStore(t, ":memory:")
 	project := threadProject(t, s)
-	if _, err := s.CreateAgent(ctx, AgentInput{Name: "helper", EngineID: "fake"}); err != nil {
+	if _, err := s.CreateAgent(ctx, AgentInput{NodeID: "offline", Name: "helper", EngineID: "fake"}); err != nil {
 		t.Fatal(err)
 	}
 	input := threadInput(project, "invite")
-	input.Body = "@helper work"
+	input.Mention = registeredMention(t, s, "helper")
+	input.Body = "work"
 	detail, err := s.CreateThread(ctx, input)
 	if err != nil {
 		t.Fatal(err)
@@ -220,14 +221,15 @@ func TestWorkspaceWritesAreAtomicWithCreationAndResult(t *testing.T) {
 	ctx := testUserContext()
 	s := testStore(t, ":memory:")
 	project := threadProject(t, s)
-	if _, err := s.CreateAgent(ctx, AgentInput{Name: "helper", EngineID: "fake"}); err != nil {
+	if _, err := s.CreateAgent(ctx, AgentInput{NodeID: "offline", Name: "helper", EngineID: "fake"}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.db.Exec("create trigger reject_workspace before insert on workspace begin select raise(abort,'injected preparation failure'); end"); err != nil {
 		t.Fatal(err)
 	}
 	input := threadInput(project, "retry")
-	input.Body = "@helper work"
+	input.Mention = registeredMention(t, s, "helper")
+	input.Body = "work"
 	if _, err := s.CreateThread(ctx, input); err == nil {
 		t.Fatal("workspace insert failure was ignored")
 	}
@@ -271,7 +273,7 @@ func TestFirstReplyWorkAndPreparationCommitTogether(t *testing.T) {
 	ctx := testUserContext()
 	s := testStore(t, ":memory:")
 	project := threadProject(t, s)
-	if _, err := s.CreateAgent(ctx, AgentInput{Name: "helper", EngineID: "fake"}); err != nil {
+	if _, err := s.CreateAgent(ctx, AgentInput{NodeID: "offline", Name: "helper", EngineID: "fake"}); err != nil {
 		t.Fatal(err)
 	}
 	detail, err := s.CreateThread(ctx, threadInput(project, "ordinary"))
@@ -281,7 +283,7 @@ func TestFirstReplyWorkAndPreparationCommitTogether(t *testing.T) {
 	if _, err := s.db.Exec("create trigger reject_attempt before insert on workspace_attempt begin select raise(abort,'injected preparation failure'); end"); err != nil {
 		t.Fatal(err)
 	}
-	reply := CreatePostInput{ClientID: "first-work", Body: "@helper work"}
+	reply := CreatePostInput{ClientID: "first-work", Mention: registeredMention(t, s, "helper"), Body: "work"}
 	if _, err := s.CreatePost(ctx, detail.Thread.ID, reply); err == nil {
 		t.Fatal("failed preparation did not reject the reply")
 	}
@@ -306,7 +308,7 @@ func TestFirstReplyWorkAndPreparationCommitTogether(t *testing.T) {
 	if err != nil || replayed.ID != first.ID || replayed.Work == nil || replayed.Work.ID != first.Work.ID {
 		t.Fatal("first reply replay changed its identity", replayed, err)
 	}
-	if _, err := s.CreatePost(ctx, detail.Thread.ID, CreatePostInput{ClientID: "second-work", Body: "@helper next"}); err != nil {
+	if _, err := s.CreatePost(ctx, detail.Thread.ID, CreatePostInput{ClientID: "second-work", Mention: registeredMention(t, s, "helper"), Body: "next"}); err != nil {
 		t.Fatal(err)
 	}
 	loaded, err := s.Thread(ctx, detail.Thread.ID)

@@ -7,12 +7,12 @@ test('只取消 B 排队项，重启后保留 A/C，原 B 名字之后沿原 Ses
   const env = await executionFixture(t, 'queued-cancel-middle');
   await env.agent('runner', 'test/slow');
   const helper = await env.agent('helper');
-  const created = await env.createThread('取消队列中的单项工作', '@runner A 先处理。');
+  const created = await env.createThread('取消队列中的单项工作', '@runner A 先处理。', env.invite('runner'));
   const original = work(created.posts[0]!);
   const node = await env.startNode();
   const started = await env.waitRun(original.id, (run) => run.started && !run.result, node);
-  const b = await env.post(created.thread.id, '@helper B 等待处理。');
-  const c = await env.post(created.thread.id, '@helper C 继续保留。');
+  const b = await env.post(created.thread.id, '@helper B 等待处理。', env.invite('helper'));
+  const c = await env.post(created.thread.id, '@helper C 继续保留。', env.invite('helper'));
   const bWork = work(b);
   const cWork = work(c);
   const endpoint = `/api/threads/${created.thread.id}/works/${bWork.id}/cancel`;
@@ -64,7 +64,10 @@ test('只取消 B 排队项，重启后保留 A/C，原 B 名字之后沿原 Ses
     snapshot(third).posts.some((post) => post.id === b.id),
     '取消工作不删除原协作正文',
   );
-  const later = await env.post(created.thread.id, `@${bWork.participantName} 现在请首次开始处理。`);
+  const later = await env.post(created.thread.id, `@${bWork.participantName} 现在请首次开始处理。`, {
+    kind: 'participant',
+    id: bWork.participantId,
+  });
   assert.equal(work(later).participantId, bWork.participantId);
   assert.equal(work(later).sessionId, bWork.sessionId);
   const firstB = await env.waitRun(
@@ -97,7 +100,7 @@ test('只取消 B 排队项，重启后保留 A/C，原 B 名字之后沿原 Ses
 test('节点离线且工作区未就绪时取消，重启上线仍不派发，原名字以后可首次建原生会话', async (t) => {
   const env = await executionFixture(t, 'queued-cancel-offline');
   await env.agent('worker');
-  const created = await env.createThread('离线队列取消', '@worker 先排队。');
+  const created = await env.createThread('离线队列取消', '@worker 先排队。', env.invite('worker'));
   const original = work(created.posts[0]!);
   assert.equal(created.workspaces[0]?.state, 'queued');
   assert.equal(env.runs().length, 0);
@@ -125,7 +128,10 @@ test('节点离线且工作区未就绪时取消，重启上线仍不派发，�
   assert.equal(env.runs().length, 0);
   assert.equal(env.commands().length, 0, '已取消项即使节点恢复也不能提交输入');
   assert.equal(env.sessions().find((session) => session.id === original.sessionId)?.handle, undefined);
-  const later = await env.post(created.thread.id, `@${original.participantName} 现在首次开始。`);
+  const later = await env.post(created.thread.id, `@${original.participantName} 现在首次开始。`, {
+    kind: 'participant',
+    id: original.participantId,
+  });
   const completed = await env.waitRun(
     work(later).id,
     (run) => run.state === 'completed' && !run.nodeHeld && !run.threadHeld,

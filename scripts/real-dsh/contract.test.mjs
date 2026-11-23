@@ -439,8 +439,9 @@ test('each real scenario first Post passes actual publication rules with its eng
     const create = harness.create.bind(harness);
     for (const scenario of scenarios) {
       const reached = new Error('first Post accepted; stop before any execution');
-      harness.create = async (title, body) => {
-        const created = await create(title, body);
+      harness.create = async (title, body, mention) => {
+        const created = await create(title, body, mention);
+        assert.equal(created.posts[0].mention.id, mention.id);
         assert.equal(created.posts[0].work.state, 'queued');
         assert.equal(created.participants.length, 1);
         throw reached;

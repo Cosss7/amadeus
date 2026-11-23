@@ -56,7 +56,7 @@ test('合法 Agent Post 交接会邀请新参与者，并通过临时名回交�
   const env = await executionFixture(t, 'publication-handoff');
   const runner = await env.agent('runner', 'test/handoff/helper');
   const helper = await env.agent('helper', 'test/handoff-author');
-  const created = await env.createThread('Agent 之间持续交接', '@runner 开始协作。');
+  const created = await env.createThread('Agent 之间持续交接', '@runner 开始协作。', env.invite('runner'));
   const node = await env.startNode();
   const final = await complete(env, created.thread.id, 3, node);
   assert.equal(final.participants.length, 2);
@@ -97,12 +97,12 @@ test('两次非法最终回复反馈原会话，修正期间不发布正文或�
   const env = await executionFixture(t, 'publication-corrections');
   await env.agent('editor', 'test/correct-twice');
   await env.agent('helper');
-  const created = await env.createThread('原会话修正最终回复', '@editor 按协作规则回复。');
+  const created = await env.createThread('原会话修正最终回复', '@editor 按协作规则回复。', env.invite('editor'));
   const original = work(created.posts[0]!);
   const node = await env.startNode();
   await env.waitRun(original.id, (run) => run.started && !run.result, node);
   const ordinary = await env.post(created.thread.id, '第一轮期间补充：保留这条普通背景。');
-  const queued = await env.post(created.thread.id, '@helper 等前一项真正完成后继续。');
+  const queued = await env.post(created.thread.id, '@helper 等前一项真正完成后继续。', env.invite('helper'));
   const rejected = await env.waitRun(original.id, (run) => Boolean(run.publicationFailure), node);
   const feedback = await env.waitRun(
     original.id,
@@ -146,9 +146,9 @@ test('修正执行期间控制面重启后只补传一次拒绝和反馈，原�
   const env = await executionFixture(t, 'publication-restart');
   await env.agent('editor', 'test/correct-twice');
   await env.agent('helper');
-  const created = await env.createThread('发布修正期间恢复控制面', '@editor 修正最终回复。');
+  const created = await env.createThread('发布修正期间恢复控制面', '@editor 修正最终回复。', env.invite('editor'));
   const original = work(created.posts[0]!);
-  const queued = await env.post(created.thread.id, '@helper 保持顺序。');
+  const queued = await env.post(created.thread.id, '@helper 保持顺序。', env.invite('helper'));
   const node = await env.startNode();
   const firstRejected = await env.waitRun(original.id, (run) => Boolean(run.publicationFailure), node);
   const second = await env.waitRun(

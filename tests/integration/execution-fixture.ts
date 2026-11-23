@@ -120,6 +120,15 @@ export interface Post {
   body: string;
   work?: Work;
 }
+export interface Mention {
+  kind: 'registered_agent' | 'participant';
+  id: string;
+}
+export const registeredMention = ({ id }: { id: string }): Mention => ({ kind: 'registered_agent', id });
+export const participantMention = ({ participantId }: Pick<Work, 'participantId'>): Mention => ({
+  kind: 'participant',
+  id: participantId,
+});
 export interface Detail {
   thread: { id: string; title: string; projectId: string };
   posts: Post[];
@@ -141,7 +150,7 @@ export interface InputSnapshot {
   triggerPost: Post;
   posts: Post[];
   tools?: { post: { instructions: string } };
-  mentionTargets?: Array<{ kind: 'registered_agent' | 'participant'; name: string }>;
+  mentionTargets?: Array<Mention & { name: string }>;
   publicationError?: { runId: string; code: string; message: string; instruction: string };
 }
 export interface AgentPostRequest {
@@ -264,17 +273,26 @@ export async function executionFixture(t: TestContext, label: string, maxConcurr
     );
     return node;
   };
-  const agent = (name: string, model?: string) =>
-    json<{ id: string; name: string }>(control.base, '/api/agents', {
+  const registrations = new Map<string, { id: string; name: string }>();
+  const agent = async (name: string, model?: string, engineId = 'fake') => {
+    const registration = await json<{ id: string; name: string }>(control.base, '/api/agents', {
       name,
-      engineId: 'fake',
+      engineId,
       nodeId,
       ...(model ? { model } : {}),
     });
-  const createThread = (title: string, body: string) =>
-    json<Detail>(control.base, '/api/threads', { clientId: randomUUID(), title, projectId: project.id, body });
-  const post = (threadId: string, body: string) =>
-    json<Post>(control.base, `/api/threads/${threadId}/posts`, { clientId: randomUUID(), body });
+    registrations.set(name, registration);
+    return registration;
+  };
+  const invite = (name: string) => {
+    const registration = registrations.get(name);
+    assert.ok(registration, `missing fixture registration ${name}`);
+    return registeredMention(registration);
+  };
+  const createThread = (title: string, body: string, mention?: Mention) =>
+    json<Detail>(control.base, '/api/threads', { clientId: randomUUID(), title, projectId: project.id, body, mention });
+  const post = (threadId: string, body: string, mention?: Mention) =>
+    json<Post>(control.base, `/api/threads/${threadId}/posts`, { clientId: randomUUID(), body, mention });
   const detail = (threadId: string) => json<Detail>(control.base, `/api/threads/${threadId}`);
   const waitRun = (workId: string, predicate: (run: Run) => boolean, node: RunningProcess) =>
     waitFor(
@@ -297,6 +315,7 @@ export async function executionFixture(t: TestContext, label: string, maxConcurr
     nodeDatabase,
     startNode,
     agent,
+    invite,
     createThread,
     post,
     detail,

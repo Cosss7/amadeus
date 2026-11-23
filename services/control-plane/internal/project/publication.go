@@ -68,10 +68,10 @@ func publishFinalResult(ctx context.Context, tx *sql.Tx, run *Run, initiatorID s
 	if _, err := tx.ExecContext(ctx, "savepoint result_publication"); err != nil {
 		return err
 	}
-	post, err := publishPost(ctx, tx, run.ThreadID, Author{Kind: "agent", ID: participant.ID, Name: participant.Name}, initiatorID, "final:"+run.ID, run.Result.Output)
+	post, err := publishRunPost(ctx, tx, *run, Author{Kind: "agent", ID: participant.ID, Name: participant.Name}, initiatorID, "final:"+run.ID, run.Result.Output)
 	if err != nil {
 		var business *Error
-		if !errors.As(err, &business) || business.Code != "invalid_argument" && business.Code != "conflict" {
+		if !errors.As(err, &business) || business.Code != "invalid_argument" && business.Code != "conflict" && business.Code != "forbidden" {
 			return err
 		}
 		if _, rollbackErr := tx.ExecContext(ctx, "rollback to result_publication"); rollbackErr != nil {

@@ -17,7 +17,7 @@ test('同一注册配置跨两个项目执行，同项目再次邀请仍共享�
     name: '第二个执行项目',
     location: { nodeId: env.nodeId, path: otherRepository, useExistingRepository: true },
   });
-  const first = await env.createThread('第一项目使用共享注册', '@shared 在第一个项目工作。');
+  const first = await env.createThread('第一项目使用共享注册', '@shared 在第一个项目工作。', env.invite('shared'));
   const firstWork = work(first.posts[0]!);
   const node = await env.startNode();
   const firstRun = await env.waitRun(
@@ -34,8 +34,9 @@ test('同一注册配置跨两个项目执行，同项目再次邀请仍共享�
     title: '第二项目复用同一注册',
     projectId: otherProject.id,
     body: '@shared 在第二个项目工作。',
+    mention: env.invite('shared'),
   });
-  const invited = await env.post(first.thread.id, '@shared 在第一项目邀请另一个独立会话。');
+  const invited = await env.post(first.thread.id, '@shared 在第一项目邀请另一个独立会话。', env.invite('shared'));
   const otherWork = work(other.posts[0]!);
   const otherRun = await env.waitRun(
     otherWork.id,

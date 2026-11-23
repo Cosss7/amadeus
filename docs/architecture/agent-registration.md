@@ -6,10 +6,10 @@
 
 控制面在 `registered_agent` 保存注册 ID、所有者、节点 ID、注册名、引擎、可选模型、引擎选项和创建时间。HTTP 提供 `POST /api/agents` 新增、`GET /api/agents` 列表和 `GET /api/agents/{id}` 查询。查询仅返回本人的注册记录。注册记录创建后保持原配置，同一配置可跨项目使用。
 
-创建时修剪名称、引擎和模型两端空白。注册的所有者来自用户会话，`nodeId` 须属于该人，离线节点也可选择。同一节点可绑定多个注册。注册名允许 1 至 64 个字母、数字、下划线或连字符，按所有者唯一。创建事务同时检查绑定到该用户注册的 Thread 参与者名字，以维持既有名字的寻址含义。引擎支持 dsh 和开发用 fake，模型可省略。dsh 选项支持非空字符串 `reasoningEffort` 与正整数 `maxTokens`，fake 的选项须为空。[控制面请求身份](control-plane/accounts.md#会话与请求身份) · [注册服务](../../services/control-plane/internal/project/service.go)
+创建时修剪名称、引擎和模型两端空白。注册的所有者来自用户会话，`nodeId` 为必填，须属于该用户，离线节点也可选择。同一节点可绑定多个注册。注册名允许 1 至 64 个字母、数字、下划线或连字符，按所有者唯一。注册可以与已有参与者同名。引擎支持 dsh 和开发用 fake，模型可省略。dsh 选项支持非空字符串 `reasoningEffort` 与正整数 `maxTokens`，fake 的选项须为空。[控制面请求身份](control-plane/accounts.md#会话与请求身份) · [注册服务](../../services/control-plane/internal/project/service.go)
 
 ## 注册如何进入执行
 
-Thread 创建者提及本人注册名时，新建参与者和逻辑 Session，所选注册决定执行节点。提及已有参与者名会沿用原会话和节点。派发从注册读取引擎、模型和选项，使用该 Thread 在该节点准备的工作区。注册 ID 留在控制面的业务记录中，`execution.agentId` 传参与者 ID。[Thread 参与者与会话](control-plane/thread-posts.md#thread-参与者与会话) · [领取与派发](control-plane/execution.md#领取与派发) · [节点状态归属](amadeusd/README.md#状态归属)
+Thread 创建者选择本人注册的 ID 时，新建参与者和逻辑 Session，所选注册决定执行节点。选择已有参与者的 ID会沿用原会话和节点。派发从注册读取引擎、模型和选项，使用该 Thread 在该节点准备的工作区。注册 ID 留在控制面的业务记录中，`execution.agentId` 传参与者 ID。[Thread 参与者与会话](control-plane/thread-posts.md#thread-参与者与会话) · [领取与派发](control-plane/execution.md#领取与派发) · [节点状态归属](amadeusd/README.md#状态归属)
 
 `GET /api/engines` 返回支持的引擎、默认注册名和当前用户的节点提供的基础可用性。Web 在个人注册设置中显示所选节点的 Probe 状态。认证、模型访问及实际执行在使用时验证。[节点连接登记](control-plane/project-node-binding.md#连接登记与就绪) · [节点引擎接入](amadeusd/engines.md) · [Web 项目和 Agent 目录](web.md#项目和-agent-目录)

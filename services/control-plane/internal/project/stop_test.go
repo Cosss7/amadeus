@@ -78,7 +78,7 @@ func TestStopDecisionPersistsAndOnlyProofReleasesWithoutInventingResult(t *testi
 	s := testStore(t, filename)
 	project, registration := executionProject(t, s)
 	detail := executionThread(t, s, project, "first")
-	_, err := s.CreatePost(ctx, detail.Thread.ID, CreatePostInput{ClientID: "next", Body: "@helper 下一项"})
+	_, err := s.CreatePost(ctx, detail.Thread.ID, CreatePostInput{ClientID: "next", Mention: registeredMention(t, s, "helper"), Body: "下一项"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -147,7 +147,7 @@ func TestStopAndCompletedResultRetainRealPublicationInEitherOrder(t *testing.T) 
 			s := testStore(t, ":memory:")
 			project, registration := executionProject(t, s)
 			detail := executionThread(t, s, project, "first")
-			_, err := s.CreatePost(ctx, detail.Thread.ID, CreatePostInput{ClientID: "next", Body: "@helper 下一项"})
+			_, err := s.CreatePost(ctx, detail.Thread.ID, CreatePostInput{ClientID: "next", Mention: registeredMention(t, s, "helper"), Body: "下一项"})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -271,7 +271,7 @@ func TestExplicitUncreatedSessionProofAllowsOriginalParticipantFirstUse(t *testi
 	if session.MayExist || session.Handle != nil || session.LastPostSequence != 0 || loaded.NativeObserved || loaded.InputAccepted {
 		t.Fatal("synthetic admission identity became a native session", session, loaded)
 	}
-	_, err := s.CreatePost(ctx, detail.Thread.ID, CreatePostInput{ClientID: "continue", Body: "@" + detail.Participants[0].Name + " 首次开始"})
+	_, err := s.CreatePost(ctx, detail.Thread.ID, CreatePostInput{ClientID: "continue", Mention: participantMention(detail.Participants[0].ID), Body: "首次开始"})
 	if err != nil {
 		t.Fatal(err)
 	}

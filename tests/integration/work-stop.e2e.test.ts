@@ -50,7 +50,7 @@ test('停止当前工作保留主动 Post、文件和其他队列，重复意图
   const env = await executionFixture(t, 'work-stop-active');
   await env.agent('runner', 'test/post-collaboration/helper');
   await env.agent('helper');
-  const created = await env.createThread('停止正在发布进展的工作', '@runner 开始本轮。');
+  const created = await env.createThread('停止正在发布进展的工作', '@runner 开始本轮。', env.invite('runner'));
   const original = work(created.posts[0]!);
   const node = await env.startNode();
   const started = await env.waitRun(original.id, (run) => run.started && !run.result, node);
@@ -67,8 +67,8 @@ test('停止当前工作保留主动 Post、文件和其他队列，重复意图
   assert.ok(workspace?.cwd);
   const marker = path.join(workspace.cwd, 'retained-on-stop.txt');
   writeFileSync(marker, 'retain this worktree change\n');
-  const b = await env.post(created.thread.id, '@helper B 继续排队。');
-  const c = await env.post(created.thread.id, '@helper C 也继续排队。');
+  const b = await env.post(created.thread.id, '@helper B 继续排队。', env.invite('helper'));
+  const c = await env.post(created.thread.id, '@helper C 也继续排队。', env.invite('helper'));
   assert.equal(work((await env.detail(created.thread.id)).posts[0]!).canStop, true);
   const requested = await stopWork(env, created.thread.id, original.id);
   assert.equal(requested.state, 'stopping');
@@ -111,6 +111,7 @@ test('停止当前工作保留主动 Post、文件和其他队列，重复意图
   const continuation = await env.post(
     created.thread.id,
     `@${original.participantName} 使用原会话继续，不要重跑已停止的任务。`,
+    { kind: 'participant', id: original.participantId },
   );
   const resumed = await env.waitRun(
     work(continuation).id,
@@ -133,9 +134,9 @@ test('停止实际执行中的回复修正，目标绑定当前反馈 Run，不�
   const env = await executionFixture(t, 'work-stop-correction');
   await env.agent('editor', 'test/correct-twice');
   await env.agent('helper');
-  const created = await env.createThread('停止自动修正中的工作', '@editor 给出合法回复。');
+  const created = await env.createThread('停止自动修正中的工作', '@editor 给出合法回复。', env.invite('editor'));
   const original = work(created.posts[0]!);
-  const queued = await env.post(created.thread.id, '@helper 等前项结算。');
+  const queued = await env.post(created.thread.id, '@helper 等前项结算。', env.invite('helper'));
   const node = await env.startNode();
   const rejected = await env.waitRun(original.id, (run) => Boolean(run.publicationFailure), node);
   const feedback = await env.waitRun(
@@ -171,11 +172,11 @@ test('控制面与节点离线期间保留停止意图，恢复原停止证据�
   const env = await executionFixture(t, 'work-stop-offline-proof');
   await env.agent('runner', 'test/wait');
   await env.agent('helper');
-  const created = await env.createThread('离线停止意图和原事实补传', '@runner 保持原活动。');
+  const created = await env.createThread('离线停止意图和原事实补传', '@runner 保持原活动。', env.invite('runner'));
   const original = work(created.posts[0]!);
   const node = await env.startNode();
   const started = await env.waitRun(original.id, (run) => run.started && !run.result, node);
-  const queued = await env.post(created.thread.id, '@helper 证实原活动已停后再执行。');
+  const queued = await env.post(created.thread.id, '@helper 证实原活动已停后再执行。', env.invite('helper'));
   const native = env.sessions().find((session) => session.id === original.sessionId)!.handle;
   await crash(env.control);
   await gracefulNodeStop(node);
@@ -213,12 +214,12 @@ test('已发送执行重启后无法证明停止，原停止 ID 跨两端重启�
   const env = await executionFixture(t, 'work-stop-unproven');
   await env.agent('runner', 'test/wait');
   await env.agent('helper');
-  const created = await env.createThread('无法证明已停的活动', '@runner 保持本轮工作。');
+  const created = await env.createThread('无法证明已停的活动', '@runner 保持本轮工作。', env.invite('runner'));
   const original = work(created.posts[0]!);
   const node = await env.startNode();
   const started = await env.waitRun(original.id, (run) => run.started && !run.result, node);
   const native = env.sessions().find((session) => session.id === original.sessionId)!.handle;
-  const queued = await env.post(created.thread.id, '@helper 等待确切停止证明。');
+  const queued = await env.post(created.thread.id, '@helper 等待确切停止证明。', env.invite('helper'));
   await crash(node);
   await waitFor(
     async () => env.runs().find((run) => run.id === started.id && run.state === 'unknown'),

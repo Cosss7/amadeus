@@ -117,7 +117,7 @@ func TestRejectedThreadAndPostDoNotReserveClientID(t *testing.T) {
 		{ClientID: "create", ProjectID: project.ID, Title: " \n", Body: "body"},
 		{ClientID: "create", Title: "title", Body: "body"},
 		{ClientID: "create", ProjectID: project.ID, Title: "title", Body: " \n"},
-		{ClientID: "create", ProjectID: project.ID, Title: "title", Body: "@dsh 处理"},
+		{ClientID: "create", ProjectID: project.ID, Title: "title", Body: "处理", Mention: &MentionInput{Kind: "registered_agent"}},
 		{ProjectID: project.ID, Title: "title", Body: "body"},
 	}
 	for _, input := range cases {
@@ -136,8 +136,12 @@ func TestRejectedThreadAndPostDoNotReserveClientID(t *testing.T) {
 	if err != nil {
 		t.Fatal("rejected input reserved the creation ID", err)
 	}
-	for _, body := range []string{" ", "请@helper处理", "@dsh @helper"} {
-		_, err := s.CreatePost(ctx, detail.Thread.ID, CreatePostInput{ClientID: "post", Body: body})
+	for _, input := range []CreatePostInput{
+		{ClientID: "post", Body: " "},
+		{ClientID: "post", Body: "处理", Mention: &MentionInput{Kind: "registered_agent"}},
+		{ClientID: "post", Body: "处理", Mention: &MentionInput{Kind: "user", ID: "fake"}},
+	} {
+		_, err := s.CreatePost(ctx, detail.Thread.ID, input)
 		requireCode(t, err, "invalid_argument")
 	}
 	post, err := s.CreatePost(ctx, detail.Thread.ID, CreatePostInput{ClientID: "post", Body: "已修正"})

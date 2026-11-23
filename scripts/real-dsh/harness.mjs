@@ -328,13 +328,19 @@ export class Harness {
     await this.startNode();
   }
 
-  async create(title, body) {
-    const detail = await this.api('/api/threads', { clientId: randomUUID(), title, projectId: this.project.id, body });
+  async create(title, body, mention) {
+    const detail = await this.api('/api/threads', {
+      clientId: randomUUID(),
+      title,
+      projectId: this.project.id,
+      body,
+      mention,
+    });
     this.threads.add(detail.thread.id);
     return detail;
   }
-  post(threadId, body) {
-    return this.api(`/api/threads/${threadId}/posts`, { clientId: randomUUID(), body });
+  post(threadId, body, mention) {
+    return this.api(`/api/threads/${threadId}/posts`, { clientId: randomUUID(), body, mention });
   }
   detail(threadId) {
     return this.api(`/api/threads/${threadId}`);

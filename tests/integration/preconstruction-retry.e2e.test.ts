@@ -10,10 +10,10 @@ for (const failure of ['local_policy', 'workspace_unavailable'] as const) {
     const env = await executionFixture(t, 'preconstruction-retry-' + failure);
     const agent = await env.agent('runner');
     await env.agent('helper');
-    await json(env.control.base, '/api/agents', { name: 'setup', engineId: 'dsh', nodeId: env.nodeId });
+    await env.agent('setup', undefined, 'dsh');
     const registrations = await json(env.control.base, '/api/agents');
     const node = await env.startNode();
-    const created = await env.createThread('首次开工前环境故障', '@setup 先准备工作区。');
+    const created = await env.createThread('首次开工前环境故障', '@setup 先准备工作区。', env.invite('setup'));
     const ready = await waitFor(async () => {
       const detail = await env.detail(created.thread.id);
       const workspace = detail.workspaces[0];
@@ -38,7 +38,7 @@ for (const failure of ['local_policy', 'workspace_unavailable'] as const) {
     try {
       renameSync(source, displaced);
       moved = true;
-      const trigger = await env.post(created.thread.id, '@runner 首次开始工作。');
+      const trigger = await env.post(created.thread.id, '@runner 首次开始工作。', env.invite('runner'));
       const original = work(trigger);
       const failed = await env.waitRun(
         original.id,
@@ -64,7 +64,10 @@ for (const failure of ['local_policy', 'workspace_unavailable'] as const) {
       renameSync(displaced, source);
       moved = false;
 
-      const continuation = await env.post(created.thread.id, `@${original.participantName} 环境已修复，继续工作。`);
+      const continuation = await env.post(created.thread.id, `@${original.participantName} 环境已修复，继续工作。`, {
+        kind: 'participant',
+        id: original.participantId,
+      });
       const resumed = await env.waitRun(
         work(continuation).id,
         (run) => run.state === 'completed' && !run.nodeHeld && !run.threadHeld,
@@ -79,7 +82,11 @@ for (const failure of ['local_policy', 'workspace_unavailable'] as const) {
       assert.ok(snapshot(resumed).posts.some((post) => post.id === trigger.id));
       assert.ok(snapshot(resumed).posts.some((post) => post.id === continuation.id));
       assert.equal(snapshot(resumed).workingDirectory, ready.cwd);
-      const nextTrigger = await env.post(created.thread.id, '@helper 确认节点容量与Thread队列已恢复。');
+      const nextTrigger = await env.post(
+        created.thread.id,
+        '@helper 确认节点容量与Thread队列已恢复。',
+        env.invite('helper'),
+      );
       await env.waitRun(
         work(nextTrigger).id,
         (run) => run.state === 'completed' && !run.nodeHeld && !run.threadHeld,

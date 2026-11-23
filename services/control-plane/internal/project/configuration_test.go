@@ -34,18 +34,18 @@ func TestRegistrationsRemainIndependentAcrossProjectsNodesAndRestart(t *testing.
 	if err := s.EnrollNode(ctx, "node", "Local", token); err != nil {
 		t.Fatal(err)
 	}
-	first, err := s.CreateAgent(ctx, AgentInput{Name: "dsh", EngineID: "dsh", Model: "first-model", Options: map[string]json.RawMessage{"maxTokens": json.RawMessage(`1024`)}})
+	first, err := s.CreateAgent(ctx, AgentInput{NodeID: "node", Name: "dsh", EngineID: "dsh", Model: "first-model", Options: map[string]json.RawMessage{"maxTokens": json.RawMessage(`1024`)}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	second, err := s.CreateAgent(ctx, AgentInput{Name: "helper", EngineID: "dsh", Model: "second-model", Options: map[string]json.RawMessage{"maxTokens": json.RawMessage(`2048`)}})
+	second, err := s.CreateAgent(ctx, AgentInput{NodeID: "node", Name: "helper", EngineID: "dsh", Model: "second-model", Options: map[string]json.RawMessage{"maxTokens": json.RawMessage(`2048`)}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if first.ID == second.ID || first.OwnerID != testUser.ID || second.OwnerID != testUser.ID {
 		t.Fatal(first, second)
 	}
-	if _, err := s.CreateAgent(ctx, AgentInput{Name: "dsh", EngineID: "fake"}); err == nil {
+	if _, err := s.CreateAgent(ctx, AgentInput{NodeID: "node", Name: "dsh", EngineID: "fake"}); err == nil {
 		t.Fatal("duplicate name overwrote registration")
 	}
 	project, err := s.CreateProject(ctx, ProjectInput{Name: "A", RemoteRepository: "https://example.test/remote/repo.git"})
@@ -93,6 +93,7 @@ func TestInvalidRegistrationLeavesNoRecords(t *testing.T) {
 		{Name: "x", EngineID: "fake", Options: map[string]json.RawMessage{"maxTokens": json.RawMessage(`1`)}},
 	}
 	for _, input := range cases {
+		input.NodeID = "node"
 		if _, err := s.CreateAgent(ctx, input); err == nil {
 			t.Fatal("accepted invalid configuration", input)
 		}
@@ -102,7 +103,7 @@ func TestInvalidRegistrationLeavesNoRecords(t *testing.T) {
 		t.Fatal(agents, err)
 	}
 	for _, name := range []string{"dsh-custom", "助手_2"} {
-		if _, err := s.CreateAgent(ctx, AgentInput{Name: name, EngineID: "dsh"}); err != nil {
+		if _, err := s.CreateAgent(ctx, AgentInput{NodeID: "node", Name: name, EngineID: "dsh"}); err != nil {
 			t.Fatal(name, err)
 		}
 	}

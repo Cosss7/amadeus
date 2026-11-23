@@ -37,17 +37,22 @@ func (s *Service) CreateThread(ctx context.Context, input CreateThreadInput) (Th
 			if err != nil {
 				return err
 			}
-			if detail.Thread.Title != input.Title || detail.Thread.ProjectID != input.ProjectID || len(detail.Posts) == 0 || detail.Posts[0].Body != input.Body {
-				return problem("conflict", "同一提交身份不能用于不同的 Thread 内容")
+			if detail.Thread.Title != input.Title || detail.Thread.ProjectID != input.ProjectID || len(detail.Posts) == 0 || detail.Posts[0].Body != input.Body || !sameMention(detail.Posts[0].Mention, input.Mention) {
+				return problem("conflict", "同一提交身份不能用于不同的 Thread 内容或提及对象")
 			}
-			return nil
+			_, err = selectMention(ctx, tx, detail.Thread.ID, user.ID, input.Mention, true)
+			return err
 		}
 		thread := Thread{ID: id("thread"), ProjectID: project.ID, CreatorID: user.ID, Title: input.Title, CreatedAt: now()}
 		if err := save(ctx, tx, "insert into thread(id,project_id,owner_id,client_id,body) values(?,?,?,?,?)", thread, thread.ID, project.ID, user.ID, input.ClientID); err != nil {
 			return err
 		}
 		// Thread creation and ordinary posting have independent operation identities.
-		_, err = publishPost(ctx, tx, thread.ID, Author{Kind: "user", ID: user.ID, Name: user.DisplayName}, user.ID, nil, input.Body)
+		binding, err := selectMention(ctx, tx, thread.ID, user.ID, input.Mention, true)
+		if err != nil {
+			return err
+		}
+		_, err = publishPost(ctx, tx, thread.ID, Author{Kind: "user", ID: user.ID, Name: user.DisplayName}, user.ID, nil, input.Body, binding)
 		if err != nil {
 			return err
 		}
@@ -58,57 +63,37 @@ func (s *Service) CreateThread(ctx context.Context, input CreateThreadInput) (Th
 }
 
 func (s *Service) CreatePost(ctx context.Context, threadID string, input CreatePostInput) (Post, error) {
+	var post Post
 	user, err := requestUser(ctx)
 	if err != nil {
-		return Post{}, err
+		return post, err
 	}
-	return s.createAuthoredPost(ctx, threadID, Author{Kind: "user", ID: user.ID, Name: user.DisplayName}, input)
-}
-
-// PublishAgentPost is an internal publication entry. HTTP clients cannot choose
-// an author; the participant must already belong to this Thread.
-func (s *Service) PublishAgentPost(ctx context.Context, threadID, participantID string, input CreatePostInput) (Post, error) {
-	if strings.TrimSpace(participantID) == "" {
-		return Post{}, problem("invalid_argument", "Agent 发帖必须指定当前 Thread 参与者")
-	}
-	return s.createAuthoredPost(ctx, threadID, Author{Kind: "agent", ID: participantID}, input)
-}
-
-func (s *Service) createAuthoredPost(ctx context.Context, threadID string, author Author, input CreatePostInput) (Post, error) {
-	var post Post
 	input.ClientID = strings.TrimSpace(input.ClientID)
 	if input.ClientID == "" {
 		return post, problem("invalid_argument", "提交身份 clientId 不能为空")
 	}
-	err := s.change(ctx, func(tx *sql.Tx) error {
-		thread, err := one[Thread](ctx, tx, "select body from thread where id=?", threadID)
+	err = s.change(ctx, func(tx *sql.Tx) error {
+		thread, err := memberThread(ctx, tx, threadID, user.ID)
 		if err != nil {
 			return err
 		}
-		userID := author.ID
-		if author.Kind == "agent" {
-			userID = thread.CreatorID
+		if input.Mention != nil && thread.CreatorID != user.ID {
+			return problem("forbidden", "只有 Thread 创建者可以调用 Agent")
 		}
-		if _, err := memberProject(ctx, tx, thread.ProjectID, userID); err != nil {
+		prior, err := many[Post](ctx, tx, "select body from post where thread_id=? and author_kind='user' and author_id=? and client_id=?", threadID, user.ID, input.ClientID)
+		if err != nil {
 			return err
 		}
-		if author.Kind == "agent" {
-			participant, err := one[Participant](ctx, tx, "select body from participant where id=? and thread_id=?", author.ID, threadID)
-			if err != nil {
-				return err
-			}
-			author.Name = participant.Name
+		if len(prior) != 0 && (prior[0].Body != input.Body || !sameMention(prior[0].Mention, input.Mention)) {
+			return problem("conflict", "同一提交身份不能用于不同的 Post 内容或提及对象")
 		}
-		prior, err := many[Post](ctx, tx, "select body from post where thread_id=? and author_kind=? and author_id=? and client_id=?", threadID, author.Kind, author.ID, input.ClientID)
+		binding, err := selectMention(ctx, tx, threadID, user.ID, input.Mention, false)
 		if err != nil {
 			return err
 		}
 		if len(prior) != 0 {
 			post = prior[0]
-			if post.Body != input.Body {
-				return problem("conflict", "同一提交身份不能用于不同的 Post 内容")
-			}
-			works, err := many[Work](ctx, tx, "select body from work where post_id=? and thread_id=?", post.ID, threadID)
+			works, err := many[Work](ctx, tx, "select body from work where post_id=?", post.ID)
 			if err != nil {
 				return err
 			}
@@ -118,34 +103,41 @@ func (s *Service) createAuthoredPost(ctx context.Context, threadID string, autho
 			}
 			return nil
 		}
-		initiatorID := ""
-		if userID == thread.CreatorID {
-			initiatorID = userID
-		}
-		post, err = publishPost(ctx, tx, threadID, author, initiatorID, input.ClientID, input.Body)
+		post, err = publishPost(ctx, tx, threadID, Author{Kind: "user", ID: user.ID, Name: user.DisplayName}, user.ID, input.ClientID, input.Body, binding)
 		return err
 	})
 	return post, err
 }
 
-func publishPost(ctx context.Context, tx *sql.Tx, threadID string, author Author, initiatorID string, clientID any, body string) (Post, error) {
+func sameMention(stored *Mention, input *MentionInput) bool {
+	if stored == nil || input == nil {
+		return stored == nil && input == nil
+	}
+	return stored.ID == input.ID && stored.Kind == input.Kind
+}
+
+func selectMention(ctx context.Context, tx *sql.Tx, threadID, ownerID string, input *MentionInput, firstPost bool) (*mentionBinding, error) {
+	if input == nil {
+		return nil, nil
+	}
+	if firstPost && input.Kind != "registered_agent" {
+		return nil, problem("invalid_argument", "首条 Post 只能邀请注册 Agent")
+	}
+	binding, err := locateMention(ctx, tx, threadID, ownerID, *input)
+	return &binding, err
+}
+
+func publishPost(ctx context.Context, tx *sql.Tx, threadID string, author Author, initiatorID string, clientID any, body string, binding *mentionBinding) (Post, error) {
 	post := Post{ID: id("post"), ThreadID: threadID, Author: author, Body: body, CreatedAt: now()}
-	var mentions []string
-	if initiatorID != "" {
-		var err error
-		mentions, err = postMentions(body)
-		if err != nil {
-			return post, err
-		}
-	} else if err := validatePostBody(body); err != nil {
+	if err := validatePostBody(body); err != nil {
 		return post, err
 	}
-	if len(mentions) == 1 {
-		mention, participant, err := resolveMention(ctx, tx, threadID, initiatorID, mentions[0])
+	if binding != nil {
+		participant, err := binding.participantForWork(ctx, tx, threadID)
 		if err != nil {
 			return post, err
 		}
-		post.Mention = &mention
+		post.Mention = &binding.Mention
 		session, err := one[Session](ctx, tx, "select body from session where id=?", participant.SessionID)
 		if err != nil {
 			return post, err

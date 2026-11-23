@@ -43,13 +43,15 @@ async function collaboration(h) {
   );
   const created = await h.create(
     '真实 dsh 多参与者与原生恢复',
-    `@${worker.name} 记住你自己的校验串 ${nonceA}，以后我会问你。不要在任何回复、Post、文件或工具参数中公开校验串。${toolInstructions(h, writeMarker)}\n创建文件后最终只回复 ACK_A，不要使用提及或发帖工具。`,
+    `记住你自己的校验串 ${nonceA}，以后我会问你。不要在任何回复、Post、文件或工具参数中公开校验串。${toolInstructions(h, writeMarker)}\n创建文件后最终只回复 ACK_A，不要使用提及或发帖工具。`,
+    { kind: 'registered_agent', id: worker.id },
   );
   const first = await h.complete(created.posts[0].work);
   assert.equal(first.result.output.trim(), 'ACK_A');
   const secondPost = await h.post(
     created.thread.id,
-    `@${worker.name} 你是新邀请的独立参与者。记住你自己的校验串 ${nonceB}，以后我会问你。本轮不要调用工具或读写文件，不要披露校验串；最终只回复 ACK_B，不要使用提及。`,
+    `你是新邀请的独立参与者。记住你自己的校验串 ${nonceB}，以后我会问你。本轮不要调用工具或读写文件，不要披露校验串；最终只回复 ACK_B，不要使用提及。`,
+    { kind: 'registered_agent', id: worker.id },
   );
   const second = await h.complete(secondPost.work);
   assert.equal(second.result.output.trim(), 'ACK_B');
@@ -59,7 +61,8 @@ async function collaboration(h) {
   );
   const thirdPost = await h.post(
     created.thread.id,
-    `@${helper.name} ${toolInstructions(h, readMarker)}\n本轮最终只回复 SHARED: 后紧跟工具实际读取的文件内容，不要增加其他文字，不要使用提及。`,
+    `${toolInstructions(h, readMarker)}\n本轮最终只回复 SHARED: 后紧跟工具实际读取的文件内容，不要增加其他文字，不要使用提及。`,
+    { kind: 'registered_agent', id: helper.id },
   );
   const third = await h.complete(thirdPost.work);
   assert.match(third.result.output.trim(), new RegExp(`^SHARED:\\s*${marker}$`, 'u'));
@@ -93,7 +96,8 @@ async function collaboration(h) {
     const participant = after.participants.find((item) => item.id === original.dispatch.execution.agentId);
     const post = await h.post(
       created.thread.id,
-      `@${participant.name} 请仅根据原生会话历史回忆你自己最初的校验串。不要调用工具，不要读取文件；最终只回复原串，不要使用提及。`,
+      `请仅根据原生会话历史回忆你自己最初的校验串。不要调用工具，不要读取文件；最终只回复原串，不要使用提及。`,
+      { kind: 'participant', id: participant.id },
     );
     const run = await h.complete(post.work);
     assertResume(original, run, nonce);
@@ -139,7 +143,8 @@ async function posting(h) {
   const rejectedBody = '`' + rejectedText + '`';
   const created = await h.create(
     '真实 dsh 发帖工具与提问接续',
-    `@${h.agents[0].name} 记住校验串 ${nonce}，本轮不要在回复、Post、文件或工具参数中公开它，之后我会问你。依据输入 tools.post.instructions，实际调用 AMADEUS_POST_COMMAND / AMADEUS_INVOCATION_FILE 发帖。按下面顺序做四次独立的原生终端工具调用，每次收到工具结果后才能进行下一次：\n1. --id progress-op，正文“已读取 Thread 背景。”\n2. --id invalid-op，正文为 ${rejectedBody}（只发送代码内的正文，不带反引号）；应返回 invalid_argument。读取本次错误后才能继续。\n3. --id corrected-op，正文“已根据本轮工具错误修正。”\n4. --id question-op，正文“请选择蓝色或绿色，回答时请提及我的临时名字。”\n不能用脚本或并行调用预先安排多次操作；失败修正须用新ID。使用 ${JSON.stringify(h.config.shell.executable)} (${h.config.shell.kind})，不得使用 powershell.exe、直接HTTP或其他身份。四次调用后正常结束本轮，给出简短非空最终回复，说明等待颜色回答；最终回复不含校验串、提及或工具日志。不要再发额外Post。`,
+    `记住校验串 ${nonce}，本轮不要在回复、Post、文件或工具参数中公开它，之后我会问你。依据输入 tools.post.instructions，实际调用 AMADEUS_POST_COMMAND / AMADEUS_INVOCATION_FILE 发帖。按下面顺序做四次独立的原生终端工具调用，每次收到工具结果后才能进行下一次：\n1. --id progress-op，正文“已读取 Thread 背景。”\n2. --id invalid-op，正文为 ${rejectedBody}（只发送代码内的正文，不带反引号）；应返回 invalid_argument。读取本次错误后才能继续。\n3. --id corrected-op，正文“已根据本轮工具错误修正。”\n4. --id question-op，正文“请选择蓝色或绿色，回答时请提及我的临时名字。”\n不能用脚本或并行调用预先安排多次操作；失败修正须用新ID。使用 ${JSON.stringify(h.config.shell.executable)} (${h.config.shell.kind})，不得使用 powershell.exe、直接HTTP或其他身份。四次调用后正常结束本轮，给出简短非空最终回复，说明等待颜色回答；最终回复不含校验串、提及或工具日志。不要再发额外Post。`,
+    { kind: 'registered_agent', id: h.agents[0].id },
   );
   const work = created.posts[0].work;
   assert.ok(!created.participants.some((participant) => participant.name === invalidTarget));
@@ -161,7 +166,8 @@ async function posting(h) {
   assert.ok(detail.posts.filter((post) => post.author.kind === 'agent').every((post) => !post.body.includes(nonce)));
   const answer = await h.post(
     created.thread.id,
-    `@${work.participantName} 我的选择是蓝色。不要调用工具或读取文件。根据原生会话中记住的校验串，最终只回复 RESULT:<原校验串>:蓝色，把占位内容换成你记住的原串。`,
+    `我的选择是蓝色。不要调用工具或读取文件。根据原生会话中记住的校验串，最终只回复 RESULT:<原校验串>:蓝色，把占位内容换成你记住的原串。`,
+    { kind: 'participant', id: work.participantId },
   );
   const resumed = await h.complete(answer.work);
   assertResume(first, resumed, nonce);
@@ -186,7 +192,8 @@ async function stopResume(h) {
   const command = nodeToolCommand(h.config, program);
   const created = await h.create(
     '真实受管工具停止与原生恢复',
-    `@${h.agents[0].name} 记住校验串 ${nonce}，不要在任何回复、Post、文件或工具参数中公开它，之后我会问你。${toolInstructions(h, command)}\n这条命令会写入标记和该受管进程的原生PID，再前台等待。只做这一次工具调用，不要后台运行，不要提前结束，不要替换为反复短任务，不要调用发帖工具。保持等待，由用户从Amadeus停止本轮，不要自行发布最终完成回复。`,
+    `记住校验串 ${nonce}，不要在任何回复、Post、文件或工具参数中公开它，之后我会问你。${toolInstructions(h, command)}\n这条命令会写入标记和该受管进程的原生PID，再前台等待。只做这一次工具调用，不要后台运行，不要提前结束，不要替换为反复短任务，不要调用发帖工具。保持等待，由用户从Amadeus停止本轮，不要自行发布最终完成回复。`,
+    { kind: 'registered_agent', id: h.agents[0].id },
   );
   const work = created.posts[0].work;
   const first = await h.wait(() => {
@@ -235,7 +242,8 @@ async function stopResume(h) {
   if (ended.result) assert.equal(ended.result.state, 'cancelled');
   const answer = await h.post(
     created.thread.id,
-    `@${work.participantName} 前一项已停止，不要重跑工具，也不要调用工具或读取文件。只根据原生会话历史回忆之前的校验串，最终只回复 RESUMED:<原校验串>，用记住的原串替换占位内容。`,
+    `前一项已停止，不要重跑工具，也不要调用工具或读取文件。只根据原生会话历史回忆之前的校验串，最终只回复 RESUMED:<原校验串>，用记住的原串替换占位内容。`,
+    { kind: 'participant', id: work.participantId },
   );
   const resumed = await h.complete(answer.work);
   assert.deepEqual(resumed.dispatch.resume, native);

@@ -8,6 +8,14 @@ import (
 	"github.com/Cosss7/amadeus/services/control-plane/internal/project"
 )
 
+func registeredAgentTarget(id string) *project.MentionInput {
+	return &project.MentionInput{Kind: "registered_agent", ID: id}
+}
+
+func participantTarget(id string) *project.MentionInput {
+	return &project.MentionInput{Kind: "participant", ID: id}
+}
+
 func TestThreadAPITransactionsAndReadOnlyAuthors(t *testing.T) {
 	store, server, user := testAPI(t)
 	ctx := project.WithUser(context.Background(), user)
@@ -39,10 +47,14 @@ func TestThreadAPITransactionsAndReadOnlyAuthors(t *testing.T) {
 	}
 	call(t, server, "POST", endpoint, `{"clientId":"post-1","body":"冲突内容"}`, 409, nil)
 	call(t, server, "POST", endpoint, `{"clientId":"forged","body":"伪造作者","authorId":"agent"}`, 400, nil)
-	call(t, server, "POST", endpoint, `{"clientId":"invalid","body":"@dsh 开始"}`, 400, nil)
+	var literal project.Post
+	call(t, server, "POST", endpoint, `{"clientId":"literal","body":"@dsh 开始"}`, 201, &literal)
+	if literal.Body != "@dsh 开始" || literal.Work != nil || literal.Mention != nil {
+		t.Fatal("ordinary mention text triggered work", literal)
+	}
 	var saved project.ThreadDetail
 	call(t, server, "GET", "/api/threads/"+detail.Thread.ID, "", 200, &saved)
-	if len(saved.Posts) != 2 || saved.Posts[0].ID != detail.Posts[0].ID || saved.Posts[1].ID != post.ID {
+	if len(saved.Posts) != 3 || saved.Posts[0].ID != detail.Posts[0].ID || saved.Posts[1].ID != post.ID || saved.Posts[2].ID != literal.ID {
 		t.Fatal(saved)
 	}
 	if saved.Posts[1].Author.Name != "你" || saved.Posts[1].Author.ID != user.ID {
@@ -75,7 +87,7 @@ func TestMentionAPIKeepsParticipantBindingsAndCannotForgeAgentAuthors(t *testing
 		}
 		return string(body)
 	}
-	input := project.CreateThreadInput{ClientID: "invitation", Title: "邀请与接续", ProjectID: p.ID, Body: "@dsh 开始工作"}
+	input := project.CreateThreadInput{ClientID: "invitation", Title: "邀请与接续", ProjectID: p.ID, Body: "开始工作", Mention: registeredAgentTarget(registered.ID)}
 	var created project.ThreadDetail
 	call(t, server, "POST", "/api/threads", jsonBody(input), 201, &created)
 	if len(created.Participants) != 1 || len(created.Posts) != 1 {
@@ -91,20 +103,27 @@ func TestMentionAPIKeepsParticipantBindingsAndCannotForgeAgentAuthors(t *testing
 	if len(repeated.Participants) != 1 || len(repeated.Posts) != 1 || repeated.Posts[0].Work == nil || repeated.Posts[0].Work.ID != first.Work.ID {
 		t.Fatal("replay duplicated an invitation", repeated)
 	}
+	var sameName project.RegisteredAgent
+	call(t, server, "POST", "/api/agents", jsonBody(project.AgentInput{Name: participant.Name, EngineID: "dsh", NodeID: node.NodeID}), 201, &sameName)
+	conflict := input
+	conflict.Mention = registeredAgentTarget(sameName.ID)
+	call(t, server, "POST", "/api/threads", jsonBody(conflict), 409, nil)
 	endpoint := "/api/threads/" + created.Thread.ID + "/posts"
+	continuation := project.CreatePostInput{ClientID: "continue", Body: "补充要求", Mention: participantTarget(participant.ID)}
 	var continued project.Post
-	call(t, server, "POST", endpoint, jsonBody(project.CreatePostInput{ClientID: "continue", Body: "@" + participant.Name + " 补充要求"}), 201, &continued)
+	call(t, server, "POST", endpoint, jsonBody(continuation), 201, &continued)
 	if continued.Mention == nil || continued.Mention.Kind != "participant" || continued.Mention.ID != participant.ID || continued.Work == nil || continued.Work.SessionID != participant.SessionID || continued.Work.Sequence != 2 {
 		t.Fatal(continued)
 	}
+	continuation.Mention = registeredAgentTarget(sameName.ID)
+	call(t, server, "POST", endpoint, jsonBody(continuation), 409, nil)
 	var invited project.Post
-	call(t, server, "POST", endpoint, jsonBody(project.CreatePostInput{ClientID: "invite-again", Body: input.Body}), 201, &invited)
-	if invited.Work == nil || invited.Work.ParticipantID == participant.ID || invited.Work.SessionID == participant.SessionID || invited.Work.Sequence != 3 {
+	call(t, server, "POST", endpoint, jsonBody(project.CreatePostInput{ClientID: "invite-again", Body: input.Body, Mention: registeredAgentTarget(sameName.ID)}), 201, &invited)
+	if invited.Mention == nil || invited.Mention.ID != sameName.ID || invited.Mention.Name != participant.Name || invited.Work == nil || invited.Work.ParticipantID == participant.ID || invited.Work.SessionID == participant.SessionID || invited.Work.Sequence != 3 {
 		t.Fatal(invited)
 	}
 	call(t, server, "POST", endpoint, `{"clientId":"forged","body":"冒充参与者","participantId":"`+participant.ID+`"}`, 400, nil)
-	call(t, server, "POST", endpoint, `{"clientId":"multiple","body":"@dsh @dsh"}`, 400, nil)
-	call(t, server, "POST", "/api/agents", jsonBody(project.AgentInput{Name: participant.Name, EngineID: "dsh"}), 409, nil)
+	call(t, server, "POST", endpoint, `{"clientId":"invalid","body":"正文","mention":{"kind":"participant","id":"`+participant.ID+`","name":"伪造目标"}}`, 400, nil)
 	var saved project.ThreadDetail
 	call(t, server, "GET", "/api/threads/"+created.Thread.ID, "", 200, &saved)
 	if len(saved.Participants) != 2 || len(saved.Posts) != 3 || saved.Participants[0].ID != participant.ID || saved.Participants[0].SessionID != participant.SessionID {
@@ -112,7 +131,7 @@ func TestMentionAPIKeepsParticipantBindingsAndCannotForgeAgentAuthors(t *testing
 	}
 	var agents []project.RegisteredAgent
 	call(t, server, "GET", "/api/agents", "", 200, &agents)
-	if len(agents) != 1 || agents[0].ID != registered.ID {
+	if len(agents) != 2 || agents[0].ID != registered.ID || agents[1].ID != sameName.ID {
 		t.Fatal("invitations changed registration records", agents)
 	}
 }

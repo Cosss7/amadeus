@@ -283,7 +283,12 @@ test(
       name: 'shutdown preserves this project',
       location: { nodeId: node.nodeId, path: ROOT, useExistingRepository: true },
     });
-    const agent = await request(a.base, '/api/agents', { name: 'dsh', engineId: 'dsh', model: 'preserved-model' });
+    const agent = await request(a.base, '/api/agents', {
+      name: 'dsh',
+      engineId: 'dsh',
+      nodeId: node.nodeId,
+      model: 'preserved-model',
+    });
 
     const configuration = readFileSync(a.config);
     const result = await down(a.base);

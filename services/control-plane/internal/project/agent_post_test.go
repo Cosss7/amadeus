@@ -118,7 +118,7 @@ func TestActivePostProvesSessionMayExistWithoutAcceptingBackground(t *testing.T)
 	failed := terminal(run, 1, p.Failed)
 	failed.Stop = provenStop()
 	accept(t, s, "failed", failed)
-	continued, err := s.CreatePost(ctx, detail.Thread.ID, CreatePostInput{ClientID: "continue", Body: "@" + detail.Participants[0].Name + " 继续"})
+	continued, err := s.CreatePost(ctx, detail.Thread.ID, CreatePostInput{ClientID: "continue", Mention: participantMention(detail.Participants[0].ID), Body: "继续"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -178,7 +178,7 @@ func TestLateActivePostSurvivesTerminalRestartAndNewerWork(t *testing.T) {
 	s := testStore(t, filename)
 	project, registration := executionProject(t, s)
 	detail := executionThread(t, s, project, "first")
-	queued, err := s.CreatePost(ctx, detail.Thread.ID, CreatePostInput{ClientID: "queued", Body: "@helper 排队项"})
+	queued, err := s.CreatePost(ctx, detail.Thread.ID, CreatePostInput{ClientID: "queued", Mention: registeredMention(t, s, "helper"), Body: "排队项"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -259,7 +259,7 @@ func TestToolInstructionsAndMentionTargetsAreFrozenWithInput(t *testing.T) {
 	run := claim(t, s, registration)
 	var input struct {
 		Tools          map[string]map[string]string `json:"tools"`
-		MentionTargets []mentionTarget              `json:"mentionTargets"`
+		MentionTargets []Mention                    `json:"mentionTargets"`
 	}
 	if err := json.Unmarshal([]byte(run.Dispatch.Input), &input); err != nil {
 		t.Fatal(err)
@@ -267,14 +267,92 @@ func TestToolInstructionsAndMentionTargetsAreFrozenWithInput(t *testing.T) {
 	if instructions := input.Tools["post"]["instructions"]; !strings.Contains(instructions, "AMADEUS_POST_COMMAND") || !strings.Contains(instructions, "AMADEUS_INVOCATION_FILE") || !strings.Contains(instructions, "--id") || !strings.Contains(instructions, "$env:") {
 		t.Fatal(input)
 	}
-	if !reflect.DeepEqual(input.MentionTargets, []mentionTarget{{Kind: "registered_agent", Name: "helper"}, {Kind: "participant", Name: detail.Participants[0].Name}}) {
+	if !reflect.DeepEqual(input.MentionTargets, []Mention{{Kind: "registered_agent", ID: run.RegisteredAgentID, Name: "helper"}, {Kind: "participant", ID: detail.Participants[0].ID, Name: detail.Participants[0].Name}}) {
 		t.Fatal(input.MentionTargets)
 	}
-	if _, err := s.CreatePost(ctx, detail.Thread.ID, CreatePostInput{ClientID: "next", Body: "@helper 新参与者"}); err != nil {
+	if _, err := s.CreatePost(ctx, detail.Thread.ID, CreatePostInput{ClientID: "next", Mention: registeredMention(t, s, "helper"), Body: "新参与者"}); err != nil {
 		t.Fatal(err)
 	}
 	loaded, _ := s.Run(ctx, run.ID)
 	if loaded.Dispatch.Input != run.Dispatch.Input {
 		t.Fatal("later participants changed frozen tool input")
+	}
+}
+
+func TestReplayedAgentPublicationsUseOnlyUniqueTargetsFromOriginalRun(t *testing.T) {
+	for _, test := range []struct {
+		name, target, failure string
+	}{
+		{"own registration", "helper", ""},
+		{"another member's registration", "bob-helper", "invalid_argument"},
+		{"matching registration and participant", "helper-anna", "conflict"},
+		{"registered after claim", "late-helper", "invalid_argument"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			ctx := testUserContext()
+			filename := filepath.Join(t.TempDir(), "publication.db")
+			s := testStore(t, filename)
+			project, registration := executionProject(t, s)
+			detail := executionThread(t, s, project, "invite")
+			if test.target == "helper-anna" {
+				if name := detail.Participants[0].Name; name != test.target {
+					t.Fatalf("expected participant name %q, got %q", test.target, name)
+				}
+				registerThreadAgent(t, s, test.target, "")
+			}
+			bob, err := s.CreateAccount(ctx, "bob", "Bob")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := s.AdminAddProjectMember(ctx, project.ID, bob.Login); err != nil {
+				t.Fatal(err)
+			}
+			bobCtx := WithUser(ctx, bob.User)
+			if err := s.EnrollNode(bobCtx, "bob-node", "Bob", strings.Repeat("b", 32)); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := s.CreateAgent(bobCtx, AgentInput{NodeID: "bob-node", Name: "bob-helper", EngineID: "fake"}); err != nil {
+				t.Fatal(err)
+			}
+			run := claim(t, s, registration)
+			sent(t, s, run)
+			for _, target := range run.MentionTargets {
+				if target.Name == "bob-helper" {
+					t.Fatal("another member's registration was sent to the node", target)
+				}
+			}
+			if test.target == "late-helper" {
+				registerThreadAgent(t, s, test.target, "")
+			}
+			if err := s.Close(); err != nil {
+				t.Fatal(err)
+			}
+			s = testStore(t, filename)
+			body := "@" + test.target + " 接续"
+			accept(t, s, "final", final(run, body))
+			activity := receivePost(t, s, "late-tool", activePost(run, "tool", body))
+			completed, err := s.Run(ctx, run.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			view, err := s.Thread(ctx, detail.Thread.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if test.failure != "" {
+				if activity.Failure == nil || activity.Failure.Code != test.failure || completed.PublicationFailure == nil || completed.PublicationFailure.Code != test.failure || len(view.Posts) != 1 {
+					t.Fatal(activity, completed, view)
+				}
+				return
+			}
+			if activity.PostID == "" || completed.FinalPostID == "" || len(view.Posts) != 3 {
+				t.Fatal(activity, completed, view)
+			}
+			for _, post := range view.Posts[1:] {
+				if post.Work == nil || post.Work.InitiatorID != testUser.ID || post.Author.ID != detail.Participants[0].ID {
+					t.Fatal("Agent publication lost its original author or initiator", post)
+				}
+			}
+		})
 	}
 }

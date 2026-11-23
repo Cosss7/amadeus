@@ -254,12 +254,18 @@ node:
     location: { nodeId: node.nodeId, path: repository, useExistingRepository: true },
   });
   const run = async (agent: string, model?: string) => {
-    await json(base, '/api/agents', { name: agent, engineId: 'dsh', nodeId: node.nodeId, ...(model ? { model } : {}) });
+    const registration = await json<{ id: string }>(base, '/api/agents', {
+      name: agent,
+      engineId: 'dsh',
+      nodeId: node.nodeId,
+      ...(model ? { model } : {}),
+    });
     const thread = await json<{ thread: { id: string } }>(base, '/api/threads', {
       clientId: randomUUID(),
       projectId: project.id,
       title: 'dsh override test',
-      body: `@${agent} Observe the launch.`,
+      body: 'Observe the launch.',
+      mention: { kind: 'registered_agent', id: registration.id },
     });
     await waitFor(async () => {
       const detail = await json<{ posts: Array<{ body: string }> }>(base, `/api/threads/${thread.thread.id}`);

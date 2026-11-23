@@ -99,6 +99,11 @@ type Mention struct {
 	Name string `json:"name"`
 }
 
+type MentionInput struct {
+	Kind string `json:"kind"`
+	ID   string `json:"id"`
+}
+
 type Participant struct {
 	ID                string `json:"id"`
 	ThreadID          string `json:"threadId"`
@@ -145,6 +150,7 @@ type Run struct {
 	ThreadID              string          `json:"threadId"`
 	RegisteredAgentID     string          `json:"registeredAgentId"`
 	Dispatch              p.Dispatch      `json:"dispatch"`
+	MentionTargets        []Mention       `json:"mentionTargets"`
 	BackgroundFrom        int64           `json:"backgroundFrom"`
 	BackgroundThrough     int64           `json:"backgroundThrough"`
 	State                 string          `json:"state"`
@@ -235,15 +241,17 @@ type RetryWorkspaceInput struct {
 }
 
 type CreateThreadInput struct {
-	ClientID  string `json:"clientId"`
-	Title     string `json:"title"`
-	ProjectID string `json:"projectId"`
-	Body      string `json:"body"`
+	ClientID  string        `json:"clientId"`
+	Title     string        `json:"title"`
+	ProjectID string        `json:"projectId"`
+	Body      string        `json:"body"`
+	Mention   *MentionInput `json:"mention,omitempty"`
 }
 
 type CreatePostInput struct {
-	ClientID string `json:"clientId"`
-	Body     string `json:"body"`
+	ClientID string        `json:"clientId"`
+	Body     string        `json:"body"`
+	Mention  *MentionInput `json:"mention,omitempty"`
 }
 
 type Error struct{ Code, Message string }

@@ -14,14 +14,15 @@ func TestQueuedCancellationAPIKeepsPostAndParticipantAddress(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.CreateAgent(ctx, project.AgentInput{Name: "dsh", EngineID: "dsh", NodeID: node.NodeID}); err != nil {
+	agent, err := store.CreateAgent(ctx, project.AgentInput{Name: "dsh", EngineID: "dsh", NodeID: node.NodeID})
+	if err != nil {
 		t.Fatal(err)
 	}
 	configured, err := store.CreateProject(ctx, project.ProjectInput{Name: "A"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	thread, err := store.CreateThread(ctx, project.CreateThreadInput{ClientID: "first", Title: "取消一项", ProjectID: configured.ID, Body: "@dsh 等待执行"})
+	thread, err := store.CreateThread(ctx, project.CreateThreadInput{ClientID: "first", Title: "取消一项", ProjectID: configured.ID, Body: "等待执行", Mention: registeredAgentTarget(agent.ID)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -47,7 +48,7 @@ func TestQueuedCancellationAPIKeepsPostAndParticipantAddress(t *testing.T) {
 		t.Fatal(detail)
 	}
 	var continuation project.Post
-	call(t, server, "POST", "/api/threads/"+thread.Thread.ID+"/posts", `{"clientId":"continue","body":"@`+original.ParticipantName+` 继续原参与者"}`, 201, &continuation)
+	call(t, server, "POST", "/api/threads/"+thread.Thread.ID+"/posts", `{"clientId":"continue","body":"继续原参与者","mention":{"kind":"participant","id":"`+original.ParticipantID+`"}}`, 201, &continuation)
 	if continuation.Work == nil || continuation.Work.ID == original.ID || continuation.Work.SessionID != original.SessionID || continuation.Work.ParticipantID != original.ParticipantID || continuation.Work.State != "queued" {
 		t.Fatal("cancel changed the participant address", continuation)
 	}

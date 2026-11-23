@@ -5,6 +5,7 @@ import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { test, type TestContext } from 'node:test';
 import type { FixtureNode } from '../../scripts/session-fixture.ts';
+import { registeredMention } from './execution-fixture.ts';
 import { git, initializeRepository } from './git.ts';
 import { fixture, freePort, json, stop, waitFor, type RunningProcess } from './helpers.ts';
 
@@ -57,7 +58,7 @@ async function environment(t: TestContext, name: string, initialize = true) {
     name: '隔离工作区项目',
     location: { nodeId, path: repository, useExistingRepository: true },
   });
-  await json(control.base, '/api/agents', { name: 'dsh', engineId: 'dsh', nodeId });
+  const dsh = await json<{ id: string }>(control.base, '/api/agents', { name: 'dsh', engineId: 'dsh', nodeId });
   const config = path.join(env.directory, 'config.yaml');
   const journal = path.join(env.directory, 'amadeusd.db');
   writeFileSync(
@@ -91,7 +92,19 @@ async function environment(t: TestContext, name: string, initialize = true) {
     );
     return node;
   };
-  return { ...env, repository, head, port, control, nodeId, project, journal, startNode, waitReady };
+  return {
+    ...env,
+    repository,
+    head,
+    port,
+    control,
+    nodeId,
+    project,
+    journal,
+    startNode,
+    waitReady,
+    mention: registeredMention(dsh),
+  };
 }
 
 async function settled(
@@ -161,7 +174,7 @@ test('普通 Thread 延迟准备，首帖或回复首次邀请各准备一个 wo
   assert.equal(beforeInvitation.participants.length, 0);
   assert.deepEqual(beforeInvitation.posts, [...ordinary.posts, reply]);
   assert.equal(worktreeCount(env.repository), 1);
-  const invitation = { clientId: randomUUID(), body: '@dsh 现在开始工作。' };
+  const invitation = { clientId: randomUUID(), body: '现在开始工作。', mention: env.mention };
   const firstWork = await json<Detail['posts'][number]>(env.control.base, ordinaryPosts, invitation);
   assert.equal(firstWork.work?.state, 'queued');
   const prepared = await settled(env.control.base, ordinary.thread.id, 'ready', node);
@@ -174,7 +187,8 @@ test('普通 Thread 延迟准备，首帖或回复首次邀请各准备一个 wo
     clientId: randomUUID(),
     title: '先邀请再等待执行',
     projectId: env.project.id,
-    body: '@dsh 保留这项待执行工作。',
+    body: '保留这项待执行工作。',
+    mention: env.mention,
   });
   const invited = await settled(env.control.base, mentioned.thread.id, 'ready', node);
   assert.notEqual(assertPrepared(invited, env.repository, env.head!), cwd);
@@ -198,7 +212,8 @@ test('准备失败保留 Post 与排队工作，修复仓库后重试及旧命�
     clientId: randomUUID(),
     title: '仓库尚未就绪',
     projectId: env.project.id,
-    body: '@dsh 环境修复后处理。',
+    body: '环境修复后处理。',
+    mention: env.mention,
   });
   const failed = await settled(env.control.base, created.thread.id, 'failed', node);
   assert.ok(failed.workspace.failure?.code);
@@ -233,7 +248,8 @@ test('离线 Thread 等待上线，控制面及节点重启后保留工作区基
     clientId: randomUUID(),
     title: '离线准备后持续复用',
     projectId: env.project.id,
-    body: '@dsh 等环境上线后处理。',
+    body: '等环境上线后处理。',
+    mention: env.mention,
   };
   const queued = await json<Detail>(env.control.base, '/api/threads', input);
   const pending = queued.workspaces[0];

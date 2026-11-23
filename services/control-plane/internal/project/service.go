@@ -45,13 +45,7 @@ func (s *Service) CreateAgent(ctx context.Context, input AgentInput) (Registered
 		}
 	}
 	if a.NodeID == "" {
-		a.NodeID, err = s.onlyOwnedNode(ctx)
-		if err != nil {
-			return a, err
-		}
-		if a.NodeID == "" {
-			return a, problem("invalid_argument", "请选择自己的执行节点")
-		}
+		return a, problem("invalid_argument", "请选择自己的执行节点")
 	}
 	err = s.change(ctx, func(tx *sql.Tx) error {
 		if err := requireOwnedNode(ctx, tx, user.ID, a.NodeID); err != nil {
@@ -63,12 +57,6 @@ func (s *Service) CreateAgent(ctx context.Context, input AgentInput) (Registered
 		}
 		if count != 0 {
 			return problem("conflict", "注册名已被占用")
-		}
-		if err := tx.QueryRowContext(ctx, "select count(*) from participant join registered_agent on registered_agent.id=participant.registered_agent_id where registered_agent.owner_id=? and participant.name=?", user.ID, a.Name).Scan(&count); err != nil {
-			return err
-		}
-		if count != 0 {
-			return problem("conflict", "注册名与已有 Thread 参与者同名，请选择其他注册名")
 		}
 		return save(ctx, tx, "insert into registered_agent(id,owner_id,node_id,name,body) values(?,?,?,?,?)", a, a.ID, a.OwnerID, a.NodeID, a.Name)
 	})

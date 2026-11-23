@@ -66,9 +66,10 @@ func TestWorkspaceConnectionPersistsResultsBeforeAcknowledgement(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	call(t, server, "POST", "/api/agents", `{"name":"helper","engineId":"fake"}`, 201, nil)
+	var agent project.RegisteredAgent
+	call(t, server, "POST", "/api/agents", `{"name":"helper","engineId":"fake","nodeId":"node"}`, 201, &agent)
 	var detail project.ThreadDetail
-	call(t, server, "POST", "/api/threads", `{"clientId":"create","title":"标题","projectId":"`+created.ID+`","body":"@helper 准备执行"}`, 201, &detail)
+	call(t, server, "POST", "/api/threads", `{"clientId":"create","title":"标题","projectId":"`+created.ID+`","body":"准备执行","mention":{"kind":"registered_agent","id":"`+agent.ID+`"}}`, 201, &detail)
 	if len(detail.Workspaces) != 1 || detail.Workspaces[0].State != "queued" {
 		t.Fatal(detail.Workspaces)
 	}

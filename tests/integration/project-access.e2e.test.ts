@@ -2,8 +2,10 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import { openSession, provisionAccount, type FixtureNode } from '../../scripts/session-fixture.ts';
+import { registeredMention } from './execution-fixture.ts';
 import { fixture, freePort, ROOT, stop } from './helpers.ts';
 
 interface Project {
@@ -17,7 +19,7 @@ interface Post {
   id: string;
   body: string;
   author: { id: string; name: string };
-  work?: { id: string; state: string };
+  work?: { id: string; state: string; participantId: string };
 }
 
 interface Thread {
@@ -184,8 +186,9 @@ test('项目成员隔离目录、直达访问和重放，撤权不影响已登�
     location: { nodeId, path: repository },
   });
   await asAlice.json(memberEndpoint(placed), { login: 'bob' });
-  await asAlice.json('/api/agents', { name: 'helper', engineId: 'fake', nodeId });
-  const queuedThread = await asAlice.json<Detail>('/api/threads', newThread(placed, '@helper 处理'));
+  const aliceHelper = await asAlice.json<{ id: string }>('/api/agents', { name: 'helper', engineId: 'fake', nodeId });
+  const invitation = { ...newThread(placed, '请处理'), mention: registeredMention(aliceHelper) };
+  const queuedThread = await asAlice.json<Detail>('/api/threads', invitation);
   const work = queuedThread.posts[0]?.work;
   assert.ok(work);
   const workspace = queuedThread.workspaces?.[0];
@@ -201,7 +204,51 @@ test('项目成员隔离目录、直达访问和重放，撤权不影响已登�
   assert.deepEqual(bobDetail.workspaces ?? [], []);
   assert.equal(bobDetail.posts[0]?.work?.state, 'queued');
   const bobNode = await asBob.json<FixtureNode>('/api/nodes', { name: 'Bob 离线节点' });
-  await asBob.json('/api/agents', { name: 'helper', engineId: 'fake', nodeId: bobNode.nodeId });
+  const bobHelper = await asBob.json<{ id: string }>('/api/agents', {
+    name: 'helper',
+    engineId: 'fake',
+    nodeId: bobNode.nodeId,
+  });
+  assert.notEqual(aliceHelper.id, bobHelper.id);
+  assert.deepEqual(await asAlice.json('/api/agents'), [aliceHelper]);
+  assert.deepEqual(await asBob.json('/api/agents'), [bobHelper]);
+  await asAlice.expectStatus('/api/agents/' + bobHelper.id, 404);
+  await asBob.expectStatus('/api/agents/' + aliceHelper.id, 404);
+  await asBob.expectStatus('/api/agents', 403, { name: '跨账号节点', engineId: 'fake', nodeId });
+  await asAlice.expectStatus('/api/agents', 409, { name: 'helper', engineId: 'fake', nodeId });
+
+  const bobOwned = await asBob.json<Detail>('/api/threads', newThread(placed));
+  const aliceTarget = registeredMention(aliceHelper);
+  const bobTarget = registeredMention(bobHelper);
+  const aliceParticipant = { kind: 'participant', id: work.participantId };
+  const records = () => {
+    const read = new DatabaseSync(database, { readOnly: true });
+    try {
+      return ['thread', 'post', 'participant', 'session', 'work', 'workspace_attempt', 'project_directory_attempt'].map(
+        (table) => read.prepare(`select count(*) as total from ${table}`).get()!.total,
+      );
+    } finally {
+      read.close();
+    }
+  };
+  const beforeDenials = records();
+  for (const mention of [bobTarget, aliceTarget, aliceParticipant]) {
+    await asBob.expectStatus(details(queuedThread) + '/posts', 403, {
+      clientId: randomUUID(),
+      body: '绕过普通回复入口',
+      mention,
+    });
+  }
+  for (const mention of [aliceTarget, aliceParticipant]) {
+    await asBob.expectStatus(details(bobOwned) + '/posts', 403, {
+      clientId: randomUUID(),
+      body: '使用别人的参与者',
+      mention,
+    });
+  }
+  await asBob.expectStatus('/api/threads', 403, { ...newThread(placed), mention: aliceTarget });
+  assert.equal((await asAlice.json<Detail>('/api/threads', invitation)).posts[0]?.work?.id, work.id);
+  assert.deepEqual(records(), beforeDenials);
   const ordinaryMention = await asBob.json<Post>(details(queuedThread) + '/posts', {
     clientId: randomUUID(),
     body: '@helper 这里只是一条回复',

@@ -17,9 +17,16 @@ test('控制面中断期间完成的结果补传后只发布一次，保留原�
   const env = await executionFixture(t, 'execution-control-recovery');
   await env.agent('runner', 'test/slow');
   const node = await env.startNode();
-  const created = await env.createThread('执行过程中重启控制面', '@runner 执行一次并保留原结果。');
+  const created = await env.createThread(
+    '执行过程中重启控制面',
+    '@runner 执行一次并保留原结果。',
+    env.invite('runner'),
+  );
   const firstWork = work(created.posts[0]!);
-  const queued = await env.post(created.thread.id, `@${firstWork.participantName} 等前一项结束后继续。`);
+  const queued = await env.post(created.thread.id, `@${firstWork.participantName} 等前一项结束后继续。`, {
+    kind: 'participant',
+    id: firstWork.participantId,
+  });
   const started = await env.waitRun(firstWork.id, (run) => run.started && !run.result, node);
   const originalHandle = env.sessions().find((session) => session.id === firstWork.sessionId)!.handle;
   assert.ok(originalHandle);
@@ -71,7 +78,7 @@ test('节点在活动中退出后保持 unknown，不重跑原命令或以新实
   const env = await executionFixture(t, 'execution-node-unknown');
   await env.agent('runner', 'test/wait');
   const node = await env.startNode();
-  const created = await env.createThread('等待执行状态核实', '@runner 保持本轮活动。');
+  const created = await env.createThread('等待执行状态核实', '@runner 保持本轮活动。', env.invite('runner'));
   const firstWork = work(created.posts[0]!);
   const started = await env.waitRun(firstWork.id, (run) => run.started && !run.result, node);
   const originalHandle = env.sessions().find((session) => session.id === firstWork.sessionId)!.handle;
@@ -81,7 +88,10 @@ test('节点在活动中退出后保持 unknown，不重跑原命令或以新实
     async () => env.runs().find((run) => run.id === started.id && run.state === 'unknown'),
     'control plane marks disconnected activity unknown',
   );
-  const queued = await env.post(created.thread.id, `@${firstWork.participantName} 核实后再处理。`);
+  const queued = await env.post(created.thread.id, `@${firstWork.participantName} 核实后再处理。`, {
+    kind: 'participant',
+    id: firstWork.participantId,
+  });
   const restarted = await env.startNode();
   const unresolved = await env.waitRun(
     firstWork.id,
@@ -114,7 +124,7 @@ test('fake 进程重启丢失原生历史时接续明确失败，保留原句柄
   const env = await executionFixture(t, 'execution-native-missing');
   await env.agent('runner', 'test/fail-once');
   const node = await env.startNode();
-  const created = await env.createThread('原生历史已不可恢复', '@runner 先完成首次失败。');
+  const created = await env.createThread('原生历史已不可恢复', '@runner 先完成首次失败。', env.invite('runner'));
   const firstWork = work(created.posts[0]!);
   const failed = await env.waitRun(
     firstWork.id,
@@ -125,7 +135,10 @@ test('fake 进程重启丢失原生历史时接续明确失败，保留原句柄
   assert.ok(originalHandle.nativeId);
   await stop(node);
   const restarted = await env.startNode();
-  const continuation = await env.post(created.thread.id, `@${firstWork.participantName} 使用原会话继续。`);
+  const continuation = await env.post(created.thread.id, `@${firstWork.participantName} 使用原会话继续。`, {
+    kind: 'participant',
+    id: firstWork.participantId,
+  });
   const resumed = await env.waitRun(
     work(continuation).id,
     (run) => run.state === 'failed' && !run.nodeHeld && !run.threadHeld,
@@ -150,7 +163,7 @@ test('fake 进程重启丢失原生历史时接续明确失败，保留原句柄
   assert.equal(work(detail.posts[1]!).state, 'failed');
   assert.ok(detail.posts.every((post) => post.author.kind === 'user'));
   await env.agent('helper');
-  const fresh = await env.post(created.thread.id, '@helper 另行邀请新会话处理。');
+  const fresh = await env.post(created.thread.id, '@helper 另行邀请新会话处理。', env.invite('helper'));
   const freshRun = await env.waitRun(
     work(fresh).id,
     (run) => run.state === 'completed' && !run.nodeHeld && !run.threadHeld,

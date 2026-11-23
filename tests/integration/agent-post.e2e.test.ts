@@ -45,8 +45,8 @@ function assertPostDecisions(operations: AgentPostOperation[], detail: Detail, r
 test('真实发帖工具发布进展、当场修正非法提及、排队交接，并在提问后以原会话接收回答', async (t) => {
   const env = await executionFixture(t, 'agent-post-collaboration');
   const registered = await env.agent('runner', 'test/post-collaboration/helper');
-  await env.agent('helper', 'test/slow');
-  const created = await env.createThread('工作中的正式 Post 与提问接续', '@runner 开始协作。');
+  const helperAgent = await env.agent('helper', 'test/slow');
+  const created = await env.createThread('工作中的正式 Post 与提问接续', '@runner 开始协作。', env.invite('runner'));
   const original = work(created.posts[0]!);
   const node = await env.startNode();
   const started = await env.waitRun(original.id, (run) => run.started && !run.result, node);
@@ -54,9 +54,9 @@ test('真实发帖工具发布进展、当场修正非法提及、排队交接�
   assert.match(input.tools?.post.instructions ?? '', /AMADEUS_POST_COMMAND/);
   assert.match(input.tools?.post.instructions ?? '', /AMADEUS_INVOCATION_FILE/);
   assert.deepEqual(input.mentionTargets, [
-    { kind: 'registered_agent', name: 'runner' },
-    { kind: 'registered_agent', name: 'helper' },
-    { kind: 'participant', name: original.participantName },
+    { kind: 'registered_agent', id: registered.id, name: 'runner' },
+    { kind: 'registered_agent', id: helperAgent.id, name: 'helper' },
+    { kind: 'participant', id: original.participantId, name: original.participantName },
   ]);
   const ordinary = await env.post(created.thread.id, '运行期间补充：后续处理也要保留这条背景。');
   const progress = await waitFor(async () => {
@@ -113,6 +113,7 @@ test('真实发帖工具发布进展、当场修正非法提及、排队交接�
   const answer = await env.post(
     created.thread.id,
     `@${original.participantName} 我的回答：采用方案一，请沿用原会话继续。`,
+    { kind: 'participant', id: original.participantId },
   );
   const waiting = await env.detail(created.thread.id);
   assert.equal(work(waiting.posts.find((post) => post.id === answer.id)!).state, 'queued');
@@ -165,7 +166,11 @@ test('真实发帖工具发布进展、当场修正非法提及、排队交接�
 test('控制面离线时持久保留真实工具请求，恢复后同操作只发布一次且原输入不重放', async (t) => {
   const env = await executionFixture(t, 'agent-post-offline');
   await env.agent('runner', 'test/post-retry');
-  const created = await env.createThread('发帖请求等待控制面恢复', '@runner 通过工具发布一条进展。');
+  const created = await env.createThread(
+    '发帖请求等待控制面恢复',
+    '@runner 通过工具发布一条进展。',
+    env.invite('runner'),
+  );
   const original = work(created.posts[0]!);
   const node = await env.startNode();
   const started = await env.waitRun(original.id, (run) => run.started && !run.result, node);
@@ -212,11 +217,15 @@ test('节点重启后补传已保存的主动发帖请求，同时保留原执�
   const env = await executionFixture(t, 'agent-post-node-restart');
   await env.agent('runner', 'test/post-retry');
   await env.agent('helper');
-  const created = await env.createThread('节点重启只补传发帖操作', '@runner 开始工作并发布进展。');
+  const created = await env.createThread(
+    '节点重启只补传发帖操作',
+    '@runner 开始工作并发布进展。',
+    env.invite('runner'),
+  );
   const original = work(created.posts[0]!);
   const node = await env.startNode();
   const started = await env.waitRun(original.id, (run) => run.started && !run.result, node);
-  const queued = await env.post(created.thread.id, '@helper 等原活动核实之后再处理。');
+  const queued = await env.post(created.thread.id, '@helper 等原活动核实之后再处理。', env.invite('helper'));
   const native = env.sessions().find((session) => session.id === original.sessionId)!.handle;
   assert.ok(native);
   await crash(env.control);

@@ -3,7 +3,7 @@
 类型：产品需求
 对应用户故事：[US-008](../../vision.md#us-008)
 
-本需求留到后续版本重新设计。本阶段的实现范围见[各自发起 Agent 工作](2026-11-20-multi-user-agent-work.md)和[Thread 的 Agent 调用权限](../../../.agents/notes/proposed/simplification/2026-11-23-thread-creator-agent-access.md)。
+本需求留到后续版本重新设计。本阶段的实现范围见[各自发起 Agent 工作](../implemented/2026-11-20-multi-user-agent-work.md)和[Thread 的 Agent 调用权限](../../../.agents/notes/implemented/simplification/2026-11-23-thread-creator-agent-access.md)。
 
 ## 解决的问题
 

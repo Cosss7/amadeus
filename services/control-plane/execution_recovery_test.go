@@ -104,10 +104,11 @@ func TestConnectionRecoveryRejectsStaleSnapshotsAndReplaysCommittedResults(t *te
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.CreateAgent(ctx, project.AgentInput{Name: "helper", EngineID: "fake"}); err != nil {
+	helper, err := store.CreateAgent(ctx, project.AgentInput{Name: "helper", EngineID: "fake", NodeID: "node"})
+	if err != nil {
 		t.Fatal(err)
 	}
-	thread, err := store.CreateThread(ctx, project.CreateThreadInput{ClientID: "create", ProjectID: created.ID, Title: "断线恢复", Body: "@helper 执行一次"})
+	thread, err := store.CreateThread(ctx, project.CreateThreadInput{ClientID: "create", ProjectID: created.ID, Title: "断线恢复", Body: "执行一次", Mention: registeredAgentTarget(helper.ID)})
 	if err != nil {
 		t.Fatal(err)
 	}

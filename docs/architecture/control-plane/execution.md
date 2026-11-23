@@ -18,7 +18,7 @@ Run 上的 `NodeHeld` 计入该节点的控制面派发配额。数据库保证�
 
 [发布有效提及](thread-posts.md#thread-参与者与会话) 时，同事务创建 queued Work，并记录绑定注册的节点。领取要求 Thread 无占用，目标节点准备好了工作区，引擎可用且节点仍有派发配额。控制面按 Thread 内工作序号领取，可以跳过仍在离线节点排队的 Work。离线节点上线后，原 Work 可继续领取，仍受 Thread 占用限制。已经运行、修正或等待停止证据的 Work 按原 Run 的占用推进。引擎、模型和选项来自参与者关联的注册。[控制面工作区状态](workspace.md#对协作与派发的影响) · [节点连接与就绪](project-node-binding.md#连接登记与就绪) · [Agent 注册](../agent-registration.md)
 
-`ClaimNextRun` 同事务保存 Run、稳定 Dispatch、节点和 Thread 占用，并将 Work 标为 dispatching。冻结输入包含触发 Post、领取时自 Session 游标之后的正式 Post、实际工作目录、活动发帖说明和可提及的名字。被跳过的 Work 后续开工时可读取已发布的较晚 Work 回复。修正时还包含原发布错误。编码超过 4 MiB 时以 `input_too_large` 记录失败，该次尝试不占用节点或 Thread 配额，完整背景留在控制面。[活动发帖投影](thread-posts.md#agent-发帖)
+`ClaimNextRun` 同事务保存 Run、稳定 Dispatch、节点和 Thread 占用，并将 Work 标为 dispatching。冻结输入包含触发 Post、领取时自 Session 游标之后的正式 Post、实际工作目录、活动发帖说明和可调用目标的类型、ID 与名字。被跳过的 Work 后续开工时可读取已发布的较晚 Work 回复。修正时还包含原发布错误。编码超过 4 MiB 时以 `input_too_large` 记录失败，该次尝试不占用节点或 Thread 配额，完整背景留在控制面。[活动发帖投影](thread-posts.md#agent-发帖)
 
 发送前，`MarkRunDispatched` 核对仍持有节点配额且 Work 无停止意图，再持久标记已发送和 Session 可能已存在。进程在标记后的任意时刻中断，控制面均按原命令可能已抵达节点处理。节点用稳定命令身份和关联执行，独立核对本机授权、工作区和容量。[控制面派发事务](../../../services/control-plane/internal/project/execution.go) · [节点接纳与提交](../amadeusd/execution.md#接纳与提交) · [执行消息目录](../execution-protocol.md#3-消息目录)
 
@@ -32,7 +32,7 @@ Session 在收到真实句柄后绑定执行位置。输入的 accepted 回执�
 
 ## 最终回复与工作结算
 
-completed 的原始 output 通过与用户发帖相同的 [Post 发布规则](thread-posts.md#post-发布) 处理。原生终态、正式 Post 或拒绝决定、提及派生的 Work 都在事实事务中保存。成功时，Run 保存 `FinalPostID`，重放复用原发布。无完整最终输出时以 `missing_final_reply` 结算失败，事件文本和工具日志各自保留。
+completed 的原始 output 经原 Run 的[Agent 发帖规则](thread-posts.md#agent-发帖)校验并发布。原生终态、正式 Post 或拒绝决定、提及派生的 Work 都在事实事务中保存。成功时，Run 保存 `FinalPostID`，重放复用原发布。无完整最终输出时以 `missing_final_reply` 结算失败，事件文本和工具日志各自保留。
 
 发布成功且仍缺少可靠停止证据时，Work 为 awaiting_post 并继续占用。证据落库后释放配额和 Thread 占用，Work 进入 completed，队首下一项可参与领取。引擎失败或取消会投影到 Work，资源清理待证实时继续保留占用。
 

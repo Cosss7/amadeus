@@ -20,14 +20,15 @@ func TestStopReceiptNeedsProofAndSurvivesLostAckWithoutInventingResult(t *testin
 	if err := store.EnrollNode(ctx, "node", "Local", token); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.CreateAgent(ctx, project.AgentInput{Name: "helper", EngineID: "fake"}); err != nil {
+	helper, err := store.CreateAgent(ctx, project.AgentInput{Name: "helper", EngineID: "fake", NodeID: "node"})
+	if err != nil {
 		t.Fatal(err)
 	}
 	configured, err := store.CreateProject(ctx, project.ProjectInput{Name: "A"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	thread, err := store.CreateThread(ctx, project.CreateThreadInput{ClientID: "stop", Title: "停止当前项", ProjectID: configured.ID, Body: "@helper 等待原工作"})
+	thread, err := store.CreateThread(ctx, project.CreateThreadInput{ClientID: "stop", Title: "停止当前项", ProjectID: configured.ID, Body: "等待原工作", Mention: registeredAgentTarget(helper.ID)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -52,7 +53,7 @@ func TestStopReceiptNeedsProofAndSurvivesLostAckWithoutInventingResult(t *testin
 	handle := &p.SessionHandle{EngineID: "fake", SessionID: dispatch.Execution.SessionID, NativeID: "native"}
 	wire.send("opened", p.Event{Execution: dispatch.Execution, CommandID: dispatch.CommandID, InstanceID: "instance", Seq: 1, OccurredAt: time.Now().UTC(), Kind: p.SessionOpened, Handle: handle})
 	wire.ack("opened")
-	queued, err := store.CreatePost(ctx, thread.Thread.ID, project.CreatePostInput{ClientID: "queued", Body: "@helper 后面的工作"})
+	queued, err := store.CreatePost(ctx, thread.Thread.ID, project.CreatePostInput{ClientID: "queued", Body: "后面的工作", Mention: registeredAgentTarget(helper.ID)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -136,7 +137,7 @@ func TestStopReceiptNeedsProofAndSurvivesLostAckWithoutInventingResult(t *testin
 	if err != nil || current.Posts[0].Work.State != "cancelled" || current.Posts[0].Work.CanStop {
 		t.Fatal(current, err)
 	}
-	continued, err := store.CreatePost(ctx, thread.Thread.ID, project.CreatePostInput{ClientID: "later", Body: "@helper 新工作"})
+	continued, err := store.CreatePost(ctx, thread.Thread.ID, project.CreatePostInput{ClientID: "later", Body: "新工作", Mention: registeredAgentTarget(helper.ID)})
 	if err != nil {
 		t.Fatal(err)
 	}

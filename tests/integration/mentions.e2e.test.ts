@@ -4,6 +4,7 @@ import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import type { FixtureNode } from '../../scripts/session-fixture.ts';
+import { registeredMention } from './execution-fixture.ts';
 import { fixture, freePort, json, response, ROOT, stop } from './helpers.ts';
 
 interface Agent {
@@ -67,7 +68,7 @@ async function setup(base: string) {
     name: '多参与者项目',
     location: { nodeId, path: ROOT, useExistingRepository: true },
   });
-  return { primary, helper, project };
+  return { primary, helper, project, nodeId };
 }
 
 function queuedWork(post: Post): Work {
@@ -111,7 +112,8 @@ test('注册名邀请独立参与者，临时名接续原会话，工作顺序�
     clientId: randomUUID(),
     projectId: project.id,
     title: '持续协作',
-    body: '@dsh 完成第一项工作。',
+    body: '完成第一项工作。',
+    mention: registeredMention(primary),
   });
   assert.equal(first.participants.length, 1);
   const firstPost = first.posts[0]!;
@@ -123,15 +125,24 @@ test('注册名邀请独立参与者，临时名接续原会话，工作顺序�
   const ordinary = await json<Post>(control.base, endpoint, { clientId: randomUUID(), body: '补充一条背景。' });
   assert.equal(ordinary.mention, undefined);
   assert.equal(ordinary.work, undefined);
-  const invited = await json<Post>(control.base, endpoint, { clientId: randomUUID(), body: '@dsh 再邀请一次。' });
+  const invited = await json<Post>(control.base, endpoint, {
+    clientId: randomUUID(),
+    body: '再邀请一次。',
+    mention: registeredMention(primary),
+  });
   const continued = await json<Post>(control.base, endpoint, {
     clientId: randomUUID(),
-    body: `@${anna.name} 沿用原会话继续。`,
+    body: '沿用原会话继续。',
+    mention: { kind: 'participant', id: anna.id },
   });
-  const other = await json<Post>(control.base, endpoint, { clientId: randomUUID(), body: '@helper 使用另一份配置。' });
+  const other = await json<Post>(control.base, endpoint, {
+    clientId: randomUUID(),
+    body: '使用另一份配置。',
+    mention: registeredMention(helper),
+  });
   const literal = await json<Post>(control.base, endpoint, {
     clientId: randomUUID(),
-    body: '邮箱 dev@example.com、示例 `@dsh`。\n\n```text\n@helper\n```',
+    body: '@helper 这段是普通文字，含 dev@example.com、示例 `@dsh` 和 @unknown。',
   });
   assert.equal(literal.mention, undefined);
   assert.equal(literal.work, undefined);
@@ -175,34 +186,33 @@ test('注册名邀请独立参与者，临时名接续原会话，工作顺序�
   });
 });
 
-test('无效或多个提及与跨 Thread 名字均拒绝，拒绝后没有孤立会话或工作', async (t) => {
+test('拒绝无效目标和跨 Thread 参与者，区分同名注册与已有参与者', async (t) => {
   const env = fixture(t, 'mention-rollback');
   const control = await env.startControl(await freePort());
-  const { project } = await setup(control.base);
+  const { project, primary, helper, nodeId } = await setup(control.base);
   const source = await json<Detail>(control.base, '/api/threads', {
     clientId: randomUUID(),
     projectId: project.id,
     title: '来源 Thread',
-    body: '@dsh 开始。',
+    body: '开始。',
+    mention: registeredMention(primary),
   });
   const foreign = participantFor(source, source.posts[0]!);
   const baseline = recordCounts(env.directory);
-  for (const body of [
-    '@missing-agent 未知目标',
-    '@dsh @helper 两个目标',
-    '@dsh 重复 @dsh',
-    '@dsh@helper',
-    '@dsh.@helper',
-    '@dsh@dsh',
-    `@${foreign.name} 不属于新 Thread`,
-  ]) {
+  for (const [mention, status] of [
+    [{ kind: 'registered_agent', id: 'missing' }, 403],
+    [{ kind: 'registered_agent', id: '' }, 400],
+    [{ kind: 'unknown', id: primary.id }, 400],
+    [{ kind: 'participant', id: foreign.id }, 400],
+  ] as const) {
     const result = await response(control.base, '/api/threads', {
       clientId: randomUUID(),
       projectId: project.id,
       title: '拒绝创建',
-      body,
+      body: '拒绝创建',
+      mention,
     });
-    assert.equal(result.status, 400, body);
+    assert.equal(result.status, status, JSON.stringify(mention));
     assert.deepEqual(recordCounts(env.directory), baseline);
   }
   const target = await json<Detail>(control.base, '/api/threads', {
@@ -215,32 +225,30 @@ test('无效或多个提及与跨 Thread 名字均拒绝，拒绝后没有孤立
   const before = recordCounts(env.directory);
   const clientId = randomUUID();
   const endpoint = `/api/threads/${target.thread.id}/posts`;
-  for (const body of [
-    '@missing-agent 未知目标',
-    '@dsh @helper 两个目标',
-    '@dsh 重复 @dsh',
-    '@dsh@helper',
-    '@dsh.@helper',
-    '@dsh@dsh',
-    `@${foreign.name} 不属于当前 Thread`,
-  ]) {
-    const result = await response(control.base, endpoint, { clientId, body });
-    assert.equal(result.status, 400, body);
+  for (const [mention, status] of [
+    [{ kind: 'registered_agent', id: 'missing' }, 403],
+    [{ kind: 'participant', id: foreign.id }, 403],
+    [{ kind: 'participant', id: '' }, 400],
+  ] as const) {
+    const result = await response(control.base, endpoint, { clientId, body: '拒绝回复', mention });
+    assert.equal(result.status, status, JSON.stringify(mention));
     const error = (await result.json()) as { error: { message: string } };
     assert.ok(error.error.message.trim());
     assert.deepEqual(recordCounts(env.directory), before);
     assert.deepEqual(await json(control.base, `/api/threads/${target.thread.id}`), target);
     assert.deepEqual(await json(control.base, `/api/threads/${source.thread.id}`), source);
   }
-  const conflict = await response(control.base, '/api/agents', { name: foreign.name, engineId: 'dsh' });
-  assert.equal(conflict.status, 409, '注册名不能占用已有参与者的名字');
-  assert.deepEqual(recordCounts(env.directory), before);
-  const fixed = await json<Post>(control.base, endpoint, { clientId, body: '@dsh 修正后邀请。' });
+  const fixed = await json<Post>(control.base, endpoint, {
+    clientId,
+    body: '修正后邀请。',
+    mention: registeredMention(primary),
+  });
   assert.equal(queuedWork(fixed).sequence, 1);
   assert.notEqual(queuedWork(fixed).sessionId, foreign.sessionId);
   const mixed = await json<Post>(control.base, endpoint, {
     clientId: randomUUID(),
-    body: '邮箱 dev@example.com、代码 `@dsh`。\n\n@helper 只有这个提及触发工作。',
+    body: '邮箱 dev@example.com、代码 `@dsh`。\n\n@helper 与 @dsh 都是正文。',
+    mention: registeredMention(helper),
   });
   const after = await json<Detail>(control.base, `/api/threads/${target.thread.id}`);
   assert.equal(after.participants.length, 2);
@@ -254,15 +262,40 @@ test('无效或多个提及与跨 Thread 名字均拒绝，拒绝后没有孤立
     work: 3,
     registered_agent: 2,
   });
+  const collision = await json<Agent>(control.base, '/api/agents', { name: foreign.name, nodeId, engineId: 'dsh' });
+  const sourceEndpoint = `/api/threads/${source.thread.id}/posts`;
+  const sameBody = '选择同一个显示名称。';
+  const [newInvitation, continuation] = await Promise.all([
+    json<Post>(control.base, sourceEndpoint, {
+      clientId: randomUUID(),
+      body: sameBody,
+      mention: registeredMention(collision),
+    }),
+    json<Post>(control.base, sourceEndpoint, {
+      clientId: randomUUID(),
+      body: sameBody,
+      mention: { kind: 'participant', id: foreign.id },
+    }),
+  ]);
+  assert.equal(newInvitation.mention?.name, continuation.mention?.name);
+  assert.notEqual(queuedWork(newInvitation).sessionId, foreign.sessionId);
+  assert.equal(queuedWork(continuation).sessionId, foreign.sessionId);
 });
 
 test('并发重放不重复邀请，重启后名字、会话及排队记录保持绑定', async (t) => {
   const env = fixture(t, 'mention-replay');
   const port = await freePort();
   const control = await env.startControl(port);
-  const { project } = await setup(control.base);
+  const { project, primary, helper } = await setup(control.base);
   const registered = await json(control.base, '/api/agents');
-  const create = { clientId: randomUUID(), projectId: project.id, title: '重放与接续', body: '@dsh 创建首个参与者。' };
+  const target = registeredMention(primary);
+  const create = {
+    clientId: randomUUID(),
+    projectId: project.id,
+    title: '重放与接续',
+    body: '创建首个参与者。',
+    mention: target,
+  };
   const [first, repeated] = await Promise.all([
     json<Detail>(control.base, '/api/threads', create),
     json<Detail>(control.base, '/api/threads', create),
@@ -270,7 +303,7 @@ test('并发重放不重复邀请，重启后名字、会话及排队记录保�
   assert.deepEqual(first, repeated);
   const anna = participantFor(first, first.posts[0]!);
   const endpoint = `/api/threads/${first.thread.id}/posts`;
-  const invitation = { clientId: randomUUID(), body: '@dsh 再邀请一位。' };
+  const invitation = { clientId: randomUUID(), body: '再邀请一位。', mention: target };
   const [invited, replayed] = await Promise.all([
     json<Post>(control.base, endpoint, invitation),
     json<Post>(control.base, endpoint, invitation),
@@ -279,7 +312,7 @@ test('并发重放不重复邀请，重启后名字、会话及排队记录保�
   const separate = await json<Post>(control.base, endpoint, { ...invitation, clientId: randomUUID() });
   assert.notEqual(queuedWork(separate).participantId, queuedWork(invited).participantId);
   assert.notEqual(queuedWork(separate).sessionId, queuedWork(invited).sessionId);
-  const continuation = { clientId: randomUUID(), body: `@${anna.name} 继续处理。` };
+  const continuation = { clientId: randomUUID(), body: '继续处理。', mention: { kind: 'participant', id: anna.id } };
   const [continued, repeatedContinuation] = await Promise.all([
     json<Post>(control.base, endpoint, continuation),
     json<Post>(control.base, endpoint, continuation),
@@ -287,8 +320,8 @@ test('并发重放不重复邀请，重启后名字、会话及排队记录保�
   assert.deepEqual(continued, repeatedContinuation);
   assert.equal(queuedWork(continued).sessionId, anna.sessionId);
   await Promise.all([
-    json<Post>(control.base, endpoint, { clientId: randomUUID(), body: '@dsh 并发发布甲。' }),
-    json<Post>(control.base, endpoint, { clientId: randomUUID(), body: '@dsh 并发发布乙。' }),
+    json<Post>(control.base, endpoint, { clientId: randomUUID(), body: '并发发布甲。', mention: target }),
+    json<Post>(control.base, endpoint, { clientId: randomUUID(), body: '并发发布乙。', mention: target }),
   ]);
   const before = await json<Detail>(control.base, `/api/threads/${first.thread.id}`);
   assert.equal(before.participants.length, 5);
@@ -298,11 +331,11 @@ test('并发重放不重复邀请，重启后名字、会话及排队记录保�
   );
   const counts = recordCounts(env.directory);
   assert.equal(
-    (await response(control.base, endpoint, { ...invitation, body: '@helper 不能更换原提交内容。' })).status,
+    (await response(control.base, endpoint, { ...invitation, mention: registeredMention(helper) })).status,
     409,
   );
   assert.equal(
-    (await response(control.base, '/api/threads', { ...create, body: '@helper 不能更换原创建内容。' })).status,
+    (await response(control.base, '/api/threads', { ...create, mention: registeredMention(helper) })).status,
     409,
   );
   assert.deepEqual(recordCounts(env.directory), counts);
@@ -318,7 +351,8 @@ test('并发重放不重复邀请，重启后名字、会话及排队记录保�
   const bruce = participantFor(before, invited);
   const resumed = await json<Post>(restored.base, endpoint, {
     clientId: randomUUID(),
-    body: `@${bruce.name} 重启后继续。`,
+    body: '重启后继续。',
+    mention: { kind: 'participant', id: bruce.id },
   });
   assert.equal(queuedWork(resumed).sessionId, bruce.sessionId);
   assert.equal(queuedWork(resumed).sequence, 7);

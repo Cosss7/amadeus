@@ -176,13 +176,13 @@ func (s *Service) ClaimNextRun(ctx context.Context, registration p.Register, onl
 				Posts            []Post                       `json:"posts"`
 				PublicationError *feedbackInput               `json:"publicationError,omitempty"`
 				Tools            map[string]map[string]string `json:"tools"`
-				MentionTargets   []mentionTarget              `json:"mentionTargets"`
+				MentionTargets   []Mention                    `json:"mentionTargets"`
 			}{project, workspace.Cwd, thread, participant, trigger, posts, publicationError,
 				map[string]map[string]string{"post": {"instructions": agentPostInstructions}}, targets})
 			if err != nil {
 				return err
 			}
-			run := Run{ID: id("run"), WorkID: work.ID, ThreadID: work.ThreadID, RegisteredAgentID: agent.ID, BackgroundFrom: session.LastPostSequence + 1, BackgroundThrough: through, State: "prepared", NodeHeld: true, ThreadHeld: true, CreatedAt: now(), FeedbackFor: work.PendingFeedbackFor, SessionMayExistBefore: session.MayExist}
+			run := Run{ID: id("run"), WorkID: work.ID, ThreadID: work.ThreadID, RegisteredAgentID: agent.ID, MentionTargets: targets, BackgroundFrom: session.LastPostSequence + 1, BackgroundThrough: through, State: "prepared", NodeHeld: true, ThreadHeld: true, CreatedAt: now(), FeedbackFor: work.PendingFeedbackFor, SessionMayExistBefore: session.MayExist}
 			run.Dispatch = p.Dispatch{CommandID: id("command"), Execution: p.Execution{ProjectID: project.ID, RunID: run.ID, AgentID: participant.ID, NodeID: registration.NodeID, SessionID: session.ID, ActivityID: id("activity")}, Config: p.SessionConfig{EngineID: agent.EngineID, Cwd: workspace.Repository, Model: agent.Model, Options: agent.Options}, Input: string(input), Resume: session.Handle, Workspace: &p.WorkspaceRequest{ID: workspace.ID}}
 			if err := run.Dispatch.Validate(); err != nil {
 				return err
