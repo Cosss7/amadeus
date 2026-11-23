@@ -1,18 +1,16 @@
-# Agent Note: 用户身份系统选型
+# 用户身份系统选型
 
-Status: implemented
-
-## Problem
+## 问题
 
 Amadeus 此前以固定的本地用户处理协作请求。为支持多人在同一实例协作并为将来部署到公网打基础，控制面需要从登录确定实际操作人，并据此保存协作记录和检查项目权限。首批账号由实例管理员开通。选型需要权衡当前的部署成本，以及将来更换登录方式时对已有用户和协作记录的影响。 [账号与登录](../../../../docs/prd/implemented/2026-11-20-multi-user-accounts.md)
 
-## Decision
+## 决定
 
 Go 控制面维护本地账号和密码登录，使用 SCS 与其官方 SQLite 适配器管理应用会话，沿用控制面的 SQLite 驱动和数据库。退出时由服务端撤销当前会话。有效会话可在重启后继续使用。 [账号开通和会话实现](../../../../docs/architecture/control-plane/accounts.md) · [SCS](https://github.com/alexedwards/scs) · [SQLite 适配器](https://pkg.go.dev/github.com/alexedwards/scs/sqlite3store)
 
 Amadeus 为每个用户分配稳定的内部 `user_id`。登录模块处理登录名和凭据。业务入口接收经服务端验证的用户 ID，Thread 创建身份、Post 作者和 Agent 注册所有者使用该 ID。项目成员授权也以该 ID 为输入，按项目访问隔离需求落地。 [项目访问隔离](../../../../docs/prd/proposed/2026-11-20-multi-user-project-access.md)
 
-## Alternatives considered
+## 考虑过的方案
 
 **在控制面自行实现会话。** 直接用 SQLite 保存会话也能达到持久化和撤销要求。SCS 已提供令牌、Cookie、存储和撤销机制，复用这些能力可以减少控制面维护的认证代码。
 
@@ -26,7 +24,7 @@ Amadeus 为每个用户分配稳定的内部 `user_id`。登录模块处理登�
 
 **采用 PocketBase。** 它已有 SQLite、账号管理界面和密码登录，但内置认证使用无状态令牌，逐会话退出仍需在应用侧实现。引入整套后端的收益有限。 [PocketBase 认证](https://pocketbase.io/docs/authentication/)
 
-## Consequences
+## 收益与代价
 
 账号和会话共用控制面的现有部署。密码验证及开户由 Amadeus 维护。扩大公网准入范围涉及账号恢复、停用或自助管理时，根据届时需求评估完整身份服务。接入外部登录可以把验证过的外部身份关联到已有的内部用户 ID，保留应用会话、协作归属和项目成员引用。供应商和账号迁移方式在实际接入时确定。
 
