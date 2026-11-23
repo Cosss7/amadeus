@@ -2,7 +2,7 @@
 
 类型：技术需求
 
-支持[同一实例中的两人协作](../proposed/2026-11-20-multi-user-collaboration.md)。
+支持[同一实例中的两人协作](2026-11-20-multi-user-collaboration.md)。
 
 控制面自持账号的理由见[用户身份系统选型](../../../.agents/notes/implemented/architecture/2026-11-20-user-identity-system.md)。
 

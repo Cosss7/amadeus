@@ -2,7 +2,7 @@
 
 ## 问题
 
-项目成员共享 Thread 和回复。为确定本阶段的 Agent 调用边界，维护者比较了所有成员均可发起工作、通过授权接续他人会话，以及由 Thread 创建者负责发起工作的方案。 [多人协作需求](../../../../docs/prd/proposed/2026-11-20-multi-user-collaboration.md)
+项目成员共享 Thread 和回复。为确定本阶段的 Agent 调用边界，维护者比较了所有成员均可发起工作、通过授权接续他人会话，以及由 Thread 创建者负责发起工作的方案。 [多人协作需求](../../../../docs/prd/implemented/2026-11-20-multi-user-collaboration.md)
 
 ## 决定
 
