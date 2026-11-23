@@ -315,7 +315,11 @@ export async function runBrowserRegression(check) {
         );
         await call('Input.insertText', { text: value });
       };
-      return { command: call, evaluate: read, fill };
+      const select = (selector, value) =>
+        read(
+          `(() => {const element = document.querySelector(${JSON.stringify(selector)}); element.value = ${JSON.stringify(value)}; element.dispatchEvent(new Event('change', { bubbles: true }));})()`,
+        );
+      return { command: call, evaluate: read, fill, select };
     };
     const primary = await createPage();
     ({ command, evaluate } = primary);
@@ -397,6 +401,70 @@ export async function runBrowserRegression(check) {
       assert.equal(await secondary.evaluate(`Boolean(document.querySelector('#project-member-login'))`), false);
       results.push({ name: 'project creator grants another browser session access' });
       console.log('PASS browser: project creator grants another browser session access');
+
+      const title = '共享 Thread 作者回归';
+      const firstBody = 'Alice 在共享项目中发布首帖。';
+      const replyBody = 'Bob 在原 Thread 中继续讨论。';
+      const readPosts = (page) =>
+        page.evaluate(`Array.from(document.querySelectorAll('.post'), post => ({
+          author: post.querySelector('.post-heading strong').textContent,
+          body: post.querySelector('.post-body').textContent,
+        }))`);
+      await primary.evaluate(`location.hash = 'threads/new'`);
+      const sharedProjectId = await wait(
+        () =>
+          primary.evaluate(
+            `Array.from(document.querySelectorAll('#thread-project option')).find(option => option.textContent === ${JSON.stringify(sharedName)})?.value`,
+          ),
+        'shared project in new Thread form',
+      );
+      await primary.select('#thread-project', sharedProjectId);
+      await primary.fill('#thread-title', title);
+      await primary.fill('#thread-body', firstBody);
+      await primary.evaluate(`document.querySelector('.thread-create').requestSubmit()`);
+      const threadHash = await wait(
+        () =>
+          primary.evaluate(
+            `document.querySelector('main h1')?.textContent === ${JSON.stringify(title)} && location.hash`,
+          ),
+        'Alice opens her newly created Thread',
+      );
+      const threadLink = `.thread-list a[href="${threadHash}"]`;
+      await secondary.evaluate(`location.hash = 'threads'`);
+      await wait(
+        () => secondary.evaluate(`Boolean(document.querySelector(${JSON.stringify(threadLink)}))`),
+        'Bob sees the Thread in his list',
+      );
+      await secondary.evaluate(`document.querySelector(${JSON.stringify(threadLink)}).click()`);
+      const alicePost = { author: alice.displayName, body: firstBody };
+      const bobPost = { author: bob.displayName, body: replyBody };
+      await wait(async () => (await readPosts(secondary)).length === 1, 'Bob opens the Thread from his list');
+      assert.equal(await secondary.evaluate('location.hash'), threadHash);
+      assert.deepEqual(await readPosts(secondary), [alicePost]);
+      await secondary.evaluate(`location.hash = 'threads'`);
+      await wait(
+        () => secondary.evaluate(`Boolean(document.querySelector('.thread-list'))`),
+        'Bob returns to his list',
+      );
+      await secondary.command('Page.navigate', { url: base + '/' + threadHash });
+      await wait(async () => (await readPosts(secondary)).length === 1, 'Bob opens the same Thread by direct link');
+      assert.deepEqual(await readPosts(secondary), [alicePost]);
+      await secondary.fill('#post-body', replyBody);
+      await secondary.evaluate(`document.querySelector('.post-composer').requestSubmit()`);
+      await wait(async () => (await readPosts(secondary)).length === 2, 'Bob sees his reply');
+      assert.deepEqual(await readPosts(secondary), [alicePost, bobPost]);
+      await primary.command('Page.reload');
+      await wait(async () => (await readPosts(primary)).length === 2, 'Alice sees both Posts after reload');
+      assert.deepEqual(await readPosts(primary), [alicePost, bobPost]);
+      const sharedThread = await request(base, '/api/threads/' + threadHash.split('/')[1]);
+      assert.equal(sharedThread.thread.creatorId, alice.userId);
+      assert.deepEqual(
+        sharedThread.posts.map(({ author }) => author.id),
+        [alice.userId, bob.userId],
+      );
+      assert.equal(sharedThread.workspace, undefined);
+      results.push({ name: 'shared Thread preserves both Post authors and the original creator' });
+      console.log('PASS browser: shared Thread preserves both Post authors and the original creator');
       await primary.evaluate(`location.hash = 'threads'`);
 
       await primary.evaluate(
@@ -434,10 +502,7 @@ export async function runBrowserRegression(check) {
       screenshot,
       delay,
       route: (hash) => evaluate(`location.hash=${JSON.stringify(hash)}`),
-      select: (selector, value) =>
-        evaluate(
-          `(() => {const element = document.querySelector(${JSON.stringify(selector)}); element.value = ${JSON.stringify(value)}; element.dispatchEvent(new Event('change', { bubbles: true }));})()`,
-        ),
+      select: primary.select,
       click: (selector) => evaluate(`document.querySelector(${JSON.stringify(selector)}).click()`),
       value: (selector) => evaluate(`document.querySelector(${JSON.stringify(selector)}).value`),
       submit: (selector = 'main form') =>

@@ -3,7 +3,7 @@
 类型：产品需求
 对应用户故事：[US-007](../../vision.md#us-007)、[US-008](../../vision.md#us-008)
 
-本需求属于[同一实例中的两人协作](2026-11-20-multi-user-collaboration.md)，依赖[项目访问隔离](../implemented/2026-11-20-multi-user-project-access.md)提供的账号身份和项目成员授权。
+本需求属于[同一实例中的两人协作](../proposed/2026-11-20-multi-user-collaboration.md)，依赖[项目访问隔离](2026-11-20-multi-user-project-access.md)提供的账号身份和项目成员授权。
 
 ## 解决的问题
 
@@ -17,9 +17,9 @@ US-007 的工作交接和 US-008 的项目协作都需要成员打开同一个 T
 
 ### 提交与重试
 
-普通 Thread 与首条 Post 在同一事务中提交，可以在没有执行环境时创建。带 Agent 邀请时，在同一事务内保存首次执行所需的工作和[准备请求](2026-11-23-personal-project-workspaces.md#准备执行位置)。任一步骤写入失败时，整次提交回滚。
+普通 Thread 与首条 Post 在同一事务中提交，可以在没有执行环境时创建。首帖或回复首次产生 Work 时，在同一事务内保存 Work 和[工作区准备请求](../../architecture/control-plane/workspace.md#状态归属)。任一步骤写入失败时，整次提交回滚。
 
-创建 Thread 按创建者用户 ID 和 `clientId` 去重，回复按 Thread ID、作者用户 ID 和 `clientId` 去重。重放须先满足当前访问权限。原样重试返回原 Thread 或 Post 的 ID，返回的详情和 Work 状态可反映最新状态，系统不重复创建记录。同一操作范围内使用原 `clientId` 提交不同内容时，系统拒绝请求且不产生副作用。Agent 提及目标及其重放规则见[各自发起 Agent 工作](2026-11-20-multi-user-agent-work.md)。
+创建 Thread 按创建者用户 ID 和 `clientId` 去重，回复按 Thread ID、作者用户 ID 和 `clientId` 去重。重放须先满足当前访问权限。原样重试返回原 Thread 或 Post 的 ID，返回的详情和 Work 状态可反映最新状态，系统不重复创建记录。同一操作范围内使用原 `clientId` 提交不同内容时，系统拒绝请求且不产生副作用。后续的显式 Agent 提及目标及其重放规则见[各自发起 Agent 工作](../proposed/2026-11-20-multi-user-agent-work.md)。
 
 ## 验收条件
 
@@ -28,3 +28,5 @@ US-007 的工作交接和 US-008 的项目协作都需要成员打开同一个 T
 3. 使用两人的实际 HTTP 会话，在同一项目用相同的 `clientId` 各自创建普通 Thread。两次创建各保存一条 Thread 和一条首 Post，均无准备请求。两人在同一共享 Thread 用相同的 `clientId` 各自回复，两条回复均保留。每人原样重试创建和回复时，分别收到原 Thread 或 Post 的 ID，记录数没有增加。改动标题、所属项目或首帖正文后复用创建的 `clientId`，或改动回复正文后复用回复的 `clientId`，请求均被拒绝，已有记录未被修改。
 4. 在验收数据中移除 Bob 的项目成员关系，保留其仍有效的会话。Bob 重放先前在该项目成功的创建或回复请求时被拒绝，无法取得原结果，也无新增记录。
 5. 在测试中让首条 Post 写入失败，核对没有留下该次创建的 Thread。解除故障后，同一账号原样重试，Thread 和首条 Post 各保存一份。
+
+使用[两浏览器会话](../../../scripts/browser/harness.mjs)核对共享 Thread 及作者，使用[项目访问集成验收](../../../tests/integration/project-access.e2e.test.ts)验证不同用户的提交身份和撤权后的重放。控制面[工作区测试](../../../services/control-plane/internal/project/workspace_test.go)覆盖首次准备请求与发帖的事务边界。

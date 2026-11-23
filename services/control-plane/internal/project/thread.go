@@ -51,12 +51,12 @@ func (s *Service) CreateThread(ctx context.Context, input CreateThreadInput) (Th
 		if visibleProject(project, user.ID).Repository != "" {
 			initiatorID = user.ID
 		}
-		_, err = publishPost(ctx, tx, thread.ID, Author{Kind: "user", ID: user.ID, Name: user.DisplayName}, initiatorID, nil, input.Body)
+		post, err := publishPost(ctx, tx, thread.ID, Author{Kind: "user", ID: user.ID, Name: user.DisplayName}, initiatorID, nil, input.Body)
 		if err != nil {
 			return err
 		}
-		if initiatorID != "" {
-			if err := createWorkspace(ctx, tx, thread, project); err != nil {
+		if post.Work != nil {
+			if err := ensureWorkspace(ctx, tx, thread, project); err != nil {
 				return err
 			}
 		}
@@ -124,6 +124,7 @@ func (s *Service) createAuthoredPost(ctx context.Context, threadID string, autho
 			}
 			if len(works) > 0 {
 				post.Work = &works[0]
+				return setCanStop(ctx, tx, post.Work)
 			}
 			return nil
 		}
@@ -132,7 +133,10 @@ func (s *Service) createAuthoredPost(ctx context.Context, threadID string, autho
 			initiatorID = userID
 		}
 		post, err = publishPost(ctx, tx, threadID, author, initiatorID, input.ClientID, input.Body)
-		return err
+		if err != nil || post.Work == nil {
+			return err
+		}
+		return ensureWorkspace(ctx, tx, thread, project)
 	})
 	return post, err
 }

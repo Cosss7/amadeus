@@ -10,13 +10,22 @@ for (const failure of ['local_policy', 'workspace_unavailable'] as const) {
     const env = await executionFixture(t, 'preconstruction-retry-' + failure);
     const agent = await env.agent('runner');
     await env.agent('helper');
+    await json(env.control.base, '/api/agents', { name: 'setup', engineId: 'dsh' });
     const registrations = await json(env.control.base, '/api/agents');
     const node = await env.startNode();
-    const created = await env.createThread('首次开工前环境故障', '先准备工作区。');
+    const created = await env.createThread('首次开工前环境故障', '@setup 先准备工作区。');
     const ready = await waitFor(async () => {
       const detail = await env.detail(created.thread.id);
       return detail.workspace.state === 'ready' ? detail : undefined;
     }, 'Thread workspace ready before the intentional environment failure');
+    assert.equal(env.runs().length, 0, 'fake 节点只为 dsh 工作准备工作区');
+    const setupWork = work(created.posts[0]!);
+    const cancelled = await json<{ state: string }>(
+      env.control.base,
+      `/api/threads/${created.thread.id}/works/${setupWork.id}/cancel`,
+      {},
+    );
+    assert.equal(cancelled.state, 'cancelled');
     assert.ok(ready.workspace.cwd);
     const source = failure === 'local_policy' ? env.repository : ready.workspace.cwd;
     const displaced = source + '.unavailable';
@@ -40,8 +49,10 @@ for (const failure of ['local_policy', 'workspace_unavailable'] as const) {
       assert.equal(failed.started, false);
       assert.equal(failed.instanceId, undefined);
       assert.equal(failed.result, undefined);
-      assert.equal(env.sessions()[0]!.handle, undefined);
-      assert.equal(Boolean(env.sessions()[0]!.mayExist), false);
+      const session = env.sessions().find((session) => session.id === original.sessionId);
+      assert.ok(session);
+      assert.equal(session.handle, undefined);
+      assert.equal(Boolean(session.mayExist), false);
       const rejected = env.commands()[0]!;
       assert.equal(rejected.receipt.admission, 'rejected');
       assert.equal(rejected.receipt.instanceId, undefined);

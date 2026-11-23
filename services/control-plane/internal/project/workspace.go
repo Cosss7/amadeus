@@ -13,7 +13,14 @@ func workspaceRequest(workspace Workspace) p.PrepareWorkspace {
 	return p.PrepareWorkspace{CommandID: workspace.CommandID, NodeID: workspace.NodeID, ProjectID: workspace.ProjectID, WorkspaceID: workspace.ID, Repository: workspace.Repository}
 }
 
-func createWorkspace(ctx context.Context, tx *sql.Tx, thread Thread, project Project) error {
+func ensureWorkspace(ctx context.Context, tx *sql.Tx, thread Thread, project Project) error {
+	var exists bool
+	if err := tx.QueryRowContext(ctx, "select exists(select 1 from workspace where thread_id=?)", thread.ID).Scan(&exists); err != nil {
+		return err
+	}
+	if exists {
+		return nil
+	}
 	workspace := Workspace{ID: thread.ID, ThreadID: thread.ID, ProjectID: project.ID, NodeID: project.NodeID, Repository: project.Repository, CommandID: id("prepare"), State: "queued", CreatedAt: now()}
 	workspace.UpdatedAt = workspace.CreatedAt
 	if err := save(ctx, tx, "insert into workspace(id,thread_id,node_id,command_id,state,body) values(?,?,?,?,?,?)", workspace, workspace.ID, thread.ID, workspace.NodeID, workspace.CommandID, workspace.State); err != nil {

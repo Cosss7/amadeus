@@ -3,11 +3,13 @@ import { randomUUID } from 'node:crypto';
 
 export async function postResponseRegression({
   project,
+  agents,
   base,
   request,
   command,
   evaluate,
   fill,
+  select,
   wait,
   screenshot,
   record,
@@ -23,9 +25,17 @@ export async function postResponseRegression({
       title: `Delayed response: ${name}`,
       body: '普通协作背景。',
     });
+    assert.equal(detail.workspace, undefined);
     const threadPath = '/api/threads/' + detail.thread.id;
     await command('Page.navigate', { url: base + '/#threads/' + detail.thread.id });
-    await wait(() => evaluate(`Boolean(document.querySelector('#post-body'))`), name + ' reply composer');
+    const target = 'agent:' + agents[agent].id;
+    await wait(
+      () =>
+        evaluate(
+          `Array.from(document.querySelectorAll('.post-composer .mention-picker option')).some(option => option.value === ${JSON.stringify(target)})`,
+        ),
+      name + ' Agent in reply composer before preparation',
+    );
     await evaluate(`(() => {
         const original = window.fetch.bind(window);
         const gate = window.__regression = { holdReads: false, readRequests: 0, readResolvers: [] };
@@ -47,7 +57,10 @@ export async function postResponseRegression({
           return response;
         };
       })()`);
-    await fill('#post-body', '@' + agent + ' 本轮用于验证旧响应不会覆盖新的工作状态。');
+    await select('.mention-picker', target);
+    const mention = await evaluate(`document.querySelector('#post-body').value`);
+    assert.equal(mention.trim(), '@' + agent);
+    await fill('#post-body', mention + '本轮用于验证旧响应不会覆盖新的工作状态。');
     await evaluate(`document.querySelector('.post-composer').requestSubmit()`);
     await wait(() => evaluate(`Boolean(window.__regression.post)`), name + ' saved response held');
     const held = await evaluate(`window.__regression.post`);

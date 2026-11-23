@@ -43,7 +43,7 @@ func TestThreadCreationAndPostingAreDurableAndIdempotent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if detail.Thread.ProjectID != project.ID || detail.Thread.Title != input.Title || detail.Project != project || len(detail.Posts) != 1 || detail.Posts[0].Body != input.Body || detail.Posts[0].Sequence != 1 || detail.Posts[0].Author != (Author{Kind: "user", ID: testUser.ID, Name: testUser.DisplayName}) {
+	if detail.Thread.ProjectID != project.ID || detail.Thread.CreatorID != testUser.ID || detail.Thread.Title != input.Title || detail.Project != project || len(detail.Posts) != 1 || detail.Posts[0].Body != input.Body || detail.Posts[0].Sequence != 1 || detail.Posts[0].Author != (Author{Kind: "user", ID: testUser.ID, Name: testUser.DisplayName}) {
 		t.Fatal(detail)
 	}
 	again, err := s.CreateThread(ctx, input)
@@ -354,7 +354,7 @@ func TestThreadModelUsesExpectedJSONFields(t *testing.T) {
 	if err := json.Unmarshal(encoded, &actual); err != nil {
 		t.Fatal(err)
 	}
-	if len(actual) != 5 || actual["thread"] == nil || actual["project"] == nil || actual["posts"] == nil || actual["participants"] == nil || actual["workspace"] == nil {
+	if len(actual) != 4 || actual["thread"] == nil || actual["project"] == nil || actual["posts"] == nil || actual["participants"] == nil {
 		t.Fatal(string(encoded))
 	}
 	post := actual["posts"].([]any)[0].(map[string]any)

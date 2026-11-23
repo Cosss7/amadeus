@@ -678,7 +678,7 @@ function ThreadPage({
           <form className="post-composer" onSubmit={(event) => void submit(event)}>
             <div className="post-label-row">
               <label htmlFor="post-body">回复</label>
-              {workspace && detail.thread.creatorId === userId && (
+              {detail.project.repository && detail.thread.creatorId === userId && (
                 <MentionPicker
                   agents={agents}
                   participants={detail.participants}

@@ -24,7 +24,7 @@ Web 渲染正式 Post 的 Markdown 段落、列表和代码，并跳过原始 HT
 
 ## 工作区与工作反馈
 
-工作区重试提交用户看到的失败 commandId。新旧响应属于同一命令时，Web 优先采用更靠后的准备阶段，同阶段按 updatedAt 比较。不同命令直接关联本次重试时，保留后继尝试。其余情况按保留纳秒精度的 updatedAt 比较。失败时可重试，ready 后隐藏首 Post 下的准备反馈。[控制面工作区重试](control-plane/workspace.md#失败重试)
+有执行配置的 Thread 创建者可以通过回复发起首项 Work，随后的详情刷新将显示工作区准备。工作区重试提交用户看到的失败 commandId。新旧响应属于同一命令时，Web 优先采用更靠后的准备阶段，同阶段按 updatedAt 比较。不同命令直接关联本次重试时，保留后继尝试。其余情况按保留纳秒精度的 updatedAt 比较。失败时可重试，ready 后隐藏首 Post 下的准备反馈。[控制面工作区重试](control-plane/workspace.md#失败重试)
 
 取消或停止响应只合并到同一 Thread 中匹配 Work ID 的 Post。页面已经看到 completed 时保留该状态。较新的 cancelled 或带 stopId 的 failed 优先于旧 stopping 响应，之后重新读取详情。Web 依据工作区、节点和前序 Work 展示已知等待原因，依据 Work 和 canStop 展示操作与停止反馈。[控制面工作停止](control-plane/execution.md#单项取消与当前工作停止)
 

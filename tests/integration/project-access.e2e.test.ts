@@ -115,21 +115,57 @@ test('项目成员隔离目录、直达访问和重放，撤权不影响已登�
 
   const sharedCreate = newThread(shared);
   const privateCreate = newThread(privateProject);
+  for (const [session, userId] of [
+    [asAlice, bob.userId],
+    [asBob, alice.userId],
+  ] as const) {
+    await session.expectStatus('/api/threads', 400, { ...sharedCreate, creatorId: userId });
+  }
+  assert.deepEqual(await asAlice.json('/api/threads'), []);
   const aliceThread = await asAlice.json<Detail>('/api/threads', sharedCreate);
   const privateThread = await asAlice.json<Detail>('/api/threads', privateCreate);
   assert.equal(aliceThread.thread.creatorId, alice.userId);
   assert.equal(aliceThread.workspace, undefined);
   assert.equal(privateThread.workspace, undefined);
-  assert.equal((await asBob.json<Detail>(details(aliceThread))).posts[0]?.author.id, alice.userId);
-  const bobThread = await asBob.json<Detail>('/api/threads', newThread(shared));
-  assert.equal(bobThread.thread.creatorId, bob.userId);
-  assert.equal(bobThread.workspace, undefined);
-  const bobReply = await asBob.json<Post>(details(aliceThread) + '/posts', {
-    clientId: randomUUID(),
-    body: 'Bob 的普通回复',
+  assert.deepEqual((await asBob.json<Detail>(details(aliceThread))).posts[0]?.author, {
+    kind: 'user',
+    id: alice.userId,
+    name: 'Alice',
   });
+  const bobThread = await asBob.json<Detail>('/api/threads', sharedCreate);
+  assert.equal(bobThread.thread.creatorId, bob.userId);
+  assert.notEqual(bobThread.thread.id, aliceThread.thread.id);
+  assert.equal(bobThread.workspace, undefined);
+  assert.deepEqual(await asAlice.json('/api/threads', sharedCreate), aliceThread);
+  assert.deepEqual(await asBob.json('/api/threads', sharedCreate), bobThread);
+  await asAlice.expectStatus('/api/threads', 409, { ...sharedCreate, projectId: privateProject.id });
+  for (const session of [asAlice, asBob]) {
+    await session.expectStatus('/api/threads', 409, { ...sharedCreate, title: '更换标题' });
+    await session.expectStatus('/api/threads', 409, { ...sharedCreate, body: '更换首帖' });
+  }
+  assert.equal((await asAlice.json<Thread[]>('/api/threads')).length, 3);
+
+  const sharedPosts = details(aliceThread) + '/posts';
+  const replyId = randomUUID();
+  const aliceSharedReply = { clientId: replyId, body: 'Alice 的普通回复' };
+  const bobSharedReply = { clientId: replyId, body: 'Bob 的普通回复' };
+  await asAlice.expectStatus(sharedPosts, 400, { ...aliceSharedReply, author: { id: bob.userId } });
+  await asBob.expectStatus(sharedPosts, 400, { ...bobSharedReply, authorId: alice.userId });
+  assert.deepEqual((await asBob.json<Detail>(details(aliceThread))).posts, aliceThread.posts);
+  const savedAliceReply = await asAlice.json<Post>(sharedPosts, aliceSharedReply);
+  const bobReply = await asBob.json<Post>(sharedPosts, bobSharedReply);
+  assert.equal(savedAliceReply.author.id, alice.userId);
   assert.equal(bobReply.author.id, bob.userId);
   assert.equal(bobReply.author.name, 'Bob');
+  assert.notEqual(savedAliceReply.id, bobReply.id);
+  assert.deepEqual(await asAlice.json(sharedPosts, aliceSharedReply), savedAliceReply);
+  assert.deepEqual(await asBob.json(sharedPosts, bobSharedReply), bobReply);
+  await asAlice.expectStatus(sharedPosts, 409, { ...aliceSharedReply, body: '覆写 Alice 回复' });
+  await asBob.expectStatus(sharedPosts, 409, { ...bobSharedReply, body: '覆写 Bob 回复' });
+  const sharedHistory = [...aliceThread.posts, savedAliceReply, bobReply];
+  const sharedAfterReplies = await asAlice.json<Detail>(details(aliceThread));
+  assert.equal(sharedAfterReplies.thread.creatorId, alice.userId);
+  assert.deepEqual(sharedAfterReplies.posts, sharedHistory);
 
   const privateReply = { clientId: randomUUID(), body: 'Alice 的私有回复' };
   const ownReply = await asAlice.json<Post>(details(privateThread) + '/posts', privateReply);
@@ -186,7 +222,7 @@ test('项目成员隔离目录、直达访问和重放，撤权不影响已登�
   await stop(control);
   await env.startAnonymousControl(port, database);
   assert.deepEqual(await asBob.json(memberEndpoint(shared)), [member(alice), member(bob)]);
-  assert.deepEqual((await asAlice.json<Detail>(details(aliceThread))).posts, [...aliceThread.posts, bobReply]);
+  assert.deepEqual((await asAlice.json<Detail>(details(aliceThread))).posts, sharedHistory);
   const aliceReply = { clientId: randomUUID(), body: 'Alice 移出项目之前的回复' };
   const history = await asAlice.json<Post>(details(aliceThread) + '/posts', aliceReply);
   await adminMember('remove', shared, 'ALICE');
@@ -197,16 +233,22 @@ test('项目成员隔离目录、直达访问和重放，撤权不影响已登�
   await asAlice.expectStatus('/api/threads', 404, sharedCreate);
   await asAlice.expectStatus('/api/threads', 404, { ...sharedCreate, projectId: privateProject.id });
   await asAlice.expectStatus(details(aliceThread) + '/posts', 404, aliceReply);
-  assert.deepEqual((await asBob.json<Detail>(details(aliceThread))).posts, [...aliceThread.posts, bobReply, history]);
+  assert.deepEqual((await asBob.json<Detail>(details(aliceThread))).posts, [...sharedHistory, history]);
   const continued = await asBob.json<Post>(details(aliceThread) + '/posts', {
     clientId: randomUUID(),
     body: 'Bob 在 Alice 移出项目后继续回复',
   });
   assert.equal(continued.author.id, bob.userId);
   await adminMember('remove', shared, 'bob');
+  assert.deepEqual(await asBob.json('/api/session'), { userId: bob.userId, displayName: 'Bob' });
+  await asBob.expectStatus('/api/threads', 404, sharedCreate);
+  await asBob.expectStatus(sharedPosts, 404, bobSharedReply);
   await asBob.expectStatus(details(aliceThread), 404);
   assert.ok(!(await asBob.json<Project[]>('/api/projects')).some(({ id }) => id === shared.id));
   await adminMember('add', shared, 'bob');
   assert.deepEqual(await asBob.json(memberEndpoint(shared)), [member(bob)]);
-  assert.equal((await asBob.json<Detail>(details(aliceThread))).thread.creatorId, alice.userId);
+  const reopened = await asBob.json<Detail>(details(aliceThread));
+  assert.equal(reopened.thread.creatorId, alice.userId);
+  assert.deepEqual(reopened.posts, [...sharedHistory, history, continued]);
+  assert.equal((await asBob.json<Detail>('/api/threads', sharedCreate)).thread.id, bobThread.thread.id);
 });

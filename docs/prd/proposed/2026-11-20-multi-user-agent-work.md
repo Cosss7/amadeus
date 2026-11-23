@@ -3,7 +3,7 @@
 类型：产品需求
 对应用户故事：[US-001](../../vision.md#us-001)
 
-本需求属于[同一实例中的两人协作](2026-11-20-multi-user-collaboration.md)，依赖[共享 Thread 与作者](2026-11-20-multi-user-thread-collaboration.md)提供 Thread 创建者与 Post 作者归属，依赖[个人执行节点](2026-11-23-personal-execution-nodes.md)和[个人项目目录](2026-11-23-personal-project-workspaces.md)提供执行位置。[Thread 的 Agent 调用权限](../../../.agents/notes/proposed/simplification/2026-11-23-thread-creator-agent-access.md)记录本阶段的权限取舍。
+本需求属于[同一实例中的两人协作](2026-11-20-multi-user-collaboration.md)，依赖[共享 Thread 与作者](../implemented/2026-11-20-multi-user-thread-collaboration.md)提供 Thread 创建者与 Post 作者归属，依赖[个人执行节点](2026-11-23-personal-execution-nodes.md)和[个人项目目录](2026-11-23-personal-project-workspaces.md)提供执行位置。[Thread 的 Agent 调用权限](../../../.agents/notes/proposed/simplification/2026-11-23-thread-creator-agent-access.md)记录本阶段的权限取舍。
 
 ## 解决的问题
 
@@ -25,7 +25,7 @@ US-001 中，用户在自己创建的项目 Thread 里邀请自己注册的 Agen
 
 ### 派发和回复
 
-邀请注册 Agent 时，为当前 Thread 新建参与者和会话。接续已有参与者时，复用其会话。每次成功提交有效目标生成一项 Work，关联触发 Post、发起用户、参与者和注册。Work 及此次新建的参与者与会话和触发 Post 同事务提交。首帖发起工作时，这些记录也随 Thread 创建一并提交。重试沿用[共享 Thread 与作者](2026-11-20-multi-user-thread-collaboration.md#提交与重试)约定，比较的内容还包括目标类型与 ID。原样重试保留原 Work ID，复用同一个 `clientId` 提交不同目标时返回冲突。
+邀请注册 Agent 时，为当前 Thread 新建参与者和会话。接续已有参与者时，复用其会话。每次成功提交有效目标生成一项 Work，关联触发 Post、发起用户、参与者和注册。Work 及此次新建的参与者与会话和触发 Post 同事务提交。首帖发起工作时，这些记录也随 Thread 创建一并提交。重试沿用[共享 Thread 与作者](../implemented/2026-11-20-multi-user-thread-collaboration.md#提交与重试)约定，比较的内容还包括目标类型与 ID。原样重试保留原 Work ID，复用同一个 `clientId` 提交不同目标时返回冲突。
 
 Work 使用所绑定的注册配置，派发到该注册指定的节点，在该 Thread 对应节点的工作区执行。原节点离线时等待该节点，接续已有会话时沿用原节点和工作区。准备、执行和停止请求都交给该节点，控制面以认证节点校验回传。执行成功后，正式回复以对应的 Agent 参与者为作者回到原 Thread，项目成员可以阅读。
 

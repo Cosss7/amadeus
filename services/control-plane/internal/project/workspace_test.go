@@ -19,21 +19,39 @@ func workspaceResult(request p.PrepareWorkspace, state string) p.WorkspacePrepar
 	return result
 }
 
-func TestWorkspacePreparationIsDurableAndIndependentOfMentions(t *testing.T) {
+func TestWorkspacePreparationStartsOnFirstWorkAndIsDurable(t *testing.T) {
 	ctx := testUserContext()
 	filename := filepath.Join(t.TempDir(), "workspace.db")
 	s := testStore(t, filename)
 	project := threadProject(t, s)
+	if _, err := s.CreateAgent(ctx, AgentInput{Name: "helper", EngineID: "fake"}); err != nil {
+		t.Fatal(err)
+	}
 	input := threadInput(project, "ordinary-thread")
 	detail, err := s.CreateThread(ctx, input)
 	if err != nil {
 		t.Fatal(err)
 	}
-	w := detail.Workspace
-	if w.ID != detail.Thread.ID || w.ThreadID != detail.Thread.ID || w.State != "queued" || w.NodeID != project.NodeID || w.Repository != project.Repository || len(detail.Participants) != 0 || detail.Posts[0].Work != nil {
-		t.Fatal("ordinary Thread did not reserve an independent workspace", detail)
+	if detail.Workspace.ID != "" || len(detail.Participants) != 0 || detail.Posts[0].Work != nil {
+		t.Fatal("ordinary Thread unexpectedly prepared a workspace", detail)
 	}
-	registration := p.Register{NodeID: project.NodeID}
+	registration := p.Register{NodeID: project.NodeID, Projects: []p.ProjectAuthorization{{ID: project.ID, Repository: project.Repository}}}
+	if requests, err := s.PendingWorkspaceRequests(ctx, registration); err != nil || len(requests) != 0 {
+		t.Fatal("ordinary Thread queued preparation", requests, err)
+	}
+	reply, err := s.CreatePost(ctx, detail.Thread.ID, CreatePostInput{ClientID: "first-work", Body: "@helper work"})
+	if err != nil || reply.Work == nil {
+		t.Fatal("first Work could not be submitted", reply, err)
+	}
+	detail, err = s.Thread(ctx, detail.Thread.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := detail.Workspace
+	if w.ID != detail.Thread.ID || w.ThreadID != detail.Thread.ID || w.State != "queued" || w.NodeID != project.NodeID || w.Repository != project.Repository {
+		t.Fatal("first Work did not queue preparation", detail)
+	}
+	registration.Projects = nil
 	requests, err := s.PendingWorkspaceRequests(ctx, registration)
 	if err != nil || len(requests) != 0 {
 		t.Fatal("missing authorization should keep preparation pending", requests, err)
@@ -70,7 +88,7 @@ func TestWorkspacePreparationIsDurableAndIndependentOfMentions(t *testing.T) {
 		t.Fatal(err)
 	}
 	loaded, err := s.CreateThread(ctx, input)
-	if err != nil || loaded.Workspace.State != "ready" || loaded.Workspace.Cwd != result.Cwd || loaded.Workspace.BaseRevision != result.BaseRevision || len(loaded.Posts) != 1 {
+	if err != nil || loaded.Workspace.State != "ready" || loaded.Workspace.Cwd != result.Cwd || loaded.Workspace.BaseRevision != result.BaseRevision || len(loaded.Posts) != 2 {
 		t.Fatal("replay did not expose current resource", loaded, err)
 	}
 	if err := s.AcceptWorkspaceResult(ctx, project.NodeID, "result-1", result); err != nil {
@@ -92,7 +110,7 @@ func TestWorkspacePreparationIsDurableAndIndependentOfMentions(t *testing.T) {
 		t.Fatal("retry replaced ready resource", unchanged, err)
 	}
 	list, err := s.Threads(ctx)
-	if err != nil || len(list) != 1 || list[0].LastPost.ID != detail.Posts[0].ID {
+	if err != nil || len(list) != 1 || list[0].LastPost.ID != reply.ID {
 		t.Fatal("preparation added formal Post", list, err)
 	}
 }
@@ -175,14 +193,18 @@ func TestWorkspaceWritesAreAtomicWithCreationAndResult(t *testing.T) {
 	ctx := testUserContext()
 	s := testStore(t, ":memory:")
 	project := threadProject(t, s)
+	if _, err := s.CreateAgent(ctx, AgentInput{Name: "helper", EngineID: "fake"}); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := s.db.Exec("create trigger reject_workspace before insert on workspace begin select raise(abort,'injected preparation failure'); end"); err != nil {
 		t.Fatal(err)
 	}
 	input := threadInput(project, "retry")
+	input.Body = "@helper work"
 	if _, err := s.CreateThread(ctx, input); err == nil {
 		t.Fatal("workspace insert failure was ignored")
 	}
-	for _, table := range []string{"thread", "post", "workspace", "workspace_attempt"} {
+	for _, table := range []string{"thread", "post", "participant", "session", "work", "workspace", "workspace_attempt"} {
 		var count int
 		if err := s.db.QueryRow("select count(*) from " + table).Scan(&count); err != nil || count != 0 {
 			t.Fatal("creation committed partially", table, count, err)
@@ -215,5 +237,54 @@ func TestWorkspaceWritesAreAtomicWithCreationAndResult(t *testing.T) {
 	}
 	if err := s.AcceptWorkspaceResult(ctx, project.NodeID, "result", result); err != nil {
 		t.Fatal("failed fact could not be retried", err)
+	}
+}
+
+func TestFirstReplyWorkAndPreparationCommitTogether(t *testing.T) {
+	ctx := testUserContext()
+	s := testStore(t, ":memory:")
+	project := threadProject(t, s)
+	if _, err := s.CreateAgent(ctx, AgentInput{Name: "helper", EngineID: "fake"}); err != nil {
+		t.Fatal(err)
+	}
+	detail, err := s.CreateThread(ctx, threadInput(project, "ordinary"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec("create trigger reject_attempt before insert on workspace_attempt begin select raise(abort,'injected preparation failure'); end"); err != nil {
+		t.Fatal(err)
+	}
+	reply := CreatePostInput{ClientID: "first-work", Body: "@helper work"}
+	if _, err := s.CreatePost(ctx, detail.Thread.ID, reply); err == nil {
+		t.Fatal("failed preparation did not reject the reply")
+	}
+	unchanged, err := s.Thread(ctx, detail.Thread.ID)
+	if err != nil || !reflect.DeepEqual(unchanged, detail) {
+		t.Fatal("failed reply changed Thread", unchanged, err)
+	}
+	for _, table := range []string{"participant", "session", "work", "workspace", "workspace_attempt"} {
+		var count int
+		if err := s.db.QueryRow("select count(*) from " + table).Scan(&count); err != nil || count != 0 {
+			t.Fatal("reply committed partially", table, count, err)
+		}
+	}
+	if _, err := s.db.Exec("drop trigger reject_attempt"); err != nil {
+		t.Fatal(err)
+	}
+	first, err := s.CreatePost(ctx, detail.Thread.ID, reply)
+	if err != nil || first.Work == nil {
+		t.Fatal("first Work did not commit on retry", first, err)
+	}
+	replayed, err := s.CreatePost(ctx, detail.Thread.ID, reply)
+	if err != nil || replayed.ID != first.ID || replayed.Work == nil || replayed.Work.ID != first.Work.ID {
+		t.Fatal("first reply replay changed its identity", replayed, err)
+	}
+	if _, err := s.CreatePost(ctx, detail.Thread.ID, CreatePostInput{ClientID: "second-work", Body: "@helper next"}); err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := s.Thread(ctx, detail.Thread.ID)
+	var attempts int
+	if countErr := s.db.QueryRow("select count(*) from workspace_attempt").Scan(&attempts); countErr != nil || attempts != 1 || err != nil || loaded.Workspace.State != "queued" || len(loaded.Posts) != 3 {
+		t.Fatal("subsequent Work did not reuse the first preparation", loaded, attempts, err, countErr)
 	}
 }

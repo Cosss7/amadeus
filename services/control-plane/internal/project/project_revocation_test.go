@@ -12,7 +12,7 @@ func TestRemovingProjectMemberSettlesWorkAndBlocksLatePublications(t *testing.T)
 	if _, err := s.CreatePost(ctx, thread.Thread.ID, CreatePostInput{ClientID: "queued", Body: "@helper 后续工作"}); err != nil {
 		t.Fatal(err)
 	}
-	otherThread, err := s.CreateThread(ctx, CreateThreadInput{ClientID: "pending", ProjectID: project.ID, Title: "待准备", Body: "等待准备"})
+	otherThread, err := s.CreateThread(ctx, CreateThreadInput{ClientID: "pending", ProjectID: project.ID, Title: "待准备", Body: "@helper 等待准备"})
 	if err != nil {
 		t.Fatal(err)
 	}

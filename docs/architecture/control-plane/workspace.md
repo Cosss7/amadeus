@@ -9,7 +9,7 @@
 | `workspace` | 以 Thread ID 为稳定 workspaceId，关联项目、节点、仓库、当前命令及准备状态 |
 | `workspace_attempt` | 以 commandId 区分每次尝试，保存原请求、是否已派发、已接受结果和结果消息 ID |
 
-项目创建者使用已配置执行位置的项目[创建 Thread](thread-posts.md#创建-thread)时，同一事务登记工作区和首次准备请求，状态为 queued。ready 记录节点返回的实际目录和基准提交，failed 记录该次失败原因。没有执行配置时，普通 Thread 可以独立创建。
+Thread 首次通过[首帖或回复发起 Work](thread-posts.md#thread-参与者与会话)时，发布事务登记工作区和首次准备请求，状态为 queued。ready 记录节点返回的实际目录和基准提交，failed 记录该次失败原因。后续 Work 沿用已有工作区。普通 Thread 和普通回复无需准备工作区。
 
 ## 请求与结果
 

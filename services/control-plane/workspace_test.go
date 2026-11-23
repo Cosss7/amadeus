@@ -24,8 +24,9 @@ func TestWorkspaceConnectionPersistsResultsBeforeAcknowledgement(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	call(t, server, "POST", "/api/agents", `{"name":"helper","engineId":"fake"}`, 201, nil)
 	var detail project.ThreadDetail
-	call(t, server, "POST", "/api/threads", `{"clientId":"create","title":"标题","projectId":"`+created.ID+`","body":"普通交流"}`, 201, &detail)
+	call(t, server, "POST", "/api/threads", `{"clientId":"create","title":"标题","projectId":"`+created.ID+`","body":"@helper 准备执行"}`, 201, &detail)
 	if detail.Workspace.State != "queued" {
 		t.Fatal(detail.Workspace)
 	}
@@ -127,7 +128,7 @@ func TestWorkspaceConnectionPersistsResultsBeforeAcknowledgement(t *testing.T) {
 		t.Fatal(ack)
 	}
 	call(t, server, "GET", "/api/threads/"+detail.Thread.ID, "", 200, &saved)
-	if saved.Workspace.State != "ready" || saved.Workspace.Cwd != ready.Cwd || saved.Workspace.BaseRevision != ready.BaseRevision || len(saved.Posts) != 1 || len(saved.Participants) != 0 {
+	if saved.Workspace.State != "ready" || saved.Workspace.Cwd != ready.Cwd || saved.Workspace.BaseRevision != ready.BaseRevision || len(saved.Posts) != 1 || len(saved.Participants) != 1 || saved.Posts[0].Work == nil || saved.Posts[0].Work.State != "queued" {
 		t.Fatal(saved)
 	}
 }
