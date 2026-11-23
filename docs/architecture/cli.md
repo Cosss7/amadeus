@@ -22,9 +22,13 @@
 
 ## 同步本机授权
 
-本机 CLI 默认启用 `node.autoProjects`。启用时从 `/api/state` 读取项目，按节点 ID 和真实目录是否位于配置的 roots 内筛选，保留控制面记录的仓库路径，将整份结果交给节点。新节点在收到本次授权前使用空清单。
+本机 CLI 默认启用 `node.autoProjects`。启用时以节点 ID 和登记凭据调用 `/api/nodes/projects`，获取绑定到该节点的候选项目。CLI 按真实目录是否位于配置的 roots 内筛选，保留控制面记录的仓库路径，将整份结果交给节点。新节点在收到本次授权前使用空清单。[节点候选接口](control-plane/project-node-binding.md#接口)
 
 节点启动后，CLI 每 1.5 秒尝试再次同步，同一时间保留一次请求，应用结果前再次核对配置。有效变更经私有控制通道更新内存授权并触发重新登记。手动模式使用 YAML 中的 `node.projects`，设置 `node.autoProjects: false` 启用。[授权同步代码](../../apps/cli/src/local-node.ts) · [节点配置与授权](amadeusd/configuration.md#节点配置与授权) · [控制面授权交接](control-plane/project-node-binding.md#离线项目与工作区准备)
+
+## 开通账号
+
+`amadeus account create` 使用控制面二进制的开户模式。命令接受登录名、显示名，以及用于定位实例数据的 `--config` 和 `--db`。操作者的系统账号需要有目标部署配置和数据库的访问权限。开户结果写入当前终端。[本地运行](../../README.md#本地运行) · [控制面开户与存储](control-plane/accounts.md#账号开通)
 
 ## 停止与确认
 

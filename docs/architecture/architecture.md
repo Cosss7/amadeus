@@ -24,6 +24,7 @@ flowchart LR
 
 | 维护任务 | 阅读入口 |
 |---|---|
+| 修改账号开通、登录会话或请求用户身份 | [账号与登录会话](control-plane/accounts.md) |
 | 修改注册 Agent 的配置、名称或可用性 | [Agent 注册](agent-registration.md) |
 | 修改 Thread 创建、Post 发布、提及或参与者绑定 | [Thread、Post 与参与者](control-plane/thread-posts.md) |
 | 修改项目执行位置、节点登记、连接就绪或授权交接 | [项目与执行节点绑定](control-plane/project-node-binding.md) |

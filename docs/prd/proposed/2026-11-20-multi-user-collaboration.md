@@ -17,7 +17,7 @@
 
 | 子需求 | 提供的能力及依赖 |
 | --- | --- |
-| [账号与登录](2026-11-20-multi-user-accounts.md) | 通过真实登录为 HTTP 请求提供用户身份，供后续需求使用。 |
+| [账号与登录](../implemented/2026-11-20-multi-user-accounts.md) | 通过真实登录为 HTTP 请求提供用户身份，供后续需求使用。 |
 | [项目访问隔离](2026-11-20-multi-user-project-access.md) | 依赖账号与登录，按请求用户的项目成员关系决定项目及其 Thread 的访问范围。 |
 | [共享 Thread 与作者](2026-11-20-multi-user-thread-collaboration.md) | 依赖项目访问隔离，在共享项目内记录 Thread 创建者和每条 Post 的实际作者，让两名成员在同一 Thread 交流。 |
 | [各自发起 Agent 工作](2026-11-20-multi-user-agent-work.md) | 依赖共享 Thread 与作者，使用触发 Post 的作者身份查找其个人注册，将两次独立执行的结果发布到同一 Thread。 |

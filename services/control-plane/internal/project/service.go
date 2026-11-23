@@ -7,13 +7,19 @@ import (
 	"regexp"
 	"strings"
 	"unicode/utf8"
+
+	p "github.com/Cosss7/amadeus/packages/protocol"
 )
 
 var agentName = regexp.MustCompile(`^[\p{L}\p{N}_-]+$`)
 var drivePath = regexp.MustCompile(`^[A-Za-z]:[/\\]`)
 
 func (s *Service) CreateAgent(ctx context.Context, input AgentInput) (RegisteredAgent, error) {
-	a := RegisteredAgent{ID: id("agent"), OwnerID: LocalUser, Name: strings.TrimSpace(input.Name), EngineID: strings.TrimSpace(input.EngineID), Model: strings.TrimSpace(input.Model), Options: input.Options, CreatedAt: now()}
+	user, err := requestUser(ctx)
+	if err != nil {
+		return RegisteredAgent{}, err
+	}
+	a := RegisteredAgent{ID: id("agent"), OwnerID: user.ID, Name: strings.TrimSpace(input.Name), EngineID: strings.TrimSpace(input.EngineID), Model: strings.TrimSpace(input.Model), Options: input.Options, CreatedAt: now()}
 	if a.Name == "" || !agentName.MatchString(a.Name) || utf8.RuneCountInString(a.Name) > 64 {
 		return a, problem("invalid_argument", "注册名须为 1～64 个字母、数字、下划线或连字符")
 	}
@@ -39,15 +45,15 @@ func (s *Service) CreateAgent(ctx context.Context, input AgentInput) (Registered
 			return a, problem("invalid_argument", "不支持的 dsh 选项："+key)
 		}
 	}
-	err := s.change(ctx, func(tx *sql.Tx) error {
+	err = s.change(ctx, func(tx *sql.Tx) error {
 		var count int
-		if err := tx.QueryRowContext(ctx, "select count(*) from registered_agent where owner_id=? and name=?", LocalUser, a.Name).Scan(&count); err != nil {
+		if err := tx.QueryRowContext(ctx, "select count(*) from registered_agent where owner_id=? and name=?", user.ID, a.Name).Scan(&count); err != nil {
 			return err
 		}
 		if count != 0 {
 			return problem("conflict", "注册名已被占用")
 		}
-		if err := tx.QueryRowContext(ctx, "select count(*) from participant join thread on thread.id=participant.thread_id where thread.owner_id=? and participant.name=?", LocalUser, a.Name).Scan(&count); err != nil {
+		if err := tx.QueryRowContext(ctx, "select count(*) from participant join registered_agent on registered_agent.id=participant.registered_agent_id where registered_agent.owner_id=? and participant.name=?", user.ID, a.Name).Scan(&count); err != nil {
 			return err
 		}
 		if count != 0 {
@@ -59,11 +65,19 @@ func (s *Service) CreateAgent(ctx context.Context, input AgentInput) (Registered
 }
 
 func (s *Service) Agents(ctx context.Context) ([]RegisteredAgent, error) {
-	return many[RegisteredAgent](ctx, s.db, "select body from registered_agent where owner_id=? order by rowid", LocalUser)
+	user, err := requestUser(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return many[RegisteredAgent](ctx, s.db, "select body from registered_agent where owner_id=? order by rowid", user.ID)
 }
 
 func (s *Service) Agent(ctx context.Context, agentID string) (RegisteredAgent, error) {
-	return one[RegisteredAgent](ctx, s.db, "select body from registered_agent where id=? and owner_id=?", agentID, LocalUser)
+	user, err := requestUser(ctx)
+	if err != nil {
+		return RegisteredAgent{}, err
+	}
+	return one[RegisteredAgent](ctx, s.db, "select body from registered_agent where id=? and owner_id=?", agentID, user.ID)
 }
 
 func (s *Service) CreateProject(ctx context.Context, input ProjectInput) (Project, error) {
@@ -92,6 +106,10 @@ func (s *Service) CreateProject(ctx context.Context, input ProjectInput) (Projec
 
 func (s *Service) Projects(ctx context.Context) ([]Project, error) {
 	return many[Project](ctx, s.db, "select body from project order by rowid")
+}
+
+func (s *Service) NodeProjects(ctx context.Context, nodeID string) ([]p.ProjectAuthorization, error) {
+	return many[p.ProjectAuthorization](ctx, s.db, "select body from project where json_extract(body,'$.nodeId')=? order by rowid", nodeID)
 }
 
 func (s *Service) Project(ctx context.Context, projectID string) (Project, error) {

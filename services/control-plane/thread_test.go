@@ -9,8 +9,8 @@ import (
 )
 
 func TestThreadAPITransactionsAndReadOnlyAuthors(t *testing.T) {
-	store, server := testAPI(t)
-	p, err := store.CreateProject(context.Background(), project.ProjectInput{Name: "A", Repository: "/repo", NodeID: "offline"})
+	store, server, user := testAPI(t)
+	p, err := store.CreateProject(project.WithUser(context.Background(), user), project.ProjectInput{Name: "A", Repository: "/repo", NodeID: "offline"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -44,7 +44,7 @@ func TestThreadAPITransactionsAndReadOnlyAuthors(t *testing.T) {
 	if len(saved.Posts) != 2 || saved.Posts[0].ID != detail.Posts[0].ID || saved.Posts[1].ID != post.ID {
 		t.Fatal(saved)
 	}
-	if saved.Posts[1].Author.Name != "你" || saved.Posts[1].Author.ID != project.LocalUser {
+	if saved.Posts[1].Author.Name != "你" || saved.Posts[1].Author.ID != user.ID {
 		t.Fatal("author came from input", saved.Posts[1].Author)
 	}
 	call(t, server, "GET", "/api/threads/missing", "", 404, nil)
@@ -52,8 +52,8 @@ func TestThreadAPITransactionsAndReadOnlyAuthors(t *testing.T) {
 }
 
 func TestMentionAPIKeepsParticipantBindingsAndCannotForgeAgentAuthors(t *testing.T) {
-	store, server := testAPI(t)
-	ctx := context.Background()
+	store, server, user := testAPI(t)
+	ctx := project.WithUser(context.Background(), user)
 	registered, err := store.CreateAgent(ctx, project.AgentInput{Name: "dsh", EngineID: "dsh"})
 	if err != nil {
 		t.Fatal(err)

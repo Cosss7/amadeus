@@ -9,6 +9,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
 import { instanceFile } from '../../apps/cli/src/instance-control.ts';
+import { fixtureAccess, json } from './helpers.ts';
 
 const ROOT = fileURLToPath(new URL('../..', import.meta.url));
 const CLI = path.join(ROOT, 'apps/cli/src/main.ts');
@@ -23,6 +24,7 @@ interface Owner {
   log: () => string;
   failure: () => Error | undefined;
   exited: Promise<number | null>;
+  signIn: () => Promise<unknown>;
 }
 interface InstanceRecord {
   id: string;
@@ -58,22 +60,14 @@ async function online(base: string): Promise<boolean> {
   }
 }
 
-async function request(base: string, endpoint: string, body?: unknown, method = 'POST'): Promise<any> {
-  const response = await fetch(base + endpoint, {
-    ...(body === undefined
-      ? {}
-      : { method, headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }),
-    signal: AbortSignal.timeout(2000),
-  });
-  assert.ok(response.ok, `${endpoint}: ${await response.clone().text()}`);
-  return response.json();
-}
+const request = json<any>;
 
 function fixture(t: TestContext) {
   const parent = path.resolve(ROOT, '.build');
   mkdirSync(parent, { recursive: true });
   const directory = mkdtempSync(path.join(parent, 'shutdown-test-'));
   const owners: Owner[] = [];
+  const signIn = fixtureAccess(t);
   t.after(async () => {
     const results = await Promise.allSettled(owners.map(cleanup));
     const failures = results.filter((result) => result.status === 'rejected');
@@ -84,14 +78,14 @@ function fixture(t: TestContext) {
   });
   return {
     launch(port: number, node = true, subdirectory = '') {
-      const owner = launch(path.join(directory, subdirectory), port, node);
+      const owner = launch(path.join(directory, subdirectory), port, node, signIn);
       owners.push(owner);
       return owner;
     },
   };
 }
 
-function launch(directory: string, port: number, node = true): Owner {
+function launch(directory: string, port: number, node: boolean, signIn: ReturnType<typeof fixtureAccess>): Owner {
   const base = `http://127.0.0.1:${port}`;
   const config = path.join(directory, 'deployment config.yaml');
   const journal = path.join(directory, 'node ledger.db');
@@ -130,7 +124,17 @@ function launch(directory: string, port: number, node = true): Owner {
     log += chunk.toString('utf8');
   });
   const exited = new Promise<number | null>((resolve) => child.once('exit', resolve));
-  return { child, base, config, identity, db, log: () => log, failure: () => failure, exited };
+  return {
+    child,
+    base,
+    config,
+    identity,
+    db,
+    log: () => log,
+    failure: () => failure,
+    exited,
+    signIn: () => signIn(base, db),
+  };
 }
 
 async function ready(owner: Owner, node = true): Promise<void> {
@@ -138,9 +142,19 @@ async function ready(owner: Owner, node = true): Promise<void> {
     async () => {
       if (owner.failure()) throw owner.failure();
       if (owner.child.exitCode !== null || owner.child.signalCode !== null) throw new Error(owner.log());
+      return (await online(owner.base)) || undefined;
+    },
+    () => 'CLI health: ' + owner.log(),
+  );
+  if (!node) return;
+  await owner.signIn();
+  await eventually(
+    async () => {
+      if (owner.failure()) throw owner.failure();
+      if (owner.child.exitCode !== null || owner.child.signalCode !== null) throw new Error(owner.log());
       try {
         const state = await request(owner.base, '/api/state');
-        return !node || state.nodes.some((item: any) => item.online && item.ready) ? true : undefined;
+        return state.nodes.some((item: any) => item.online && item.ready) ? true : undefined;
       } catch {
         return undefined;
       }

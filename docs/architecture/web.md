@@ -2,6 +2,10 @@
 
 修改 Thread 页面、草稿、提交响应合并或工作状态反馈时读本文。Web 经 HTTP 读取和提交协作记录，控制面保存正式 Post、工作区和 Work 的权威状态。Web 管理浏览器内尚未提交的输入、请求进度和当前页面投影。[协作记录与 HTTP 接口](control-plane/thread-posts.md#读取与-http-入口) · [Web 请求封装](../../apps/web/src/api.ts)
 
+## 登录与会话
+
+Web 加载时先读取当前会话，确认用户后挂载协作界面。业务请求收到 `401` 时显示登录页，保留当前 URL 的 Thread 路由。退出和会话失效会卸载协作界面、清理草稿和目录，并取消该会话尚未结束的请求。旧响应无法更新后来登录用户的界面。[控制面会话接口](control-plane/accounts.md#会话与请求身份) · [Web 会话入口](../../apps/web/src/Session.tsx)
+
 ## 草稿与提交身份
 
 ThreadPages 在内存中维护一份新建 Thread 草稿，并按 Thread ID 分开保存回复草稿。切换页面或 Thread 时仍可找到这些草稿，整页重新载入时重新初始化。草稿有正文、版本、clientId、提交中标记和错误。

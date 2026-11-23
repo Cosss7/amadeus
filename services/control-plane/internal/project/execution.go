@@ -165,7 +165,7 @@ func (s *Service) ClaimNextRun(ctx context.Context, registration p.Register) (*R
 			for _, post := range posts {
 				through = post.Sequence
 			}
-			targets, err := agentMentionTargets(ctx, tx, work.ThreadID)
+			targets, err := agentMentionTargets(ctx, tx, work.ThreadID, agent.OwnerID)
 			if err != nil {
 				return err
 			}

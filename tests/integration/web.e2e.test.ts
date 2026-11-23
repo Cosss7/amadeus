@@ -4,7 +4,7 @@ import { fixture, freePort, json, response } from './helpers.ts';
 
 test('控制面服务的是构建出来的前端，静态资源可取', async (t) => {
   const env = fixture(t, 'web-assets');
-  const control = await env.startControl(await freePort(), ':memory:');
+  const control = await env.startControl(await freePort());
   const index = await (await response(control.base, '/')).text();
   assert.match(index, /<div id="root">/);
   assert.match(index, /<script[^>]+src="\/assets\/[^"]+\.js"/);

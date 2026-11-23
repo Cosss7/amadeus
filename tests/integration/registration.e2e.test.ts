@@ -36,8 +36,8 @@ test('同引擎多份注册配置独立保存，允许离线注册且不能修�
     options: { reasoningEffort: 'high', maxTokens: 8192 },
   });
   assert.notEqual(primary.id, helper.id);
-  assert.equal(primary.ownerId, 'local');
-  assert.equal(helper.ownerId, 'local');
+  assert.equal(primary.ownerId, control.user.userId);
+  assert.equal(helper.ownerId, control.user.userId);
   const listed = await json<RegisteredAgent[]>(control.base, '/api/agents');
   assert.deepEqual(
     listed.find((agent) => agent.id === primary.id),

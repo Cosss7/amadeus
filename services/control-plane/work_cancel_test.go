@@ -8,8 +8,8 @@ import (
 )
 
 func TestQueuedCancellationAPIKeepsPostAndParticipantAddress(t *testing.T) {
-	store, server := testAPI(t)
-	ctx := context.Background()
+	store, server, user := testAPI(t)
+	ctx := project.WithUser(context.Background(), user)
 	if _, err := store.CreateAgent(ctx, project.AgentInput{Name: "dsh", EngineID: "dsh"}); err != nil {
 		t.Fatal(err)
 	}

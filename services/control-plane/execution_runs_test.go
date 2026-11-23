@@ -14,8 +14,8 @@ import (
 )
 
 func TestExecutionConnectionPublishesOnceAndAdvancesFIFOAfterStop(t *testing.T) {
-	store, server := testAPI(t)
-	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	store, server, user := testAPI(t)
+	ctx, cancel := context.WithTimeout(project.WithUser(context.Background(), user), 8*time.Second)
 	defer cancel()
 	token := strings.Repeat("t", 32)
 	if err := store.EnrollNode(ctx, "node", "Local", token, true); err != nil {

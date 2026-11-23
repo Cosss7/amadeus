@@ -1,7 +1,6 @@
 package project
 
 import (
-	"context"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -14,7 +13,7 @@ func responseFor(run Run, request, state string, seq uint64) p.ReconcileResponse
 }
 
 func TestRequeueUnsentRunRefreezesNewPostsAfterRestart(t *testing.T) {
-	ctx := context.Background()
+	ctx := testUserContext()
 	filename := filepath.Join(t.TempDir(), "run.db")
 	s := testStore(t, filename)
 	project, registration := executionProject(t, s)
@@ -49,7 +48,7 @@ func TestRequeueUnsentRunRefreezesNewPostsAfterRestart(t *testing.T) {
 }
 
 func TestOnlyFreshCurrentSnapshotCanResolveConnectionUncertainty(t *testing.T) {
-	ctx := context.Background()
+	ctx := testUserContext()
 	s := testStore(t, ":memory:")
 	project, registration := executionProject(t, s)
 	detail := executionThread(t, s, project, "first")
@@ -92,7 +91,7 @@ func TestOnlyFreshCurrentSnapshotCanResolveConnectionUncertainty(t *testing.T) {
 }
 
 func TestUnknownAndMissingSnapshotNeverProveWorkDidNotRun(t *testing.T) {
-	ctx := context.Background()
+	ctx := testUserContext()
 	s := testStore(t, ":memory:")
 	project, registration := executionProject(t, s)
 	executionThread(t, s, project, "first")
@@ -116,7 +115,7 @@ func TestUnknownAndMissingSnapshotNeverProveWorkDidNotRun(t *testing.T) {
 }
 
 func TestOldResponseResultIsAppliedWithoutLosingNewerStop(t *testing.T) {
-	ctx := context.Background()
+	ctx := testUserContext()
 	s := testStore(t, ":memory:")
 	project, registration := executionProject(t, s)
 	executionThread(t, s, project, "first")
@@ -145,7 +144,7 @@ func TestOldResponseResultIsAppliedWithoutLosingNewerStop(t *testing.T) {
 }
 
 func TestResponseAndItsResultCommitAtomically(t *testing.T) {
-	ctx := context.Background()
+	ctx := testUserContext()
 	s := testStore(t, ":memory:")
 	project, registration := executionProject(t, s)
 	executionThread(t, s, project, "first")
@@ -173,7 +172,7 @@ func TestResponseAndItsResultCommitAtomically(t *testing.T) {
 }
 
 func TestLateFactFromPreviousRunCannotRewriteCurrentWork(t *testing.T) {
-	ctx := context.Background()
+	ctx := testUserContext()
 	s := testStore(t, ":memory:")
 	project, registration := executionProject(t, s)
 	detail := executionThread(t, s, project, "first")
@@ -200,7 +199,7 @@ func TestLateFactFromPreviousRunCannotRewriteCurrentWork(t *testing.T) {
 }
 
 func TestTerminalSnapshotCanSupplyHandleWithoutChangingResult(t *testing.T) {
-	ctx := context.Background()
+	ctx := testUserContext()
 	s := testStore(t, ":memory:")
 	project, registration := executionProject(t, s)
 	executionThread(t, s, project, "first")
@@ -222,7 +221,7 @@ func TestTerminalSnapshotCanSupplyHandleWithoutChangingResult(t *testing.T) {
 }
 
 func TestSnapshotAndResultHandleConflictDoesNotCommit(t *testing.T) {
-	ctx := context.Background()
+	ctx := testUserContext()
 	s := testStore(t, ":memory:")
 	project, registration := executionProject(t, s)
 	executionThread(t, s, project, "first")
@@ -244,7 +243,7 @@ func TestSnapshotAndResultHandleConflictDoesNotCommit(t *testing.T) {
 }
 
 func TestRejectedRunCanLearnStaticHandleFromOldSnapshot(t *testing.T) {
-	ctx := context.Background()
+	ctx := testUserContext()
 	s := testStore(t, ":memory:")
 	project, registration := executionProject(t, s)
 	executionThread(t, s, project, "first")
@@ -265,7 +264,7 @@ func TestRejectedRunCanLearnStaticHandleFromOldSnapshot(t *testing.T) {
 }
 
 func TestLateFactOfPriorRunDoesNotOverwriteCurrentWork(t *testing.T) {
-	ctx := context.Background()
+	ctx := testUserContext()
 	s := testStore(t, ":memory:")
 	project, registration := executionProject(t, s)
 	detail := executionThread(t, s, project, "first")
@@ -284,7 +283,7 @@ func TestLateFactOfPriorRunDoesNotOverwriteCurrentWork(t *testing.T) {
 }
 
 func TestReceiptAndObservationPersistTheFirstNativeHandle(t *testing.T) {
-	ctx := context.Background()
+	ctx := testUserContext()
 	s := testStore(t, ":memory:")
 	project, registration := executionProject(t, s)
 	executionThread(t, s, project, "first")

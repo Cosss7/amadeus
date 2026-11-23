@@ -18,7 +18,7 @@ Post 保存发布时的提及目标。详情中的 `Post.work` 从 Work 权威�
 
 创建提交包含 clientId、标题、[已保存项目](project-node-binding.md#保存项目)和首条正文。Thread、首 Post、首 Post 提及所派生的记录、稳定工作区和首次准备请求同事务提交。正文校验或任一持久化步骤失败时整笔回滚，原 clientId 可再次使用。[控制面工作区准备](workspace.md#状态归属)
 
-创建按用户与 clientId 去重。相同提交返回同一 Thread 的当前详情，修改标题、项目或首条正文后沿用原 clientId 会产生冲突。首 Post 随 Thread 创建，普通发帖使用自己的操作身份范围。
+创建按会话对应的用户 ID 和 clientId 去重。相同提交返回同一 Thread 的当前详情，修改标题、项目或首条正文后沿用原 clientId 会产生冲突。首 Post 随 Thread 创建，普通发帖使用自己的操作身份范围。[控制面请求身份](accounts.md#会话与请求身份)
 
 ## Post 发布
 
@@ -28,7 +28,7 @@ Post 保存发布时的提及目标。详情中的 `Post.work` 从 Work 权威�
 
 ## Thread 参与者与会话
 
-提及按完整名字精确查找当前用户的注册 Agent 和当前 Thread 的参与者。若名字无法唯一寻址，发布拒绝。
+提及按完整名字精确查找当前用户的注册 Agent 和当前 Thread 中绑定到该用户注册的参与者。Agent 发帖使用其注册所有者的提及范围。若名字无法唯一寻址，发布拒绝。
 
 - 提及注册名时，新建 Participant 和独立的逻辑 Session。名字以实际注册名加 `-` 开头，避开已注册的名字和当前 Thread 的参与者名。Post 的 Mention 保存注册目标，派生 Work 保存具体的参与者和 Session。
 - 提及参与者名时，沿用原 Participant 与 Session。Post 的 Mention 和 Work 都指向该参与者。

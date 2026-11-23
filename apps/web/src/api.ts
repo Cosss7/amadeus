@@ -156,51 +156,95 @@ export interface ThreadInput {
   body: string;
 }
 
-async function request<T>(path: string, init?: RequestInit): Promise<T> {
+export interface SessionView {
+  userId: string;
+  displayName: string;
+}
+
+export class APIError extends Error {
+  readonly status: number;
+
+  constructor(status: number, message: string) {
+    super(message);
+    this.status = status;
+  }
+}
+
+async function requestJSON<T>(path: string, init?: RequestInit): Promise<T> {
+  const signal = init?.signal ?? AbortSignal.timeout(10_000);
+  signal.throwIfAborted();
   const response = await fetch(path, {
     ...init,
     headers: { 'content-type': 'application/json', ...(init?.headers ?? {}) },
     cache: 'no-store',
-    signal: init?.signal ?? AbortSignal.timeout(10_000),
+    credentials: 'same-origin',
+    signal,
   });
+  signal.throwIfAborted();
   if (!response.ok) {
     const body = (await response.json().catch(() => ({}))) as { error?: { message?: string } };
-    throw new Error(body.error?.message ?? `请求失败（${response.status}）`);
+    signal.throwIfAborted();
+    throw new APIError(response.status, body?.error?.message ?? `请求失败（${response.status}）`);
   }
-  return (await response.json()) as T;
+  const body = (await response.json()) as T;
+  signal.throwIfAborted();
+  return body;
 }
 
-export const api = {
-  state: (signal?: AbortSignal) => request<StateView>('/api/state', signal ? { signal } : undefined),
-  engines: (signal?: AbortSignal) => request<EngineView[]>('/api/engines', signal ? { signal } : undefined),
-  agents: (signal?: AbortSignal) => request<AgentView[]>('/api/agents', signal ? { signal } : undefined),
-  createAgent: (input: AgentInput) =>
-    request<AgentView>('/api/agents', { method: 'POST', body: JSON.stringify(input) }),
-  createProject: (input: ProjectInput) =>
-    request<ProjectView>('/api/projects', { method: 'POST', body: JSON.stringify(input) }),
-  threads: (signal?: AbortSignal) => request<ThreadSummary[]>('/api/threads', signal ? { signal } : undefined),
-  createThread: (input: ThreadInput) =>
-    request<ThreadDetail>('/api/threads', { method: 'POST', body: JSON.stringify(input) }),
-  thread: (id: string, signal?: AbortSignal) =>
-    request<ThreadDetail>(`/api/threads/${encodeURIComponent(id)}`, signal ? { signal } : undefined),
-  createPost: (threadId: string, clientId: string, body: string) =>
-    request<PostView>(`/api/threads/${encodeURIComponent(threadId)}/posts`, {
-      method: 'POST',
-      body: JSON.stringify({ clientId, body }),
-    }),
-  retryWorkspace: (threadId: string, commandId: string) =>
-    request<WorkspaceView>(`/api/threads/${encodeURIComponent(threadId)}/workspace/retry`, {
-      method: 'POST',
-      body: JSON.stringify({ commandId }),
-    }),
-  cancelWork: (threadId: string, workId: string) =>
-    request<WorkView>(`/api/threads/${encodeURIComponent(threadId)}/works/${encodeURIComponent(workId)}/cancel`, {
-      method: 'POST',
-      body: '{}',
-    }),
-  stopWork: (threadId: string, workId: string) =>
-    request<WorkView>(`/api/threads/${encodeURIComponent(threadId)}/works/${encodeURIComponent(workId)}/stop`, {
-      method: 'POST',
-      body: '{}',
-    }),
+export const sessionAPI = {
+  current: (signal: AbortSignal) =>
+    requestJSON<SessionView>('/api/session', { signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]) }),
+  login: (login: string, password: string) =>
+    requestJSON<SessionView>('/api/session', { method: 'POST', body: JSON.stringify({ login, password }) }),
+  logout: () => requestJSON<{ ok: boolean }>('/api/session', { method: 'DELETE' }),
 };
+
+export function createWorkspaceAPI(lifetime: AbortSignal, onUnauthorized: () => void) {
+  async function request<T>(path: string, init?: RequestInit): Promise<T> {
+    const signal = AbortSignal.any([lifetime, init?.signal ?? AbortSignal.timeout(10_000)]);
+    try {
+      return await requestJSON<T>(path, { ...init, signal });
+    } catch (cause) {
+      if (!signal.aborted && cause instanceof APIError && cause.status === 401) onUnauthorized();
+      throw cause;
+    }
+  }
+
+  return {
+    signal: lifetime,
+    state: (signal?: AbortSignal) => request<StateView>('/api/state', signal ? { signal } : undefined),
+    engines: (signal?: AbortSignal) => request<EngineView[]>('/api/engines', signal ? { signal } : undefined),
+    agents: (signal?: AbortSignal) => request<AgentView[]>('/api/agents', signal ? { signal } : undefined),
+    createAgent: (input: AgentInput) =>
+      request<AgentView>('/api/agents', { method: 'POST', body: JSON.stringify(input) }),
+    createProject: (input: ProjectInput) =>
+      request<ProjectView>('/api/projects', { method: 'POST', body: JSON.stringify(input) }),
+    threads: (signal?: AbortSignal) => request<ThreadSummary[]>('/api/threads', signal ? { signal } : undefined),
+    createThread: (input: ThreadInput) =>
+      request<ThreadDetail>('/api/threads', { method: 'POST', body: JSON.stringify(input) }),
+    thread: (id: string, signal?: AbortSignal) =>
+      request<ThreadDetail>(`/api/threads/${encodeURIComponent(id)}`, signal ? { signal } : undefined),
+    createPost: (threadId: string, clientId: string, body: string) =>
+      request<PostView>(`/api/threads/${encodeURIComponent(threadId)}/posts`, {
+        method: 'POST',
+        body: JSON.stringify({ clientId, body }),
+      }),
+    retryWorkspace: (threadId: string, commandId: string) =>
+      request<WorkspaceView>(`/api/threads/${encodeURIComponent(threadId)}/workspace/retry`, {
+        method: 'POST',
+        body: JSON.stringify({ commandId }),
+      }),
+    cancelWork: (threadId: string, workId: string) =>
+      request<WorkView>(`/api/threads/${encodeURIComponent(threadId)}/works/${encodeURIComponent(workId)}/cancel`, {
+        method: 'POST',
+        body: '{}',
+      }),
+    stopWork: (threadId: string, workId: string) =>
+      request<WorkView>(`/api/threads/${encodeURIComponent(threadId)}/works/${encodeURIComponent(workId)}/stop`, {
+        method: 'POST',
+        body: '{}',
+      }),
+  };
+}
+
+export type WorkspaceAPI = ReturnType<typeof createWorkspaceAPI>;

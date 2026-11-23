@@ -10,14 +10,27 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"sync"
 	"time"
 
+	"github.com/alexedwards/scs/sqlite3store"
 	_ "modernc.org/sqlite"
 )
 
-const schemaVersion = 10
+const schemaVersion = 11
 const applicationID = 0x414d4144
+const accountSessionsTable = "account_session"
 const schema = `
+create table if not exists user_account (
+ id text primary key not null, login text not null unique, display_name text not null,
+ password_salt blob not null check(length(password_salt) = 16),
+ password_hash blob not null check(length(password_hash) = 32),
+ password_memory integer not null check(password_memory between 1 and 65536),
+ password_iterations integer not null check(password_iterations between 1 and 8),
+ password_parallelism integer not null check(password_parallelism between 1 and 8));
+create table if not exists ` + accountSessionsTable + ` (
+ token text primary key not null, data blob not null, expiry real not null);
+create index if not exists account_session_expiry on ` + accountSessionsTable + `(expiry);
 create table if not exists project (id text primary key, name text not null, body text not null);
 create table if not exists registered_agent (
  id text primary key, owner_id text not null, name text not null, body text not null,
@@ -72,7 +85,11 @@ create table if not exists work_stop (
  node_id text not null,state text not null,body text not null);
 `
 
-type Service struct{ db *sql.DB }
+type Service struct {
+	db           *sql.DB
+	sessions     *sqlite3store.SQLite3Store
+	stopSessions func()
+}
 
 func Open(filename string) (*Service, error) {
 	if filename == "" {
@@ -124,18 +141,28 @@ func Open(filename string) (*Service, error) {
 	if _, err := tx.Exec(schema); err != nil {
 		return fail(err)
 	}
-	if _, err := tx.Exec("pragma application_id=1095582020; pragma user_version=10;"); err != nil {
+	if _, err := tx.Exec(fmt.Sprintf("pragma application_id=%d; pragma user_version=%d;", applicationID, schemaVersion)); err != nil {
 		return fail(err)
 	}
 	if err := tx.Commit(); err != nil {
 		return fail(err)
 	}
-	return &Service{db: db}, nil
+	sessions := sqlite3store.NewWithConfig(db, sqlite3store.Config{
+		TableName:       accountSessionsTable,
+		CleanUpInterval: 5 * time.Minute,
+	})
+	return &Service{db: db, sessions: sessions, stopSessions: sync.OnceFunc(sessions.StopCleanup)}, nil
 }
 
-func (s *Service) Close() error { return s.db.Close() }
-func id(prefix string) string   { return prefix + "-" + rand.Text() }
-func now() string               { return time.Now().UTC().Format(time.RFC3339Nano) }
+func (s *Service) Close() error {
+	s.stopSessions()
+	return s.db.Close()
+}
+
+func (s *Service) AccountSessionStore() *sqlite3store.SQLite3Store { return s.sessions }
+
+func id(prefix string) string { return prefix + "-" + rand.Text() }
+func now() string             { return time.Now().UTC().Format(time.RFC3339Nano) }
 
 type queryer interface {
 	QueryRowContext(context.Context, string, ...any) *sql.Row

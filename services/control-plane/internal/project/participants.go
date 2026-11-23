@@ -6,12 +6,14 @@ import (
 	"database/sql"
 )
 
-func resolveMention(ctx context.Context, tx *sql.Tx, threadID, name string) (Mention, Participant, error) {
-	agents, err := many[RegisteredAgent](ctx, tx, "select body from registered_agent where owner_id=? and name=?", LocalUser, name)
+func resolveMention(ctx context.Context, tx *sql.Tx, threadID, ownerID, name string) (Mention, Participant, error) {
+	agents, err := many[RegisteredAgent](ctx, tx, "select body from registered_agent where owner_id=? and name=?", ownerID, name)
 	if err != nil {
 		return Mention{}, Participant{}, err
 	}
-	participants, err := many[Participant](ctx, tx, "select body from participant where thread_id=? and name=?", threadID, name)
+	participants, err := many[Participant](ctx, tx, `select participant.body from participant
+ join registered_agent on registered_agent.id=participant.registered_agent_id
+ where participant.thread_id=? and participant.name=? and registered_agent.owner_id=?`, threadID, name, ownerID)
 	if err != nil {
 		return Mention{}, Participant{}, err
 	}
@@ -39,7 +41,7 @@ func resolveMention(ctx context.Context, tx *sql.Tx, threadID, name string) (Men
 		var occupied int
 		if err := tx.QueryRowContext(ctx, `select
  (select count(*) from registered_agent where owner_id=? and name=?) +
- (select count(*) from participant where thread_id=? and name=?)`, LocalUser, candidate, threadID, candidate).Scan(&occupied); err != nil {
+ (select count(*) from participant where thread_id=? and name=?)`, ownerID, candidate, threadID, candidate).Scan(&occupied); err != nil {
 			return Mention{}, Participant{}, err
 		}
 		if occupied == 0 {

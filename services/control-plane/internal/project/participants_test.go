@@ -1,7 +1,6 @@
 package project
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"path/filepath"
@@ -13,7 +12,7 @@ import (
 
 func registerThreadAgent(t *testing.T, s *Service, name, model string) RegisteredAgent {
 	t.Helper()
-	agent, err := s.CreateAgent(context.Background(), AgentInput{Name: name, EngineID: "dsh", Model: model})
+	agent, err := s.CreateAgent(testUserContext(), AgentInput{Name: name, EngineID: "dsh", Model: model})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -30,7 +29,7 @@ func tableCount(t *testing.T, s *Service, table string) int {
 }
 
 func TestInvitationsAndAgentPostsKeepIndependentSessionBindings(t *testing.T) {
-	ctx := context.Background()
+	ctx := testUserContext()
 	filename := filepath.Join(t.TempDir(), "collaboration.db")
 	s := testStore(t, filename)
 	project := threadProject(t, s)
@@ -112,7 +111,7 @@ func TestInvitationsAndAgentPostsKeepIndependentSessionBindings(t *testing.T) {
 }
 
 func TestInvalidMentionsAndForeignAuthorsHaveNoSideEffects(t *testing.T) {
-	ctx := context.Background()
+	ctx := testUserContext()
 	s := testStore(t, ":memory:")
 	project := threadProject(t, s)
 	registerThreadAgent(t, s, "dsh", "model")
@@ -152,7 +151,7 @@ func TestInvalidMentionsAndForeignAuthorsHaveNoSideEffects(t *testing.T) {
 }
 
 func TestParticipantNamesCannotAmbiguouslyBecomeRegisteredNames(t *testing.T) {
-	ctx := context.Background()
+	ctx := testUserContext()
 	s := testStore(t, ":memory:")
 	project := threadProject(t, s)
 	registerThreadAgent(t, s, "dsh", "default")
@@ -188,7 +187,7 @@ func TestParticipantNamesCannotAmbiguouslyBecomeRegisteredNames(t *testing.T) {
 }
 
 func TestWorkCreationFailureRollsBackEveryPublicationRecord(t *testing.T) {
-	ctx := context.Background()
+	ctx := testUserContext()
 	s := testStore(t, ":memory:")
 	project := threadProject(t, s)
 	registerThreadAgent(t, s, "dsh", "model")
@@ -225,7 +224,7 @@ func TestWorkCreationFailureRollsBackEveryPublicationRecord(t *testing.T) {
 }
 
 func TestConcurrentInvitationsAreUniqueAndWorkOrderMatchesPosts(t *testing.T) {
-	ctx := context.Background()
+	ctx := testUserContext()
 	s := testStore(t, ":memory:")
 	project := threadProject(t, s)
 	registerThreadAgent(t, s, "dsh", "model")
@@ -286,7 +285,7 @@ func TestConcurrentInvitationsAreUniqueAndWorkOrderMatchesPosts(t *testing.T) {
 }
 
 func TestPostWorkIsReadFromAuthoritativeWorkRecord(t *testing.T) {
-	ctx := context.Background()
+	ctx := testUserContext()
 	s := testStore(t, ":memory:")
 	project := threadProject(t, s)
 	registerThreadAgent(t, s, "dsh", "model")
@@ -324,7 +323,7 @@ func TestPostWorkIsReadFromAuthoritativeWorkRecord(t *testing.T) {
 }
 
 func TestConcurrentRegistrationAndInvitationCannotClaimTheSameName(t *testing.T) {
-	ctx := context.Background()
+	ctx := testUserContext()
 	s := testStore(t, ":memory:")
 	project := threadProject(t, s)
 	registerThreadAgent(t, s, "dsh", "model")

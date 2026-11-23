@@ -6,8 +6,6 @@ import (
 	p "github.com/Cosss7/amadeus/packages/protocol"
 )
 
-const LocalUser = "local"
-
 type Project struct {
 	ID         string `json:"id"`
 	Name       string `json:"name"`

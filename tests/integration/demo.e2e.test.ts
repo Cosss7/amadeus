@@ -83,7 +83,8 @@ test('一条命令演示同注册独立邀请、接续、交接、主动发帖�
   );
   assert.ok(
     output.thread.posts.every(
-      (post: { author: { kind: string; name: string } }) => post.author.kind === 'user' && post.author.name === '你',
+      (post: { author: { kind: string; name: string } }) =>
+        post.author.kind === 'user' && post.author.name === '演示用户',
     ),
   );
   assert.equal(output.thread.posts[0].work, undefined);

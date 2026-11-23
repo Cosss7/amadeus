@@ -13,8 +13,8 @@ import (
 )
 
 func TestStopReceiptNeedsProofAndSurvivesLostAckWithoutInventingResult(t *testing.T) {
-	store, server := testAPI(t)
-	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
+	store, server, user := testAPI(t)
+	ctx, cancel := context.WithTimeout(project.WithUser(context.Background(), user), 12*time.Second)
 	defer cancel()
 	token := strings.Repeat("s", 32)
 	if err := store.EnrollNode(ctx, "node", "Local", token, true); err != nil {

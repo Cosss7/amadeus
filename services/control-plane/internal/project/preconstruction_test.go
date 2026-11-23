@@ -1,7 +1,6 @@
 package project
 
 import (
-	"context"
 	"testing"
 
 	p "github.com/Cosss7/amadeus/packages/protocol"
@@ -10,7 +9,7 @@ import (
 func TestBeforeConstructionRefusalsReleaseReservationAndPermitFirstNativeStart(t *testing.T) {
 	for _, code := range []string{"capacity", "node_shutdown", "workspace_unavailable", "local_policy", "tool_environment", "engine_not_opened"} {
 		t.Run(code, func(t *testing.T) {
-			ctx := context.Background()
+			ctx := testUserContext()
 			s := testStore(t, ":memory:")
 			project, registration := executionProject(t, s)
 			detail := executionThread(t, s, project, "first")
@@ -49,7 +48,7 @@ func TestBeforeConstructionRefusalsReleaseReservationAndPermitFirstNativeStart(t
 func TestBeforeConstructionRefusalReleasesOnlyThisAttemptWhenNativeHistoryExists(t *testing.T) {
 	for _, code := range []string{"tool_environment", "engine_not_opened"} {
 		t.Run(code, func(t *testing.T) {
-			ctx := context.Background()
+			ctx := testUserContext()
 			s := testStore(t, ":memory:")
 			project, registration := executionProject(t, s)
 			detail := executionThread(t, s, project, "first")
@@ -87,7 +86,7 @@ func TestBeforeConstructionRefusalReleasesOnlyThisAttemptWhenNativeHistoryExists
 }
 
 func TestBeforeConstructionRefusalDoesNotEraseOlderNativeFactsThatArrivedLate(t *testing.T) {
-	ctx := context.Background()
+	ctx := testUserContext()
 	s := testStore(t, ":memory:")
 	project, registration := executionProject(t, s)
 	detail := executionThread(t, s, project, "first")
@@ -123,7 +122,7 @@ func TestBeforeConstructionFailureCodesDoNotOverrideUncertaintyOrNativeEvidence(
 			name = "native-observed"
 		}
 		t.Run(name, func(t *testing.T) {
-			ctx := context.Background()
+			ctx := testUserContext()
 			s := testStore(t, ":memory:")
 			project, registration := executionProject(t, s)
 			executionThread(t, s, project, "first")
@@ -145,7 +144,7 @@ func TestBeforeConstructionFailureCodesDoNotOverrideUncertaintyOrNativeEvidence(
 }
 
 func TestRejectedFactoryWithStopProofStillRequiresNativeAbsenceEvidence(t *testing.T) {
-	ctx := context.Background()
+	ctx := testUserContext()
 	s := testStore(t, ":memory:")
 	project, registration := executionProject(t, s)
 	detail := executionThread(t, s, project, "first")

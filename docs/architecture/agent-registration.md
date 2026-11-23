@@ -6,7 +6,7 @@
 
 控制面在 `registered_agent` 保存注册 ID、所有者、注册名、引擎、可选模型、引擎选项和创建时间。当前所有者为 `local`，同一配置可跨项目使用。HTTP 提供 `POST /api/agents` 新增、`GET /api/agents` 列表和 `GET /api/agents/{id}` 查询。注册记录创建后保持原配置。
 
-创建时修剪名称、引擎和模型两端空白。注册名允许 1 至 64 个字母、数字、下划线或连字符，按所有者唯一。创建事务同时检查该用户的 Thread 参与者名字，以维持既有名字的寻址含义。引擎支持 dsh 和开发用 fake，模型可省略。dsh 选项支持非空字符串 `reasoningEffort` 与正整数 `maxTokens`，fake 的选项须为空。[注册服务](../../services/control-plane/internal/project/service.go)
+创建时修剪名称、引擎和模型两端空白。注册的所有者来自用户会话，注册名允许 1 至 64 个字母、数字、下划线或连字符，按所有者唯一。创建事务同时检查绑定到该用户注册的 Thread 参与者名字，以维持既有名字的寻址含义。引擎支持 dsh 和开发用 fake，模型可省略。dsh 选项支持非空字符串 `reasoningEffort` 与正整数 `maxTokens`，fake 的选项须为空。[控制面请求身份](control-plane/accounts.md#会话与请求身份) · [注册服务](../../services/control-plane/internal/project/service.go)
 
 ## 注册如何进入执行
 

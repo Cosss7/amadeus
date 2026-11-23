@@ -8,7 +8,7 @@ import (
 func (s *Service) CancelQueuedWork(ctx context.Context, threadID, workID string) (Work, error) {
 	var work Work
 	err := s.change(ctx, func(tx *sql.Tx) error {
-		if _, err := one[Thread](ctx, tx, "select body from thread where id=? and owner_id=?", threadID, LocalUser); err != nil {
+		if _, err := one[Thread](ctx, tx, "select body from thread where id=?", threadID); err != nil {
 			return err
 		}
 		var err error

@@ -1,7 +1,6 @@
 package project
 
 import (
-	"context"
 	"path/filepath"
 	"reflect"
 	"sync"
@@ -11,7 +10,7 @@ import (
 )
 
 func TestQueuedCancellationWorksWithoutReadyWorkspaceOrOnlineNode(t *testing.T) {
-	ctx := context.Background()
+	ctx := testUserContext()
 	s := testStore(t, ":memory:")
 	project, registration := executionProject(t, s)
 	detail, err := s.CreateThread(ctx, CreateThreadInput{ClientID: "offline", ProjectID: project.ID, Title: "等待环境", Body: "@helper 尚未准备工作区"})
@@ -38,7 +37,7 @@ func TestQueuedCancellationWorksWithoutReadyWorkspaceOrOnlineNode(t *testing.T) 
 }
 
 func TestCancelledQueueSurvivesRestartAndParticipantCanStartLater(t *testing.T) {
-	ctx := context.Background()
+	ctx := testUserContext()
 	filename := filepath.Join(t.TempDir(), "queued-cancel.db")
 	s := testStore(t, filename)
 	project, registration := executionProject(t, s)
@@ -104,7 +103,7 @@ func TestCancelledQueueSurvivesRestartAndParticipantCanStartLater(t *testing.T) 
 
 func TestQueuedCancellationAndClaimHaveOneTransactionWinner(t *testing.T) {
 	for range 12 {
-		ctx := context.Background()
+		ctx := testUserContext()
 		s := testStore(t, ":memory:")
 		project, registration := executionProject(t, s)
 		detail := executionThread(t, s, project, "race")
@@ -142,7 +141,7 @@ func TestQueuedCancellationAndClaimHaveOneTransactionWinner(t *testing.T) {
 }
 
 func TestQueuedCancellationRejectsWrongScopeAndRollsBackStorageFailure(t *testing.T) {
-	ctx := context.Background()
+	ctx := testUserContext()
 	s := testStore(t, ":memory:")
 	project, registration := executionProject(t, s)
 	detail := executionThread(t, s, project, "first")

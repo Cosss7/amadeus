@@ -49,7 +49,7 @@ func (s *Service) RetryWorkspace(ctx context.Context, threadID string, input Ret
 		return workspace, problem("invalid_argument", "重试必须指定当前准备请求")
 	}
 	err := s.change(ctx, func(tx *sql.Tx) error {
-		if _, err := one[Thread](ctx, tx, "select body from thread where id=? and owner_id=?", threadID, LocalUser); err != nil {
+		if _, err := one[Thread](ctx, tx, "select body from thread where id=?", threadID); err != nil {
 			return err
 		}
 		var err error

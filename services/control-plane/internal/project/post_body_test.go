@@ -1,7 +1,6 @@
 package project
 
 import (
-	"context"
 	"reflect"
 	"testing"
 )
@@ -75,7 +74,7 @@ func TestPostMentionsRespectCommonMarkAndFullNames(t *testing.T) {
 }
 
 func TestFormattedUnderscoreMentionTargetsVisibleName(t *testing.T) {
-	ctx := context.Background()
+	ctx := testUserContext()
 	s := testStore(t, ":memory:")
 	intended := registerThreadAgent(t, s, "dsh", "")
 	other := registerThreadAgent(t, s, "dsh_", "")

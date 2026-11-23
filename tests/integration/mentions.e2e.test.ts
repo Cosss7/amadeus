@@ -160,7 +160,7 @@ test('注册名邀请独立参与者，临时名接续原会话，工作顺序�
     queue.map((work) => work.postId),
     [firstPost.id, invited.id, continued.id, other.id],
   );
-  assert.ok(detail.posts.every((post) => post.author.kind === 'user' && post.author.name === '你'));
+  assert.ok(detail.posts.every((post) => post.author.kind === 'user' && post.author.name === control.user.displayName));
   assert.deepEqual(await json(control.base, '/api/agents'), registered);
   assert.deepEqual(recordCounts(env.directory), {
     thread: 1,

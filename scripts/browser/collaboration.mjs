@@ -98,7 +98,7 @@ export async function collaborationRegression(browser) {
   }, 'first invited participant replies');
   await rendered(detail);
   assert.equal(detail.posts[0].body, initialBody);
-  assert.equal(await evaluate(`document.querySelector('.post-heading strong').textContent`), '你');
+  assert.equal(await evaluate(`document.querySelector('.post-heading strong').textContent`), browser.user.displayName);
   assert.ok(await evaluate(`Boolean(document.querySelector('.post-heading time').dateTime)`));
   assert.equal(await evaluate(`document.querySelectorAll('.post-body ul li').length`), 2);
   assert.ok(await evaluate(`document.querySelector('.post-body pre code').textContent.includes('@waiting')`));

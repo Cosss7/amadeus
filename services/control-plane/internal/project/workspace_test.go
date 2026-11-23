@@ -1,7 +1,6 @@
 package project
 
 import (
-	"context"
 	"path/filepath"
 	"reflect"
 	"sync"
@@ -21,7 +20,7 @@ func workspaceResult(request p.PrepareWorkspace, state string) p.WorkspacePrepar
 }
 
 func TestWorkspacePreparationIsDurableAndIndependentOfMentions(t *testing.T) {
-	ctx := context.Background()
+	ctx := testUserContext()
 	filename := filepath.Join(t.TempDir(), "workspace.db")
 	s := testStore(t, filename)
 	project := threadProject(t, s)
@@ -99,7 +98,7 @@ func TestWorkspacePreparationIsDurableAndIndependentOfMentions(t *testing.T) {
 }
 
 func TestFailedWorkspaceRetryIsIdempotentAndPreservesCollaboration(t *testing.T) {
-	ctx := context.Background()
+	ctx := testUserContext()
 	s := testStore(t, ":memory:")
 	project := threadProject(t, s)
 	if _, err := s.CreateAgent(ctx, AgentInput{Name: "helper", EngineID: "fake"}); err != nil {
@@ -173,7 +172,7 @@ func TestFailedWorkspaceRetryIsIdempotentAndPreservesCollaboration(t *testing.T)
 }
 
 func TestWorkspaceWritesAreAtomicWithCreationAndResult(t *testing.T) {
-	ctx := context.Background()
+	ctx := testUserContext()
 	s := testStore(t, ":memory:")
 	project := threadProject(t, s)
 	if _, err := s.db.Exec("create trigger reject_workspace before insert on workspace begin select raise(abort,'injected preparation failure'); end"); err != nil {

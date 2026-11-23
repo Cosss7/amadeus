@@ -17,7 +17,15 @@ go -C services/amadeusd mod download
 pnpm start
 ```
 
-打开 <http://127.0.0.1:7801>。全新环境没有预置数据，先到“项目”创建项目，再从 Thread 入口填写标题、所属项目和首条 Post。创建后可以从列表或直接链接重新进入，继续补充背景；正文支持段落、列表和代码块。
+在控制面所在机器的另一个终端开通账号。命令成功时输出登录名、用户 ID 和随机密码。
+
+```sh
+pnpm amadeus account create --login alice --display-name Alice
+```
+
+启动实例时如果指定了 `--config` 或 `--db`，开户命令使用相同参数。打开 <http://127.0.0.1:7801>，用生成的密码登录。先到“项目”创建项目，再从 Thread 入口填写标题、所属项目和首条 Post。创建后可以从列表或直接链接重新进入，继续补充背景。正文支持段落、列表和代码块。
+
+当前实例的各登录账号共享项目目录和 Thread。项目成员的访问规则见[项目访问隔离提案](docs/prd/proposed/2026-11-20-multi-user-project-access.md)。
 
 注册入口支持默认名 dsh，也可以用 helper 注册另一份独立配置。模型与引擎选项可选，保存后只提供查看。首 Post 和回复的“插入 @”入口分别列出注册 Agent 与当前 Thread 参与者：提及注册名邀请新参与者，提及参与者名继续原绑定。
 
@@ -50,7 +58,7 @@ pnpm format    # 格式化 Go、前端、脚本与配置
 
 长期设置放在 `.amadeus/config.yaml`，也可用 `pnpm start --config FILE` 指定。配置按默认值、YAML、环境变量、显式命令行参数依次按字段覆盖。YAML 中的相对路径以文件所在目录为基准。省略文件即可用默认配置启动 fake。
 
-默认 `.amadeus/control-plane.db` 保存用户注册、项目及 Thread/Post，`.amadeus/amadeusd.db` 保存节点执行账本。首次启动在账本旁生成 `.amadeus/amadeusd.db.identity.json`，重启时复用节点身份和凭据。`.amadeus/instances/` 保存本次启动器的私有记录，正常退出后移除。`pnpm clean` 只清理构建产物。
+默认 `.amadeus/control-plane.db` 保存账号、登录会话、Agent 注册、项目及 Thread/Post。此前使用旧版控制面数据库时，使用 `--db` 指向新路径启动并开通账号。`.amadeus/amadeusd.db` 保存节点执行账本。首次启动在账本旁生成 `.amadeus/amadeusd.db.identity.json`，重启时复用节点身份和凭据。`.amadeus/instances/` 保存本次启动器的私有记录，正常退出后移除。`pnpm clean` 只清理构建产物。
 
 Windows CLI 在 `%LOCALAPPDATA%/Amadeus/runtime/` 按仓库身份与二进制内容保存运行快照，避免运行镜像继承仓库 Low 完整性标签。启动入口与 amadeusd 检查实际执行身份，低完整性启动者收到诊断；可以用 `amadeusd.exe -check-environment` 单独检查。
 
@@ -91,7 +99,7 @@ node:
 
 `pnpm verify` 自动构建，默认显示步骤与结果，失败时输出诊断；`pnpm verify --verbose` 显示完整日志。`pnpm test` 单独执行 Go 与 Node 回归时需先 build，Go/CLI 系统测试位于 `tests/integration/`。常规 verify、test:go 和 test:node 的子进程会移除真实验收环境开关并默认使用 fake，避免终端残留的 dsh 配置误触发真实模型。`pnpm run docs:check` 可单独检查文档。GitHub CI 暂停自动触发，保留手动运行；提交前检查见 [AGENTS.md](AGENTS.md)。
 
-浏览器入口保留迟到发帖响应与草稿回归，并覆盖创建/邀请/原名接续、正式回复和列表更新、非法输入拒绝、等待原因、失败、取消和停止。脚本自动查找 Windows、macOS 的常见 Chrome 安装位置，以及 Linux PATH 中的 Chrome/Chromium；也可设置 `AMADEUS_CHROME_BIN` 为可执行文件的绝对路径。结果 JSON、进程日志和 320px/375px 截图保存在 `.build/browser-regression-*`，结束时停止全部自启进程。
+浏览器入口覆盖两个独立会话的登录、退出和失效，保留迟到发帖响应与草稿回归，并覆盖创建/邀请/原名接续、正式回复和列表更新、非法输入拒绝、等待原因、失败、取消和停止。脚本自动查找 Windows、macOS 的常见 Chrome 安装位置，以及 Linux PATH 中的 Chrome/Chromium；也可设置 `AMADEUS_CHROME_BIN` 为可执行文件的绝对路径。结果 JSON、进程日志和 320px/375px 截图保存在 `.build/browser-regression-*`，结束时停止全部自启进程。
 
 真实 dsh 验收以 [无凭据示例](tests/fixtures/real-dsh.example.json) 建立本机私有配置，例如 `.amadeus/real-dsh.json`。填写可执行命令参数数组、已配置 profile/认证的 SDK home、两份不同的注册配置，以及本机 Bash 或 PowerShell 7 的绝对路径。该配置必须通过命令显式提供。
 

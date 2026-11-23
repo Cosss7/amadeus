@@ -38,6 +38,9 @@ func main() {
 	resolveAuthorization := flag.Bool("resolve-authorization", false, "Resolve the local launcher's authorization settings as JSON and exit")
 	resolved := flag.Bool("resolved", false, "Start from an already resolved listen address and database path")
 	enrollConfig := flag.String("enroll-config", "", "Enroll node identity from a private deployment YAML file and exit")
+	createAccount := flag.Bool("create-account", false, "Create a Web account in the selected database and exit")
+	login := flag.String("login", "", "Login name for -create-account")
+	displayName := flag.String("display-name", "", "Display name for -create-account")
 	flag.Parse()
 	if flag.NArg() != 0 {
 		log.Fatal("Unexpected positional arguments")
@@ -47,6 +50,12 @@ func main() {
 	}
 	if *resolved && (*resolveConfig || *resolveAuthorization || options.File != "") {
 		log.Fatal("-resolved requires an already resolved -addr and -db without a config file")
+	}
+	if *createAccount && (*resolveConfig || *resolveAuthorization || *resolved || *enrollConfig != "") {
+		log.Fatal("-create-account cannot be combined with another control-plane mode")
+	}
+	if !*createAccount && (*login != "" || *displayName != "") {
+		log.Fatal("-login and -display-name require -create-account")
 	}
 	var config startup.Config
 	if *resolved {
@@ -76,11 +85,24 @@ func main() {
 		}
 		return
 	}
+	if *createAccount && config.ControlPlane.Database == ":memory:" {
+		log.Fatal("-create-account requires a persistent control-plane database")
+	}
 	projects, err := project.Open(config.ControlPlane.Database)
 	if err != nil {
 		log.Fatalf("Open project store %q: %v", config.ControlPlane.Database, err)
 	}
 	defer projects.Close()
+	if *createAccount {
+		created, err := projects.CreateAccount(context.Background(), *login, *displayName)
+		if err != nil {
+			log.Fatal(err)
+		}
+		if err := json.NewEncoder(os.Stdout).Encode(created); err != nil {
+			log.Fatal("Could not write account credentials to standard output")
+		}
+		return
+	}
 	if *enrollConfig != "" {
 		deployment, err := startup.Load(startup.Options{File: *enrollConfig})
 		if err != nil {

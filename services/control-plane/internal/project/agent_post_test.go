@@ -1,7 +1,6 @@
 package project
 
 import (
-	"context"
 	"database/sql"
 	"encoding/json"
 	"path/filepath"
@@ -18,7 +17,7 @@ func activePost(run Run, requestID, body string) p.AgentPostRequest {
 
 func receivePost(t *testing.T, s *Service, messageID string, request p.AgentPostRequest) p.AgentPostResult {
 	t.Helper()
-	result, err := s.AcceptPostRequest(context.Background(), "node", messageID, request)
+	result, err := s.AcceptPostRequest(testUserContext(), "node", messageID, request)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -29,7 +28,7 @@ func receivePost(t *testing.T, s *Service, messageID string, request p.AgentPost
 }
 
 func TestActivePostsKeepOriginalWorkAndPublishEachOperationOnce(t *testing.T) {
-	ctx := context.Background()
+	ctx := testUserContext()
 	s := testStore(t, ":memory:")
 	project, registration := executionProject(t, s)
 	detail := executionThread(t, s, project, "first")
@@ -61,7 +60,7 @@ func TestActivePostsKeepOriginalWorkAndPublishEachOperationOnce(t *testing.T) {
 }
 
 func TestActivePostRejectionIsDurableAndDoesNotCreateCorrectionWork(t *testing.T) {
-	ctx := context.Background()
+	ctx := testUserContext()
 	s := testStore(t, ":memory:")
 	project, registration := executionProject(t, s)
 	detail := executionThread(t, s, project, "first")
@@ -92,7 +91,7 @@ func TestActivePostRejectionIsDurableAndDoesNotCreateCorrectionWork(t *testing.T
 }
 
 func TestActivePostProvesSessionMayExistWithoutAcceptingBackground(t *testing.T) {
-	ctx := context.Background()
+	ctx := testUserContext()
 	s := testStore(t, ":memory:")
 	project, registration := executionProject(t, s)
 	detail := executionThread(t, s, project, "first")
@@ -137,7 +136,7 @@ func TestActivePostProvesSessionMayExistWithoutAcceptingBackground(t *testing.T)
 func TestActivePostDatabaseFailureRollsBackPublicationAndDecision(t *testing.T) {
 	for _, body := range []string{"@helper 新邀请", "@unknown"} {
 		t.Run(body, func(t *testing.T) {
-			ctx := context.Background()
+			ctx := testUserContext()
 			s := testStore(t, ":memory:")
 			project, registration := executionProject(t, s)
 			detail := executionThread(t, s, project, "first")
@@ -174,7 +173,7 @@ func TestActivePostDatabaseFailureRollsBackPublicationAndDecision(t *testing.T) 
 }
 
 func TestLateActivePostSurvivesTerminalRestartAndNewerWork(t *testing.T) {
-	ctx := context.Background()
+	ctx := testUserContext()
 	filename := filepath.Join(t.TempDir(), "active-post.db")
 	s := testStore(t, filename)
 	project, registration := executionProject(t, s)
@@ -211,7 +210,7 @@ func TestLateActivePostSurvivesTerminalRestartAndNewerWork(t *testing.T) {
 }
 
 func TestActivePostRejectsChangedIdentityAndSharedFrame(t *testing.T) {
-	ctx := context.Background()
+	ctx := testUserContext()
 	s := testStore(t, ":memory:")
 	project, registration := executionProject(t, s)
 	detail := executionThread(t, s, project, "first")
@@ -253,7 +252,7 @@ func TestActivePostRejectsChangedIdentityAndSharedFrame(t *testing.T) {
 }
 
 func TestToolInstructionsAndMentionTargetsAreFrozenWithInput(t *testing.T) {
-	ctx := context.Background()
+	ctx := testUserContext()
 	s := testStore(t, ":memory:")
 	project, registration := executionProject(t, s)
 	detail := executionThread(t, s, project, "first")

@@ -4,7 +4,7 @@ import { readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
 import { initializeRepository } from './git.ts';
-import { fixture, freePort, json, ROOT, waitFor, type RunningProcess } from './helpers.ts';
+import { fixture, freePort, json, ROOT, waitFor, waitForControl, type RunningProcess } from './helpers.ts';
 
 interface State {
   localNodeId: string;
@@ -49,8 +49,10 @@ node:
     });
   let child = start();
   const stopCli = () => stopLauncher(env, child, port);
-  const ready = () =>
-    waitFor(async () => {
+  const ready = async () => {
+    await waitForControl(base, child);
+    await env.signIn(base, path.join(env.directory, 'control data.db'));
+    return waitFor(async () => {
       if (child.failure()) throw child.failure();
       if (child.child.exitCode !== null) throw new Error(child.log());
       try {
@@ -60,13 +62,14 @@ node:
         return undefined;
       }
     }, 'CLI readiness');
+  };
   try {
     const initial = await ready();
     assert.ok(initial.localNodeId);
     assert.deepEqual(initial.projects, []);
     assert.deepEqual(await json(base, '/api/agents'), []);
     const identity = readFileSync(identityPath);
-    const { nodeId } = JSON.parse(identity.toString('utf8')) as { nodeId: string };
+    const { nodeId, token } = JSON.parse(identity.toString('utf8')) as { nodeId: string; token: string };
     assert.equal(initial.localNodeId, nodeId);
     assert.equal(readFileSync(configPath, 'utf8'), originalConfig);
     await json(base, '/api/agents', {
@@ -106,6 +109,19 @@ node:
       repository: redirectedPath,
     });
     const second = await json<{ id: string }>(base, '/api/projects', { name: '第二个本机项目', repository });
+    const candidatesURL = base + '/api/nodes/projects';
+    const unauthenticated = await fetch(candidatesURL, { signal: AbortSignal.timeout(3000) });
+    assert.equal(unauthenticated.status, 401);
+    await unauthenticated.body?.cancel();
+    const candidates = await fetch(candidatesURL, {
+      headers: { 'X-Amadeus-Node': nodeId, Authorization: `Bearer ${token}` },
+      signal: AbortSignal.timeout(3000),
+    });
+    assert.equal(candidates.status, 200);
+    assert.deepEqual(
+      ((await candidates.json()) as Array<{ id: string }>).map((project) => project.id).sort(),
+      [created.id, second.id, outside.id, redirected.id].sort(),
+    );
     const synchronized = await waitFor(async () => {
       const state = await json<State>(base, '/api/state');
       const node = state.nodes.find((node) => node.id === nodeId);
@@ -209,6 +225,8 @@ node:
     t.after(async () => {
       await stopLauncher(env, child, port);
     });
+    await waitForControl(base, child);
+    await env.signIn(base, path.join(env.directory, 'control.db'));
     await waitFor(
       async () => {
         if (child.failure()) throw child.failure();

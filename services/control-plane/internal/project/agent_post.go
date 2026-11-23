@@ -30,12 +30,14 @@ type mentionTarget struct {
 	Name string `json:"name"`
 }
 
-func agentMentionTargets(ctx context.Context, tx *sql.Tx, threadID string) ([]mentionTarget, error) {
-	agents, err := many[RegisteredAgent](ctx, tx, "select body from registered_agent where owner_id=? order by rowid", LocalUser)
+func agentMentionTargets(ctx context.Context, tx *sql.Tx, threadID, ownerID string) ([]mentionTarget, error) {
+	agents, err := many[RegisteredAgent](ctx, tx, "select body from registered_agent where owner_id=? order by rowid", ownerID)
 	if err != nil {
 		return nil, err
 	}
-	participants, err := many[Participant](ctx, tx, "select body from participant where thread_id=? order by rowid", threadID)
+	participants, err := many[Participant](ctx, tx, `select participant.body from participant
+ join registered_agent on registered_agent.id=participant.registered_agent_id
+ where participant.thread_id=? and registered_agent.owner_id=? order by participant.rowid`, threadID, ownerID)
 	if err != nil {
 		return nil, err
 	}

@@ -4,7 +4,6 @@ import (
 	"context"
 	"log"
 	"net/http"
-	"strings"
 	"sync"
 	"time"
 
@@ -64,9 +63,8 @@ func (h *Hub) dropExecution(peer *executionPeer) bool {
 // Workspace preparation is independent of engine execution. Execution facts
 // without a corresponding product request remain rejected.
 func (a *API) serveExecution(w http.ResponseWriter, request *http.Request) {
-	nodeID := request.Header.Get("X-Amadeus-Node")
-	authorization := request.Header.Get("Authorization")
-	if !strings.HasPrefix(authorization, "Bearer ") || !a.projects.AuthenticateNode(request.Context(), nodeID, strings.TrimPrefix(authorization, "Bearer ")) {
+	nodeID, ok := a.authenticateNode(request)
+	if !ok {
 		writeError(w, 401, "unauthorized_node", "需要有效的节点登记凭据")
 		return
 	}

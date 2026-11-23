@@ -23,7 +23,7 @@ func testStore(t *testing.T, filename string) *Service {
 }
 
 func TestRegistrationsRemainIndependentAcrossProjectsNodesAndRestart(t *testing.T) {
-	ctx := context.Background()
+	ctx := testUserContext()
 	filename := filepath.Join(t.TempDir(), "config.db")
 	s := testStore(t, filename)
 	first, err := s.CreateAgent(ctx, AgentInput{Name: "dsh", EngineID: "dsh", Model: "first-model", Options: map[string]json.RawMessage{"maxTokens": json.RawMessage(`1024`)}})
@@ -34,7 +34,7 @@ func TestRegistrationsRemainIndependentAcrossProjectsNodesAndRestart(t *testing.
 	if err != nil {
 		t.Fatal(err)
 	}
-	if first.ID == second.ID || first.OwnerID != LocalUser || second.OwnerID != LocalUser {
+	if first.ID == second.ID || first.OwnerID != testUser.ID || second.OwnerID != testUser.ID {
 		t.Fatal(first, second)
 	}
 	if _, err := s.CreateAgent(ctx, AgentInput{Name: "dsh", EngineID: "fake"}); err == nil {
@@ -80,7 +80,7 @@ func TestRegistrationsRemainIndependentAcrossProjectsNodesAndRestart(t *testing.
 
 func TestInvalidRegistrationLeavesNoRecords(t *testing.T) {
 	s := testStore(t, ":memory:")
-	ctx := context.Background()
+	ctx := testUserContext()
 	cases := []AgentInput{
 		{Name: " ", EngineID: "dsh"}, {Name: "with space", EngineID: "dsh"}, {Name: "@dsh", EngineID: "dsh"},
 		{Name: "x", EngineID: "unsupported"},
@@ -107,7 +107,7 @@ func TestInvalidRegistrationLeavesNoRecords(t *testing.T) {
 }
 
 func TestProjectAuthorizationCannotClaimAnotherNodeOrRepository(t *testing.T) {
-	ctx := context.Background()
+	ctx := testUserContext()
 	s := testStore(t, ":memory:")
 	token := strings.Repeat("a", 32)
 	if err := s.EnrollNode(ctx, "node", "Local", token, true); err != nil {
@@ -169,4 +169,10 @@ func TestForeignDatabaseIsUnchangedWhenRejected(t *testing.T) {
 	if err := db.QueryRow("select value from original").Scan(&value); err != nil || value != "keep" {
 		t.Fatal(value, err)
 	}
+}
+
+var testUser = User{ID: "test-user", DisplayName: "你"}
+
+func testUserContext() context.Context {
+	return WithUser(context.Background(), testUser)
 }

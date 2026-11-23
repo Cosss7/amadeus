@@ -12,8 +12,8 @@ interface Project {
 }
 interface Author {
   kind: 'user';
-  id: 'local';
-  name: '你';
+  id: string;
+  name: string;
 }
 interface Post {
   id: string;
@@ -39,13 +39,13 @@ interface Summary extends Thread {
   lastPost: { id: string; excerpt: string; author: Author; createdAt: string };
 }
 
-const user = { kind: 'user', id: 'local', name: '你' };
 const createProject = (base: string, name = 'Thread 项目') =>
   json<Project>(base, '/api/projects', { name, repository: ROOT, nodeId: 'offline-node' });
 
 test('Thread 与首条 Post 同时创建，失败不残留记录，普通正文保留段落和代码', async (t) => {
   const env = fixture(t, 'thread-validation');
   const control = await env.startControl(await freePort());
+  const user = { kind: 'user', id: control.user.userId, name: control.user.displayName };
   const project = await createProject(control.base);
   const clientId = randomUUID();
   const input = { clientId, projectId: project.id, title: '项目背景', body: '普通交流' };
@@ -145,6 +145,7 @@ test('列表按最近正式 Post 排序，进程重启后可直接读取 Thread 
   const env = fixture(t, 'thread-persistence');
   const port = await freePort();
   const control = await env.startControl(port);
+  const user = { kind: 'user', id: control.user.userId, name: control.user.displayName };
   const firstProject = await createProject(control.base, '甲项目');
   const secondProject = await createProject(control.base, '乙项目');
   const first = await json<Detail>(control.base, '/api/threads', {

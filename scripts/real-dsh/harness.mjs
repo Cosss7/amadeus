@@ -6,6 +6,7 @@ import { createServer } from 'node:net';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { checkRuntimeNode, runtimeExecutables } from '../../apps/cli/src/runtime.ts';
+import { openSession, provisionAccount } from '../session-fixture.ts';
 import { resolveExecutable } from './config.mjs';
 import { readNativeHistory, verifyNativeInputs, verifyNativeRun } from './native.mjs';
 
@@ -187,11 +188,13 @@ export class Harness {
   async api(endpoint, body) {
     this.signal?.throwIfAborted();
     const signals = [AbortSignal.timeout(10000), ...(this.signal ? [this.signal] : [])];
+    const headers = new Headers();
+    if (this.cookie) headers.set('cookie', this.cookie);
+    if (body !== undefined) headers.set('content-type', 'application/json');
     const response = await fetch(this.base + endpoint, {
       signal: AbortSignal.any(signals),
-      ...(body === undefined
-        ? {}
-        : { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }),
+      headers,
+      ...(body === undefined ? {} : { method: 'POST', body: JSON.stringify(body) }),
     });
     if (!response.ok) throw new Error(`Acceptance API ${endpoint} returned ${response.status}`);
     return response.json();
@@ -293,6 +296,14 @@ export class Harness {
     await new Promise((resolve) => server.close(resolve));
     this.base = `http://127.0.0.1:${this.port}`;
     await this.startControl();
+    const account = provisionAccount(
+      this.executables[0],
+      this.root,
+      this.controlDatabase,
+      'manual-acceptance',
+      '验收用户',
+    );
+    ({ cookie: this.cookie } = await openSession(this.base, account));
     await this.api('/api/nodes/enroll', { nodeId: this.nodeId, name: 'Manual real dsh acceptance', token: this.token });
     this.project = await this.api('/api/projects', {
       name: this.scenario.name,

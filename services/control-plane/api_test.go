@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"net/http/cookiejar"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -16,16 +17,29 @@ import (
 	"github.com/coder/websocket"
 )
 
-func testAPI(t *testing.T) (*project.Service, *httptest.Server) {
+func testAPI(t *testing.T) (*project.Service, *httptest.Server, project.User) {
 	t.Helper()
 	store, err := project.Open(":memory:")
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { store.Close() })
+	account, err := store.CreateAccount(t.Context(), "alice", "你")
+	if err != nil {
+		t.Fatal(err)
+	}
 	server := httptest.NewServer(newHandler(store, NewHub(), fstest.MapFS{"index.html": {Data: []byte("test")}}))
 	t.Cleanup(server.Close)
-	return store, server
+	server.Client().Jar, err = cookiejar.New(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	credentials, err := json.Marshal(map[string]string{"login": account.Login, "password": account.Password})
+	if err != nil {
+		t.Fatal(err)
+	}
+	call(t, server, "POST", "/api/session", string(credentials), 200, nil)
+	return store, server, account.User
 }
 
 func call(t *testing.T, server *httptest.Server, method, path, body string, status int, target any) {
@@ -55,7 +69,7 @@ func call(t *testing.T, server *httptest.Server, method, path, body string, stat
 }
 
 func TestRegistryAPIRejectsInvalidWritesWithoutChangingRecords(t *testing.T) {
-	_, server := testAPI(t)
+	_, server, _ := testAPI(t)
 	var agent project.RegisteredAgent
 	call(t, server, "POST", "/api/agents", `{"name":"dsh","engineId":"dsh","model":"model-a"}`, 201, &agent)
 	for _, body := range []string{
@@ -85,7 +99,7 @@ func TestRegistryAPIRejectsInvalidWritesWithoutChangingRecords(t *testing.T) {
 }
 
 func TestNodeConnectionRequiresEnrollmentAndUsesProjectAuthorization(t *testing.T) {
-	store, server := testAPI(t)
+	store, server, _ := testAPI(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	token := strings.Repeat("t", 32)
@@ -95,6 +109,26 @@ func TestNodeConnectionRequiresEnrollmentAndUsesProjectAuthorization(t *testing.
 	created, err := store.CreateProject(ctx, project.ProjectInput{Name: "A", Repository: "/repo"})
 	if err != nil {
 		t.Fatal(err)
+	}
+	if _, err := store.CreateProject(ctx, project.ProjectInput{Name: "B", Repository: "/other", NodeID: "other"}); err != nil {
+		t.Fatal(err)
+	}
+	call(t, server, "GET", "/api/nodes/projects", "", 401, nil)
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, server.URL+"/api/nodes/projects", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request.Header.Set("Authorization", "Bearer "+token)
+	request.Header.Set("X-Amadeus-Node", "node")
+	response, err := http.DefaultClient.Do(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer response.Body.Close()
+	var candidates []p.ProjectAuthorization
+	if err := json.NewDecoder(response.Body).Decode(&candidates); err != nil || response.StatusCode != 200 || len(candidates) != 1 ||
+		candidates[0] != (p.ProjectAuthorization{ID: created.ID, Repository: created.Repository}) {
+		t.Fatalf("unexpected node candidates (%d): %v, %v", response.StatusCode, candidates, err)
 	}
 	url := strings.Replace(server.URL, "http", "ws", 1) + "/ws/amadeusd"
 	if conn, response, err := websocket.Dial(ctx, url, nil); err == nil {

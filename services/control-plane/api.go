@@ -10,6 +10,7 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"strings"
 
 	"github.com/Cosss7/amadeus/services/control-plane/internal/project"
 )
@@ -40,17 +41,24 @@ func newHandler(projects *project.Service, hub *Hub, static fs.FS) http.Handler 
 	mux.HandleFunc("GET /health", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, map[string]any{"ok": true, "version": version})
 	})
-	mux.HandleFunc("GET /api/state", a.state)
-	mux.HandleFunc("GET /api/engines", func(w http.ResponseWriter, r *http.Request) { writeJSON(w, a.engines()) })
-	mux.HandleFunc("GET /api/agents", func(w http.ResponseWriter, r *http.Request) {
+	accounts := newAccountSessions(projects)
+	mux.HandleFunc("POST /api/session", accounts.login)
+	mux.HandleFunc("GET /api/session", accounts.current)
+	mux.HandleFunc("DELETE /api/session", accounts.logout)
+	userRoute := func(pattern string, handler http.HandlerFunc) {
+		mux.HandleFunc(pattern, accounts.requireUser(handler))
+	}
+	userRoute("GET /api/state", a.state)
+	userRoute("GET /api/engines", func(w http.ResponseWriter, r *http.Request) { writeJSON(w, a.engines()) })
+	userRoute("GET /api/agents", func(w http.ResponseWriter, r *http.Request) {
 		v, err := projects.Agents(r.Context())
 		a.reply(w, v, err, 200)
 	})
-	mux.HandleFunc("GET /api/agents/{id}", func(w http.ResponseWriter, r *http.Request) {
+	userRoute("GET /api/agents/{id}", func(w http.ResponseWriter, r *http.Request) {
 		v, err := projects.Agent(r.Context(), r.PathValue("id"))
 		a.reply(w, v, err, 200)
 	})
-	mux.HandleFunc("POST /api/agents", func(w http.ResponseWriter, r *http.Request) {
+	userRoute("POST /api/agents", func(w http.ResponseWriter, r *http.Request) {
 		var input project.AgentInput
 		if !decodeBody(w, r, &input) {
 			return
@@ -58,11 +66,11 @@ func newHandler(projects *project.Service, hub *Hub, static fs.FS) http.Handler 
 		v, err := projects.CreateAgent(r.Context(), input)
 		a.reply(w, v, err, 201)
 	})
-	mux.HandleFunc("GET /api/projects", func(w http.ResponseWriter, r *http.Request) {
+	userRoute("GET /api/projects", func(w http.ResponseWriter, r *http.Request) {
 		v, err := projects.Projects(r.Context())
 		a.reply(w, v, err, 200)
 	})
-	mux.HandleFunc("POST /api/projects", func(w http.ResponseWriter, r *http.Request) {
+	userRoute("POST /api/projects", func(w http.ResponseWriter, r *http.Request) {
 		var input project.ProjectInput
 		if !decodeBody(w, r, &input) {
 			return
@@ -70,11 +78,11 @@ func newHandler(projects *project.Service, hub *Hub, static fs.FS) http.Handler 
 		v, err := projects.CreateProject(r.Context(), input)
 		a.reply(w, v, err, 201)
 	})
-	mux.HandleFunc("GET /api/threads", func(w http.ResponseWriter, r *http.Request) {
+	userRoute("GET /api/threads", func(w http.ResponseWriter, r *http.Request) {
 		v, err := projects.Threads(r.Context())
 		a.reply(w, v, err, 200)
 	})
-	mux.HandleFunc("POST /api/threads", func(w http.ResponseWriter, r *http.Request) {
+	userRoute("POST /api/threads", func(w http.ResponseWriter, r *http.Request) {
 		var input project.CreateThreadInput
 		if !decodeBody(w, r, &input) {
 			return
@@ -82,11 +90,11 @@ func newHandler(projects *project.Service, hub *Hub, static fs.FS) http.Handler 
 		v, err := projects.CreateThread(r.Context(), input)
 		a.reply(w, v, err, 201)
 	})
-	mux.HandleFunc("GET /api/threads/{id}", func(w http.ResponseWriter, r *http.Request) {
+	userRoute("GET /api/threads/{id}", func(w http.ResponseWriter, r *http.Request) {
 		v, err := projects.Thread(r.Context(), r.PathValue("id"))
 		a.reply(w, v, err, 200)
 	})
-	mux.HandleFunc("POST /api/threads/{id}/posts", func(w http.ResponseWriter, r *http.Request) {
+	userRoute("POST /api/threads/{id}/posts", func(w http.ResponseWriter, r *http.Request) {
 		var input project.CreatePostInput
 		if !decodeBody(w, r, &input) {
 			return
@@ -94,7 +102,7 @@ func newHandler(projects *project.Service, hub *Hub, static fs.FS) http.Handler 
 		v, err := projects.CreatePost(r.Context(), r.PathValue("id"), input)
 		a.reply(w, v, err, 201)
 	})
-	mux.HandleFunc("POST /api/threads/{id}/workspace/retry", func(w http.ResponseWriter, r *http.Request) {
+	userRoute("POST /api/threads/{id}/workspace/retry", func(w http.ResponseWriter, r *http.Request) {
 		var input project.RetryWorkspaceInput
 		if !decodeBody(w, r, &input) {
 			return
@@ -102,7 +110,7 @@ func newHandler(projects *project.Service, hub *Hub, static fs.FS) http.Handler 
 		v, err := projects.RetryWorkspace(r.Context(), r.PathValue("id"), input)
 		a.reply(w, v, err, 200)
 	})
-	mux.HandleFunc("POST /api/threads/{id}/works/{workId}/cancel", func(w http.ResponseWriter, r *http.Request) {
+	userRoute("POST /api/threads/{id}/works/{workId}/cancel", func(w http.ResponseWriter, r *http.Request) {
 		var input struct{}
 		if !decodeBody(w, r, &input) {
 			return
@@ -110,8 +118,7 @@ func newHandler(projects *project.Service, hub *Hub, static fs.FS) http.Handler 
 		work, err := projects.CancelQueuedWork(r.Context(), r.PathValue("id"), r.PathValue("workId"))
 		a.reply(w, work, err, 200)
 	})
-	mux.HandleFunc("POST /api/nodes/enroll", a.enrollNode)
-	mux.HandleFunc("POST /api/threads/{id}/works/{workId}/stop", func(w http.ResponseWriter, r *http.Request) {
+	userRoute("POST /api/threads/{id}/works/{workId}/stop", func(w http.ResponseWriter, r *http.Request) {
 		var input struct{}
 		if !decodeBody(w, r, &input) {
 			return
@@ -119,6 +126,8 @@ func newHandler(projects *project.Service, hub *Hub, static fs.FS) http.Handler 
 		work, err := projects.StopWork(r.Context(), r.PathValue("id"), r.PathValue("workId"))
 		a.reply(w, work, err, 200)
 	})
+	mux.HandleFunc("POST /api/nodes/enroll", a.enrollNode)
+	mux.HandleFunc("GET /api/nodes/projects", a.nodeProjects)
 	mux.HandleFunc("GET /ws/amadeusd", a.serveExecution)
 	mux.HandleFunc("GET /api/", func(w http.ResponseWriter, r *http.Request) { writeError(w, 404, "not_found", "API 不存在") })
 	mux.Handle("GET /", http.FileServerFS(static))
@@ -184,6 +193,22 @@ func (a *API) engines() []engineView {
 	return views
 }
 
+func (a *API) authenticateNode(r *http.Request) (string, bool) {
+	nodeID := r.Header.Get("X-Amadeus-Node")
+	token, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+	return nodeID, ok && a.projects.AuthenticateNode(r.Context(), nodeID, token)
+}
+
+func (a *API) nodeProjects(w http.ResponseWriter, r *http.Request) {
+	nodeID, ok := a.authenticateNode(r)
+	if !ok {
+		writeError(w, 401, "unauthorized_node", "需要有效的节点登记凭据")
+		return
+	}
+	projects, err := a.projects.NodeProjects(r.Context(), nodeID)
+	a.reply(w, projects, err, 200)
+}
+
 func (a *API) enrollNode(w http.ResponseWriter, r *http.Request) {
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil || !net.ParseIP(host).IsLoopback() {
@@ -219,6 +244,8 @@ func (a *API) reply(w http.ResponseWriter, value any, err error, status int) {
 		if errors.As(err, &business) {
 			status := 400
 			switch business.Code {
+			case "unauthorized":
+				status = 401
 			case "not_found":
 				status = 404
 			case "conflict":

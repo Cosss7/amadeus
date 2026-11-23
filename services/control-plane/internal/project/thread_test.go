@@ -1,7 +1,6 @@
 package project
 
 import (
-	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -15,7 +14,7 @@ import (
 
 func threadProject(t *testing.T, s *Service) Project {
 	t.Helper()
-	project, err := s.CreateProject(context.Background(), ProjectInput{Name: "Project A", Repository: "/repo", NodeID: "offline"})
+	project, err := s.CreateProject(testUserContext(), ProjectInput{Name: "Project A", Repository: "/repo", NodeID: "offline"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -35,7 +34,7 @@ func requireCode(t *testing.T, err error, code string) {
 }
 
 func TestThreadCreationAndPostingAreDurableAndIdempotent(t *testing.T) {
-	ctx := context.Background()
+	ctx := testUserContext()
 	filename := filepath.Join(t.TempDir(), "thread.db")
 	s := testStore(t, filename)
 	project := threadProject(t, s)
@@ -44,7 +43,7 @@ func TestThreadCreationAndPostingAreDurableAndIdempotent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if detail.Thread.ProjectID != project.ID || detail.Thread.Title != input.Title || detail.Project != project || len(detail.Posts) != 1 || detail.Posts[0].Body != input.Body || detail.Posts[0].Sequence != 1 || detail.Posts[0].Author != (Author{Kind: "user", ID: "local", Name: "你"}) {
+	if detail.Thread.ProjectID != project.ID || detail.Thread.Title != input.Title || detail.Project != project || len(detail.Posts) != 1 || detail.Posts[0].Body != input.Body || detail.Posts[0].Sequence != 1 || detail.Posts[0].Author != (Author{Kind: "user", ID: testUser.ID, Name: testUser.DisplayName}) {
 		t.Fatal(detail)
 	}
 	again, err := s.CreateThread(ctx, input)
@@ -98,7 +97,7 @@ func TestThreadCreationAndPostingAreDurableAndIdempotent(t *testing.T) {
 }
 
 func TestRejectedThreadAndPostDoNotReserveClientID(t *testing.T) {
-	ctx := context.Background()
+	ctx := testUserContext()
 	s := testStore(t, ":memory:")
 	project := threadProject(t, s)
 	valid := threadInput(project, "create")
@@ -140,7 +139,7 @@ func TestRejectedThreadAndPostDoNotReserveClientID(t *testing.T) {
 }
 
 func TestFirstPostFailureRollsBackThreadAndAllowsRetry(t *testing.T) {
-	ctx := context.Background()
+	ctx := testUserContext()
 	s := testStore(t, ":memory:")
 	project := threadProject(t, s)
 	if _, err := s.db.Exec("create trigger reject_post before insert on post begin select raise(abort,'injected write failure'); end"); err != nil {
@@ -166,7 +165,7 @@ func TestFirstPostFailureRollsBackThreadAndAllowsRetry(t *testing.T) {
 }
 
 func TestConcurrentPostsHaveOneDurableResultPerOperation(t *testing.T) {
-	ctx := context.Background()
+	ctx := testUserContext()
 	s := testStore(t, ":memory:")
 	project := threadProject(t, s)
 	detail, err := s.CreateThread(ctx, threadInput(project, "create"))
@@ -216,7 +215,7 @@ func TestConcurrentPostsHaveOneDurableResultPerOperation(t *testing.T) {
 }
 
 func TestConcurrentConflictingOperationsHaveOnlyOneWinner(t *testing.T) {
-	ctx := context.Background()
+	ctx := testUserContext()
 	s := testStore(t, ":memory:")
 	project := threadProject(t, s)
 	const callers = 8
@@ -272,7 +271,7 @@ func TestConcurrentConflictingOperationsHaveOnlyOneWinner(t *testing.T) {
 }
 
 func TestThreadReadsDoNotWriteAndListTiesFollowPublicationOrder(t *testing.T) {
-	ctx := context.Background()
+	ctx := testUserContext()
 	s := testStore(t, ":memory:")
 	project := threadProject(t, s)
 	first, err := s.CreateThread(ctx, threadInput(project, "first"))
@@ -343,7 +342,7 @@ func TestPreviousSchemaIsRejectedWithoutMigration(t *testing.T) {
 
 func TestThreadModelUsesExpectedJSONFields(t *testing.T) {
 	s := testStore(t, ":memory:")
-	detail, err := s.CreateThread(context.Background(), threadInput(threadProject(t, s), "create"))
+	detail, err := s.CreateThread(testUserContext(), threadInput(threadProject(t, s), "create"))
 	if err != nil {
 		t.Fatal(err)
 	}

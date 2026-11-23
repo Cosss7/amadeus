@@ -6,6 +6,7 @@ import { createServer } from 'node:net';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { openSession, provisionAccount } from '../session-fixture.ts';
 
 const root = fileURLToPath(new URL('../..', import.meta.url));
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -76,6 +77,7 @@ export async function runBrowserRegression(check) {
   let chrome;
   let failure;
   let base;
+  let cookie;
   let nodeStarts = 0;
 
   const launch = (label, executable, args, managed = false) => {
@@ -129,11 +131,12 @@ export async function runBrowserRegression(check) {
     throw new Error(`Timed out waiting for ${label}.`);
   };
   const request = async (base, endpoint, body) => {
+    const headers = new Headers({ cookie });
+    if (body !== undefined) headers.set('content-type', 'application/json');
     const response = await fetch(base + endpoint, {
+      headers,
       signal: AbortSignal.timeout(3000),
-      ...(body === undefined
-        ? {}
-        : { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }),
+      ...(body === undefined ? {} : { method: 'POST', body: JSON.stringify(body) }),
     });
     assert.ok(response.ok, `${endpoint}: HTTP ${response.status} ${await response.clone().text()}`);
     return response.json();
@@ -169,13 +172,8 @@ export async function runBrowserRegression(check) {
   try {
     const address = '127.0.0.1:' + (await freePort());
     base = 'http://' + address;
-    control = launch('control-plane', controlBinary, [
-      '-resolved',
-      '-addr',
-      address,
-      '-db',
-      path.join(directory, 'control.db'),
-    ]);
+    const database = path.join(directory, 'control.db');
+    control = launch('control-plane', controlBinary, ['-resolved', '-addr', address, '-db', database]);
     await wait(async () => {
       try {
         const response = await fetch(base + '/health', { signal: AbortSignal.timeout(700) });
@@ -185,6 +183,9 @@ export async function runBrowserRegression(check) {
         return false;
       }
     }, 'control plane health');
+    const alice = provisionAccount(controlBinary, root, database, 'alice', 'Alice');
+    const bob = provisionAccount(controlBinary, root, database, 'bob', 'Bob');
+    ({ cookie } = await openSession(base, alice));
     const nodeId = 'browser-' + randomUUID();
     const token = randomBytes(32).toString('hex');
     await request(base, '/api/nodes/enroll', { nodeId, name: 'Browser regression', token });
@@ -288,34 +289,99 @@ export async function runBrowserRegression(check) {
         });
         socket.send(JSON.stringify({ id, method, params, ...(sessionId ? { sessionId } : {}) }));
       });
-    const { targetId } = await cdp('Target.createTarget', { url: 'about:blank' });
-    const { sessionId } = await cdp('Target.attachToTarget', { targetId, flatten: true });
-    command = (method, params) => cdp(method, params, sessionId);
-    await command('Runtime.enable');
-    await command('Page.enable');
+    const createPage = async (browserContextId) => {
+      const { targetId } = await cdp('Target.createTarget', {
+        url: 'about:blank',
+        ...(browserContextId ? { browserContextId } : {}),
+      });
+      const { sessionId } = await cdp('Target.attachToTarget', { targetId, flatten: true });
+      const call = (method, params) => cdp(method, params, sessionId);
+      await call('Runtime.enable');
+      await call('Page.enable');
+      const read = async (expression) => {
+        const result = await call('Runtime.evaluate', {
+          expression,
+          awaitPromise: true,
+          returnByValue: true,
+          userGesture: true,
+        });
+        if (result.exceptionDetails)
+          throw new Error(result.exceptionDetails.exception?.description || result.exceptionDetails.text);
+        return result.result.value;
+      };
+      const fill = async (selector, value) => {
+        await read(
+          `document.querySelector(${JSON.stringify(selector)}).focus(); document.querySelector(${JSON.stringify(selector)}).select()`,
+        );
+        await call('Input.insertText', { text: value });
+      };
+      return { command: call, evaluate: read, fill };
+    };
+    const primary = await createPage();
+    ({ command, evaluate } = primary);
     await command('Emulation.setDeviceMetricsOverride', {
       width: 375,
       height: 812,
       mobile: true,
       deviceScaleFactor: 1,
     });
-    evaluate = async (expression) => {
-      const result = await command('Runtime.evaluate', {
-        expression,
-        awaitPromise: true,
-        returnByValue: true,
-        userGesture: true,
-      });
-      if (result.exceptionDetails)
-        throw new Error(result.exceptionDetails.exception?.description || result.exceptionDetails.text);
-      return result.result.value;
+    const username = 'input[autocomplete="username"]';
+    const password = 'input[autocomplete="current-password"]';
+    const showLogin = (page) =>
+      wait(() => page.evaluate(`Boolean(document.querySelector(${JSON.stringify(username)}))`), 'login form');
+    const submitLogin = async (page, account) => {
+      await showLogin(page);
+      await page.fill(username, account.login);
+      await page.fill(password, account.password);
+      await page.evaluate(`document.querySelector(${JSON.stringify(username)}).form.requestSubmit()`);
     };
-    const fill = async (selector, text) => {
-      await evaluate(
-        `document.querySelector(${JSON.stringify(selector)}).focus(); document.querySelector(${JSON.stringify(selector)}).select()`,
+    const sessionUser = (page) =>
+      page.evaluate(`fetch('/api/session').then(async response => response.ok ? response.json() : null)`);
+    const waitForAccount = async (page, { userId, displayName }) => {
+      await wait(
+        () =>
+          page.evaluate(`document.querySelector('.app-header')?.textContent.includes(${JSON.stringify(displayName)})`),
+        `workspace for ${displayName}`,
       );
-      await command('Input.insertText', { text });
+      assert.deepEqual(await sessionUser(page), { userId, displayName });
     };
+    await command('Page.navigate', { url: base });
+    await submitLogin(primary, alice);
+    await waitForAccount(primary, alice);
+
+    const { browserContextId } = await cdp('Target.createBrowserContext');
+    try {
+      const secondary = await createPage(browserContextId);
+      await secondary.command('Page.navigate', { url: base });
+      await submitLogin(secondary, { ...bob, password: 'incorrect' });
+      await wait(
+        () => secondary.evaluate(`document.body.innerText.includes('登录名或密码错误')`),
+        'invalid password message',
+      );
+      assert.equal(await sessionUser(secondary), null);
+      await submitLogin(secondary, bob);
+      await waitForAccount(secondary, bob);
+      assert.deepEqual(await sessionUser(primary), { userId: alice.userId, displayName: alice.displayName });
+      assert.notEqual(alice.userId, bob.userId);
+      await primary.evaluate(
+        `[...document.querySelectorAll('button')].find(button => button.textContent.trim() === '退出').click()`,
+      );
+      await showLogin(primary);
+      assert.equal(await sessionUser(primary), null);
+      await waitForAccount(secondary, bob);
+      await submitLogin(primary, alice);
+      await waitForAccount(primary, alice);
+      assert.equal(
+        await secondary.evaluate(`fetch('/api/session', { method: 'DELETE' }).then(response => response.status)`),
+        200,
+      );
+      await showLogin(secondary);
+      await waitForAccount(primary, alice);
+      results.push({ name: 'independent login and logout in two browser sessions' });
+      console.log('PASS browser: independent login and logout in two browser sessions');
+    } finally {
+      await cdp('Target.disposeBrowserContext', { browserContextId });
+    }
     const browser = {
       root,
       directory,
@@ -323,10 +389,11 @@ export async function runBrowserRegression(check) {
       repository,
       project,
       agents,
+      user: { userId: alice.userId, displayName: alice.displayName },
       request: (endpoint, body) => request(base, endpoint, body),
       command,
       evaluate,
-      fill,
+      fill: primary.fill,
       wait,
       screenshot,
       delay,

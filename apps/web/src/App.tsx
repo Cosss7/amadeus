@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { api, type AgentView, type EngineView, type ProjectView, type StateView } from './api.ts';
+import type { AgentView, EngineView, ProjectView, SessionView, StateView, WorkspaceAPI } from './api.ts';
 import { ThreadPages } from './Threads.tsx';
 import { currentRoute, type Route } from './thread-route.ts';
 
@@ -20,7 +20,15 @@ function Environment({ engine }: { engine: EngineView | undefined }) {
   );
 }
 
-function AgentForm({ engines, onCreated }: { engines: EngineView[]; onCreated: (agent: AgentView) => void }) {
+function AgentForm({
+  api,
+  engines,
+  onCreated,
+}: {
+  api: WorkspaceAPI;
+  engines: EngineView[];
+  onCreated: (agent: AgentView) => void;
+}) {
   const initialEngine = engines.find((engine) => engine.id === 'dsh') ?? engines[0];
   const [engineId, setEngineId] = useState(initialEngine?.id ?? '');
   const [name, setName] = useState(initialEngine?.defaultName ?? '');
@@ -164,7 +172,15 @@ function AgentForm({ engines, onCreated }: { engines: EngineView[]; onCreated: (
   );
 }
 
-function ProjectForm({ state, onCreated }: { state: StateView; onCreated: (project: ProjectView) => void }) {
+function ProjectForm({
+  api,
+  state,
+  onCreated,
+}: {
+  api: WorkspaceAPI;
+  state: StateView;
+  onCreated: (project: ProjectView) => void;
+}) {
   const [name, setName] = useState('');
   const [repository, setRepository] = useState('');
   const [nodeId, setNodeId] = useState('');
@@ -337,7 +353,19 @@ function Agents({ agents, engines }: { agents: AgentView[]; engines: EngineView[
   );
 }
 
-export function App() {
+export function App({
+  api,
+  account,
+  logout,
+  signingOut,
+  logoutError,
+}: {
+  api: WorkspaceAPI;
+  account: SessionView;
+  logout: () => void;
+  signingOut: boolean;
+  logoutError: string;
+}) {
   const [route, setRoute] = useState<Route>(currentRoute);
   const [directory, setDirectory] = useState<Directory | null>(null);
   const [connectionError, setConnectionError] = useState('');
@@ -385,7 +413,7 @@ export function App() {
       clearInterval(timer);
       controller?.abort();
     };
-  }, []);
+  }, [api]);
 
   const agentCreated = (agent: AgentView) => {
     revision.current++;
@@ -427,17 +455,31 @@ export function App() {
             Agent
           </a>
         </nav>
-        <span className={`connection ${connectionError ? 'error' : ''}`}>
-          {connectionError ? '连接中断' : directory ? '已连接' : '连接中…'}
-        </span>
+        <div className="account-controls">
+          <span className={`connection ${connectionError ? 'error' : ''}`}>
+            {connectionError ? '连接中断' : directory ? '已连接' : '连接中…'}
+          </span>
+          <span id="account-display-name" className="account-name">
+            {account.displayName}
+          </span>
+          <button id="logout-button" type="button" disabled={signingOut} onClick={logout}>
+            {signingOut ? '退出中…' : '退出'}
+          </button>
+        </div>
       </header>
       <main>
+        {logoutError && (
+          <p className="error connection-error" role="alert">
+            {logoutError}
+          </p>
+        )}
         {connectionError && (
           <p className="error connection-error" role="alert">
             {connectionError}
           </p>
         )}
         <ThreadPages
+          api={api}
           route={route}
           projects={directory?.state.projects ?? []}
           agents={directory?.agents ?? []}
@@ -460,9 +502,9 @@ export function App() {
                   )}
                 </section>
                 {settingsPage === 'projects' ? (
-                  <ProjectForm state={directory.state} onCreated={projectCreated} />
+                  <ProjectForm api={api} state={directory.state} onCreated={projectCreated} />
                 ) : (
-                  <AgentForm engines={directory.engines} onCreated={agentCreated} />
+                  <AgentForm api={api} engines={directory.engines} onCreated={agentCreated} />
                 )}
               </div>
             )}

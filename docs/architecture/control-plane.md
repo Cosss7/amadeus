@@ -6,6 +6,7 @@
 
 | 维护任务 | 阅读入口 |
 |---|---|
+| 修改账号、登录或用户 HTTP 认证 | [账号与登录会话](control-plane/accounts.md) |
 | 修改注册配置、命名约束或引擎可用性 | [Agent 注册](agent-registration.md) |
 | 修改 Thread 创建、发帖、提及或参与者绑定 | [Thread、Post 与参与者](control-plane/thread-posts.md) |
 | 修改项目执行位置、节点身份或授权交接 | [项目与执行节点绑定](control-plane/project-node-binding.md) |
@@ -14,8 +15,8 @@
 
 ## 数据与事务
 
-SQLite 启用 WAL、外键和 busy timeout，单连接顺序处理事务。控制面数据库使用 application_id=AMAD、user_version=10，仅接受空库或当前格式。索引用的关联字段与完整 JSON body 同事务保存。具体记录与约束从各主题进入，表定义见 [控制面存储](../../services/control-plane/internal/project/store.go)。
+SQLite 启用 WAL、外键和 busy timeout，单连接顺序处理事务。控制面数据库使用 application_id=AMAD、user_version=11，仅接受空库或当前格式。索引用的关联字段与完整 JSON body 同事务保存。具体记录与约束从各主题进入，表定义见 [控制面存储](../../services/control-plane/internal/project/store.go)。
 
 ## HTTP API
 
-业务入口及其写入保证由上面的主题文档维护。写请求拒绝未知字段、非对象和多个 JSON 值，正文上限 1 MiB。错误格式为 `{error:{code,message}}`，区分参数错误、名称或状态冲突、记录不存在及内部错误。[HTTP 路由与解码](../../services/control-plane/api.go)
+Web 业务入口需要有效的[登录会话](control-plane/accounts.md#会话与请求身份)。写请求拒绝未知字段、非对象和多个 JSON 值，正文上限 1 MiB。错误格式为 `{error:{code,message}}`，区分未认证、参数错误、名称或状态冲突、记录不存在及内部错误。[HTTP 路由与解码](../../services/control-plane/api.go)

@@ -2,7 +2,7 @@
 
 类型：技术需求
 
-支持[同一实例中的两人协作](2026-11-20-multi-user-collaboration.md)，依赖[账号与登录](2026-11-20-multi-user-accounts.md)提供请求用户身份。
+支持[同一实例中的两人协作](2026-11-20-multi-user-collaboration.md)，依赖[账号与登录](../implemented/2026-11-20-multi-user-accounts.md)提供请求用户身份。
 
 ## 解决的问题
 

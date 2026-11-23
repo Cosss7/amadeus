@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /** Starts the Go control plane and the owner's locally authorized Go amadeusd. */
-import { spawn, type ChildProcess } from 'node:child_process';
+import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -13,6 +13,7 @@ const ROOT = fileURLToPath(new URL('../../..', import.meta.url));
 const EXE = process.platform === 'win32' ? '.exe' : '';
 const BIN = path.join(ROOT, '.build', `control-plane${EXE}`);
 const AMADEUSD = path.join(ROOT, '.build', `amadeusd${EXE}`);
+const ACCOUNT_USAGE = 'Usage: amadeus account create --login LOGIN --display-name NAME [--config FILE] [--db FILE]';
 
 function serviceBase(addr: string): string {
   const port = addr.match(/:(\d+)$/)?.[1];
@@ -30,6 +31,38 @@ function parseDownArgs(argv: string[]): string {
   if (argv.length === 0) return serviceBase('127.0.0.1:7801');
   if (argv.length === 2 && argv[0] === '--addr' && argv[1]) return serviceBase(argv[1]);
   throw new Error('Usage: amadeus down [--addr 127.0.0.1:7801]');
+}
+
+function createAccount(argv: string[]): void {
+  const [action, ...options] = argv;
+  if (action === '--help' || (action === 'create' && options.length === 1 && options[0] === '--help')) {
+    console.log(ACCOUNT_USAGE);
+    return;
+  }
+  if (action !== 'create') throw new Error(ACCOUNT_USAGE);
+  const fields = new Map<string, string>();
+  for (let index = 0; index < options.length; index += 2) {
+    const option = options[index]!;
+    const value = options[index + 1];
+    if (
+      !['--login', '--display-name', '--config', '--db'].includes(option) ||
+      fields.has(option) ||
+      value === undefined
+    ) {
+      throw new Error(ACCOUNT_USAGE);
+    }
+    fields.set(option, value);
+  }
+  if (!fields.has('--login') || !fields.has('--display-name')) throw new Error(ACCOUNT_USAGE);
+  if (!existsSync(BIN)) throw new Error(`${BIN} is missing. Run pnpm build first.`);
+  const binary = runtimeExecutables(ROOT, [BIN])[0]!;
+  const args = [...fields].map(([option, value]) => `${option}=${value}`);
+  const result = spawnSync(binary, ['-create-account', ...args], {
+    stdio: ['ignore', 'inherit', 'inherit'],
+    windowsHide: true,
+  });
+  if (result.error) throw result.error;
+  process.exitCode = result.status ?? 1;
 }
 
 function childExited(child: ChildProcess): boolean {
@@ -51,6 +84,10 @@ async function waitForExit(child: ChildProcess, timeoutMs: number): Promise<bool
 }
 
 async function main(): Promise<void> {
+  if (process.argv[2] === 'account') {
+    createAccount(process.argv.slice(3));
+    return;
+  }
   if (process.argv[2] === 'down') {
     const base = parseDownArgs(process.argv.slice(3));
     const result = await stopInstance(ROOT, base);
@@ -61,7 +98,7 @@ async function main(): Promise<void> {
   }
   if (process.argv[2] !== 'up') {
     console.log(
-      'Usage: amadeus up [--config FILE] [--addr HOST:PORT] [--db FILE] [--node-db FILE] [--no-node] [--engine fake|dsh] [--work-dir DIR]\n       amadeus down [--addr HOST:PORT]',
+      'Usage: amadeus up [--config FILE] [--addr HOST:PORT] [--db FILE] [--node-db FILE] [--no-node] [--engine fake|dsh] [--work-dir DIR]\n       amadeus down [--addr HOST:PORT]\n       amadeus account create --login LOGIN --display-name NAME [--config FILE] [--db FILE]',
     );
     process.exit(process.argv[2] === undefined || process.argv[2] === '--help' ? 0 : 1);
   }
@@ -220,6 +257,7 @@ async function main(): Promise<void> {
           const grants = await synchronizeProjects(
             base,
             nodeConfig.nodeId,
+            nodeConfig.token,
             deployment.readAuthorization,
             authorization.signal,
           );

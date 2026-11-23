@@ -97,20 +97,23 @@ function authorizedRepository(repository: string, roots: string[]): boolean {
 export async function synchronizeProjects(
   base: string,
   nodeId: string,
+  token: string,
   getConfig: () => LocalNode,
   signal: AbortSignal,
 ): Promise<Authorization> {
   let config = getConfig();
   if (!config.autoProjects) return { roots: config.roots, projects: config.projects };
-  const response = await fetch(base + '/api/state', { signal: AbortSignal.any([signal, AbortSignal.timeout(3000)]) });
+  const response = await fetch(base + '/api/nodes/projects', {
+    headers: { Authorization: `Bearer ${token}`, 'X-Amadeus-Node': nodeId },
+    signal: AbortSignal.any([signal, AbortSignal.timeout(3000)]),
+  });
   if (!response.ok) throw new Error(`Project authorization synchronization failed (${response.status})`);
-  const state = (await response.json()) as { projects: Array<ProjectGrant & { nodeId: string }> };
+  const candidates = (await response.json()) as ProjectGrant[];
   signal.throwIfAborted();
   config = getConfig();
   if (!config.autoProjects) return { roots: config.roots, projects: config.projects };
-  const projects = state.projects
-    .filter((project) => project.nodeId === nodeId && authorizedRepository(project.repository, config.roots))
-    .map(({ id, repository }) => ({ id, repository }))
+  const projects = candidates
+    .filter((project) => authorizedRepository(project.repository, config.roots))
     .sort((left, right) => left.id.localeCompare(right.id));
   return { roots: config.roots, projects };
 }

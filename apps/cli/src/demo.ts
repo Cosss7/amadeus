@@ -5,7 +5,9 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
+import { openSession, provisionAccount } from '../../../scripts/session-fixture.ts';
 import { stopInstance } from './instance-control.ts';
+import { runtimeExecutables } from './runtime.ts';
 
 const root = fileURLToPath(new URL('../../..', import.meta.url));
 mkdirSync(path.join(root, '.build'), { recursive: true });
@@ -59,6 +61,7 @@ writeFileSync(configPath, '{}\n');
 const db = process.env.AMADEUS_CONTROL_DB || path.join(directory, 'control-plane.db');
 const port = process.env.AMADEUS_PORT || '7801';
 const base = `http://127.0.0.1:${port}`;
+let cookie: string;
 let log = '';
 let failure: Error | undefined;
 const child = spawn(
@@ -91,12 +94,12 @@ child.stderr.on('data', (data: Buffer) => {
   log += data.toString();
 });
 async function request(endpoint: string, body?: unknown): Promise<any> {
-  const response = await fetch(
-    base + endpoint,
-    body === undefined
-      ? {}
-      : { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) },
-  );
+  const headers = new Headers({ cookie });
+  if (body !== undefined) headers.set('content-type', 'application/json');
+  const response = await fetch(base + endpoint, {
+    headers,
+    ...(body === undefined ? {} : { method: 'POST', body: JSON.stringify(body) }),
+  });
   if (!response.ok) throw new Error(`${endpoint}: ${response.status} ${await response.text()}`);
   return await response.json();
 }
@@ -112,6 +115,19 @@ async function wait<T>(probe: () => Promise<T | undefined>): Promise<T> {
   }
 }
 try {
+  await wait(async () => {
+    try {
+      const health = await fetch(base + '/health', { signal: AbortSignal.timeout(700) });
+      await health.body?.cancel();
+      return health.ok || undefined;
+    } catch {
+      return undefined;
+    }
+  });
+  const extension = process.platform === 'win32' ? '.exe' : '';
+  const [controlBinary] = runtimeExecutables(root, [path.join(root, '.build', 'control-plane' + extension)]);
+  const account = provisionAccount(controlBinary!, root, db, 'demo-' + randomUUID(), '演示用户');
+  ({ cookie } = await openSession(base, account));
   await wait(async () => {
     try {
       return (await request('/api/state')).nodes.some((node: any) => node.ready) ? true : undefined;

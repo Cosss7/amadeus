@@ -6,10 +6,12 @@ import path from 'node:path';
 import type { TestContext } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { checkRuntimeNode, runtimeExecutables } from '../../apps/cli/src/runtime.ts';
+import { openSession, provisionAccount, type FixtureAccount } from '../../scripts/session-fixture.ts';
 
 export const ROOT = fileURLToPath(new URL('../..', import.meta.url));
 const EXE = process.platform === 'win32' ? '.exe' : '';
 const runtimeBinaries = new Map<string, string>();
+const cookies = new Map<string, string>();
 
 function binary(name: string): string {
   let executable = runtimeBinaries.get(name);
@@ -78,18 +80,33 @@ export async function waitFor<T>(
   }
 }
 
-export async function response(base: string, endpoint: string, body?: unknown, method = 'POST'): Promise<Response> {
-  return fetch(
-    base + endpoint,
-    body === undefined
-      ? { signal: AbortSignal.timeout(3000) }
-      : {
-          method,
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify(body),
-          signal: AbortSignal.timeout(3000),
-        },
+export async function waitForControl(base: string, process: RunningProcess): Promise<void> {
+  await waitFor(
+    async () => {
+      if (process.failure()) throw process.failure();
+      if (process.child.exitCode !== null) throw new Error(process.log());
+      try {
+        const response = await fetch(base + '/health', { signal: AbortSignal.timeout(1000) });
+        await response.body?.cancel();
+        return response.ok || undefined;
+      } catch {
+        return undefined;
+      }
+    },
+    () => 'Control plane did not start: ' + process.log(),
   );
+}
+
+export async function response(base: string, endpoint: string, body?: unknown, method = 'POST'): Promise<Response> {
+  const headers = new Headers();
+  const cookie = cookies.get(base);
+  if (cookie) headers.set('cookie', cookie);
+  if (body !== undefined) headers.set('content-type', 'application/json');
+  return fetch(base + endpoint, {
+    headers,
+    ...(body === undefined ? {} : { method, body: JSON.stringify(body) }),
+    signal: AbortSignal.timeout(3000),
+  });
 }
 
 export async function json<T>(base: string, endpoint: string, body?: unknown, method = 'POST'): Promise<T> {
@@ -98,11 +115,31 @@ export async function json<T>(base: string, endpoint: string, body?: unknown, me
   return result.json() as Promise<T>;
 }
 
+export function fixtureAccess(t: TestContext) {
+  const accounts = new Map<string, FixtureAccount>();
+  const bases = new Set<string>();
+  t.after(() => {
+    for (const base of bases) cookies.delete(base);
+  });
+  return async (base: string, database: string) => {
+    let account = accounts.get(database);
+    if (!account) {
+      account = provisionAccount(binary('control-plane'), ROOT, database, 'fixture', '验收用户');
+      accounts.set(database, account);
+    }
+    const { cookie, user } = await openSession(base, account);
+    cookies.set(base, cookie);
+    bases.add(base);
+    return user;
+  };
+}
+
 export function fixture(t: TestContext, label: string) {
   const parent = path.resolve(ROOT, '.build');
   mkdirSync(parent, { recursive: true });
   const directory = mkdtempSync(path.join(parent, label + '-'));
   const processes: RunningProcess[] = [];
+  const signIn = fixtureAccess(t);
   t.after(async () => {
     await Promise.all(processes.map(stop));
     assert.equal(path.dirname(path.resolve(directory)), parent);
@@ -142,26 +179,22 @@ export function fixture(t: TestContext, label: string) {
     processes.push(process);
     return process;
   };
+  const startAnonymousControl = async (port: number, filename = path.join(directory, 'control.db')) => {
+    const base = `http://127.0.0.1:${port}`;
+    const process = launch(binary('control-plane'), ['-resolved', '-addr', `127.0.0.1:${port}`, '-db', filename]);
+    await waitForControl(base, process);
+    return { ...process, base };
+  };
   return {
     directory,
     launch,
     binary,
+    signIn,
+    startAnonymousControl,
     async startControl(port: number, filename = path.join(directory, 'control.db')) {
-      const base = `http://127.0.0.1:${port}`;
-      const process = launch(binary('control-plane'), ['-resolved', '-addr', `127.0.0.1:${port}`, '-db', filename]);
-      await waitFor(
-        async () => {
-          if (process.failure()) throw process.failure();
-          if (process.child.exitCode !== null) throw new Error(process.log());
-          try {
-            return (await fetch(base + '/health', { signal: AbortSignal.timeout(1000) })).ok ? true : undefined;
-          } catch {
-            return undefined;
-          }
-        },
-        () => 'Control plane did not start: ' + process.log(),
-      );
-      return { ...process, base };
+      const control = await startAnonymousControl(port, filename);
+      const user = await signIn(control.base, filename);
+      return { ...control, user };
     },
   };
 }

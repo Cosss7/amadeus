@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent, type RefObject } from 'react';
 import Markdown from 'react-markdown';
 import {
-  api,
   type AgentView,
   type NodeView,
   type ParticipantView,
@@ -9,6 +8,7 @@ import {
   type ProjectView,
   type ThreadDetail,
   type ThreadSummary,
+  type WorkspaceAPI,
   type WorkspaceView,
   type WorkView,
 } from './api.ts';
@@ -272,7 +272,7 @@ function MentionPicker({
   );
 }
 
-function ThreadList() {
+function ThreadList({ api }: { api: WorkspaceAPI }) {
   const [threads, setThreads] = useState<ThreadSummary[] | null>(null);
   const [error, setError] = useState('');
   useEffect(() => {
@@ -306,7 +306,7 @@ function ThreadList() {
       clearInterval(timer);
       controller?.abort();
     };
-  }, []);
+  }, [api]);
 
   return (
     <div className="thread-container">
@@ -350,12 +350,14 @@ function ThreadList() {
 }
 
 function NewThread({
+  api,
   projects,
   agents,
   draft,
   updateDraft,
   onCreated,
 }: {
+  api: WorkspaceAPI;
   projects: ProjectView[];
   agents: AgentView[];
   draft: NewThreadDraft;
@@ -461,12 +463,14 @@ function NewThread({
 }
 
 function ThreadPage({
+  api,
   id,
   agents,
   nodes,
   draft,
   updateDraft,
 }: {
+  api: WorkspaceAPI;
   id: string;
   agents: AgentView[];
   nodes: NodeView[] | null;
@@ -521,7 +525,7 @@ function ThreadPage({
       clearInterval(timer);
       controller?.abort();
     };
-  }, [id]);
+  }, [api, id]);
 
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -708,11 +712,13 @@ function ThreadPage({
 }
 
 export function ThreadPages({
+  api,
   route,
   projects,
   agents,
   nodes,
 }: {
+  api: WorkspaceAPI;
   route: Route;
   projects: ProjectView[];
   agents: AgentView[];
@@ -720,16 +726,17 @@ export function ThreadPages({
 }) {
   const [newDraft, setNewDraft] = useState<NewThreadDraft>({ ...emptyThreadDraft });
   const [postDrafts, setPostDrafts] = useState<Record<string, PostDraft>>({});
-  if (route.kind === 'threads') return <ThreadList />;
+  if (route.kind === 'threads') return <ThreadList api={api} />;
   if (route.kind === 'newThread')
     return (
       <NewThread
+        api={api}
         projects={projects}
         agents={agents}
         draft={newDraft}
         updateDraft={setNewDraft}
         onCreated={(id) => {
-          if (currentRoute().kind === 'newThread') window.location.hash = threadURL(id);
+          if (!api.signal.aborted && currentRoute().kind === 'newThread') window.location.hash = threadURL(id);
         }}
       />
     );
@@ -737,6 +744,7 @@ export function ThreadPages({
     const id = route.id;
     return (
       <ThreadPage
+        api={api}
         key={id}
         id={id}
         agents={agents}

@@ -1,7 +1,6 @@
 package project
 
 import (
-	"context"
 	"path/filepath"
 	"reflect"
 	"sync"
@@ -12,11 +11,11 @@ import (
 
 func stopWork(t *testing.T, s *Service, run Run) WorkStop {
 	t.Helper()
-	work, err := s.StopWork(context.Background(), run.ThreadID, run.WorkID)
+	work, err := s.StopWork(testUserContext(), run.ThreadID, run.WorkID)
 	if err != nil || work.StopID == "" || work.CanStop {
 		t.Fatal(work, err)
 	}
-	stop, err := one[WorkStop](context.Background(), s.db, "select body from work_stop where id=?", work.StopID)
+	stop, err := one[WorkStop](testUserContext(), s.db, "select body from work_stop where id=?", work.StopID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -25,7 +24,7 @@ func stopWork(t *testing.T, s *Service, run Run) WorkStop {
 
 func sendStop(t *testing.T, s *Service, stop WorkStop) {
 	t.Helper()
-	if ready, err := s.MarkStopDispatched(context.Background(), stop.ID); err != nil || !ready {
+	if ready, err := s.MarkStopDispatched(testUserContext(), stop.ID); err != nil || !ready {
 		t.Fatal(ready, err)
 	}
 }
@@ -39,7 +38,7 @@ func stopReceipt(stop WorkStop, proof *p.StopEvidence) p.Receipt {
 }
 
 func TestStopUnsentReservationIsLocalAndCannotBeSentOrRequeued(t *testing.T) {
-	ctx := context.Background()
+	ctx := testUserContext()
 	s := testStore(t, ":memory:")
 	project, registration := executionProject(t, s)
 	detail := executionThread(t, s, project, "first")
@@ -74,7 +73,7 @@ func TestStopUnsentReservationIsLocalAndCannotBeSentOrRequeued(t *testing.T) {
 }
 
 func TestStopDecisionPersistsAndOnlyProofReleasesWithoutInventingResult(t *testing.T) {
-	ctx := context.Background()
+	ctx := testUserContext()
 	filename := filepath.Join(t.TempDir(), "stop.db")
 	s := testStore(t, filename)
 	project, registration := executionProject(t, s)
@@ -144,7 +143,7 @@ func TestStopDecisionPersistsAndOnlyProofReleasesWithoutInventingResult(t *testi
 func TestStopAndCompletedResultRetainRealPublicationInEitherOrder(t *testing.T) {
 	for _, resultFirst := range []bool{false, true} {
 		t.Run(map[bool]string{false: "stop-first", true: "result-first"}[resultFirst], func(t *testing.T) {
-			ctx := context.Background()
+			ctx := testUserContext()
 			s := testStore(t, ":memory:")
 			project, registration := executionProject(t, s)
 			detail := executionThread(t, s, project, "first")
@@ -186,7 +185,7 @@ func TestStopAndCompletedResultRetainRealPublicationInEitherOrder(t *testing.T) 
 func TestStopSuppressesCorrectionBeforeOrAfterNextRunIsClaimed(t *testing.T) {
 	for _, stage := range []string{"waiting", "unsent", "sent"} {
 		t.Run(stage, func(t *testing.T) {
-			ctx := context.Background()
+			ctx := testUserContext()
 			s := testStore(t, ":memory:")
 			project, registration := executionProject(t, s)
 			detail := executionThread(t, s, project, "first")
@@ -230,7 +229,7 @@ func TestStopSuppressesCorrectionBeforeOrAfterNextRunIsClaimed(t *testing.T) {
 }
 
 func TestFailedWorkCanStopOnlyWhileResourcesAreHeld(t *testing.T) {
-	ctx := context.Background()
+	ctx := testUserContext()
 	s := testStore(t, ":memory:")
 	project, registration := executionProject(t, s)
 	detail := executionThread(t, s, project, "first")
@@ -251,7 +250,7 @@ func TestFailedWorkCanStopOnlyWhileResourcesAreHeld(t *testing.T) {
 }
 
 func TestExplicitUncreatedSessionProofAllowsOriginalParticipantFirstUse(t *testing.T) {
-	ctx := context.Background()
+	ctx := testUserContext()
 	s := testStore(t, ":memory:")
 	project, registration := executionProject(t, s)
 	detail := executionThread(t, s, project, "first")
@@ -299,7 +298,7 @@ func TestExplicitUncreatedSessionProofAllowsOriginalParticipantFirstUse(t *testi
 func TestUncreatedSessionProofRejectsActualNativeEvidence(t *testing.T) {
 	for _, evidence := range []string{"opened-without-handle", "accepted", "active-tool"} {
 		t.Run(evidence, func(t *testing.T) {
-			ctx := context.Background()
+			ctx := testUserContext()
 			s := testStore(t, ":memory:")
 			project, registration := executionProject(t, s)
 			executionThread(t, s, project, "first")
@@ -327,7 +326,7 @@ func TestUncreatedSessionProofRejectsActualNativeEvidence(t *testing.T) {
 }
 
 func TestStopIntentAndProofAreTransactional(t *testing.T) {
-	ctx := context.Background()
+	ctx := testUserContext()
 	s := testStore(t, ":memory:")
 	project, registration := executionProject(t, s)
 	detail := executionThread(t, s, project, "first")
@@ -372,7 +371,7 @@ func TestStopIntentAndProofAreTransactional(t *testing.T) {
 
 func TestStopAndSendReservationHaveOneTransactionOrder(t *testing.T) {
 	for range 12 {
-		ctx := context.Background()
+		ctx := testUserContext()
 		s := testStore(t, ":memory:")
 		project, registration := executionProject(t, s)
 		executionThread(t, s, project, "first")
@@ -403,7 +402,7 @@ func TestStopAndSendReservationHaveOneTransactionOrder(t *testing.T) {
 
 func TestStopAndCorrectionClaimNeverLeaveAnotherInputEligible(t *testing.T) {
 	for range 8 {
-		ctx := context.Background()
+		ctx := testUserContext()
 		s := testStore(t, ":memory:")
 		project, registration := executionProject(t, s)
 		executionThread(t, s, project, "first")
