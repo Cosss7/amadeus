@@ -1,15 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import type {
-  AgentView,
-  EngineView,
-  NodeView,
-  ProjectMember,
-  ProjectView,
-  SessionView,
-  StateView,
-  WorkspaceAPI,
-} from './api.ts';
-import { NodeSettings, type NodeConfiguration } from './Nodes.tsx';
+import type { AgentView, EngineView, NodeView, ProjectView, SessionView, StateView, WorkspaceAPI } from './api.ts';
+import { NodeOptions, NodeSettings, type NodeConfiguration } from './Nodes.tsx';
+import { ProjectForm, Projects } from './Projects.tsx';
 import { ThreadPages } from './Threads.tsx';
 import { currentRoute, type Route } from './thread-route.ts';
 
@@ -21,11 +13,12 @@ interface Directory {
 
 const errorMessage = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
-function Environment({ engine }: { engine: EngineView | undefined }) {
-  const available = engine?.available ?? false;
+function Environment({ node, engineId }: { node: NodeView | undefined; engineId: string }) {
+  const engine = node?.engines.find((item) => item.id === engineId);
+  const available = node?.ready && engine?.available;
   return (
     <span className={`status ${available ? 'available' : ''}`}>
-      {available ? '可用' : engine?.reason || '引擎未登记'}
+      {available ? '可用' : !node?.online ? '节点离线' : engine?.diagnostic || '引擎不可用'}
     </span>
   );
 }
@@ -33,14 +26,17 @@ function Environment({ engine }: { engine: EngineView | undefined }) {
 function AgentForm({
   api,
   engines,
+  nodes,
   onCreated,
 }: {
   api: WorkspaceAPI;
   engines: EngineView[];
+  nodes: NodeView[];
   onCreated: (agent: AgentView) => void;
 }) {
   const initialEngine = engines.find((engine) => engine.id === 'dsh') ?? engines[0];
   const [engineId, setEngineId] = useState(initialEngine?.id ?? '');
+  const [nodeId, setNodeId] = useState('');
   const [name, setName] = useState(initialEngine?.defaultName ?? '');
   const [model, setModel] = useState('');
   const [reasoningEffort, setReasoningEffort] = useState('');
@@ -50,10 +46,11 @@ function AgentForm({
   const [notice, setNotice] = useState('');
   const submitting = useRef(false);
   const engine = engines.find((item) => item.id === engineId);
+  const selectedNode = nodes.find((item) => item.id === nodeId) ?? (nodes.length === 1 ? nodes[0] : undefined);
 
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (submitting.current) return;
+    if (submitting.current || !selectedNode) return;
     submitting.current = true;
     setSaving(true);
     setError('');
@@ -71,6 +68,7 @@ function AgentForm({
       const agent = await api.createAgent({
         name: name.trim(),
         engineId,
+        nodeId: selectedNode.id,
         ...(model.trim() ? { model: model.trim() } : {}),
         ...(Object.keys(options).length ? { options } : {}),
       });
@@ -92,6 +90,23 @@ function AgentForm({
     <form className="create-form" onSubmit={(event) => void submit(event)}>
       <h2>注册 Agent</h2>
       <fieldset disabled={saving}>
+        <label htmlFor="agent-node">节点</label>
+        <select
+          id="agent-node"
+          name="nodeId"
+          value={selectedNode?.id ?? ''}
+          required
+          disabled={nodes.length === 0}
+          onChange={(event) => setNodeId(event.target.value)}
+        >
+          {nodes.length !== 1 && <option value="">选择节点</option>}
+          <NodeOptions nodes={nodes} />
+        </select>
+        {nodes.length === 0 && (
+          <a className="field-status" href="#nodes">
+            先注册节点
+          </a>
+        )}
         <label htmlFor="agent-engine">引擎</label>
         <select
           id="agent-engine"
@@ -115,9 +130,11 @@ function AgentForm({
             </option>
           ))}
         </select>
-        <div className="field-status">
-          <Environment engine={engine} />
-        </div>
+        {selectedNode && (
+          <div className="field-status">
+            <Environment node={selectedNode} engineId={engineId} />
+          </div>
+        )}
         <label htmlFor="agent-name">注册名</label>
         <input
           id="agent-name"
@@ -164,7 +181,7 @@ function AgentForm({
             </>
           )}
         </details>
-        <button className="primary" type="submit">
+        <button className="primary" type="submit" disabled={nodes.length === 0}>
           {saving ? '保存中…' : '注册 Agent'}
         </button>
       </fieldset>
@@ -182,280 +199,7 @@ function AgentForm({
   );
 }
 
-function ProjectForm({
-  api,
-  state,
-  onCreated,
-}: {
-  api: WorkspaceAPI;
-  state: StateView;
-  onCreated: (project: ProjectView) => void;
-}) {
-  const [name, setName] = useState('');
-  const [remoteRepository, setRemoteRepository] = useState('');
-  const [repository, setRepository] = useState('');
-  const [nodeId, setNodeId] = useState('');
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState('');
-  const [notice, setNotice] = useState('');
-  const submitting = useRef(false);
-  const defaultNode = state.nodes.find((node) => node.id === state.defaultNodeId);
-
-  const submit = async (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    if (submitting.current) return;
-    submitting.current = true;
-    setSaving(true);
-    setError('');
-    setNotice('');
-    try {
-      const project = await api.createProject({
-        name: name.trim(),
-        ...(remoteRepository.trim() ? { remoteRepository: remoteRepository.trim() } : {}),
-        ...(repository.trim() ? { repository: repository.trim() } : {}),
-        ...(repository.trim() && nodeId.trim() ? { nodeId: nodeId.trim() } : {}),
-      });
-      onCreated(project);
-      setName('');
-      setRemoteRepository('');
-      setRepository('');
-      setNodeId('');
-      setNotice(`已创建 ${project.name}`);
-    } catch (cause) {
-      setError(errorMessage(cause));
-    } finally {
-      submitting.current = false;
-      setSaving(false);
-    }
-  };
-
-  return (
-    <form className="create-form" onSubmit={(event) => void submit(event)}>
-      <h2>新增项目</h2>
-      <fieldset disabled={saving}>
-        <label htmlFor="project-name">项目名称</label>
-        <input
-          id="project-name"
-          name="name"
-          value={name}
-          required
-          autoComplete="off"
-          onChange={(event) => setName(event.target.value)}
-        />
-        <label htmlFor="project-remote">远程仓库地址</label>
-        <input
-          id="project-remote"
-          name="remoteRepository"
-          value={remoteRepository}
-          placeholder="选填"
-          autoComplete="off"
-          spellCheck={false}
-          onChange={(event) => setRemoteRepository(event.target.value)}
-        />
-        <details>
-          <summary>本地执行</summary>
-          <label htmlFor="project-repository">本地 Git 仓库路径</label>
-          <input
-            id="project-repository"
-            name="repository"
-            value={repository}
-            autoComplete="off"
-            spellCheck={false}
-            onChange={(event) => setRepository(event.target.value)}
-          />
-          <label htmlFor="project-node">执行位置</label>
-          <input
-            id="project-node"
-            name="nodeId"
-            list="execution-nodes"
-            value={nodeId}
-            disabled={!repository.trim()}
-            placeholder={defaultNode ? `${defaultNode.name}（默认）` : '填写节点 ID'}
-            autoComplete="off"
-            spellCheck={false}
-            onChange={(event) => setNodeId(event.target.value)}
-          />
-          <datalist id="execution-nodes">
-            {state.nodes.map((node) => (
-              <option key={node.id} value={node.id}>
-                {node.name}
-              </option>
-            ))}
-          </datalist>
-        </details>
-        <button className="primary" type="submit">
-          {saving ? '保存中…' : '新增项目'}
-        </button>
-      </fieldset>
-      {error && (
-        <p className="error" role="alert">
-          {error}
-        </p>
-      )}
-      {notice && (
-        <p className="notice" role="status">
-          {notice}
-        </p>
-      )}
-    </form>
-  );
-}
-
-function ProjectMembers({ api, project, userId }: { api: WorkspaceAPI; project: ProjectView; userId: string }) {
-  const [members, setMembers] = useState<ProjectMember[] | null>(null);
-  const [login, setLogin] = useState('');
-  const [error, setError] = useState('');
-  const [saving, setSaving] = useState(false);
-  const submitting = useRef(false);
-  const projectId = project.id;
-  useEffect(() => {
-    const controller = new AbortController();
-    void api.projectMembers(projectId, AbortSignal.any([controller.signal, AbortSignal.timeout(10_000)])).then(
-      (result) => {
-        if (!controller.signal.aborted) setMembers(result);
-      },
-      (cause: unknown) => {
-        if (!controller.signal.aborted) setError(errorMessage(cause));
-      },
-    );
-    return () => controller.abort();
-  }, [api, projectId]);
-
-  const addMember = async (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    if (submitting.current || !login.trim()) return;
-    submitting.current = true;
-    setSaving(true);
-    setError('');
-    try {
-      const member = await api.addProjectMember(projectId, login.trim());
-      setMembers((current) =>
-        current?.some((item) => item.userId === member.userId) ? current : [...(current ?? []), member],
-      );
-      setLogin('');
-    } catch (cause) {
-      setError(errorMessage(cause));
-    } finally {
-      submitting.current = false;
-      setSaving(false);
-    }
-  };
-
-  return (
-    <section className="project-members" id="project-members" aria-labelledby="project-members-heading">
-      <h2 id="project-members-heading">{project.name}的成员</h2>
-      {members ? (
-        <>
-          <ul>
-            {members.map((member) => (
-              <li key={member.userId}>
-                {member.displayName} <span className="status">({member.login})</span>
-              </li>
-            ))}
-          </ul>
-          {userId === project.creatorId && (
-            <form onSubmit={(event) => void addMember(event)}>
-              <label htmlFor="project-member-login">成员登录名</label>
-              <div className="project-member-fields">
-                <input
-                  id="project-member-login"
-                  name="login"
-                  value={login}
-                  required
-                  disabled={saving}
-                  autoComplete="off"
-                  autoCapitalize="none"
-                  spellCheck={false}
-                  onChange={(event) => setLogin(event.target.value)}
-                />
-                <button type="submit" disabled={saving}>
-                  {saving ? '正在添加…' : '添加成员'}
-                </button>
-              </div>
-            </form>
-          )}
-        </>
-      ) : (
-        !error && <p role="status">正在读取成员…</p>
-      )}
-      {error && (
-        <p className="error" role="alert">
-          {error}
-        </p>
-      )}
-    </section>
-  );
-}
-
-function Projects({ api, state, userId }: { api: WorkspaceAPI; state: StateView; userId: string }) {
-  const [selectedId, setSelectedId] = useState<string | null>(null);
-  const selected = state.projects.find((project) => project.id === selectedId);
-  if (!state.projects.length) return <p className="empty">还没有项目</p>;
-  return (
-    <>
-      <div className="table-scroll">
-        <table className="projects-table">
-          <thead>
-            <tr>
-              <th>项目</th>
-              <th>Git 仓库</th>
-              <th>执行位置</th>
-            </tr>
-          </thead>
-          <tbody>
-            {state.projects.map((project) => {
-              const node = state.nodes.find((item) => item.id === project.nodeId);
-              const authorized = node?.projects.some(
-                (grant) => grant.id === project.id && grant.repository === project.repository,
-              );
-              const reason = !node?.online
-                ? '节点离线'
-                : !node.ready
-                  ? '等待登记'
-                  : !authorized
-                    ? '仓库未授权'
-                    : '已授权';
-              return (
-                <tr key={project.id}>
-                  <td className="name-cell">
-                    {project.name}
-                    <button
-                      type="button"
-                      className="project-members-toggle"
-                      aria-label={`${project.name}的成员`}
-                      aria-expanded={selected?.id === project.id}
-                      aria-controls={selected?.id === project.id ? 'project-members' : undefined}
-                      onClick={() => setSelectedId((current) => (current === project.id ? null : project.id))}
-                    >
-                      成员
-                    </button>
-                  </td>
-                  <td className="repository">
-                    {project.remoteRepository && <div>{project.remoteRepository}</div>}
-                    {project.repository && <div>{project.repository}</div>}
-                  </td>
-                  <td>
-                    {project.nodeId && (
-                      <>
-                        <span>{node?.name ?? project.nodeId}</span>
-                        <span className={`status line-status ${node?.ready && authorized ? 'available' : ''}`}>
-                          {reason}
-                        </span>
-                      </>
-                    )}
-                  </td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
-      </div>
-      {selected && <ProjectMembers key={selected.id} api={api} project={selected} userId={userId} />}
-    </>
-  );
-}
-
-function Agents({ agents, engines }: { agents: AgentView[]; engines: EngineView[] }) {
+function Agents({ agents, nodes }: { agents: AgentView[]; nodes: NodeView[] }) {
   if (!agents.length) return <p className="empty">还没有注册 Agent</p>;
   return (
     <div className="table-scroll">
@@ -469,23 +213,29 @@ function Agents({ agents, engines }: { agents: AgentView[]; engines: EngineView[
           </tr>
         </thead>
         <tbody>
-          {agents.map((agent) => (
-            <tr key={agent.id}>
-              <td className="name-cell">{agent.name}</td>
-              <td>{agent.engineId}</td>
-              <td>
-                <span>{agent.model || '引擎默认'}</span>
-                {Object.entries(agent.options ?? {}).map(([key, value]) => (
-                  <span className="option-value" key={key}>
-                    {key}: {String(value)}
-                  </span>
-                ))}
-              </td>
-              <td>
-                <Environment engine={engines.find((engine) => engine.id === agent.engineId)} />
-              </td>
-            </tr>
-          ))}
+          {agents.map((agent) => {
+            const node = nodes.find((item) => item.id === agent.nodeId);
+            return (
+              <tr key={agent.id}>
+                <td className="name-cell">{agent.name}</td>
+                <td>{agent.engineId}</td>
+                <td>
+                  <span>{agent.model || '引擎默认'}</span>
+                  {Object.entries(agent.options ?? {}).map(([key, value]) => (
+                    <span className="option-value" key={key}>
+                      {key}: {String(value)}
+                    </span>
+                  ))}
+                </td>
+                <td>
+                  <span>{node?.name ?? agent.nodeId}</span>
+                  <div>
+                    <Environment node={node} engineId={agent.engineId} />
+                  </div>
+                </td>
+              </tr>
+            );
+          })}
         </tbody>
       </table>
     </div>
@@ -674,13 +424,18 @@ export function App({
                   {settingsPage === 'projects' ? (
                     <Projects api={api} state={directory.state} userId={account.userId} />
                   ) : (
-                    <Agents agents={directory.agents} engines={directory.engines} />
+                    <Agents agents={directory.agents} nodes={directory.state.nodes} />
                   )}
                 </section>
                 {settingsPage === 'projects' ? (
                   <ProjectForm api={api} state={directory.state} onCreated={projectCreated} />
                 ) : (
-                  <AgentForm api={api} engines={directory.engines} onCreated={agentCreated} />
+                  <AgentForm
+                    api={api}
+                    engines={directory.engines}
+                    nodes={directory.state.nodes}
+                    onCreated={agentCreated}
+                  />
                 )}
               </div>
             )}

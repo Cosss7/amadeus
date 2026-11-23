@@ -24,8 +24,7 @@ func TestMessageRoundTrips(t *testing.T) {
 	r := result()
 	messages := []p.Message{
 		p.Register{NodeID: "node-1", Name: "laptop", Version: "dev", MaxConcurrent: 2,
-			Engines:  []p.EngineRegistration{{ID: "fake", Available: true, Capabilities: p.Capabilities{Interrupt: p.InterruptNone}}, {ID: "dsh", Diagnostic: "command is not configured", Capabilities: p.Capabilities{Interrupt: p.InterruptProcess}}},
-			Projects: []p.ProjectAuthorization{{ID: "project-1", Repository: "/work/amadeus"}}},
+			Engines: []p.EngineRegistration{{ID: "fake", Available: true, Capabilities: p.Capabilities{Interrupt: p.InterruptNone}}, {ID: "dsh", Diagnostic: "command is not configured", Capabilities: p.Capabilities{Interrupt: p.InterruptProcess}}}},
 		p.Heartbeat{NodeID: "node-1"},
 		p.Dispatch{CommandID: "command-1", Execution: execution(), Config: p.SessionConfig{EngineID: "fake", Cwd: "/work"}, Input: "work"},
 		p.Input{CommandID: "command-2", Execution: execution(), InstanceID: "instance-1", Text: "continue"},
@@ -87,9 +86,9 @@ func TestLanguageNeutralFlowFixture(t *testing.T) {
 }
 
 func TestDecodeRejectsMalformedOrUnsupportedFrames(t *testing.T) {
-	valid := `{"version":7,"id":"f","type":"heartbeat","payload":{"nodeId":"n"}}`
+	valid := `{"version":8,"id":"f","type":"heartbeat","payload":{"nodeId":"n"}}`
 	cases := map[string]string{
-		"future version":                `{"version":8,"id":"f","type":"heartbeat","payload":{"nodeId":"n"}}`,
+		"future version":                `{"version":9,"id":"f","type":"heartbeat","payload":{"nodeId":"n"}}`,
 		"previous tool version":         `{"version":6,"id":"f","type":"heartbeat","payload":{"nodeId":"n"}}`,
 		"previous execution version":    `{"version":5,"id":"f","type":"heartbeat","payload":{"nodeId":"n"}}`,
 		"previous workspace version":    `{"version":4,"id":"f","type":"heartbeat","payload":{"nodeId":"n"}}`,
@@ -97,13 +96,13 @@ func TestDecodeRejectsMalformedOrUnsupportedFrames(t *testing.T) {
 		"old version":                   `{"version":1,"id":"f","type":"heartbeat","payload":{"nodeId":"n"}}`,
 		"previous version":              `{"version":2,"id":"f","type":"heartbeat","payload":{"nodeId":"n"}}`,
 		"missing version":               `{"id":"f","type":"heartbeat","payload":{"nodeId":"n"}}`,
-		"business RPC":                  `{"version":7,"id":"f","type":"task.create","payload":{}}`,
-		"unknown envelope field":        `{"version":7,"id":"f","type":"heartbeat","payload":{"nodeId":"n"},"secret":true}`,
-		"unknown payload field":         `{"version":7,"id":"f","type":"heartbeat","payload":{"nodeId":"n","homeNodeId":"n"}}`,
-		"old agent registration":        `{"version":7,"id":"f","type":"register","payload":{"nodeId":"n","name":"node","version":"dev","maxConcurrent":1,"agents":[]}}`,
-		"null payload":                  `{"version":7,"id":"f","type":"heartbeat","payload":null}`,
-		"missing payload":               `{"version":7,"id":"f","type":"heartbeat"}`,
-		"missing identity":              `{"version":7,"type":"heartbeat","payload":{"nodeId":"n"}}`,
+		"business RPC":                  `{"version":8,"id":"f","type":"task.create","payload":{}}`,
+		"unknown envelope field":        `{"version":8,"id":"f","type":"heartbeat","payload":{"nodeId":"n"},"secret":true}`,
+		"unknown payload field":         `{"version":8,"id":"f","type":"heartbeat","payload":{"nodeId":"n","homeNodeId":"n"}}`,
+		"old agent registration":        `{"version":8,"id":"f","type":"register","payload":{"nodeId":"n","name":"node","version":"dev","maxConcurrent":1,"agents":[]}}`,
+		"null payload":                  `{"version":8,"id":"f","type":"heartbeat","payload":null}`,
+		"missing payload":               `{"version":8,"id":"f","type":"heartbeat"}`,
+		"missing identity":              `{"version":8,"type":"heartbeat","payload":{"nodeId":"n"}}`,
 		"trailing value":                valid + `{}`,
 		"array":                         `[]`,
 		"empty":                         ``,
@@ -164,8 +163,6 @@ func TestCrossIdentityAndStateValidation(t *testing.T) {
 		"running without instance":       p.ReconcileResponse{NodeID: "node-1", RequestID: "reconcile-1", Observations: []p.Observation{{Cursor: p.Cursor{Execution: execution()}, State: "running"}}},
 		"unproven terminal snapshot":     p.ReconcileResponse{NodeID: "node-1", RequestID: "reconcile-1", Observations: []p.Observation{{Cursor: p.Cursor{Execution: execution()}, State: "cancelled"}}},
 		"event with mixed payloads":      p.Event{Execution: execution(), InstanceID: "i", CommandID: "c", Seq: 1, OccurredAt: r.OccurredAt, Kind: p.MessageText, Text: "hi", Usage: &p.Usage{}},
-		"project without repository":     p.Register{NodeID: "n", Name: "n", Version: "dev", MaxConcurrent: 1, Projects: []p.ProjectAuthorization{{ID: "project"}}},
-		"duplicate project":              p.Register{NodeID: "n", Name: "n", Version: "dev", MaxConcurrent: 1, Projects: []p.ProjectAuthorization{{ID: "project", Repository: "/work/amadeus"}, {ID: "project", Repository: "/work/other"}}},
 	}
 	for name, message := range cases {
 		t.Run(name, func(t *testing.T) {

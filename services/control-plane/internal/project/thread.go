@@ -47,18 +47,9 @@ func (s *Service) CreateThread(ctx context.Context, input CreateThreadInput) (Th
 			return err
 		}
 		// Thread creation and ordinary posting have independent operation identities.
-		initiatorID := ""
-		if visibleProject(project, user.ID).Repository != "" {
-			initiatorID = user.ID
-		}
-		post, err := publishPost(ctx, tx, thread.ID, Author{Kind: "user", ID: user.ID, Name: user.DisplayName}, initiatorID, nil, input.Body)
+		_, err = publishPost(ctx, tx, thread.ID, Author{Kind: "user", ID: user.ID, Name: user.DisplayName}, user.ID, nil, input.Body)
 		if err != nil {
 			return err
-		}
-		if post.Work != nil {
-			if err := ensureWorkspace(ctx, tx, thread, project); err != nil {
-				return err
-			}
 		}
 		detail, err = threadDetail(ctx, tx, thread.ID, user.ID)
 		return err
@@ -98,8 +89,7 @@ func (s *Service) createAuthoredPost(ctx context.Context, threadID string, autho
 		if author.Kind == "agent" {
 			userID = thread.CreatorID
 		}
-		project, err := memberProject(ctx, tx, thread.ProjectID, userID)
-		if err != nil {
+		if _, err := memberProject(ctx, tx, thread.ProjectID, userID); err != nil {
 			return err
 		}
 		if author.Kind == "agent" {
@@ -129,14 +119,11 @@ func (s *Service) createAuthoredPost(ctx context.Context, threadID string, autho
 			return nil
 		}
 		initiatorID := ""
-		if userID == thread.CreatorID && visibleProject(project, userID).Repository != "" {
+		if userID == thread.CreatorID {
 			initiatorID = userID
 		}
 		post, err = publishPost(ctx, tx, threadID, author, initiatorID, input.ClientID, input.Body)
-		if err != nil || post.Work == nil {
-			return err
-		}
-		return ensureWorkspace(ctx, tx, thread, project)
+		return err
 	})
 	return post, err
 }
@@ -159,7 +146,11 @@ func publishPost(ctx context.Context, tx *sql.Tx, threadID string, author Author
 			return post, err
 		}
 		post.Mention = &mention
-		work := Work{ID: id("work"), ThreadID: threadID, PostID: post.ID, InitiatorID: initiatorID, ParticipantID: participant.ID, ParticipantName: participant.Name, SessionID: participant.SessionID, State: "queued", CreatedAt: now()}
+		session, err := one[Session](ctx, tx, "select body from session where id=?", participant.SessionID)
+		if err != nil {
+			return post, err
+		}
+		work := Work{ID: id("work"), ThreadID: threadID, PostID: post.ID, InitiatorID: initiatorID, ParticipantID: participant.ID, ParticipantName: participant.Name, SessionID: participant.SessionID, NodeID: session.NodeID, State: "queued", CreatedAt: now()}
 		if err := tx.QueryRowContext(ctx, "select coalesce(max(sequence),0)+1 from work where thread_id=?", threadID).Scan(&work.Sequence); err != nil {
 			return post, err
 		}
@@ -175,7 +166,10 @@ func publishPost(ctx context.Context, tx *sql.Tx, threadID string, author Author
 	}
 	if post.Work != nil {
 		work := post.Work
-		if err := save(ctx, tx, "insert into work(id,thread_id,post_id,participant_id,session_id,sequence,state,body) values(?,?,?,?,?,?,?,?)", work, work.ID, threadID, post.ID, work.ParticipantID, work.SessionID, work.Sequence, work.State); err != nil {
+		if err := save(ctx, tx, "insert into work(id,thread_id,post_id,participant_id,session_id,node_id,sequence,state,body) values(?,?,?,?,?,?,?,?,?)", work, work.ID, threadID, post.ID, work.ParticipantID, work.SessionID, work.NodeID, work.Sequence, work.State); err != nil {
+			return post, err
+		}
+		if err := ensureWorkspace(ctx, tx, threadID, work.NodeID); err != nil {
 			return post, err
 		}
 	}
@@ -230,6 +224,7 @@ func threadDetail(ctx context.Context, q queryer, threadID, userID string) (Thre
 		}
 		if userID != work.InitiatorID {
 			work.Failure = nil
+			work.NodeID = ""
 		}
 		byPost[work.PostID] = work
 	}
@@ -242,15 +237,15 @@ func threadDetail(ctx context.Context, q queryer, threadID, userID string) (Thre
 	if err != nil {
 		return detail, err
 	}
-	detail = ThreadDetail{Thread: thread, Project: visibleProject(project, userID), Posts: posts, Participants: participants}
-	if thread.CreatorID == userID && detail.Project.Repository != "" {
-		workspaces, err := many[Workspace](ctx, q, "select body from workspace where thread_id=?", threadID)
+	detail = ThreadDetail{Thread: thread, Project: project, Posts: posts, Participants: participants, Workspaces: []Workspace{}}
+	if thread.CreatorID == userID {
+		workspaces, err := many[Workspace](ctx, q, `select json_patch(workspace.body,json_object('locationFailure',json_extract(location.body,'$.failure')))
+ from workspace join project_directory_attempt location on location.command_id=workspace.location_command_id
+ where workspace.thread_id=? order by workspace.rowid`, threadID)
 		if err != nil {
 			return ThreadDetail{}, err
 		}
-		if len(workspaces) != 0 {
-			detail.Workspace = workspaces[0]
-		}
+		detail.Workspaces = workspaces
 	}
 	return detail, nil
 }

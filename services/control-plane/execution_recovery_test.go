@@ -100,7 +100,7 @@ func TestConnectionRecoveryRejectsStaleSnapshotsAndReplaysCommittedResults(t *te
 	if err := store.EnrollNode(ctx, "node", "Local", token); err != nil {
 		t.Fatal(err)
 	}
-	created, err := store.CreateProject(ctx, project.ProjectInput{Name: "A", Repository: "/repo"})
+	created, err := store.CreateProject(ctx, project.ProjectInput{Name: "A"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -111,14 +111,8 @@ func TestConnectionRecoveryRejectsStaleSnapshotsAndReplaysCommittedResults(t *te
 	if err != nil {
 		t.Fatal(err)
 	}
-	prepare := p.PrepareWorkspace{CommandID: thread.Workspace.CommandID, NodeID: "node", ProjectID: created.ID, WorkspaceID: thread.Thread.ID, Repository: "/repo"}
-	if _, err := store.MarkWorkspaceDispatched(ctx, prepare); err != nil {
-		t.Fatal(err)
-	}
-	if err := store.AcceptWorkspaceResult(ctx, "node", "prepared", p.WorkspacePrepared{CommandID: prepare.CommandID, NodeID: "node", ProjectID: created.ID, WorkspaceID: prepare.WorkspaceID, Repository: "/repo", State: "ready", Cwd: "/repo/.amadeus/worktree", BaseRevision: "revision"}); err != nil {
-		t.Fatal(err)
-	}
-	registration := p.Register{NodeID: "node", Name: "Local", Version: "test", MaxConcurrent: 1, Projects: []p.ProjectAuthorization{{ID: created.ID, Repository: "/repo"}}, Engines: []p.EngineRegistration{{ID: "fake", Available: true, Capabilities: p.Capabilities{Resume: true, Interrupt: p.InterruptTurn}}}}
+	prepareThreadFixture(t, ctx, store, thread, "/repo/.amadeus/worktree")
+	registration := p.Register{NodeID: "node", Name: "Local", Version: "test", MaxConcurrent: 1, Engines: []p.EngineRegistration{{ID: "fake", Available: true, Capabilities: p.Capabilities{Resume: true, Interrupt: p.InterruptTurn}}}}
 	connect := func() *recoveryWire {
 		t.Helper()
 		conn, _, err := websocket.Dial(ctx, strings.Replace(server.URL, "http", "ws", 1)+"/ws/amadeusd", &websocket.DialOptions{HTTPHeader: http.Header{"Authorization": {"Bearer " + token}, "X-Amadeus-Node": {"node"}}})

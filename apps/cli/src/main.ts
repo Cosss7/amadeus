@@ -6,7 +6,6 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { deploymentConfiguration } from './config.ts';
 import { startInstanceControl, stopInstance, type InstanceControl } from './instance-control.ts';
-import { synchronizeProjects } from './local-node.ts';
 import { checkRuntimeNode, runtimeExecutables } from './runtime.ts';
 
 const ROOT = fileURLToPath(new URL('../../..', import.meta.url));
@@ -149,16 +148,13 @@ async function main(): Promise<void> {
   }
   const children: ChildProcess[] = [];
   let nodeChild: ChildProcess | undefined;
-  const authorization = new AbortController();
   let stopping = false;
-  let synchronizing = false;
   let timer: ReturnType<typeof setInterval> | undefined;
   let instanceControl: InstanceControl | undefined;
   let stopPromise: Promise<void> | undefined;
   const stop = (code: number): Promise<void> => {
     if (stopPromise) return stopPromise;
     stopping = true;
-    authorization.abort();
     if (timer) clearInterval(timer);
     stopPromise = (async () => {
       if (nodeChild && !childExited(nodeChild)) {
@@ -219,7 +215,6 @@ async function main(): Promise<void> {
       ? {
           ...effective.node,
           url: base.replace(/^http/, 'ws') + '/ws/amadeusd',
-          projects: effective.node.autoProjects ? [] : effective.node.projects,
         }
       : undefined;
     const control = start(controlBinary, ['-resolved', '-addr', addr, '-db', database], 'Control Plane');
@@ -257,19 +252,11 @@ async function main(): Promise<void> {
         projects: nodeConfig.projects,
       });
       let lastAuthorizationError = '';
-      const synchronize = async () => {
-        if (synchronizing || stopping) return;
-        synchronizing = true;
+      const reloadAuthorization = () => {
+        if (stopping) return;
         try {
-          const grants = await synchronizeProjects(
-            base,
-            nodeConfig.nodeId,
-            nodeConfig.token,
-            deployment.readAuthorization,
-            authorization.signal,
-          );
-          if (stopping) return;
-          const message = JSON.stringify({ type: 'authorize', ...grants });
+          const { roots, projects } = deployment.readAuthorization();
+          const message = JSON.stringify({ type: 'authorize', roots, projects });
           if (message !== lastAuthorization) {
             node.stdin!.write(message + '\n');
             lastAuthorization = message;
@@ -280,12 +267,9 @@ async function main(): Promise<void> {
           if (!stopping && message !== lastAuthorizationError)
             console.error('[amadeus] Local project authorization: ' + message);
           lastAuthorizationError = message;
-        } finally {
-          synchronizing = false;
         }
       };
-      timer = setInterval(() => void synchronize(), 1500);
-      void synchronize();
+      timer = setInterval(reloadAuthorization, 1500);
     }
     console.log(
       `\nAmadeus: ${base}\nProject database: ${database}\nLocal amadeusd: ${nodeConfig ? nodeConfig.database : 'disabled'}\nConfiguration: ${deployment.filename}\nPress Ctrl+C to stop.\n`,

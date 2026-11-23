@@ -25,7 +25,7 @@ func TestExecutionConnectionPublishesOnceAndAdvancesFIFOAfterStop(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	configuredProject, err := store.CreateProject(ctx, project.ProjectInput{Name: "A", Repository: "/repo"})
+	configuredProject, err := store.CreateProject(ctx, project.ProjectInput{Name: "A"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -35,14 +35,7 @@ func TestExecutionConnectionPublishesOnceAndAdvancesFIFOAfterStop(t *testing.T) 
 		if err != nil {
 			t.Fatal(err)
 		}
-		request := p.PrepareWorkspace{CommandID: detail.Workspace.CommandID, NodeID: "node", ProjectID: configuredProject.ID, WorkspaceID: detail.Thread.ID, Repository: "/repo"}
-		if _, err := store.MarkWorkspaceDispatched(ctx, request); err != nil {
-			t.Fatal(err)
-		}
-		ready := p.WorkspacePrepared{CommandID: request.CommandID, NodeID: "node", ProjectID: request.ProjectID, WorkspaceID: request.WorkspaceID, Repository: request.Repository, State: "ready", Cwd: "/repo/worktree/" + detail.Thread.ID, BaseRevision: "revision"}
-		if err := store.AcceptWorkspaceResult(ctx, "node", "workspace-"+id, ready); err != nil {
-			t.Fatal(err)
-		}
+		prepareThreadFixture(t, ctx, store, detail, "/repo/worktree/"+detail.Thread.ID)
 		return detail
 	}
 	thread := create("first")
@@ -80,9 +73,9 @@ func TestExecutionConnectionPublishesOnceAndAdvancesFIFOAfterStop(t *testing.T) 
 			}
 		}
 	}
-	write("register", p.Register{NodeID: "node", Name: "Local", Version: "test", MaxConcurrent: 1, Projects: []p.ProjectAuthorization{{ID: configuredProject.ID, Repository: "/repo"}}, Engines: []p.EngineRegistration{{ID: "fake", Available: true, Capabilities: p.Capabilities{Resume: true, Interrupt: p.InterruptTurn}}}})
+	write("register", p.Register{NodeID: "node", Name: "Local", Version: "test", MaxConcurrent: 1, Engines: []p.EngineRegistration{{ID: "fake", Available: true, Capabilities: p.Capabilities{Resume: true, Interrupt: p.InterruptTurn}}}})
 	dispatch, ok := read().(*p.Dispatch)
-	if !ok || dispatch.Execution.AgentID != thread.Participants[0].ID || dispatch.Execution.SessionID != thread.Participants[0].SessionID || dispatch.Config.Model != configuration.Model || dispatch.Workspace == nil || dispatch.Workspace.ID != thread.Thread.ID || !strings.Contains(dispatch.Input, "排队期间补充背景") {
+	if !ok || dispatch.Execution.AgentID != thread.Participants[0].ID || dispatch.Execution.SessionID != thread.Participants[0].SessionID || dispatch.Config.Model != configuration.Model || dispatch.Workspace == nil || dispatch.Workspace.ID != thread.Workspaces[0].ID || !strings.Contains(dispatch.Input, "排队期间补充背景") {
 		t.Fatal("incorrect dispatch", dispatch)
 	}
 	if _, err := store.CreatePost(ctx, thread.Thread.ID, project.CreatePostInput{ClientID: "next", Body: "@" + thread.Participants[0].Name + " 第二项"}); err != nil {
@@ -125,7 +118,7 @@ func TestExecutionConnectionPublishesOnceAndAdvancesFIFOAfterStop(t *testing.T) 
 	if next == nil {
 		next, ok = read().(*p.Dispatch)
 	}
-	if next == nil || next.Workspace.ID != thread.Thread.ID || next.Execution.AgentID != dispatch.Execution.AgentID || next.Resume == nil || next.Resume.NativeID != result.Handle.NativeID {
+	if next == nil || next.Workspace.ID != thread.Workspaces[0].ID || next.Execution.AgentID != dispatch.Execution.AgentID || next.Resume == nil || next.Resume.NativeID != result.Handle.NativeID {
 		t.Fatal("confirmed stop did not release the next FIFO work", next)
 	}
 	saved, err = store.Run(ctx, dispatch.Execution.RunID)

@@ -5,7 +5,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { executionFixture, snapshot, work, type Detail } from './execution-fixture.ts';
 import { git, initializeRepository } from './git.ts';
-import { json, waitFor } from './helpers.ts';
+import { json } from './helpers.ts';
 
 test('同一注册配置跨两个项目执行，同项目再次邀请仍共享工作区但保持独立原生会话', async (t) => {
   const env = await executionFixture(t, 'reuse-registration');
@@ -15,22 +15,11 @@ test('同一注册配置跨两个项目执行，同项目再次邀请仍共享�
   const otherHead = initializeRepository(otherRepository);
   const otherProject = await json<{ id: string }>(env.control.base, '/api/projects', {
     name: '第二个执行项目',
-    repository: otherRepository,
-    nodeId: env.nodeId,
+    location: { nodeId: env.nodeId, path: otherRepository, useExistingRepository: true },
   });
   const first = await env.createThread('第一项目使用共享注册', '@shared 在第一个项目工作。');
   const firstWork = work(first.posts[0]!);
-  const node = await env.startNode([{ id: otherProject.id, repository: otherRepository }]);
-  await waitFor(async () => {
-    const state = await json<{
-      nodes: Array<{ id: string; projects: Array<{ id: string; repository: string }> }>;
-    }>(env.control.base, '/api/state');
-    const grants = state.nodes.find((item) => item.id === env.nodeId)?.projects;
-    return grants?.some((item) => item.id === env.project.id && item.repository === env.repository) &&
-      grants.some((item) => item.id === otherProject.id && item.repository === otherRepository)
-      ? true
-      : undefined;
-  }, 'both project repository grants on the real node');
+  const node = await env.startNode();
   const firstRun = await env.waitRun(
     firstWork.id,
     (run) => run.state === 'completed' && !run.nodeHeld && !run.threadHeld,
@@ -75,8 +64,8 @@ test('同一注册配置跨两个项目执行，同项目再次邀请仍共享�
   }
   const firstDetail = await env.detail(first.thread.id);
   const otherDetail = await env.detail(other.thread.id);
-  assert.equal(firstDetail.workspace.baseRevision, env.head);
-  assert.equal(otherDetail.workspace.baseRevision, otherHead);
+  assert.equal(firstDetail.workspaces[0]!.baseRevision, env.head);
+  assert.equal(otherDetail.workspaces[0]!.baseRevision, otherHead);
   assert.equal(firstDetail.participants.length, 2);
   assert.equal(otherDetail.participants.length, 1);
   assert.ok(firstDetail.participants.every((participant) => participant.name.startsWith('shared-')));
@@ -86,19 +75,18 @@ test('同一注册配置跨两个项目执行，同项目再次邀请仍共享�
   const attempts = [firstRun, otherRun, invitedRun];
   assert.equal(new Set(attempts.map((run) => run.dispatch.execution.sessionId)).size, 3);
   assert.equal(new Set(attempts.map((run) => run.result?.handle?.nativeId)).size, 3);
-  for (const [run, projectId, repository, threadId, detail] of [
-    [firstRun, env.project.id, env.repository, first.thread.id, firstDetail],
-    [invitedRun, env.project.id, env.repository, first.thread.id, firstDetail],
-    [otherRun, otherProject.id, otherRepository, other.thread.id, otherDetail],
+  for (const [run, projectId, repository, detail] of [
+    [firstRun, env.project.id, env.repository, firstDetail],
+    [invitedRun, env.project.id, env.repository, firstDetail],
+    [otherRun, otherProject.id, otherRepository, otherDetail],
   ] as const) {
     assert.equal(run.registeredAgentId, registered.id);
     assert.equal(run.dispatch.config.engineId, 'fake');
     assert.equal(run.dispatch.config.model, 'shared-registration-model');
     assert.equal(run.dispatch.config.cwd, repository);
     assert.equal(run.dispatch.execution.projectId, projectId);
-    assert.equal(run.dispatch.workspace.id, threadId);
+    assert.equal(run.dispatch.workspace.id, detail.workspaces[0]!.id);
     assert.equal(snapshot(run).project.id, projectId);
-    assert.equal(snapshot(run).project.repository, repository);
     assert.ok(run.result?.handle?.nativeId);
     const participant = detail.participants.find((item) => item.id === run.dispatch.execution.agentId)!;
     assert.equal(participant.registeredAgentId, registered.id);

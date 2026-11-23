@@ -7,7 +7,7 @@ import (
 	"strings"
 )
 
-const Version = 7
+const Version = 8
 
 // WorkspaceRequest selects a durable task workspace on the authorized repository.
 type WorkspaceRequest struct {
@@ -25,7 +25,8 @@ type Delivery struct {
 	WorkspaceID  string             `json:"workspaceId"`
 	Repository   string             `json:"repository"`
 	Cwd          string             `json:"cwd"`
-	BaseRevision string             `json:"baseRevision"`
+	BaseRevision string             `json:"baseRevision,omitempty"`
+	NonGit       bool               `json:"nonGit,omitempty"`
 	Diff         string             `json:"diff"`
 	Artifacts    []DeliveryArtifact `json:"artifacts"`
 	Diagnostic   string             `json:"diagnostic,omitempty"`
@@ -34,7 +35,14 @@ type Delivery struct {
 const MaxDeliveryBytes = 2 << 20
 
 func (d Delivery) Validate() error {
-	if err := required("workspaceId", d.WorkspaceID, "repository", d.Repository, "cwd", d.Cwd, "baseRevision", d.BaseRevision); err != nil {
+	if err := required("workspaceId", d.WorkspaceID, "repository", d.Repository, "cwd", d.Cwd); err != nil {
+		return err
+	}
+	if d.NonGit {
+		if d.BaseRevision != "" || d.Diff != "" {
+			return fmt.Errorf("non-Git delivery cannot claim a revision or diff")
+		}
+	} else if err := required("baseRevision", d.BaseRevision); err != nil {
 		return err
 	}
 	total := len(d.Diff)

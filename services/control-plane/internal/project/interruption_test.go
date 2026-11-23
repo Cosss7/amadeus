@@ -28,7 +28,7 @@ func TestQueuedCancellationWorksWithoutReadyWorkspaceOrOnlineNode(t *testing.T) 
 	}
 	loaded, _ := s.Thread(ctx, detail.Thread.ID)
 	after, _ := s.Session(ctx, detail.Participants[0].SessionID)
-	if len(loaded.Posts) != 1 || loaded.Posts[0].Body != detail.Posts[0].Body || loaded.Posts[0].Work.State != "cancelled" || !reflect.DeepEqual(detail.Participants, loaded.Participants) || !reflect.DeepEqual(detail.Workspace, loaded.Workspace) || !reflect.DeepEqual(before, after) {
+	if len(loaded.Posts) != 1 || loaded.Posts[0].Body != detail.Posts[0].Body || loaded.Posts[0].Work.State != "cancelled" || !reflect.DeepEqual(detail.Participants, loaded.Participants) || !reflect.DeepEqual(detail.Workspaces, loaded.Workspaces) || !reflect.DeepEqual(before, after) {
 		t.Fatal("cancellation changed collaboration or session", loaded, before, after)
 	}
 	if run, err := s.ClaimNextRun(ctx, registration); err != nil || run != nil {

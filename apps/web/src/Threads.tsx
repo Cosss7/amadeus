@@ -49,17 +49,20 @@ function newerWorkspace(current: WorkspaceView, incoming: WorkspaceView, retried
   const stage = { queued: 0, preparing: 1, ready: 2, failed: 2 };
   if (stage[incoming.state] !== stage[current.state])
     return stage[incoming.state] > stage[current.state] ? incoming : current;
-  return updatedAt(incoming) > updatedAt(current) ? incoming : current;
+  // Directory preparation can fail or be retried independently of the workspace.
+  return updatedAt(incoming) >= updatedAt(current) ? incoming : current;
 }
 
 function WorkspaceFeedback({
   workspace,
   nodes,
+  showNodeName,
   onRetry,
 }: {
   workspace: WorkspaceView;
   nodes: NodeView[] | null;
-  onRetry: (commandId: string) => Promise<void>;
+  showNodeName: boolean;
+  onRetry: (nodeId: string, commandId: string) => Promise<void>;
 }) {
   const [retrying, setRetrying] = useState(false);
   const [error, setError] = useState<{ commandId: string; message: string } | null>(null);
@@ -68,24 +71,26 @@ function WorkspaceFeedback({
   const node = nodes?.find((item) => item.id === workspace.nodeId);
   const offline = nodes !== null && !node?.online;
   const failed = workspace.state === 'failed';
-  const feedback = failed
-    ? `工作区准备失败${workspace.failure?.message ? `：${workspace.failure.message}` : ''}`
-    : workspace.state === 'preparing'
-      ? offline
-        ? '执行节点离线，等待工作区准备结果'
-        : '正在准备工作区'
-      : offline
-        ? '执行节点离线，等待准备工作区'
-        : node && !node.ready
-          ? '等待执行节点就绪后准备工作区'
-          : '工作区等待准备';
+  const feedback = workspace.locationFailure
+    ? `项目目录准备失败：${workspace.locationFailure.message}`
+    : failed
+      ? `工作区准备失败${workspace.failure?.message ? `：${workspace.failure.message}` : ''}`
+      : workspace.state === 'preparing'
+        ? offline
+          ? '执行节点离线，等待工作区准备结果'
+          : '正在准备工作区'
+        : offline
+          ? '执行节点离线，等待准备工作区'
+          : node && !node.ready
+            ? '等待执行节点就绪后准备工作区'
+            : '工作区等待准备';
   const retry = async () => {
     if (submitting.current || !failed) return;
     submitting.current = true;
     setRetrying(true);
     setError(null);
     try {
-      await onRetry(workspace.commandId);
+      await onRetry(workspace.nodeId, workspace.commandId);
     } catch (cause) {
       setError({ commandId: workspace.commandId, message: message(cause) });
     } finally {
@@ -95,9 +100,14 @@ function WorkspaceFeedback({
   };
   return (
     <div className="workspace-feedback">
-      <span className={`status ${failed ? 'error' : ''}`} role={failed ? 'alert' : 'status'}>
+      <span
+        className={`status ${failed || workspace.locationFailure ? 'error' : ''}`}
+        role={failed || workspace.locationFailure ? 'alert' : 'status'}
+      >
+        {showNodeName && node && `${node.name} · `}
         {feedback}
       </span>
+      {workspace.locationFailure && <a href="#projects">查看项目工作目录</a>}
       {failed && (
         <button type="button" disabled={retrying} onClick={() => void retry()}>
           {retrying ? '正在重试…' : '重试准备'}
@@ -113,21 +123,23 @@ function WorkspaceFeedback({
 }
 
 function queuedWorkLabel(work: WorkView, detail: ThreadDetail, nodes: NodeView[] | null) {
-  const workspace = detail.workspace;
-  if (workspace && nodes !== null && !nodes.find((node) => node.id === workspace.nodeId)?.online)
-    return '等待执行节点连接';
+  const node = nodes?.find((item) => item.id === work.nodeId);
+  const workspace = detail.workspaces?.find((item) => item.nodeId === work.nodeId);
+  if (node && !node.online) return '等待执行节点连接';
   if (workspace && workspace.state !== 'ready') return '等待工作区准备';
-  const earlierWork = detail.posts.some((post) => {
+  const blockingWork = detail.posts.some((post) => {
     const earlier = post.work;
     return (
       earlier &&
-      earlier.sequence < work.sequence &&
+      earlier.id !== work.id &&
+      (earlier.state !== 'queued' ||
+        (earlier.sequence < work.sequence && nodes?.some((item) => item.id === earlier.nodeId && item.ready))) &&
       earlier.state !== 'completed' &&
       earlier.state !== 'cancelled' &&
       (earlier.state !== 'failed' || earlier.canStop)
     );
   });
-  return earlierWork ? '等待前一项工作结束' : '等待处理';
+  return blockingWork ? '等待前一项工作结束' : '等待处理';
 }
 
 function WorkFeedback({
@@ -438,7 +450,7 @@ function NewThread({
           )}
           <div className="post-label-row">
             <label htmlFor="thread-body">首条 Post</label>
-            {project?.repository && (
+            {project && agents.length > 0 && (
               <MentionPicker
                 agents={agents}
                 body={draft.body}
@@ -512,11 +524,13 @@ function ThreadPage({
       try {
         const next = await api.thread(id, requestController.signal);
         if (alive && request === latestRequest && startedAtRevision === revision.current) {
-          setDetail((current) =>
-            current?.workspace && next.workspace
-              ? { ...next, workspace: newerWorkspace(current.workspace, next.workspace) }
-              : next,
-          );
+          setDetail((current) => ({
+            ...next,
+            workspaces: (next.workspaces ?? []).map((incoming) => {
+              const previous = current?.workspaces?.find((item) => item.nodeId === incoming.nodeId);
+              return previous ? newerWorkspace(previous, incoming) : incoming;
+            }),
+          }));
           setError('');
         }
       } catch (cause) {
@@ -584,13 +598,18 @@ function ThreadPage({
     }
   };
 
-  const retryWorkspace = async (commandId: string) => {
-    const workspace = await api.retryWorkspace(id, commandId);
+  const retryWorkspace = async (nodeId: string, commandId: string) => {
+    const workspace = await api.retryWorkspace(id, nodeId, commandId);
     if (active.current) {
       revision.current++;
       setDetail((current) =>
-        current?.workspace
-          ? { ...current, workspace: newerWorkspace(current.workspace, workspace, commandId) }
+        current?.workspaces
+          ? {
+              ...current,
+              workspaces: current.workspaces.map((item) =>
+                item.nodeId === workspace.nodeId ? newerWorkspace(item, workspace, commandId) : item,
+              ),
+            }
           : current,
       );
       refresh.current();
@@ -625,8 +644,8 @@ function ThreadPage({
     }
   };
 
-  const workspace = detail?.workspace;
-  const nodeOnline = workspace && nodes ? (nodes.find((node) => node.id === workspace.nodeId)?.online ?? false) : null;
+  const workspaces = detail?.workspaces ?? [];
+  const isCreator = detail?.thread.creatorId === userId;
   return (
     <div className="thread-container">
       <a className="back-link" href="#threads">
@@ -650,35 +669,47 @@ function ThreadPage({
             <h1>{detail.thread.title}</h1>
           </header>
           <section className="post-list" aria-label="Posts">
-            {detail.posts.map((post: PostView, index) => (
-              <article className="post" key={post.id} id={`post-${post.id}`}>
-                <header className="post-heading">
-                  <strong>{post.author.name}</strong>
-                  <time dateTime={post.createdAt}>{formatTime(post.createdAt)}</time>
-                </header>
-                <div className="post-body">
-                  <Markdown skipHtml>{post.body}</Markdown>
-                </div>
-                {index === 0 && workspace && (
-                  <WorkspaceFeedback workspace={workspace} nodes={nodes} onRetry={retryWorkspace} />
-                )}
-                {post.work && (
-                  <WorkFeedback
-                    work={post.work}
-                    canManage={post.work.initiatorId === userId}
-                    queuedLabel={queuedWorkLabel(post.work, detail, nodes)}
-                    nodeOnline={nodeOnline}
-                    onCancel={(workId) => changeWork(workId, 'cancel')}
-                    onStop={(workId) => changeWork(workId, 'stop')}
-                  />
-                )}
-              </article>
-            ))}
+            {detail.posts.map((post: PostView, index) => {
+              const work = post.work;
+              const node = work && nodes?.find((item) => item.id === work.nodeId);
+              return (
+                <article className="post" key={post.id} id={`post-${post.id}`}>
+                  <header className="post-heading">
+                    <strong>{post.author.name}</strong>
+                    <time dateTime={post.createdAt}>{formatTime(post.createdAt)}</time>
+                  </header>
+                  <div className="post-body">
+                    <Markdown skipHtml>{post.body}</Markdown>
+                  </div>
+                  {index === 0 &&
+                    isCreator &&
+                    workspaces.map((workspace) => (
+                      <WorkspaceFeedback
+                        key={workspace.nodeId}
+                        workspace={workspace}
+                        nodes={nodes}
+                        showNodeName={workspaces.length > 1}
+                        onRetry={retryWorkspace}
+                      />
+                    ))}
+                  {work && (
+                    <WorkFeedback
+                      work={work}
+                      canManage={work.initiatorId === userId}
+                      queuedLabel={queuedWorkLabel(work, detail, nodes)}
+                      nodeOnline={node?.online ?? null}
+                      onCancel={(workId) => changeWork(workId, 'cancel')}
+                      onStop={(workId) => changeWork(workId, 'stop')}
+                    />
+                  )}
+                </article>
+              );
+            })}
           </section>
           <form className="post-composer" onSubmit={(event) => void submit(event)}>
             <div className="post-label-row">
               <label htmlFor="post-body">回复</label>
-              {detail.project.repository && detail.thread.creatorId === userId && (
+              {isCreator && agents.length > 0 && (
                 <MentionPicker
                   agents={agents}
                   participants={detail.participants}

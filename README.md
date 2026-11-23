@@ -2,7 +2,7 @@
 
 以 Thread 为核心的人机协作平台。产品目标和用户故事见 [产品愿景](docs/vision.md)，当前结构见 [架构入口](docs/architecture/architecture.md)。
 
-当前可以创建关联项目的 Thread、发布 Post，并通过提及邀请参与者或接续原会话。Thread 独立准备 worktree，在节点、授权和引擎可用后依次执行；正常最终回复自动成为参与者的 Post，提及校验失败时反馈原会话继续修正。
+当前可以创建关联项目的 Thread、发布 Post，并通过提及邀请参与者或接续原会话。Thread 在执行节点上准备独立工作区，在目录和引擎就绪后执行。正常最终回复自动成为参与者的 Post，提及校验失败时反馈原会话继续修正。
 
 Agent 也能在工作中通过发帖工具发布进展、问题或交接，校验错误直接返回当前工具调用供其修正。问题用普通正文提出；Agent 正常结束本轮后让其他排队工作继续，你通过原参与者名字回答即可接续原会话。
 
@@ -27,7 +27,7 @@ pnpm amadeus account create --login alice --display-name Alice
 
 项目创建者自动成为成员，可以在项目页按登录名添加成员。成员共享项目 Thread 和回复。实例管理员可以在控制面主机上使用 `pnpm amadeus project member add|remove --project-id ID --login LOGIN` 管理成员。 [项目成员与权限](docs/architecture/control-plane/project-node-binding.md#项目成员)
 
-注册入口支持默认名 dsh，也可以用 helper 注册另一份独立配置。模型与引擎选项可选，保存后只提供查看。首 Post 和回复的“插入 @”入口分别列出注册 Agent 与当前 Thread 参与者：提及注册名邀请新参与者，提及参与者名继续原绑定。
+注册 Agent 时选择自己的节点。注册入口支持默认名 dsh，也可以用 helper 注册另一份独立配置。模型与引擎选项可选，保存后只提供查看。首 Post 和回复的“插入 @”入口分别列出注册 Agent 与当前 Thread 参与者：提及注册名邀请新参与者，提及参与者名继续原绑定。
 
 每条 Post 最多一个实际提及，多个或未知目标会明确报错并保留输入；邮箱、代码中的普通 `@` 可以保留。触发 Post 下显示实际参与者名字及等待、处理、失败或待核实反馈，刷新或重启后绑定不变。最终回复修正期间继续显示处理；发布成功且执行资源释放后移除提示，队列中的下一项开始执行。
 
@@ -35,11 +35,11 @@ pnpm amadeus account create --login alice --display-name Alice
 
 当前工作可在原 Post 旁停止，等待回复修正时也可操作。请求保存后显示停止待确认；节点离线时等待连接。确认 Agent 和工具停止后才继续下一项，已有 Post、文件和会话历史保留，之后提及原名字可接续。
 
-Thread 第一次发起 Agent 工作时，节点准备独立 worktree。普通 Thread 可以直接创建和回复。节点离线或授权尚未同步时等待，失败原因显示在首 Post 下。修复仓库环境后可点击“重试准备”。准备成功后移除反馈，原 Post、草稿和排队工作保留。worktree 基于准备时已提交的 HEAD，后续复用并保留文件改动。
+Thread 第一次在某个节点发起 Agent 工作时，节点在项目工作目录下准备独立工作区。Git 项目使用基于当前 HEAD 的 worktree，普通目录使用以 Thread ID 命名的子目录。同一 Thread 在同一节点上的后续工作复用该目录。节点离线或目录未就绪时，工作等待，Thread 仍可继续讨论。同一 Thread 一次执行一项工作，在线节点可以先处理已就绪的工作。准备失败时可在首 Post 下查看原因并重试。
 
 在要执行工作的电脑上登录 Web，打开「节点」，填写名称并下载配置。用构建产物 `amadeusd -config FILE` 在该电脑启动节点。如果节点与控制面同机，可将下载文件中的 `node` 配置并入部署 YAML，再由 `pnpm start` 托管启动。 [节点配置与授权](docs/architecture/amadeusd/configuration.md#节点配置与授权)
 
-项目可以只填名称，用于普通 Thread 协作，也可以保存远程仓库地址。创建项目时提供本地仓库绝对路径，可以为创建者启用现行 Agent 执行链路。执行节点从本人的已注册节点中选择，只有一个本人节点时可以留空。本机项目位于已配置 roots 内时，托管 CLI 自动同步仓库授权。
+项目可以只填名称，也可以保存共享的远程仓库地址。创建项目时和之后都可以为自己的节点配置工作目录。留空时，节点在首个允许目录下按项目名分配工作目录。填写远程地址后，选定节点会克隆仓库，也可以指定并复用已有本地仓库。只有一个本人节点时，创建带远程地址的项目会默认在该节点准备仓库。其他项目成员可在自己的节点独立配置工作目录。
 
 注册引擎当前不可用时仍可保存合法配置，页面显示具体原因。引擎基础检查通过只表示节点具备对应启动条件，模型认证与实际工作在后续执行时核实。
 
@@ -66,11 +66,11 @@ Windows CLI 在 `%LOCALAPPDATA%/Amadeus/runtime/` 按仓库身份与二进制内
 
 ```sh
 pnpm start --addr 127.0.0.1:7802 --db .amadeus/work.db --node-db .amadeus/work-node.db --work-dir C:/code/my-project
-# 只启动控制面，可离线保存注册和显式指定节点的项目
+# 只启动控制面，节点重连后继续准备目录和执行
 pnpm start --no-node
 ```
 
-本机启动默认自动授权，CLI 将允许的根目录内且绑定本节点的项目同步到节点内存。手动设置时，在 YAML 里将 `node.autoProjects` 设为 `false` 并填写 `node.projects`。工具以运行节点的系统用户权限执行。独立部署用法见 [节点配置与授权](docs/architecture/amadeusd/configuration.md#节点配置与授权)。
+节点按 YAML 中的 `node.roots` 检查项目工作目录。启动参数 `--work-dir` 可以为托管节点指定单个允许目录。工具以运行节点的系统用户权限执行。独立部署用法见 [节点配置与授权](docs/architecture/amadeusd/configuration.md#节点配置与授权)。
 
 ## 使用真实 dsh
 

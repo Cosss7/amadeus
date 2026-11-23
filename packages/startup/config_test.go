@@ -81,10 +81,6 @@ node:
 	if err := config.Node.Validate(true); err != nil {
 		t.Fatal(err)
 	}
-	if !config.Node.AutoProjects {
-		t.Fatal("managed node did not default to automatic authorization")
-	}
-
 	t.Setenv("AMADEUS_DSH_BIN", "actual entry.js")
 	t.Setenv("DSH_HOME", "dsh home")
 	config, err = Load(Options{File: filename, NodeExecutable: "custom-node"})
@@ -95,9 +91,6 @@ node:
 	if !reflect.DeepEqual(dsh.Command, []string{"custom-node", filepath.Join(cwd, "actual entry.js")}) ||
 		dsh.Home != filepath.Join(cwd, "dsh home") || dsh.Profile != "environment-profile" || dsh.Provider != "file-provider" {
 		t.Fatalf("environment command and home overrides: %+v", dsh)
-	}
-	if config.Node.AutoProjects {
-		t.Fatal("standalone node defaulted to automatic authorization")
 	}
 	if config.Node.NodeID != "environment-node" || config.Node.Token != "environment-token-with-32-characters" || config.Node.URL != "wss://example.test/ws" {
 		t.Fatal("standalone node did not apply environment credentials and URL")

@@ -11,11 +11,7 @@ import (
 func TestThreadAPITransactionsAndReadOnlyAuthors(t *testing.T) {
 	store, server, user := testAPI(t)
 	ctx := project.WithUser(context.Background(), user)
-	node, err := store.CreateNode(ctx, "Offline")
-	if err != nil {
-		t.Fatal(err)
-	}
-	p, err := store.CreateProject(ctx, project.ProjectInput{Name: "A", Repository: "/repo", NodeID: node.NodeID})
+	p, err := store.CreateProject(ctx, project.ProjectInput{Name: "A"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -59,15 +55,15 @@ func TestThreadAPITransactionsAndReadOnlyAuthors(t *testing.T) {
 func TestMentionAPIKeepsParticipantBindingsAndCannotForgeAgentAuthors(t *testing.T) {
 	store, server, user := testAPI(t)
 	ctx := project.WithUser(context.Background(), user)
-	registered, err := store.CreateAgent(ctx, project.AgentInput{Name: "dsh", EngineID: "dsh"})
-	if err != nil {
-		t.Fatal(err)
-	}
 	node, err := store.CreateNode(ctx, "Offline")
 	if err != nil {
 		t.Fatal(err)
 	}
-	p, err := store.CreateProject(ctx, project.ProjectInput{Name: "A", Repository: "/repo", NodeID: node.NodeID})
+	registered, err := store.CreateAgent(ctx, project.AgentInput{Name: "dsh", EngineID: "dsh", NodeID: node.NodeID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := store.CreateProject(ctx, project.ProjectInput{Name: "A"})
 	if err != nil {
 		t.Fatal(err)
 	}

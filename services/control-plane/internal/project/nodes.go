@@ -61,22 +61,13 @@ func (s *Service) RegisterNode(ctx context.Context, registration p.Register) err
 		return err
 	}
 	return s.change(ctx, func(tx *sql.Tx) error {
-		var ownerID string
-		err := tx.QueryRowContext(ctx, "select owner_id from node_identity where id=?", registration.NodeID).Scan(&ownerID)
+		var nodeID string
+		err := tx.QueryRowContext(ctx, "select id from node_identity where id=?", registration.NodeID).Scan(&nodeID)
 		if errors.Is(err, sql.ErrNoRows) {
 			return problem("not_found", "节点尚未登记")
 		}
 		if err != nil {
 			return err
-		}
-		for _, grant := range registration.Projects {
-			project, err := loadProject(ctx, tx, grant.ID)
-			if err != nil {
-				return err
-			}
-			if project.CreatorID != ownerID || project.NodeID != registration.NodeID || project.Repository != grant.Repository {
-				return problem("conflict", "本机项目授权与项目仓库或节点不匹配")
-			}
 		}
 		body, err := json.Marshal(registration)
 		if err != nil {
@@ -120,17 +111,13 @@ func (s *Service) nodeIdentities(ctx context.Context, query string, args ...any)
 	return values, rows.Err()
 }
 
-func (s *Service) RequireOwnedNode(ctx context.Context, nodeID string) error {
-	user, err := requestUser(ctx)
+func (s *Service) onlyOwnedNode(ctx context.Context) (string, error) {
+	nodes, err := s.OwnedNodeIdentities(ctx)
 	if err != nil {
-		return err
+		return "", err
 	}
-	var exists bool
-	if err := s.db.QueryRowContext(ctx, "select exists(select 1 from node_identity where id=? and owner_id=?)", nodeID, user.ID).Scan(&exists); err != nil {
-		return err
+	if len(nodes) == 1 {
+		return nodes[0].ID, nil
 	}
-	if !exists {
-		return problem("not_found", "执行节点不存在")
-	}
-	return nil
+	return "", nil
 }

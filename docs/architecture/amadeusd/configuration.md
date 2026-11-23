@@ -6,9 +6,9 @@
 
 用户在 Web 节点页注册后下载个人节点 YAML。配置中的 `nodeId`、`url` 和私有 `token` 用于执行连接，token 通过握手 Authorization 头发送。独立运行使用 `amadeusd -config FILE`，默认从工作目录加载 `.amadeus/config.yaml`。托管节点通过私有 stdin 控制通道接收生效配置。 [CLI 启动与实例归属](../cli.md#启动与实例归属) · [控制面节点身份登记](../control-plane/project-node-binding.md#节点身份登记)
 
-本机配置决定引擎启动方式，派发从 [Agent 注册](../agent-registration.md#注册如何进入执行) 带入用户选择的引擎、模型和选项。登记中的授权字段见 [执行消息目录](../execution-protocol.md#3-消息目录)。
+本机配置决定引擎启动方式，派发从 Agent 注册带入用户选择的引擎、模型和选项。[Agent 注册如何进入执行](../agent-registration.md#注册如何进入执行)
 
-节点为工作区准备和派发核对目标节点及 projectId。请求指定的仓库经真实路径解析后须与该项目授权仓库指向同一目录，并位于 roots 内。派发还要求请求的引擎已在节点登记且可用。引擎和工具以当前操作系统用户身份运行。[工作区准备](workspace.md#资源与准备命令) · [执行接纳](execution.md#接纳与提交) · [授权检查](../../../services/amadeusd/internal/runtime/runtime.go)
+节点按 `roots` 校验项目目录真实路径。首个允许目录用于分配默认项目目录。控制面发送项目目录准备命令，节点将已核实的绑定写入本机账本，后续为 Work 验证目录绑定、工作区和引擎能力。引擎和工具以当前操作系统用户身份运行。[项目目录准备](workspace.md#项目目录准备) · [执行接纳](execution.md#接纳与提交) · [授权检查](../../../services/amadeusd/internal/runtime/runtime.go)
 
 独立部署的 YAML 示例中，控制面读取 `controlPlane`，节点读取 `node`。两端可使用各自机器上的文件。用 `control-plane -config FILE` 启动控制面后，通过 Web 获取个人节点的配置。
 
@@ -25,14 +25,11 @@ node:
   maxConcurrent: 2
   roots:
     - /srv/work
-  projects:
-    - id: proj-website
-      repository: /srv/work/website
 ```
 
-roots 和 projects 的有效变更会热更新并重新登记，已经接纳的活动继续执行。身份、连接、数据库路径、容量上限或引擎启动配置变化需要重启。独立节点从文件读取明确配置的授权清单。托管节点通过私有控制通道热更新授权并在内存中保存生效值。[CLI 同步本机授权](../cli.md#同步本机授权) · [本地运行](../../../README.md#本地运行)
+允许目录的有效变更会热更新，已经接纳的活动继续执行。身份、连接、数据库路径、容量上限或引擎启动配置变化需要重启。独立节点从文件读取本机允许目录，托管节点通过私有控制通道热更新。个人项目目录可以在 Web 保存并重试准备。[CLI 同步本机授权](../cli.md#同步本机授权) · [本地运行](../../../README.md#本地运行)
 
-控制面核对节点报告的项目和仓库与已有项目是否匹配。修改节点登记或项目绑定时读 [控制面连接登记与就绪](../control-plane/project-node-binding.md#连接登记与就绪)。修改启动配置或热更新时从 [节点入口](../../../services/amadeusd/main.go) 进入代码。
+控制面按认证节点核对目录准备结果所关联的命令。修改节点登记或准备状态时读 [连接登记与就绪](../control-plane/project-node-binding.md#连接登记与就绪) 和 [目录准备](../control-plane/project-node-binding.md#离线项目与工作区准备)。修改启动配置或热更新时从 [节点入口](../../../services/amadeusd/main.go) 进入代码。
 
 ## 执行身份检查
 

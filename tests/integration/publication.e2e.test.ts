@@ -90,7 +90,7 @@ test('合法 Agent Post 交接会邀请新参与者，并通过临时名回交�
   assert.equal(work(final.posts[1]!).participantId, target.id);
   assert.equal(work(final.posts[2]!).participantId, source.id);
   assert.equal(env.commands().length, 3);
-  assert.ok(env.commands().every((command) => command.workspace?.cwd === final.workspace.cwd));
+  assert.ok(env.commands().every((command) => command.workspace?.cwd === final.workspaces[0]!.cwd));
 });
 
 test('两次非法最终回复反馈原会话，修正期间不发布正文或放行队列，合法后依次工作', async (t) => {

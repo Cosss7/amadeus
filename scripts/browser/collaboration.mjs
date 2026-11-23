@@ -1,10 +1,13 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
+import { mkdirSync } from 'node:fs';
+import path from 'node:path';
+import { git, initializeRepository } from '../../tests/integration/git.ts';
 
 export async function collaborationRegression(browser) {
   const {
     base,
-    repository,
+    directory,
     project,
     agents,
     node,
@@ -223,14 +226,16 @@ export async function collaborationRegression(browser) {
     draftsScopedToThread: true,
   });
 
-  const unauthorizedProject = await request('/api/projects', {
+  const awaitingRepository = path.join(directory, 'waiting-repository');
+  mkdirSync(awaitingRepository);
+  git(awaitingRepository, 'init', '-q', '--template=');
+  const awaitingProject = await request('/api/projects', {
     name: '浏览器等待原因回归',
-    repository,
-    nodeId: node.id,
+    location: { nodeId: node.id, path: awaitingRepository, useExistingRepository: true },
   });
   const waitingDetail = await request('/api/threads', {
     clientId: randomUUID(),
-    projectId: unauthorizedProject.id,
+    projectId: awaitingProject.id,
     title: '浏览器回归：等待、取消和停止',
     body: '@waiting 保持当前工作，直到明确停止。',
   });
@@ -241,14 +246,22 @@ export async function collaborationRegression(browser) {
     () => articleContains(current, '等待工作区准备'),
     'online node with an unprepared workspace explains queued Work',
   );
-  assert.equal((await read(waitingThread)).workspace.state, 'queued');
+  await wait(
+    async () => (await read(waitingThread)).workspaces[0]?.state === 'failed',
+    'empty Git repository cannot provide a Thread base revision',
+  );
   const workDraft = '等待、取消和停止期间仍保留这份新草稿。';
   await fill('#post-body', workDraft);
-  await node.authorize(unauthorizedProject);
+  initializeRepository(awaitingRepository);
+  await wait(
+    () => evaluate(`Boolean(document.querySelector('.workspace-feedback button'))`),
+    'failed workspace displays a retry action',
+  );
+  await evaluate(`document.querySelector('.workspace-feedback button').click()`);
   await wait(async () => {
     const value = await read(waitingThread);
-    return value.workspace.state === 'ready' && value.posts[0].work.state === 'running';
-  }, 'authorized workspace begins current Work');
+    return value.workspaces[0]?.state === 'ready' && value.posts[0].work.state === 'running';
+  }, 'retried workspace begins current Work');
   const cancelled = await post(waitingThread, '@helper 仅取消这一项排队工作。');
   const kept = await post(waitingThread, '@helper 保留这一项，等待原工作确认停止。');
   await wait(() => articleContains(kept, '等待前一项工作结束'), 'later Work explains prior unfinished Work');
@@ -301,7 +314,7 @@ export async function collaborationRegression(browser) {
   await layout('stopped-completed-and-failed');
   await node.stop();
   const offline = await post(waitingThread, '@helper 已有 ready 工作区，等待节点重新连接。');
-  assert.equal((await read(waitingThread)).workspace.state, 'ready');
+  assert.equal((await read(waitingThread)).workspaces[0]?.state, 'ready');
   await wait(() => articleContains(offline, '等待执行节点连接'), 'ready workspace still explains offline queued Work');
   await layout('ready-workspace-offline');
   await evaluate(

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import { test } from 'node:test';
+import { pathToFileURL } from 'node:url';
 import { openSession, provisionAccount, registerNode, type FixtureNode } from '../../scripts/session-fixture.ts';
 import { fixture, freePort, ROOT, sendNodeControl, stop, waitFor } from './helpers.ts';
 
@@ -80,17 +81,18 @@ test('两名用户分别注册和连接自己的节点，重启后保留归属',
   await assertOwnNode(asBob, bobNode, false);
   await asBob.expectStatus(endpoint(aliceNode), 404);
 
-  const shared = await asAlice.json<{ id: string; nodeId: string }>('/api/projects', {
+  const shared = await asAlice.json<{ id: string }>('/api/projects', {
     name: '共享项目',
-    repository: env.directory,
+    location: { nodeId: aliceNode.nodeId, path: path.join(env.directory, 'alice-project') },
   });
-  assert.equal(shared.nodeId, aliceNode.nodeId, '仅有一个本人节点时可默认使用');
+  const locations = (project: { id: string }) => `/api/projects/${project.id}/locations`;
+  const [place] = await asAlice.json<Array<{ nodeId: string }>>(locations(shared));
+  assert.equal(place?.nodeId, aliceNode.nodeId);
   await asAlice.json(`/api/projects/${shared.id}/members`, { login: bob.login });
   await asBob.expectStatus(endpoint(aliceNode), 404);
-  await asBob.expectStatus('/api/projects', 404, {
+  await asBob.expectStatus('/api/projects', 403, {
     name: '使用其他成员的节点',
-    repository: env.directory,
-    nodeId: aliceNode.nodeId,
+    location: { nodeId: aliceNode.nodeId, path: env.directory },
   });
 
   for (const headers of [
@@ -145,5 +147,9 @@ test('两名用户分别注册和连接自己的节点，重启后保留归属',
   const aliceState = await asAlice.json<{ nodes: NodeView[]; defaultNodeId: string }>('/api/state');
   assert.deepEqual(new Set(aliceState.nodes.map(({ id }) => id)), new Set([aliceNode.nodeId, secondAliceNode.nodeId]));
   assert.equal(aliceState.defaultNodeId, '', '多个本人节点时须明确选择');
-  await asAlice.expectStatus('/api/projects', 400, { name: '未选择节点', repository: env.directory });
+  const unplaced = await asAlice.json<{ id: string }>('/api/projects', {
+    name: '未选择节点',
+    remoteRepository: pathToFileURL(path.join(env.directory, 'unplaced.git')).href,
+  });
+  assert.deepEqual(await asAlice.json(locations(unplaced)), []);
 });

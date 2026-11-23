@@ -8,17 +8,9 @@ import (
 )
 
 func memberProject(ctx context.Context, q queryer, projectID, userID string) (Project, error) {
-	return one[Project](ctx, q, selectProjectWithLocation+`
+	return one[Project](ctx, q, `select project.body from project
  join project_member on project_member.project_id=project.id
  where project.id=? and project_member.user_id=?`, projectID, userID)
-}
-
-func visibleProject(project Project, userID string) Project {
-	if project.CreatorID != userID {
-		project.Repository = ""
-		project.NodeID = ""
-	}
-	return project
 }
 
 func (s *Service) ProjectMembers(ctx context.Context, projectID string) ([]ProjectMember, error) {

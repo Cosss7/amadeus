@@ -5,12 +5,12 @@ import path from 'node:path';
 import { test } from 'node:test';
 import type { FixtureNode } from '../../scripts/session-fixture.ts';
 import { initializeRepository } from './git.ts';
-import { fixture, freePort, json, ROOT, stop, waitFor, waitForControl, type RunningProcess } from './helpers.ts';
+import { fixture, freePort, json, stop, waitFor, waitForControl, type RunningProcess } from './helpers.ts';
 
 interface State {
   defaultNodeId: string;
-  projects: Array<{ id: string; nodeId: string }>;
-  nodes: Array<{ id: string; ready: boolean; projects: Array<{ id: string; repository: string }> }>;
+  projects: Array<{ id: string }>;
+  nodes: Array<{ id: string; ready: boolean }>;
 }
 
 async function stopLauncher(env: ReturnType<typeof fixture>, owner: RunningProcess, port: number): Promise<void> {
@@ -26,13 +26,15 @@ async function stopLauncher(env: ReturnType<typeof fixture>, owner: RunningProce
   }
 }
 
-test('统一启动与新项目授权不改注册配置，不扩大 roots，重启后保持绑定', async (t) => {
+test('统一启动后由节点校验项目目录，不改部署配置和 Agent 注册，重启后保持绑定', async (t) => {
   const env = fixture(t, 'startup');
   const port = await freePort();
   const base = `http://127.0.0.1:${port}`;
   const configPath = path.join(env.directory, 'deployment config.yaml');
   const nodeDatabase = path.join(env.directory, 'node data.db');
-  const repository = path.resolve(ROOT);
+  const root = path.join(env.directory, 'allowed');
+  const repository = path.join(root, 'repository');
+  initializeRepository(repository);
   const config = (root: string, node?: FixtureNode) => `# Deployment settings remain under operator control.
 controlPlane:
   addr: 127.0.0.1:${port}
@@ -42,7 +44,7 @@ node:
   roots:
     - ${JSON.stringify(root)}
 ${node ? `  nodeId: ${JSON.stringify(node.nodeId)}\n  name: ${JSON.stringify(node.name)}\n  token: ${JSON.stringify(node.token)}\n` : ''}`;
-  const unconfigured = config(repository);
+  const unconfigured = config(root);
   writeFileSync(configPath, unconfigured, { mode: 0o600 });
   const start = () =>
     env.launch(process.execPath, ['apps/cli/src/main.ts', 'up', '--config', configPath, '--engine', 'fake'], {
@@ -73,9 +75,9 @@ ${node ? `  nodeId: ${JSON.stringify(node.nodeId)}\n  name: ${JSON.stringify(nod
     assert.equal(existsSync(nodeDatabase), false);
     assert.equal(readFileSync(configPath, 'utf8'), unconfigured);
     const credentials = await json<FixtureNode>(base, '/api/nodes', { name: '本机执行节点' });
-    const { nodeId, token } = credentials;
+    const { nodeId } = credentials;
     await stopCli();
-    const originalConfig = config(repository, credentials);
+    const originalConfig = config(root, credentials);
     writeFileSync(configPath, originalConfig);
     child = start();
     const initial = await ready();
@@ -86,87 +88,67 @@ ${node ? `  nodeId: ${JSON.stringify(node.nodeId)}\n  name: ${JSON.stringify(nod
     await json(base, '/api/agents', {
       name: 'dsh',
       engineId: 'dsh',
+      nodeId,
       model: 'first-model',
       options: { maxTokens: 4096 },
     });
     await json(base, '/api/agents', {
       name: 'helper',
       engineId: 'dsh',
+      nodeId,
       model: 'second-model',
       options: { maxTokens: 8192 },
     });
     const registered = await json(base, '/api/agents');
-    const created = await json<{ id: string; nodeId: string }>(base, '/api/projects', { name: '本机项目', repository });
-    assert.equal(created.nodeId, nodeId);
-    await waitFor(async () => {
-      const state = await json<State>(base, '/api/state');
-      return state.nodes.some((node) => node.ready && node.projects.some((project) => project.id === created.id))
-        ? true
-        : undefined;
-    }, 'new project authorization');
+    const stateOf = (project: { id: string }) =>
+      json<Array<{ nodeId: string; state: string; resolvedPath?: string }>>(
+        base,
+        `/api/projects/${project.id}/locations`,
+      );
+    const settled = (project: { id: string }, expected: string) =>
+      waitFor(async () => {
+        const locations = await stateOf(project);
+        return locations.find((location) => location.state === expected);
+      }, `project directory enters ${expected}`);
+    const created = await json<{ id: string }>(base, '/api/projects', {
+      name: '本机项目',
+      location: { nodeId, path: repository, useExistingRepository: true },
+    });
+    const prepared = await settled(created, 'ready');
+    assert.equal(prepared.nodeId, nodeId);
+    assert.equal(prepared.resolvedPath, repository);
     const outside = await json<{ id: string }>(base, '/api/projects', {
       name: 'roots 外的项目',
-      repository: path.dirname(repository),
+      location: { nodeId, path: env.directory },
     });
     const remoteNode = await json<FixtureNode>(base, '/api/nodes', { name: '离线执行节点' });
     const remote = await json<{ id: string }>(base, '/api/projects', {
       name: '其他节点的项目',
-      repository,
-      nodeId: remoteNode.nodeId,
+      location: { nodeId: remoteNode.nodeId, path: repository, useExistingRepository: true },
     });
-    const redirectedPath = path.join(env.directory, 'outside-link');
-    symlinkSync(path.dirname(repository), redirectedPath, 'junction');
+    const redirectedPath = path.join(root, 'outside-link');
+    symlinkSync(env.directory, redirectedPath, 'junction');
     const redirected = await json<{ id: string }>(base, '/api/projects', {
       name: '链接指向 roots 外的项目',
-      repository: redirectedPath,
-      nodeId,
+      location: { nodeId, path: redirectedPath },
     });
-    const second = await json<{ id: string }>(base, '/api/projects', { name: '第二个本机项目', repository, nodeId });
-    const candidatesURL = base + '/api/nodes/projects';
-    const unauthenticated = await fetch(candidatesURL, { signal: AbortSignal.timeout(3000) });
-    assert.equal(unauthenticated.status, 401);
-    await unauthenticated.body?.cancel();
-    const candidates = await fetch(candidatesURL, {
-      headers: { 'X-Amadeus-Node': nodeId, Authorization: `Bearer ${token}` },
-      signal: AbortSignal.timeout(3000),
+    const second = await json<{ id: string }>(base, '/api/projects', {
+      name: '第二个本机项目',
+      location: { nodeId },
     });
-    assert.equal(candidates.status, 200);
-    assert.deepEqual(
-      ((await candidates.json()) as Array<{ id: string }>).map((project) => project.id).sort(),
-      [created.id, second.id, outside.id, redirected.id].sort(),
-    );
-    const synchronized = await waitFor(async () => {
-      const state = await json<State>(base, '/api/state');
-      const node = state.nodes.find((node) => node.id === nodeId);
-      return node?.projects.some((project) => project.id === second.id) ? node : undefined;
-    }, 'authorization refresh');
-    assert.deepEqual(synchronized.projects.map((project) => project.id).sort(), [created.id, second.id].sort());
-    assert.ok(
-      !synchronized.projects.some(
-        (project) => project.id === outside.id || project.id === remote.id || project.id === redirected.id,
-      ),
-    );
+    await Promise.all([settled(outside, 'failed'), settled(redirected, 'failed'), settled(second, 'ready')]);
+    assert.equal((await stateOf(remote))[0]?.state, 'queued');
     assert.equal(readFileSync(configPath, 'utf8'), originalConfig);
-    const narrowedConfig = config(env.directory, credentials).replace(
-      `addr: 127.0.0.1:${port}`,
-      'addr: requires-a-restart',
-    );
-    writeFileSync(configPath, narrowedConfig);
-    await waitFor(async () => {
-      const state = await json<State>(base, '/api/state');
-      return state.nodes.some((node) => node.id === nodeId && node.ready && node.projects.length === 0) || undefined;
-    }, 'authorization revoked when roots narrow');
-    assert.equal(readFileSync(configPath, 'utf8'), narrowedConfig);
     assert.deepEqual(await json(base, '/api/agents'), registered);
     await stopCli();
     assert.equal(child.child.exitCode, 0, child.log());
-    assert.equal(readFileSync(configPath, 'utf8'), narrowedConfig);
-    writeFileSync(configPath, originalConfig);
+    assert.equal(readFileSync(configPath, 'utf8'), originalConfig);
     child = start();
     const restored = await ready();
     assert.equal(restored.defaultNodeId, '');
     assert.ok(restored.nodes.some((node) => node.id === nodeId && node.ready));
     assert.deepEqual(await json(base, '/api/agents'), registered);
+    assert.deepEqual(await settled(created, 'ready'), prepared);
     assert.deepEqual(
       restored.projects.map((project) => project.id).sort(),
       [created.id, outside.id, remote.id, redirected.id, second.id].sort(),
@@ -267,9 +249,12 @@ node:
     return child;
   };
   const first = await start('dsh', { AMADEUS_DSH_PROFILE: 'env-profile' });
-  const project = await json<{ id: string }>(base, '/api/projects', { name: 'dsh fixture', repository });
+  const project = await json<{ id: string }>(base, '/api/projects', {
+    name: 'dsh fixture',
+    location: { nodeId: node.nodeId, path: repository, useExistingRepository: true },
+  });
   const run = async (agent: string, model?: string) => {
-    await json(base, '/api/agents', { name: agent, engineId: 'dsh', ...(model ? { model } : {}) });
+    await json(base, '/api/agents', { name: agent, engineId: 'dsh', nodeId: node.nodeId, ...(model ? { model } : {}) });
     const thread = await json<{ thread: { id: string } }>(base, '/api/threads', {
       clientId: randomUUID(),
       projectId: project.id,

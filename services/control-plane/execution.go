@@ -92,7 +92,7 @@ func (a *API) serveExecution(w http.ResponseWriter, request *http.Request) {
 	}
 	if err := a.projects.RegisterNode(ctx, *registration); err != nil {
 		log.Printf("Node %s registration rejected: %v", nodeID, err)
-		conn.Close(websocket.StatusPolicyViolation, "Project authorization does not match control plane")
+		conn.Close(websocket.StatusPolicyViolation, "Node registration does not match control plane")
 		return
 	}
 	peer := &executionPeer{registration: *registration, conn: conn, cancel: cancel}
@@ -134,6 +134,15 @@ func (a *API) serveExecution(w http.ResponseWriter, request *http.Request) {
 			if err := a.projects.AcceptWorkspaceResult(ctx, nodeID, frame.ID, *message); err != nil {
 				log.Printf("Node %s workspace result rejected: %v", nodeID, err)
 				conn.Close(websocket.StatusPolicyViolation, "Workspace result does not match a persisted request")
+				return
+			}
+			if err := writeExecution(ctx, conn, "ack-"+frame.ID, p.Ack{NodeID: nodeID, MessageID: frame.ID}); err != nil {
+				return
+			}
+		case *p.ProjectPrepared:
+			if err := a.projects.AcceptProjectLocationResult(ctx, nodeID, frame.ID, *message); err != nil {
+				log.Printf("Node %s project directory result rejected: %v", nodeID, err)
+				conn.Close(websocket.StatusPolicyViolation, "Project directory result does not match a persisted request")
 				return
 			}
 			if err := writeExecution(ctx, conn, "ack-"+frame.ID, p.Ack{NodeID: nodeID, MessageID: frame.ID}); err != nil {
@@ -195,11 +204,33 @@ func (a *API) dispatchRequests(ctx context.Context, peer *executionPeer) error {
 		current := a.hub.peers[peer.registration.NodeID] == peer && a.hub.nodes[peer.registration.NodeID].Online
 		a.hub.mu.Unlock()
 		if current {
-			requests, err := a.projects.PendingWorkspaceRequests(ctx, peer.registration)
+			locations, err := a.projects.PendingProjectLocations(ctx, peer.registration.NodeID)
 			if err != nil {
 				return err
 			}
 			pending := map[string]time.Time{}
+			for _, request := range locations {
+				last := sent[request.CommandID]
+				pending[request.CommandID] = last
+				if !last.IsZero() && time.Since(last) < 5*time.Second {
+					continue
+				}
+				ready, err := a.projects.MarkProjectLocationDispatched(ctx, request)
+				if err != nil {
+					return err
+				}
+				if !ready {
+					continue
+				}
+				if err := writeExecution(ctx, peer.conn, request.CommandID, request); err != nil {
+					return err
+				}
+				pending[request.CommandID] = time.Now()
+			}
+			requests, err := a.projects.PendingWorkspaceRequests(ctx, peer.registration)
+			if err != nil {
+				return err
+			}
 			for _, request := range requests {
 				last := sent[request.CommandID]
 				pending[request.CommandID] = last

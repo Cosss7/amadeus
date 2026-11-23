@@ -1,7 +1,20 @@
 import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
-import type { LocalNode } from './local-node.ts';
+
+interface LocalNode {
+  nodeId: string;
+  token: string;
+  name: string;
+  url: string;
+  database: string;
+  engine: 'dsh' | 'fake';
+  gitBin: string;
+  maxConcurrent: number;
+  roots: string[];
+  projects: Array<{ id: string; repository: string }>;
+  dsh: { command: string[]; profile: string; provider: string; model: string; home: string };
+}
 
 interface LaunchConfiguration {
   launcher: { withNode: boolean };

@@ -40,6 +40,11 @@ func (r *Runtime) prepareWorkspaceCommand(request p.PrepareWorkspace) error {
 	} else if exists {
 		return engine.ErrConflict
 	}
+	if _, exists, err := r.journal.getProjectCommand(request.CommandID); err != nil {
+		return err
+	} else if exists {
+		return engine.ErrConflict
+	}
 	command, exists, err := r.journal.getWorkspaceCommand(request.CommandID)
 	if err != nil {
 		return err
@@ -86,12 +91,12 @@ func (r *Runtime) runWorkspaceCommand(command workspaceCommand) {
 		result.Failure = &p.Failure{Code: "local_policy", Message: workspace.UserMessage(err)}
 	} else {
 		var resource workspace.Resource
-		resource, err = r.ensureWorkspace(r.ctx, request.ProjectID, request.WorkspaceID, request.Repository)
+		resource, err = r.ensureWorkspace(r.ctx, request.ProjectID, request.WorkspaceID, request.Repository, request.ThreadID)
 		if err != nil {
 			result.State = "failed"
 			result.Failure = &p.Failure{Code: "workspace_unavailable", Message: workspace.UserMessage(err)}
 		} else {
-			result.State, result.Cwd, result.BaseRevision = "ready", resource.Cwd, resource.BaseRevision
+			result.State, result.Cwd, result.BaseRevision, result.NonGit = "ready", resource.Cwd, resource.BaseRevision, resource.NonGit
 		}
 	}
 	r.mu.Lock()
@@ -113,7 +118,7 @@ func (r *Runtime) runWorkspaceCommand(command workspaceCommand) {
 	r.notify()
 }
 
-func (r *Runtime) ensureWorkspace(ctx context.Context, projectID, workspaceID, repository string) (workspace.Resource, error) {
+func (r *Runtime) ensureWorkspace(ctx context.Context, projectID, workspaceID, repository, threadID string) (workspace.Resource, error) {
 	key := workspace.Key(projectID, workspaceID)
 	r.mu.Lock()
 	lock := r.workspaceLocks[key]
@@ -133,13 +138,36 @@ func (r *Runtime) ensureWorkspace(ctx context.Context, projectID, workspaceID, r
 	}
 	git := workspace.Git(r.config.GitBin)
 	if !exists {
-		resource, err = git.Plan(ctx, repository, projectID, workspaceID)
+		directories, err := r.journal.projectDirectories(projectID)
+		if err != nil {
+			return resource, err
+		}
+		// Fixtures and standalone routes with a static repository grant retain
+		// Git behavior. The personal directory binding determines new workspaces.
+		nonGit := false
+		for _, directory := range directories {
+			if workspace.SameDirectory(directory.directory, repository) {
+				nonGit = !directory.git
+				break
+			}
+		}
+		if nonGit {
+			if threadID == "" {
+				return resource, fmt.Errorf("non-Git workspace requires a prepared thread directory")
+			}
+			resource, err = workspace.PlanDirectory(repository, projectID, workspaceID, threadID)
+		} else {
+			resource, err = git.Plan(ctx, repository, projectID, workspaceID)
+		}
 		if err != nil {
 			return resource, err
 		}
 		if err := r.journal.putWorkspace(resource); err != nil {
 			return resource, err
 		}
+	}
+	if resource.NonGit && threadID != "" && resource.ThreadID != threadID {
+		return resource, engine.ErrConflict
 	}
 	resource, err = git.Ensure(ctx, resource, repository)
 	if err != nil {

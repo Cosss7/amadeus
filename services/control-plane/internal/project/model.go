@@ -11,14 +11,13 @@ type Project struct {
 	Name             string `json:"name"`
 	CreatorID        string `json:"creatorId"`
 	RemoteRepository string `json:"remoteRepository,omitempty"`
-	Repository       string `json:"repository,omitempty"`
-	NodeID           string `json:"nodeId,omitempty"`
 	CreatedAt        string `json:"createdAt"`
 }
 
 type RegisteredAgent struct {
 	ID        string                     `json:"id"`
 	OwnerID   string                     `json:"ownerId"`
+	NodeID    string                     `json:"nodeId"`
 	Name      string                     `json:"name"`
 	EngineID  string                     `json:"engineId"`
 	Model     string                     `json:"model,omitempty"`
@@ -29,15 +28,36 @@ type RegisteredAgent struct {
 type AgentInput struct {
 	Name     string                     `json:"name"`
 	EngineID string                     `json:"engineId"`
+	NodeID   string                     `json:"nodeId"`
 	Model    string                     `json:"model,omitempty"`
 	Options  map[string]json.RawMessage `json:"options,omitempty"`
 }
 
 type ProjectInput struct {
-	Name             string `json:"name"`
-	RemoteRepository string `json:"remoteRepository,omitempty"`
-	Repository       string `json:"repository,omitempty"`
-	NodeID           string `json:"nodeId,omitempty"`
+	Name             string                 `json:"name"`
+	RemoteRepository string                 `json:"remoteRepository,omitempty"`
+	Location         *CreateProjectLocation `json:"location,omitempty"`
+}
+
+type ProjectLocationInput struct {
+	Path                  string `json:"path,omitempty"`
+	UseExistingRepository bool   `json:"useExistingRepository,omitempty"`
+}
+
+type CreateProjectLocation struct {
+	NodeID string `json:"nodeId"`
+	ProjectLocationInput
+}
+
+type ProjectLocation struct {
+	ProjectID string `json:"projectId"`
+	NodeID    string `json:"nodeId"`
+	ProjectLocationInput
+	CommandID    string     `json:"commandId"`
+	State        string     `json:"state"`
+	ResolvedPath string     `json:"resolvedPath,omitempty"`
+	Git          bool       `json:"git,omitempty"`
+	Failure      *p.Failure `json:"failure,omitempty"`
 }
 
 type ProjectMember struct {
@@ -108,6 +128,7 @@ type Work struct {
 	ParticipantID      string     `json:"participantId"`
 	ParticipantName    string     `json:"participantName"`
 	SessionID          string     `json:"sessionId"`
+	NodeID             string     `json:"nodeId"`
 	Sequence           int64      `json:"sequence"`
 	State              string     `json:"state"`
 	CreatedAt          string     `json:"createdAt"`
@@ -189,26 +210,28 @@ type ThreadDetail struct {
 	Project      Project       `json:"project"`
 	Posts        []Post        `json:"posts"`
 	Participants []Participant `json:"participants"`
-	Workspace    Workspace     `json:"workspace,omitzero"`
+	Workspaces   []Workspace   `json:"workspaces"`
 }
 
 type Workspace struct {
-	ID           string     `json:"id"`
-	ThreadID     string     `json:"threadId"`
-	ProjectID    string     `json:"projectId"`
-	NodeID       string     `json:"nodeId"`
-	Repository   string     `json:"repository"`
-	CommandID    string     `json:"commandId"`
-	State        string     `json:"state"`
-	Cwd          string     `json:"cwd,omitempty"`
-	BaseRevision string     `json:"baseRevision,omitempty"`
-	Failure      *p.Failure `json:"failure,omitempty"`
-	CreatedAt    string     `json:"createdAt"`
-	UpdatedAt    string     `json:"updatedAt"`
+	ID              string     `json:"id"`
+	ThreadID        string     `json:"threadId"`
+	ProjectID       string     `json:"projectId"`
+	NodeID          string     `json:"nodeId"`
+	Repository      string     `json:"repository"`
+	CommandID       string     `json:"commandId"`
+	State           string     `json:"state"`
+	Cwd             string     `json:"cwd,omitempty"`
+	BaseRevision    string     `json:"baseRevision,omitempty"`
+	Failure         *p.Failure `json:"failure,omitempty"`
+	LocationFailure *p.Failure `json:"locationFailure,omitempty"`
+	CreatedAt       string     `json:"createdAt"`
+	UpdatedAt       string     `json:"updatedAt"`
 }
 
 type RetryWorkspaceInput struct {
 	CommandID string `json:"commandId"`
+	NodeID    string `json:"nodeId,omitempty"`
 }
 
 type CreateThreadInput struct {

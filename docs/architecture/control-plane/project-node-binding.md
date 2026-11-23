@@ -1,6 +1,6 @@
 # 项目与执行节点绑定
 
-修改项目的执行位置、节点身份登记、连接就绪判断或项目仓库授权时读本文。控制面保存目标位置，执行机器提供本机授权，当前节点连接把两侧信息关联起来。公共存储与 HTTP 约定见 [控制面项目服务](../control-plane.md)。
+修改个人项目目录、节点身份登记或连接就绪判断时读本文。控制面保存项目成员在自有节点上的目录设置和准备结果，执行节点保存实际目录。[控制面项目服务](../control-plane.md) · [节点目录与工作区准备](../amadeusd/workspace.md#项目目录准备)
 
 ## 状态归属
 
@@ -8,14 +8,16 @@
 |---|---|
 | 项目名称、创建者和可选远程仓库地址 | 控制面的 `project` 记录 |
 | 项目成员 | 控制面的 `project_member` 记录 |
-| 现行执行配置的目标节点和本地仓库路径 | 控制面的 `project_execution_location` 记录 |
+| 项目在各节点当前使用的目录尝试 | 控制面的 `project_directory`，键为项目 ID 和节点 ID |
+| 每次项目目录准备的命令、状态、实际路径和结果消息 | 控制面的 `project_directory_attempt` |
 | 节点身份、所属用户、凭据摘要及最后一次登记内容 | 控制面的 `node_identity` 记录 |
 | 当前连接、连接代次和最近心跳 | 控制面内存中的节点目录 |
-| 项目仓库授权、允许的 roots 和私有凭据 | 执行机器的本机配置。启用 autoProjects 时由 CLI 同步项目授权 |
+| 项目真实路径和目录准备记录 | 执行节点的 SQLite 账本 |
+| 允许目录和私有凭据 | 执行机器的本机配置 |
 
 ## 保存项目
 
-登录用户可只填名称创建项目，也可保存共享的远程仓库地址。创建者与首条成员关系随项目一起提交。现行执行配置为可选，通过单独的记录保存目标节点及本地仓库绝对路径。控制面校验路径格式及节点归属，用户可以选择自己已注册的离线节点。提供路径但省略节点时，仅有一个本人节点的用户使用该节点。实际路径和 Git 可用性由节点核实。仅有名称或远程地址的项目可用于讨论。 [项目写入](../../../services/control-plane/internal/project/service.go)
+登录用户可只填名称创建项目，也可保存共享的远程仓库地址。项目、创建者的成员关系和可选的首次目录准备同事务提交。创建时可选本人节点、显式绝对路径和复用已有仓库选项。填写远程地址但未指定位置且仅有一个本人节点时，为该节点登记默认目录准备。没有选定节点的项目也可创建和讨论。[项目写入](../../../services/control-plane/internal/project/service.go)
 
 ## 项目成员
 
@@ -27,30 +29,32 @@
 
 ## 连接登记与就绪
 
-amadeusd 连接 `/ws/amadeusd` 时，用 `Authorization: Bearer ...` 和 `X-Amadeus-Node` 通过身份校验。首条 register 消息必须属于认证节点，并上报引擎 Probe、容量和本机项目授权。控制面逐项核对项目创建者、目标节点和仓库标识，匹配后保存登记内容并接管连接。授权内容来自 [节点本机配置](../amadeusd/configuration.md#节点配置与授权)，消息字段见 [执行消息目录](../execution-protocol.md#3-消息目录)。
+amadeusd 连接 `/ws/amadeusd` 时，用 `Authorization: Bearer ...` 和 `X-Amadeus-Node` 通过身份校验。首条 register 消息必须属于认证节点。控制面保存该节点的引擎探测结果与容量并接管连接。项目目录就绪以已接受的准备结果为准。[节点本机配置](../amadeusd/configuration.md#节点配置与授权) · [执行消息目录](../execution-protocol.md#3-消息目录)
 
 节点 ready 表示节点在线且存在当前执行连接。当前连接的心跳更新在线状态，断开或心跳超时可使节点离线。重启后控制面恢复节点目录及上次登记内容，节点仍须重连才会 ready。新连接接管后，旧连接的心跳和断开回调无法更新新连接的在线状态。已发工作的处理见 [断连与对账](execution.md#断连与对账)。[连接入口](../../../services/control-plane/execution.go) · [节点目录](../../../services/control-plane/state.go)
 
-节点可以在没有项目授权或可用引擎的情况下完成连接登记并进入 ready。项目授权按当前连接上报的清单核对，引擎基础可用性来自 ready 节点上报的 Probe。用户注册保存独立的引擎配置。[节点探测与登记](../amadeusd/engines.md#探测与登记) · [Agent 注册和可用性](../agent-registration.md#注册如何进入执行)
+节点可以在尚无项目目录或可用引擎的情况下完成连接登记并进入 ready。引擎基础可用性来自 ready 节点上报的 Probe。[节点探测与登记](../amadeusd/engines.md#探测与登记) · [Agent 注册和可用性](../agent-registration.md#注册如何进入执行)
 
 ## 离线项目与工作区准备
 
-1. 项目创建者可以先配置离线节点及本地仓库。[发起首项 Work](thread-posts.md#thread-参与者与会话)时，首条工作区准备请求随 Work 入库，状态为 queued。
-2. 节点上线但尚未上报该项目的仓库授权时，控制面继续保留该请求。CLI 可以自动同步本机授权，独立部署也可以由机器所有者更新本机授权。节点加载变更后使用新清单重新登记。[CLI 同步本机授权](../cli.md#同步本机授权) · [节点配置与授权](../amadeusd/configuration.md#节点配置与授权)
-3. 只有当前在线连接上报匹配项目 ID 和仓库标识的授权，控制面才选取待处理的准备请求，写入派发标记后发送。节点收到请求时再按本机配置和真实目录核验。准备过程独立于引擎。准备结果进入 [控制面工作区状态](workspace.md#请求与结果)，工作仍需满足 [领取条件](execution.md#领取与派发) 才能执行。
+成员可以分别配置本人节点上的目录。控制面按项目成员关系和节点归属检查访问，按当前尝试保存目录状态。节点离线时保留 queued。发送 `project.prepare` 前，控制面持久标记为 preparing，等待认证节点返回 `project.prepared`。结果关联原项目、节点及命令。结果及其消息身份保存后才确认，重投原结果可补发确认。[目录准备协议](../execution-protocol.md#项目目录准备) · [项目目录事务](../../../services/control-plane/internal/project/project_locations.go)
+
+重试提交当前失败 commandId。同一项目、节点和失败命令只创建一次后继尝试。修改配置也可建立新尝试，先前已准备的工作区继续使用冻结的目录。没配置目录时，[首次为 Thread 在某节点发起 Work](workspace.md#状态归属) 会同时登记默认目录准备。目录就绪后，[工作区准备](workspace.md#请求与结果) 才能发送到节点。[节点目录核验](../amadeusd/workspace.md#项目目录准备)
 
 ## 接口
 
 | 入口 | 行为 |
 |---|---|
-| `GET /api/projects` | 按当前成员关系读取项目目录，本地执行配置仅向创建者返回 |
-| `POST /api/projects` | 以 `{name,remoteRepository?,repository?,nodeId?}` 创建项目，并将创建者加入 |
+| `GET /api/projects` | 按当前成员关系读取项目及共享元数据 |
+| `POST /api/projects` | 以 `{name,remoteRepository?,location?:{nodeId,path?,useExistingRepository?}}` 创建项目，并将创建者加入 |
+| `GET /api/projects/{id}/locations` | 项目成员查询该项目在自己节点上的目录设置与状态 |
+| `PUT /api/projects/{id}/locations/{nodeId}` | 项目成员用 `{path?,useExistingRepository?}` 保存本人节点的目录，重复设置返回当前尝试 |
+| `POST /api/projects/{id}/locations/{nodeId}/retry` | 项目成员按 `{commandId}` 重试本人节点上失败的目录准备 |
 | `GET /api/projects/{id}/members` | 项目成员读取成员列表 |
 | `POST /api/projects/{id}/members` | 创建者提交 `{login}` 添加成员，重复添加返回已有成员 |
 | `GET /api/state` | 返回当前用户的项目和节点快照，只有一个本人节点时返回其 `defaultNodeId` |
 | `GET /api/nodes`、`GET /api/nodes/{id}` | 查询本人节点及其能力 |
 | `POST /api/nodes` | 以 `{name}` 创建个人节点，返回 `{nodeId,name,token}` |
-| `GET /api/nodes/projects` | 使用与执行连接相同的节点凭据，返回绑定到该节点的项目 ID 和仓库路径 |
 | `GET /ws/amadeusd` | 认证节点的执行连接，首帧登记后传送准备命令、执行命令和回传事实 |
 
-Web 使用[用户会话](accounts.md#会话与请求身份)获取目录，刷新与合并见[项目和 Agent 目录](../web.md#项目和-agent-目录)。节点候选的使用方式见 [CLI 同步本机授权](../cli.md#同步本机授权)。
+Web 使用[用户会话](accounts.md#会话与请求身份)获取目录，刷新与合并见 [Web 项目和 Agent 目录](../web.md#项目和-agent-目录)。托管节点的本机配置重载见 [CLI 同步本机授权](../cli.md#同步本机授权)。

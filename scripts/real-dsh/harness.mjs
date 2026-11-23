@@ -234,10 +234,7 @@ export class Harness {
     await this.wait(
       async () => {
         const state = await this.api('/api/state');
-        return state.nodes.some(
-          (node) =>
-            node.id === this.nodeId && node.ready && node.projects.some((project) => project.id === this.project.id),
-        );
+        return state.nodes.some((node) => node.id === this.nodeId && node.ready);
       },
       'amadeusd readiness',
       15000,
@@ -307,12 +304,11 @@ export class Harness {
     this.token = token;
     this.project = await this.api('/api/projects', {
       name: this.scenario.name,
-      repository: this.repository,
-      nodeId: this.nodeId,
+      location: { nodeId: this.nodeId, path: this.repository, useExistingRepository: true },
     });
     this.agents = [];
     for (const agent of this.config.agents)
-      this.agents.push(await this.api('/api/agents', { ...agent, engineId: 'dsh' }));
+      this.agents.push(await this.api('/api/agents', { ...agent, engineId: 'dsh', nodeId: this.nodeId }));
     this.localConfig = {
       nodeId: this.nodeId,
       name,
@@ -321,8 +317,6 @@ export class Harness {
       database: this.nodeDatabase,
       maxConcurrent: 1,
       roots: [this.directory],
-      projects: [{ id: this.project.id, repository: this.repository }],
-      autoProjects: false,
       engine: 'dsh',
       gitBin: this.git,
       dsh: {
@@ -360,9 +354,10 @@ export class Harness {
     assert.equal(post.author.id, run.dispatch.execution.agentId);
     const command = this.commands().find((item) => item.commandId === run.dispatch.commandId);
     assert.equal(JSON.parse(command.fingerprint).payload.input, run.dispatch.input);
-    assert.equal(command.workspace.cwd, detail.workspace.cwd);
+    const workspace = detail.workspaces.find((item) => item.id === run.dispatch.workspace.id);
+    assert.equal(command.workspace.cwd, workspace.cwd);
     assert.equal(run.result.handle.nativeId, command.handle.nativeId);
-    assert.equal(detail.workspace.baseRevision, this.baseRevision);
+    assert.equal(workspace.baseRevision, this.baseRevision);
     return run;
   }
 

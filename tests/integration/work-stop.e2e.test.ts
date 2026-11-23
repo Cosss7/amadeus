@@ -63,8 +63,9 @@ test('停止当前工作保留主动 Post、文件和其他队列，重复意图
   const prepared = await env.detail(created.thread.id);
   const progressIds = prepared.posts.filter((post) => post.author.kind === 'agent').map((post) => post.id);
   assert.equal(progressIds.length, 2);
-  assert.ok(prepared.workspace.cwd);
-  const marker = path.join(prepared.workspace.cwd, 'retained-on-stop.txt');
+  const workspace = prepared.workspaces[0];
+  assert.ok(workspace?.cwd);
+  const marker = path.join(workspace.cwd, 'retained-on-stop.txt');
   writeFileSync(marker, 'retain this worktree change\n');
   const b = await env.post(created.thread.id, '@helper B 继续排队。');
   const c = await env.post(created.thread.id, '@helper C 也继续排队。');

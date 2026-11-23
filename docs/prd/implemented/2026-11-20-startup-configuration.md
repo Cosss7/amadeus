@@ -4,7 +4,7 @@
 
 ## 解决的问题
 
-CLI 读取节点配置后会将环境变量覆盖的结果写回文件。`AMADEUS_DSH_PROFILE` 只有在同时设置 `AMADEUS_DSH_BIN` 时才会生效。设置 `AMADEUS_DSH_BIN` 会替换整个 `dsh` 配置块，清除文件中已配置但未通过环境变量重新指定的 `home`。用 fake 模式启动也会从文件删除该配置块。与此同时，dsh 适配器在打开会话时另行读取 `DSH_HOME`，Git 工作区模块在执行命令时读取 `AMADEUS_GIT_BIN`。[CLI 配置](../../../apps/cli/src/local-node.ts) · [dsh 适配器](../../../services/amadeusd/internal/engine/dsh/dsh.go) · [Git 工作区](../../../services/amadeusd/internal/workspace/workspace.go)
+CLI 读取节点配置后会将环境变量覆盖的结果写回文件。`AMADEUS_DSH_PROFILE` 只有在同时设置 `AMADEUS_DSH_BIN` 时才会生效。设置 `AMADEUS_DSH_BIN` 会替换整个 `dsh` 配置块，清除文件中已配置但未通过环境变量重新指定的 `home`。用 fake 模式启动也会从文件删除该配置块。与此同时，dsh 适配器在打开会话时另行读取 `DSH_HOME`，Git 工作区模块在执行命令时读取 `AMADEUS_GIT_BIN`。[dsh 适配器](../../../services/amadeusd/internal/engine/dsh/dsh.go) · [Git 工作区](../../../services/amadeusd/internal/workspace/workspace.go)
 
 同一个节点文件还承载 CLI 自动同步的项目授权和停止标志。用户编辑长期设置与运行时更新共用一个写入目标，使一次启动、同步或停止都可能改写长期配置。[当前本机启动与停止](../../architecture/cli.md) · [当前节点配置](../../architecture/amadeusd/configuration.md)
 
@@ -20,7 +20,7 @@ CLI 读取节点配置后会将环境变量覆盖的结果写回文件。`AMADEU
 
 ### 配置和运行状态的归属
 
-启动、授权同步和停止均以只读方式使用部署配置。现有 `amadeusd.json` 的各项写入迁移到以下位置。[当前 CLI 启动和授权写入](../../../apps/cli/src/local-node.ts) · [当前停止写入](../../../apps/cli/src/main.ts)
+启动、授权同步和停止均以只读方式使用部署配置。下表记录本需求实施时 `amadeusd.json` 各字段的去向。现行配置见 [本机 CLI 与实例管理](../../architecture/cli.md)。
 
 | 现有字段 | 现在何时写入 | 新的存放位置和生效方式 |
 | --- | --- | --- |

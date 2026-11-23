@@ -494,19 +494,51 @@ td:last-child {
   font-size: 12px;
   overflow-wrap: anywhere;
 }
-.project-members-toggle {
-  display: block;
-  margin-top: 5px;
+.project-members-toggle,
+.project-locations-toggle {
   padding: 3px 8px;
   font-size: 12px;
   font-weight: 400;
 }
-.project-members {
+.project-members-toggle {
+  display: block;
+  margin-top: 5px;
+}
+.project-members,
+.project-settings {
   margin-top: 16px;
   padding: 16px;
   border: 1px solid var(--line);
   border-radius: 6px;
   overflow-wrap: anywhere;
+}
+.project-settings select,
+.project-settings form {
+  max-width: 430px;
+}
+.location-option {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 10px;
+}
+.location-option input {
+  width: auto;
+  min-height: 0;
+  margin: 0;
+}
+.location-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 16px;
+}
+.location-feedback {
+  color: var(--muted);
+}
+.location-feedback code {
+  display: block;
+  margin-top: 4px;
 }
 .project-members ul {
   margin: 0;

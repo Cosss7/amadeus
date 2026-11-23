@@ -106,6 +106,9 @@ create table if not exists command (id text primary key,body text not null);
 create table if not exists outbox (id text primary key,frame blob not null);
 create table if not exists workspace (id text primary key,body text not null);
 create table if not exists workspace_command (id text primary key,body text not null);
+create table if not exists project_directory_command (id text primary key,body text not null,completed integer not null);
+create table if not exists project_directory (path text primary key,project_id text not null,git integer not null,default_directory integer not null,cloned_from text not null);
+create index if not exists project_directory_project on project_directory(project_id);
 create table if not exists agent_post (id text primary key,frame_id text not null unique,body text not null);
 pragma application_id=1095582026;
 pragma user_version=6;`); err != nil {
@@ -287,7 +290,7 @@ func (j *journal) recover() error {
 			result := *r.ObservedResult
 			if r.Workspace != nil && r.Workspace.Ready {
 				resource := r.Workspace
-				result.Delivery = &p.Delivery{WorkspaceID: resource.ID, Repository: resource.Repository, Cwd: resource.Cwd, BaseRevision: resource.BaseRevision, Artifacts: []p.DeliveryArtifact{}, Diagnostic: "交付快照采集期间执行服务重启；原始执行终态已保存，交付内容未确认"}
+				result.Delivery = &p.Delivery{WorkspaceID: resource.ID, Repository: resource.Repository, Cwd: resource.Cwd, BaseRevision: resource.BaseRevision, NonGit: resource.NonGit, Artifacts: []p.DeliveryArtifact{}, Diagnostic: "交付快照采集期间执行服务重启；原始执行终态已保存，交付内容未确认"}
 				if frame, err := p.Decode([]byte(r.Fingerprint)); err == nil {
 					if dispatch, ok := frame.Message.(*p.Dispatch); ok {
 						result.Delivery.Repository = dispatch.Config.Cwd

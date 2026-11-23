@@ -1,4 +1,4 @@
-// Package workspace owns local task worktrees and immutable delivery snapshots.
+// Package workspace owns local project directories, task workspaces, and delivery snapshots.
 package workspace
 
 import (
@@ -28,6 +28,8 @@ type Resource struct {
 	Repository   string `json:"repository"`
 	Cwd          string `json:"cwd"`
 	BaseRevision string `json:"baseRevision"`
+	ThreadID     string `json:"threadId,omitempty"`
+	NonGit       bool   `json:"nonGit,omitempty"`
 	Ready        bool   `json:"ready"`
 }
 
@@ -128,14 +130,39 @@ func (g Git) Plan(ctx context.Context, repository, projectID, id string) (Resour
 	return r, nil
 }
 
+func PlanDirectory(repository, projectID, id, threadID string) (Resource, error) {
+	r := Resource{ID: id, ProjectID: projectID, Key: Key(projectID, id), ThreadID: threadID, NonGit: true}
+	if !filepath.IsLocal(threadID) || threadID != filepath.Base(threadID) || threadID == "." {
+		return r, preparationError("Thread 工作目录名称无效", nil)
+	}
+	var err error
+	r.Repository, err = canonical(repository)
+	if err != nil {
+		return r, preparationError("项目工作目录无法访问，请检查目录及访问权限", err)
+	}
+	r.Cwd = filepath.Join(r.Repository, threadID)
+	if _, err := os.Lstat(r.Cwd); err == nil {
+		return r, preparationError("Thread 工作目录已存在但缺少对应记录，请检查后重试", nil)
+	} else if !os.IsNotExist(err) {
+		return r, preparationError("无法检查 Thread 工作目录，请检查目录及访问权限", err)
+	}
+	return r, nil
+}
+
 // Ensure creates a reserved worktree or verifies the exact existing resource.
 func (g Git) Ensure(ctx context.Context, r Resource, repository string) (Resource, error) {
 	repo, err := canonical(repository)
 	if err != nil {
 		return r, preparationError("仓库无法访问，请检查执行机器上的仓库目录和访问权限", err)
 	}
-	if !samePath(repo, r.Repository) || r.Key != Key(r.ProjectID, r.ID) || !samePath(r.Cwd, filepath.Join(repo, ".amadeus", "worktrees", r.Key)) {
+	if !samePath(repo, r.Repository) || r.Key != Key(r.ProjectID, r.ID) {
 		return r, preparationError("已有工作区绑定了其他仓库，请恢复原仓库配置", fmt.Errorf("task workspace is bound to a different repository"))
+	}
+	if r.NonGit {
+		return ensureDirectory(r, repo)
+	}
+	if !samePath(r.Cwd, filepath.Join(repo, ".amadeus", "worktrees", r.Key)) {
+		return r, preparationError("已有工作区路径无效，请恢复原目录", nil)
 	}
 	if err := safeDirectory(repo, filepath.Join(repo, ".amadeus", "worktrees")); err != nil {
 		return r, preparationError("工作区目录无法创建或路径已重定向，请检查目录及写入权限", err)
@@ -174,6 +201,28 @@ func (g Git) Ensure(ctx context.Context, r Resource, repository string) (Resourc
 	}
 	if !samePath(strings.TrimSpace(string(common)), strings.TrimSpace(string(original))) {
 		return r, preparationError("已有工作区属于其他 Git 仓库，请恢复原目录", fmt.Errorf("workspace belongs to a different Git repository"))
+	}
+	r.Ready = true
+	return r, nil
+}
+
+func ensureDirectory(r Resource, root string) (Resource, error) {
+	if !filepath.IsLocal(r.ThreadID) || r.ThreadID != filepath.Base(r.ThreadID) || r.ThreadID == "." || !samePath(r.Cwd, filepath.Join(root, r.ThreadID)) {
+		return r, preparationError("已有工作区路径无效，请恢复原目录", nil)
+	}
+	info, err := os.Lstat(r.Cwd)
+	if os.IsNotExist(err) && !r.Ready {
+		err = os.Mkdir(r.Cwd, 0700)
+		if err == nil {
+			info, err = os.Lstat(r.Cwd)
+		}
+	}
+	if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+		return r, preparationError("Thread 工作目录无法访问或已被重定向，请检查并恢复原目录", err)
+	}
+	actual, err := canonical(r.Cwd)
+	if err != nil || !samePath(actual, r.Cwd) {
+		return r, preparationError("Thread 工作目录无法访问或已被重定向，请检查并恢复原目录", err)
 	}
 	r.Ready = true
 	return r, nil
@@ -218,7 +267,7 @@ func OutputDir(r Resource, runID string) (string, error) {
 }
 
 func (g Git) Snapshot(ctx context.Context, r Resource, runID string) *p.Delivery {
-	d := &p.Delivery{WorkspaceID: r.ID, Repository: r.Repository, Cwd: r.Cwd, BaseRevision: r.BaseRevision, Artifacts: []p.DeliveryArtifact{}}
+	d := &p.Delivery{WorkspaceID: r.ID, Repository: r.Repository, Cwd: r.Cwd, BaseRevision: r.BaseRevision, NonGit: r.NonGit, Artifacts: []p.DeliveryArtifact{}}
 	problems := []string{}
 	if _, err := g.Ensure(ctx, r, r.Repository); err != nil {
 		d.Diagnostic = err.Error()
@@ -229,13 +278,15 @@ func (g Git) Snapshot(ctx context.Context, r Resource, runID string) *p.Delivery
 		d.Diagnostic = err.Error()
 		return d
 	}
-	diff, err := g.snapshotDiff(ctx, r)
-	if err != nil {
-		problems = append(problems, "无法保存完整 diff："+err.Error())
-	} else if !utf8.Valid(diff) {
-		problems = append(problems, "diff 包含无法以 UTF-8 展示的路径或内容")
-	} else {
-		d.Diff = string(diff)
+	if !r.NonGit {
+		diff, err := g.snapshotDiff(ctx, r)
+		if err != nil {
+			problems = append(problems, "无法保存完整 diff："+err.Error())
+		} else if !utf8.Valid(diff) {
+			problems = append(problems, "diff 包含无法以 UTF-8 展示的路径或内容")
+		} else {
+			d.Diff = string(diff)
+		}
 	}
 	entries, err := os.ReadDir(path)
 	if err != nil {

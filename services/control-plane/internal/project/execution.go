@@ -62,12 +62,16 @@ func saveRunWork(ctx context.Context, tx *sql.Tx, run Run, work Work) error {
 	return saveWork(ctx, tx, work)
 }
 
-func (s *Service) ClaimNextRun(ctx context.Context, registration p.Register) (*Run, error) {
+func (s *Service) ClaimNextRun(ctx context.Context, registration p.Register, onlineNodes ...string) (*Run, error) {
 	if err := registration.Validate(); err != nil {
 		return nil, err
 	}
+	online, err := json.Marshal(append(onlineNodes, registration.NodeID))
+	if err != nil {
+		return nil, err
+	}
 	var claimed *Run
-	err := s.change(ctx, func(tx *sql.Tx) error {
+	err = s.change(ctx, func(tx *sql.Tx) error {
 		var held int
 		if err := tx.QueryRowContext(ctx, "select count(*) from execution_run where node_id=? and node_held=1", registration.NodeID).Scan(&held); err != nil {
 			return err
@@ -75,14 +79,15 @@ func (s *Service) ClaimNextRun(ctx context.Context, registration p.Register) (*R
 		if held >= registration.MaxConcurrent {
 			return nil
 		}
-		works, err := many[Work](ctx, tx, `select work.body from work join workspace on workspace.thread_id=work.thread_id
+		works, err := many[Work](ctx, tx, `select work.body from work join workspace on workspace.thread_id=work.thread_id and workspace.node_id=work.node_id
  join thread on thread.id=work.thread_id join project_member
  on project_member.project_id=thread.project_id and project_member.user_id=thread.owner_id
  where workspace.state='ready' and workspace.node_id=? and work.stop_id='' and (
  (work.state='queued' and not exists(select 1 from execution_run where execution_run.thread_id=work.thread_id and thread_held=1)
- and not exists(select 1 from work earlier where earlier.thread_id=work.thread_id and earlier.sequence<work.sequence and earlier.state='queued'))
+ and not exists(select 1 from work earlier where earlier.thread_id=work.thread_id and earlier.sequence<work.sequence and earlier.state='queued'
+ and earlier.node_id in (select value from json_each(?))))
  or (work.state='correcting' and not exists(select 1 from execution_run where execution_run.thread_id=work.thread_id and node_held=1)))
- order by work.rowid`, registration.NodeID)
+ order by work.rowid`, registration.NodeID, string(online))
 		if err != nil {
 			return err
 		}
@@ -98,21 +103,9 @@ func (s *Service) ClaimNextRun(ctx context.Context, registration p.Register) (*R
 			if err != nil {
 				return err
 			}
-			workspace, err := one[Workspace](ctx, tx, "select body from workspace where thread_id=?", work.ThreadID)
+			workspace, err := one[Workspace](ctx, tx, "select body from workspace where thread_id=? and node_id=?", work.ThreadID, work.NodeID)
 			if err != nil {
 				return err
-			}
-			if project.NodeID != registration.NodeID {
-				continue
-			}
-			authorized := false
-			for _, grant := range registration.Projects {
-				if grant.ID == project.ID && grant.Repository == project.Repository {
-					authorized = true
-				}
-			}
-			if !authorized {
-				continue
 			}
 			participant, err := one[Participant](ctx, tx, "select body from participant where id=?", work.ParticipantID)
 			if err != nil {
@@ -190,7 +183,7 @@ func (s *Service) ClaimNextRun(ctx context.Context, registration p.Register) (*R
 				return err
 			}
 			run := Run{ID: id("run"), WorkID: work.ID, ThreadID: work.ThreadID, RegisteredAgentID: agent.ID, BackgroundFrom: session.LastPostSequence + 1, BackgroundThrough: through, State: "prepared", NodeHeld: true, ThreadHeld: true, CreatedAt: now(), FeedbackFor: work.PendingFeedbackFor, SessionMayExistBefore: session.MayExist}
-			run.Dispatch = p.Dispatch{CommandID: id("command"), Execution: p.Execution{ProjectID: project.ID, RunID: run.ID, AgentID: participant.ID, NodeID: registration.NodeID, SessionID: session.ID, ActivityID: id("activity")}, Config: p.SessionConfig{EngineID: agent.EngineID, Cwd: project.Repository, Model: agent.Model, Options: agent.Options}, Input: string(input), Resume: session.Handle, Workspace: &p.WorkspaceRequest{ID: work.ThreadID}}
+			run.Dispatch = p.Dispatch{CommandID: id("command"), Execution: p.Execution{ProjectID: project.ID, RunID: run.ID, AgentID: participant.ID, NodeID: registration.NodeID, SessionID: session.ID, ActivityID: id("activity")}, Config: p.SessionConfig{EngineID: agent.EngineID, Cwd: workspace.Repository, Model: agent.Model, Options: agent.Options}, Input: string(input), Resume: session.Handle, Workspace: &p.WorkspaceRequest{ID: workspace.ID}}
 			if err := run.Dispatch.Validate(); err != nil {
 				return err
 			}
@@ -310,7 +303,7 @@ func bindHandle(session *Session, run Run, handle *p.SessionHandle) error {
 		return problem("conflict", "参与者不能切换原生会话或历史位置")
 	}
 	session.Handle = handle
-	session.NodeID, session.WorkspaceID = run.Dispatch.Execution.NodeID, run.ThreadID
+	session.NodeID, session.WorkspaceID = run.Dispatch.Execution.NodeID, run.Dispatch.Workspace.ID
 	return nil
 }
 

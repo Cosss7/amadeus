@@ -39,37 +39,41 @@ type sessionConfiguration struct {
 }
 
 type Runtime struct {
-	config         Config
-	registry       *engine.Registry
-	registration   p.Register
-	journal        *journal
-	mu             sync.Mutex
-	sessions       map[string]engine.Session
-	active         map[string]bool
-	wake           chan struct{}
-	wg             sync.WaitGroup
-	ctx            context.Context
-	cancel         context.CancelFunc
-	closed         bool
-	cancelTasks    map[string]bool
-	sessionConfigs map[string]sessionConfiguration
-	reconnect      chan struct{}
-	shutdownOnce   sync.Once
-	shutdownErr    error
-	workspaceTasks map[string]bool
-	workspaceLocks map[string]*sync.Mutex
-	postGateway    *postGateway
-	factContext    context.Context
-	stopFacts      context.CancelFunc
-	factDrain      time.Duration
-	factError      error
-	terminals      map[string]*terminalProgress
+	config             Config
+	registry           *engine.Registry
+	registration       p.Register
+	journal            *journal
+	mu                 sync.Mutex
+	sessions           map[string]engine.Session
+	active             map[string]bool
+	wake               chan struct{}
+	wg                 sync.WaitGroup
+	ctx                context.Context
+	cancel             context.CancelFunc
+	closed             bool
+	cancelTasks        map[string]bool
+	sessionConfigs     map[string]sessionConfiguration
+	reconnect          chan struct{}
+	shutdownOnce       sync.Once
+	shutdownErr        error
+	workspaceTasks     map[string]bool
+	workspaceLocks     map[string]*sync.Mutex
+	projectPreparation sync.Mutex
+	postGateway        *postGateway
+	factContext        context.Context
+	stopFacts          context.CancelFunc
+	factDrain          time.Duration
+	factError          error
+	terminals          map[string]*terminalProgress
 }
 
 func New(config Config, registry *engine.Registry, engines []p.EngineRegistration) (*Runtime, error) {
 	config.Projects = append([]p.ProjectAuthorization{}, config.Projects...)
-	registration := p.Register{NodeID: config.NodeID, Name: config.Name, Version: "dev", MaxConcurrent: config.MaxConcurrent, Projects: config.Projects, Engines: engines}
+	registration := p.Register{NodeID: config.NodeID, Name: config.Name, Version: "dev", MaxConcurrent: config.MaxConcurrent, Engines: engines}
 	if err := registration.Validate(); err != nil {
+		return nil, err
+	}
+	if err := validateLocalProjects(config.Projects); err != nil {
 		return nil, err
 	}
 	if config.Database == "" {
@@ -104,6 +108,17 @@ func New(config Config, registry *engine.Registry, engines []p.EngineRegistratio
 		if command.Request.NodeID != config.NodeID {
 			j.close()
 			return nil, fmt.Errorf("workspace commands belong to another node")
+		}
+	}
+	projectCommands, err := j.projectCommands(false)
+	if err != nil {
+		j.close()
+		return nil, err
+	}
+	for _, command := range projectCommands {
+		if command.Request.NodeID != config.NodeID {
+			j.close()
+			return nil, fmt.Errorf("project directory commands belong to another node")
 		}
 	}
 	if err := j.recover(); err != nil {
@@ -148,6 +163,8 @@ func (r *Runtime) Handle(ctx context.Context, message p.Message) error {
 		return err
 	}
 	switch m := message.(type) {
+	case *p.PrepareProject:
+		return r.prepareProjectCommand(*m)
 	case *p.PrepareWorkspace:
 		return r.prepareWorkspaceCommand(*m)
 	case *p.Dispatch:
@@ -188,13 +205,9 @@ func (r *Runtime) allowRepository(nodeID, projectID, repository string) error {
 	if nodeID != r.config.NodeID {
 		return &workspace.PreparationError{Message: "请求指向其他执行节点，请核对项目的执行位置", Cause: fmt.Errorf("dispatch belongs to another node")}
 	}
-	absolute, err := filepath.Abs(repository)
+	absolute, _, err := workspace.ProjectPath(r.config.Roots, repository)
 	if err != nil {
-		return &workspace.PreparationError{Message: "仓库路径无效，请检查项目仓库配置", Cause: err}
-	}
-	absolute, err = filepath.EvalSymlinks(absolute)
-	if err != nil {
-		return &workspace.PreparationError{Message: "仓库无法访问，请检查执行机器上的目录和访问权限", Cause: err}
+		return err
 	}
 	info, err := os.Stat(absolute)
 	if err != nil || !info.IsDir() {
@@ -203,7 +216,16 @@ func (r *Runtime) allowRepository(nodeID, projectID, repository string) error {
 		}
 		return &workspace.PreparationError{Message: "仓库目录不可用，请检查目录和访问权限", Cause: err}
 	}
-	allowed := false
+	directories, err := r.journal.projectDirectories(projectID)
+	if err != nil {
+		return err
+	}
+	for _, directory := range directories {
+		current, err := filepath.EvalSymlinks(directory.directory)
+		if err == nil && current == directory.directory && workspace.SameDirectory(absolute, current) {
+			return nil
+		}
+	}
 	for _, project := range r.config.Projects {
 		if project.ID != projectID {
 			continue
@@ -226,19 +248,9 @@ func (r *Runtime) allowRepository(nodeID, projectID, repository string) error {
 		if !os.SameFile(info, repositoryInfo) {
 			return &workspace.PreparationError{Message: "项目仓库与节点授权目录不一致，请核对项目配置和本机授权", Cause: fmt.Errorf("working directory does not match the authorized project repository")}
 		}
-		allowed = true
-		break
+		return nil
 	}
-	if !allowed {
-		return &workspace.PreparationError{Message: "执行节点尚未授权该项目，请检查本机项目授权", Cause: fmt.Errorf("project is not locally authorized")}
-	}
-	for _, root := range r.config.Roots {
-		rel, err := filepath.Rel(root, absolute)
-		if err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) && !filepath.IsAbs(rel) {
-			return nil
-		}
-	}
-	return &workspace.PreparationError{Message: "仓库目录不在节点允许的范围内，请检查本机目录授权", Cause: fmt.Errorf("working directory is outside locally authorized roots")}
+	return &workspace.PreparationError{Message: "项目工作目录尚未在此节点准备，请检查项目目录设置", Cause: fmt.Errorf("project is not locally authorized for this directory")}
 }
 func (r *Runtime) dispatch(ctx context.Context, d p.Dispatch) error {
 	fingerprint, err := p.Encode("command", d)
@@ -248,6 +260,11 @@ func (r *Runtime) dispatch(ctx context.Context, d p.Dispatch) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if _, exists, err := r.journal.getWorkspaceCommand(d.CommandID); err != nil {
+		return err
+	} else if exists {
+		return engine.ErrConflict
+	}
+	if _, exists, err := r.journal.getProjectCommand(d.CommandID); err != nil {
 		return err
 	} else if exists {
 		return engine.ErrConflict
@@ -496,7 +513,7 @@ func (r *Runtime) execute(ctx context.Context, d p.Dispatch) {
 }
 
 func (r *Runtime) prepareWorkspace(ctx context.Context, d p.Dispatch) (p.Dispatch, error) {
-	resource, err := r.ensureWorkspace(ctx, d.Execution.ProjectID, d.Workspace.ID, d.Config.Cwd)
+	resource, err := r.ensureWorkspace(ctx, d.Execution.ProjectID, d.Workspace.ID, d.Config.Cwd, "")
 	if err != nil {
 		return d, err
 	}
@@ -726,7 +743,6 @@ func (r *Runtime) quiesce() error {
 	drain := time.AfterFunc(r.factDrain, r.stopFacts)
 	defer drain.Stop()
 	r.closed = true
-	r.registration.Projects = []p.ProjectAuthorization{}
 	select {
 	case r.reconnect <- struct{}{}:
 	default:
@@ -836,25 +852,29 @@ func (r *Runtime) UpdateAuthorization(roots []string, projects []p.ProjectAuthor
 	if err != nil {
 		return err
 	}
+	if err := validateLocalProjects(projects); err != nil {
+		return err
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.closed {
 		return engine.ErrClosed
 	}
-	registration := r.registration
-	registration.Projects = append([]p.ProjectAuthorization{}, projects...)
-	if err := registration.Validate(); err != nil {
-		return err
-	}
-	if reflect.DeepEqual(r.config.Roots, canonical) && reflect.DeepEqual(r.config.Projects, registration.Projects) {
-		return nil
-	}
 	r.config.Roots = canonical
 	r.config.Projects = append([]p.ProjectAuthorization{}, projects...)
-	r.registration = registration
-	select {
-	case r.reconnect <- struct{}{}:
-	default:
+	return nil
+}
+
+func validateLocalProjects(projects []p.ProjectAuthorization) error {
+	seen := map[string]bool{}
+	for _, project := range projects {
+		if strings.TrimSpace(project.ID) == "" || strings.TrimSpace(project.Repository) == "" {
+			return fmt.Errorf("local project id and repository are required")
+		}
+		if seen[project.ID] {
+			return fmt.Errorf("duplicate local project %q", project.ID)
+		}
+		seen[project.ID] = true
 	}
 	return nil
 }

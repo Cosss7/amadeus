@@ -6,8 +6,8 @@ import type { FixtureNode } from '../../scripts/session-fixture.ts';
 import { fixture, freePort, json, stop, waitFor } from './helpers.ts';
 
 interface State {
-  projects: Array<{ id: string; repository: string; nodeId: string }>;
-  nodes: Array<{ id: string; online: boolean; ready: boolean; projects: Array<{ id: string; repository: string }> }>;
+  projects: Array<{ id: string }>;
+  nodes: Array<{ id: string; online: boolean; ready: boolean }>;
 }
 
 test('无项目的节点可上线，掉线后三秒内标记离线且配置仍可管理', async (t) => {
@@ -40,11 +40,9 @@ node:
   }, 'node registration');
   assert.equal(existsSync(path.join(env.directory, 'journal data.db')), true);
   assert.deepEqual(online.projects, [], '节点上线不能生成项目');
-  assert.deepEqual(online.nodes.find((entry) => entry.id === nodeId)?.projects, []);
   const project = await json<{ id: string }>(control.base, '/api/projects', {
     name: '节点绑定的项目',
-    repository: env.directory,
-    nodeId,
+    location: { nodeId, path: env.directory },
   });
   const agent = await json<{ id: string }>(control.base, '/api/agents', { name: 'dsh', engineId: 'dsh' });
   const killedAt = Date.now();
@@ -64,12 +62,18 @@ node:
     (await json<Array<{ id: string }>>(control.base, '/api/agents')).find((item) => item.id === agent.id),
     agent,
   );
-  const created = await json<{ nodeId: string }>(control.base, '/api/projects', {
+  const created = await json<{ id: string }>(control.base, '/api/projects', {
     name: '离线新增项目',
-    repository: env.directory,
-    nodeId,
+    location: { nodeId },
   });
-  assert.equal(created.nodeId, nodeId);
+  const locations = await json<Array<{ nodeId: string; state: string }>>(
+    control.base,
+    `/api/projects/${created.id}/locations`,
+  );
+  assert.deepEqual(
+    locations.map((entry) => [entry.nodeId, entry.state]),
+    [[nodeId, 'queued']],
+  );
   const dsh = (
     await json<Array<{ id: string; available: boolean; reason: string }>>(control.base, '/api/engines')
   ).find((engine) => engine.id === 'dsh');

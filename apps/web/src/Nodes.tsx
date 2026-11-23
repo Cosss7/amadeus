@@ -6,6 +6,16 @@ export interface NodeConfiguration {
   href: string;
 }
 
+export function NodeOptions({ nodes }: { nodes: NodeView[] }) {
+  return nodes.map((node) => (
+    <option key={node.id} value={node.id}>
+      {node.name}
+      {nodes.some((other) => other.id !== node.id && other.name === node.name) ? `（${node.id}）` : ''}
+      {!node.online ? ' · 离线' : ''}
+    </option>
+  ));
+}
+
 function registrationFile(node: NodeRegistration): NodeConfiguration {
   const url = new URL('/ws/amadeusd', window.location.origin);
   url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
@@ -90,7 +100,6 @@ function NodeForm({
           online: false,
           lastSeenAt: '',
           version: '',
-          projects: [],
           engines: [],
         },
         registrationFile(node),

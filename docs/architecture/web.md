@@ -24,12 +24,14 @@ Web 渲染正式 Post 的 Markdown 段落、列表和代码，并跳过原始 HT
 
 ## 工作区与工作反馈
 
-有执行配置的 Thread 创建者可以通过回复发起首项 Work，随后的详情刷新将显示工作区准备。工作区重试提交用户看到的失败 commandId。新旧响应属于同一命令时，Web 优先采用更靠后的准备阶段，同阶段按 updatedAt 比较。不同命令直接关联本次重试时，保留后继尝试。其余情况按保留纳秒精度的 updatedAt 比较。失败时可重试，ready 后隐藏首 Post 下的准备反馈。[控制面工作区重试](control-plane/workspace.md#失败重试)
+Thread 创建者可使用自己的 Agent 发起 Work。详情逐节点显示工作区准备。项目目录准备失败时可前往项目设置处理，Thread 工作区失败时提交节点 ID 和失败 commandId 重试。新旧响应属于同一命令时，Web 优先采用更靠后的准备阶段，同阶段按 updatedAt 比较。不同命令直接关联本次重试时，保留后继尝试。其余情况按保留纳秒精度的 updatedAt 比较。ready 后隐藏首 Post 下该节点的准备反馈。[控制面工作区重试](control-plane/workspace.md#失败重试)
 
-取消或停止响应只合并到同一 Thread 中匹配 Work ID 的 Post。页面已经看到 completed 时保留该状态。较新的 cancelled 或带 stopId 的 failed 优先于旧 stopping 响应，之后重新读取详情。Web 依据工作区、节点和前序 Work 展示已知等待原因，依据 Work 和 canStop 展示操作与停止反馈。[控制面工作停止](control-plane/execution.md#单项取消与当前工作停止)
+取消或停止响应只合并到同一 Thread 中匹配 Work ID 的 Post。页面已经看到 completed 时保留该状态。较新的 cancelled 或带 stopId 的 failed 优先于旧 stopping 响应，之后重新读取详情。Web 根据 Work 所用节点的连接和工作区状态提示等待原因。正在执行的 Work 或在线节点上更早排队的 Work 会显示为顺序等待的原因。[控制面工作停止](control-plane/execution.md#单项取消与当前工作停止)
 
 ## 项目和 Agent 目录
 
 Web 并行读取 /api/state、/api/engines 和 /api/agents，作为项目、节点和 Agent 的页面投影。新增项目或 Agent 成功时按 ID 合并并推进目录版本，早于该写入启动的轮询结果不能覆盖更新。项目位置与授权见 [项目和节点接口](control-plane/project-node-binding.md#接口)，引擎可用性与注册配置见 [Agent 注册](agent-registration.md#注册如何进入执行)。[目录刷新](../../apps/web/src/App.tsx)
+
+项目列表显示共享的远程仓库地址。打开项目的工作目录设置时，页面按当前用户轮询该项目的目录配置，所选节点对应一份设置和准备状态。刷新状态不会覆盖已编辑目录的输入。保存配置和重试按节点应用回执，同命令已显示的更后阶段会保留。新增项目时也可随项目提交一份本地设置。Agent 注册表单列出本人节点，允许选择离线节点。[项目和节点接口](control-plane/project-node-binding.md#接口) · [项目页面](../../apps/web/src/Projects.tsx)
 
 修改迟到响应、跨 Thread 草稿或停止反馈时，用 [浏览器回归](../../README.md#测试与验收) 验证。现有用例会延迟发帖响应，等详情展示较新的 Work 状态，再释放旧响应并检查状态与草稿。[迟到发帖响应](../../scripts/browser/post-response.mjs) · [协作交互回归](../../scripts/browser/collaboration.mjs)

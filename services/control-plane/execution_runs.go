@@ -40,6 +40,12 @@ func (a *API) dispatchRuns(ctx context.Context, peer *executionPeer) error {
 	defer unlock()
 	a.hub.mu.Lock()
 	current := a.hub.peers[peer.registration.NodeID] == peer && a.hub.nodes[peer.registration.NodeID].Online
+	onlineNodes := make([]string, 0, len(a.hub.peers))
+	for nodeID := range a.hub.peers {
+		if a.hub.nodes[nodeID].Online {
+			onlineNodes = append(onlineNodes, nodeID)
+		}
+	}
 	a.hub.mu.Unlock()
 	if !current {
 		return nil
@@ -64,7 +70,7 @@ func (a *API) dispatchRuns(ctx context.Context, peer *executionPeer) error {
 		}
 	}
 	for range peer.registration.MaxConcurrent {
-		run, err := a.projects.ClaimNextRun(ctx, peer.registration)
+		run, err := a.projects.ClaimNextRun(ctx, peer.registration, onlineNodes...)
 		if err != nil {
 			return err
 		}

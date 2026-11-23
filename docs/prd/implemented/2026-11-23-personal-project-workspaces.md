@@ -3,7 +3,7 @@
 类型：产品需求
 对应用户故事：[US-001](../../vision.md#us-001)、[US-008](../../vision.md#us-008)
 
-本需求属于[同一实例中的两人协作](2026-11-20-multi-user-collaboration.md)，依赖[项目访问隔离](../implemented/2026-11-20-multi-user-project-access.md)和[个人执行节点](../implemented/2026-11-23-personal-execution-nodes.md)。
+本需求属于[同一实例中的两人协作](../proposed/2026-11-20-multi-user-collaboration.md)，依赖[项目访问隔离](2026-11-20-multi-user-project-access.md)和[个人执行节点](2026-11-23-personal-execution-nodes.md)。
 
 ## 解决的问题
 
@@ -25,7 +25,7 @@ US-001 中，用户邀请 Agent 在项目工作环境中执行。US-008 允许�
 
 ### 准备执行位置
 
-Thread 创建者[调用自己的 Agent](2026-11-20-multi-user-agent-work.md)时，系统按项目和 Agent 绑定的节点选择本地目录。普通 Thread 创建和普通回复可以在没有执行环境的情况下完成。带 Agent 邀请的提交在保存 Work 时持久化首次准备所需的请求，后续执行等待节点上的项目目录和工作区就绪。
+Thread 创建者[调用自己的 Agent](../proposed/2026-11-20-multi-user-agent-work.md)时，系统按项目和 Agent 绑定的节点选择本地目录。普通 Thread 创建和普通回复可以在没有执行环境的情况下完成。带 Agent 邀请的提交在保存 Work 时持久化首次准备所需的请求，后续执行等待节点上的项目目录和工作区就绪。
 
 Thread 创建者在同一个 Thread 调用绑定到不同本人节点的 Agent 时，各节点可以分别拥有工作区。已准备的工作区及原 Agent 会话保留原执行位置，目录设置变更适用于此后首次准备的工作区。重试失败的准备须在同一 Thread 和节点范围内核对，操作者需要是项目成员且拥有该节点。共享 Thread 提供交流、输入和正式回复，节点上的文件修改留在各自执行环境。
 
@@ -33,9 +33,9 @@ Thread 创建者在同一个 Thread 调用绑定到不同本人节点的 Agent �
 
 Git 项目在项目工作目录下为每个 Thread 准备独立的 Git worktree。非 Git 项目在项目工作目录下为每个 Thread 创建以 Thread ID 命名的子目录。Worker Agent 以对应的 worktree 或子目录作为实际工作目录。同一 Thread 在同一节点上的后续工作复用该目录，使用同一工作区的 Work 串行。
 
-### 跨节点调度提案
+### 跨节点调度
 
-同一用户在一个 Thread 调用绑定到不同本人节点的 Agent 时，建议允许具备执行条件的节点独立推进，由控制面在每次派发时冻结该轮可见的 Thread 上下文。跨节点调度规则待确认。
+同一个 Thread 同一时间只推进一项 Work。前面的 Work 仍在等待离线节点时，已具备执行条件的其他节点可以先领取后面的 Work。离线节点重连后，原 Work 在自己的工作区继续排队。控制面在实际派发时冻结当时可见的 Thread 上下文，包含先完成的 Work 已发布的回复。
 
 ## 验收条件
 
@@ -45,4 +45,10 @@ Git 项目在项目工作目录下为每个 Thread 准备独立的 Git worktree�
 4. Alice 无法读取或修改 Bob 的本地目录设置或重试 Bob 节点的准备请求。注入首次准备请求写入失败时，带 Agent 邀请的提交整笔回滚。解除故障后原样重试，只保存一份 Work 和首次准备请求。
 5. 在同一个非 Git 项目中为两个 Thread 各发起一次 Work。验证两个 Worker Agent 分别在项目工作目录下以各自 Thread ID 命名的子目录中执行，生成的文件留在各自子目录。同一 Thread 和节点的后续工作沿用原子目录。
 6. Alice 用可离线访问的测试 Git 远程创建项目，先不邀请 Agent，验证选定的 Alice 节点已经把远程克隆到指定目录。再用一个项目验证未指定路径时使用默认项目目录。Alice 同时提供现有本地仓库时，节点直接复用该仓库。节点离线时项目可讨论，重连后再完成克隆。克隆失败后保留已有文件，纠正问题并重试后只保存一份有效目录绑定。
-7. 待跨节点调度提案确认后验收。Alice 在同一个 Thread 中分别调用绑定到自己两台节点的 Agent。一个节点离线时，在线节点可以先完成工作。离线节点重连后在自己的 Thread 工作目录中执行，两条正式回复均发回原 Thread。
+7. Alice 在同一个 Thread 中先调用离线节点上的 Agent，再调用在线节点上的 Agent。在线节点可以先完成工作。离线节点重连后在自己的 Thread 工作目录中执行，并读取在线节点已发布的正式回复。两项 Work 串行执行，正式回复均发回原 Thread。
+
+## 验收记录
+
+离线系统测试用实际执行节点验证创建即克隆、复用现有仓库、目录隔离、目录去重、同名默认路径、失败克隆后重试，以及成员无法查看或操作他人的目录。Git 与普通项目都验证了独立工作区和复用。首次准备写入失败会回滚 Post 和 Work，原样重试只产生一份记录。在线节点先执行后，重连节点的 Work 能读取它的正式回复。[个人项目目录集成测试](../../../tests/integration/personal-project-workspaces.e2e.test.ts) · [工作区回归](../../../tests/integration/workspace.e2e.test.ts) · [执行顺序回归](../../../tests/integration/execution.e2e.test.ts)
+
+Chrome 回归从创建项目时使用默认目录克隆，到第二个账号选择自己的节点并保存不同项目目录，并验证两边只看到本人的目录。[双账号浏览器场景](../../../scripts/browser/harness.mjs)

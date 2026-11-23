@@ -16,15 +16,19 @@ test('全新控制面不生成项目，离线注册配置与项目在进程重�
   assert.deepEqual(initial.projects, []);
   assert.deepEqual(initial.nodes, []);
   assert.equal(initial.defaultNodeId, '');
-  const agent = await json(first.base, '/api/agents', { name: 'dsh', engineId: 'dsh', model: 'deepseek-flash' });
-  const noLocation = await response(first.base, '/api/projects', { name: '没有默认执行位置', repository: ROOT });
-  assert.equal(noLocation.status, 400);
   const node = await json<FixtureNode>(first.base, '/api/nodes', { name: '持久化离线节点' });
-  const project = await json(first.base, '/api/projects', {
-    name: '持久项目',
-    repository: ROOT,
+  const agent = await json(first.base, '/api/agents', {
+    name: 'dsh',
+    engineId: 'dsh',
     nodeId: node.nodeId,
+    model: 'deepseek-flash',
   });
+  const project = await json<{ id: string }>(first.base, '/api/projects', {
+    name: '持久项目',
+    location: { nodeId: node.nodeId, path: ROOT, useExistingRepository: true },
+  });
+  const locationEndpoint = `/api/projects/${project.id}/locations`;
+  const locations = await json(first.base, locationEndpoint);
   await stop(first);
   const second = await env.startControl(port);
   const state = await json<{
@@ -34,6 +38,7 @@ test('全新控制面不生成项目，离线注册配置与项目在进程重�
   }>(second.base, '/api/state');
   assert.deepEqual(state.projects, [project]);
   assert.deepEqual(await json(second.base, '/api/agents'), [agent]);
+  assert.deepEqual(await json(second.base, locationEndpoint), locations);
   assert.deepEqual(
     state.nodes.map(({ id, online, ready }) => ({ id, online, ready })),
     [{ id: node.nodeId, online: false, ready: false }],

@@ -10,20 +10,37 @@ import (
 )
 
 func workspaceRequest(workspace Workspace) p.PrepareWorkspace {
-	return p.PrepareWorkspace{CommandID: workspace.CommandID, NodeID: workspace.NodeID, ProjectID: workspace.ProjectID, WorkspaceID: workspace.ID, Repository: workspace.Repository}
+	return p.PrepareWorkspace{CommandID: workspace.CommandID, NodeID: workspace.NodeID, ProjectID: workspace.ProjectID, WorkspaceID: workspace.ID, ThreadID: workspace.ThreadID, Repository: workspace.Repository}
 }
 
-func ensureWorkspace(ctx context.Context, tx *sql.Tx, thread Thread, project Project) error {
+func ensureWorkspace(ctx context.Context, tx *sql.Tx, threadID, nodeID string) error {
 	var exists bool
-	if err := tx.QueryRowContext(ctx, "select exists(select 1 from workspace where thread_id=?)", thread.ID).Scan(&exists); err != nil {
+	if err := tx.QueryRowContext(ctx, "select exists(select 1 from workspace where thread_id=? and node_id=?)", threadID, nodeID).Scan(&exists); err != nil {
 		return err
 	}
 	if exists {
 		return nil
 	}
-	workspace := Workspace{ID: thread.ID, ThreadID: thread.ID, ProjectID: project.ID, NodeID: project.NodeID, Repository: project.Repository, CommandID: id("prepare"), State: "queued", CreatedAt: now()}
+	project, err := one[Project](ctx, tx, "select project.body from project join thread on thread.project_id=project.id where thread.id=?", threadID)
+	if err != nil {
+		return err
+	}
+	locations, err := many[ProjectLocation](ctx, tx, currentProjectLocation+" where location.project_id=? and location.node_id=?", project.ID, nodeID)
+	if err != nil {
+		return err
+	}
+	var location ProjectLocation
+	if len(locations) == 0 {
+		location, err = queueProjectLocation(ctx, tx, project, nodeID, ProjectLocationInput{})
+		if err != nil {
+			return err
+		}
+	} else {
+		location = locations[0]
+	}
+	workspace := Workspace{ID: id("workspace"), ThreadID: threadID, ProjectID: project.ID, NodeID: nodeID, CommandID: id("prepare"), State: "queued", CreatedAt: now()}
 	workspace.UpdatedAt = workspace.CreatedAt
-	if err := save(ctx, tx, "insert into workspace(id,thread_id,node_id,command_id,state,body) values(?,?,?,?,?,?)", workspace, workspace.ID, thread.ID, workspace.NodeID, workspace.CommandID, workspace.State); err != nil {
+	if err := save(ctx, tx, "insert into workspace(id,thread_id,node_id,location_command_id,command_id,state,body) values(?,?,?,?,?,?,?)", workspace, workspace.ID, workspace.ThreadID, workspace.NodeID, location.CommandID, workspace.CommandID, workspace.State); err != nil {
 		return err
 	}
 	return addWorkspaceAttempt(ctx, tx, workspace)
@@ -67,7 +84,13 @@ func (s *Service) RetryWorkspace(ctx context.Context, threadID string, input Ret
 		if thread.CreatorID != user.ID {
 			return problem("forbidden", "只有工作区所属成员可以重试准备")
 		}
-		workspace, err = one[Workspace](ctx, tx, "select body from workspace where thread_id=?", threadID)
+		if input.NodeID == "" {
+			return problem("invalid_argument", "重试必须指定准备请求的执行节点")
+		}
+		if err := requireOwnedNode(ctx, tx, user.ID, input.NodeID); err != nil {
+			return err
+		}
+		workspace, err = one[Workspace](ctx, tx, "select body from workspace where thread_id=? and node_id=?", threadID, input.NodeID)
 		if err != nil {
 			return err
 		}
@@ -91,10 +114,9 @@ func (s *Service) RetryWorkspace(ctx context.Context, threadID string, input Ret
 	return workspace, err
 }
 
-// PendingWorkspaceRequests only exposes the authenticated node's current grants.
-// A newly saved project can wait for the CLI authorization sync without failing.
 func (s *Service) PendingWorkspaceRequests(ctx context.Context, registration p.Register) ([]p.PrepareWorkspace, error) {
-	workspaces, err := many[Workspace](ctx, s.db, `select workspace.body from workspace
+	workspaces, err := many[Workspace](ctx, s.db, `select json_set(workspace.body,'$.repository',json_extract(location.body,'$.resolvedPath')) from workspace
+ join project_directory_attempt location on location.command_id=workspace.location_command_id and location.state='ready'
  join thread on thread.id=workspace.thread_id join project_member
  on project_member.project_id=thread.project_id and project_member.user_id=thread.owner_id
  where workspace.node_id=? and workspace.state in ('queued','preparing') order by workspace.rowid`, registration.NodeID)
@@ -103,12 +125,7 @@ func (s *Service) PendingWorkspaceRequests(ctx context.Context, registration p.R
 	}
 	requests := []p.PrepareWorkspace{}
 	for _, workspace := range workspaces {
-		for _, grant := range registration.Projects {
-			if grant.ID == workspace.ProjectID && grant.Repository == workspace.Repository {
-				requests = append(requests, workspaceRequest(workspace))
-				break
-			}
-		}
+		requests = append(requests, workspaceRequest(workspace))
 	}
 	return requests, nil
 }
@@ -116,7 +133,11 @@ func (s *Service) PendingWorkspaceRequests(ctx context.Context, registration p.R
 func (s *Service) MarkWorkspaceDispatched(ctx context.Context, request p.PrepareWorkspace) (bool, error) {
 	current := false
 	err := s.change(ctx, func(tx *sql.Tx) error {
-		workspace, err := one[Workspace](ctx, tx, "select body from workspace where id=?", request.WorkspaceID)
+		workspace, err := one[Workspace](ctx, tx, `select json_set(workspace.body,'$.repository',json_extract(location.body,'$.resolvedPath'))
+ from workspace join project_directory_attempt location on location.command_id=workspace.location_command_id where workspace.id=? and location.state='ready'`, request.WorkspaceID)
+		if failure, ok := err.(*Error); ok && failure.Code == "not_found" {
+			return nil
+		}
 		if err != nil {
 			return err
 		}
@@ -132,7 +153,11 @@ func (s *Service) MarkWorkspaceDispatched(ctx context.Context, request p.Prepare
 		if !allowed {
 			return nil
 		}
-		if _, err := tx.ExecContext(ctx, "update workspace_attempt set dispatched=1 where command_id=?", request.CommandID); err != nil {
+		stored, err := json.Marshal(request)
+		if err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, "update workspace_attempt set dispatched=1,request=? where command_id=?", string(stored), request.CommandID); err != nil {
 			return err
 		}
 		if workspace.State != "preparing" {
@@ -196,6 +221,16 @@ func (s *Service) AcceptWorkspaceResult(ctx context.Context, nodeID, messageID s
 		}
 		if workspace.CommandID != result.CommandID || workspace.State != "preparing" {
 			return problem("conflict", "工作区结果不属于当前准备请求")
+		}
+		if result.State == "ready" {
+			var git bool
+			if err := tx.QueryRowContext(ctx, `select coalesce(json_extract(location.body,'$.git'),0)
+ from workspace join project_directory_attempt location on location.command_id=workspace.location_command_id where workspace.id=?`, workspace.ID).Scan(&git); err != nil {
+				return err
+			}
+			if git == result.NonGit {
+				return problem("conflict", "工作区类型与准备好的项目目录不匹配")
+			}
 		}
 		workspace.State, workspace.Cwd, workspace.BaseRevision, workspace.Failure = result.State, result.Cwd, result.BaseRevision, result.Failure
 		workspace.UpdatedAt = now()

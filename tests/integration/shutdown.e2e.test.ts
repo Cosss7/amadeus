@@ -281,7 +281,7 @@ test(
     await Promise.all([ready(a), ready(b)]);
     const project = await request(a.base, '/api/projects', {
       name: 'shutdown preserves this project',
-      repository: ROOT,
+      location: { nodeId: node.nodeId, path: ROOT, useExistingRepository: true },
     });
     const agent = await request(a.base, '/api/agents', { name: 'dsh', engineId: 'dsh', model: 'preserved-model' });
 

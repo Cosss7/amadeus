@@ -28,12 +28,12 @@ Post 保存发布时的提及目标。详情中的 `Post.work` 从 Work 权威�
 
 ## Thread 参与者与会话
 
-本阶段只有具备项目执行配置的 Thread 创建者可以通过正文提及发起 Agent 工作。其他成员的提及作为普通文本保存。提及按完整名字精确查找发起人的注册 Agent 和当前 Thread 中绑定到该用户注册的参与者，Agent 发帖从原 Work 继承发起身份。若名字无法唯一寻址，发布拒绝。
+Thread 创建者可以通过正文提及本人的 Agent 发起工作。其他成员的提及作为普通文本保存。提及按完整名字精确查找发起人的注册 Agent 和当前 Thread 中绑定到该用户注册的参与者，Agent 发帖从原 Work 继承发起身份。若名字无法唯一寻址，发布拒绝。
 
 - 提及注册名时，新建 Participant 和独立的逻辑 Session。名字以实际注册名加 `-` 开头，避开已注册的名字和当前 Thread 的参与者名。Post 的 Mention 保存注册目标，派生 Work 保存具体的参与者和 Session。
 - 提及参与者名时，沿用原 Participant 与 Session。Post 的 Mention 和 Work 都指向该参与者。
 
-每次成功发布的有效提及创建一项 queued Work。Post、Work 和本次新建的 Participant、Session 同事务提交。首项 Work 出现在回复中时，由发布事务登记首次工作区准备请求。后续 Work 复用工作区。同一作者在同一 Thread 中以原 clientId 和正文重试 `@dsh` 发布时，直接返回原 Post 和当前 Work 状态。派发时继续使用参与者对应的逻辑 Session，节点在首次实际执行时尝试创建原生会话，后续使用已知句柄恢复。[参与者解析](../../../services/control-plane/internal/project/participants.go) · [Agent 注册名约束](../agent-registration.md#归属与状态) · [Work 领取条件](execution.md#领取与派发) · [节点状态归属](../amadeusd/README.md#状态归属)
+每次成功发布的有效提及创建一项 queued Work，记录注册绑定的节点。Post、Work 和本次新建的 Participant、Session 同事务提交。首次向某节点发起工作时，发布事务登记该 Thread 在该节点的工作区和准备请求，同一节点上的后续 Work 复用该工作区。同一作者在同一 Thread 中以原 clientId 和正文重试 `@dsh` 发布时，直接返回原 Post 和当前 Work 状态。派发时继续使用参与者对应的逻辑 Session，节点在首次实际执行时尝试创建原生会话，后续使用已知句柄恢复。[参与者解析](../../../services/control-plane/internal/project/participants.go) · [Agent 注册名约束](../agent-registration.md#归属与状态) · [Work 领取条件](execution.md#领取与派发) · [节点状态归属](../amadeusd/README.md#状态归属)
 
 ## Agent 发帖
 

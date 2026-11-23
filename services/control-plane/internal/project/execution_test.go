@@ -13,7 +13,7 @@ import (
 func executionProject(t *testing.T, s *Service) (Project, p.Register) {
 	t.Helper()
 	ensureTestNode(t, s, "node")
-	project, err := s.CreateProject(testUserContext(), ProjectInput{Name: "A", Repository: "/repo", NodeID: "node"})
+	project, err := s.CreateProject(testUserContext(), ProjectInput{Name: "A"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -21,7 +21,7 @@ func executionProject(t *testing.T, s *Service) (Project, p.Register) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return project, p.Register{NodeID: "node", Name: "Local", Version: "test", MaxConcurrent: 1, Projects: []p.ProjectAuthorization{{ID: project.ID, Repository: project.Repository}}, Engines: []p.EngineRegistration{{ID: "fake", Available: true, Capabilities: p.Capabilities{Resume: true, Interrupt: p.InterruptTurn}}}}
+	return project, p.Register{NodeID: "node", Name: "Local", Version: "test", MaxConcurrent: 1, Engines: []p.EngineRegistration{{ID: "fake", Available: true, Capabilities: p.Capabilities{Resume: true, Interrupt: p.InterruptTurn}}}}
 }
 
 func executionThread(t *testing.T, s *Service, project Project, clientID string) ThreadDetail {
@@ -30,13 +30,13 @@ func executionThread(t *testing.T, s *Service, project Project, clientID string)
 	if err != nil {
 		t.Fatal(err)
 	}
-	request := workspaceRequest(detail.Workspace)
+	request := pendingTestWorkspace(t, s, detail)
 	if _, err := s.MarkWorkspaceDispatched(testUserContext(), request); err != nil {
 		t.Fatal(err)
 	}
 	result := workspaceResult(request, "ready")
 	result.Cwd = "/repo/.amadeus/" + detail.Thread.ID
-	if err := s.AcceptWorkspaceResult(testUserContext(), project.NodeID, "workspace-"+clientID, result); err != nil {
+	if err := s.AcceptWorkspaceResult(testUserContext(), request.NodeID, "workspace-"+clientID, result); err != nil {
 		t.Fatal(err)
 	}
 	return detail
@@ -139,7 +139,7 @@ func TestClaimRequiresReadyWorkspaceAndRegisteredEngine(t *testing.T) {
 	if run, err := s.ClaimNextRun(testUserContext(), registration); err != nil || run != nil {
 		t.Fatal("workspace not ready", run, err)
 	}
-	request := workspaceRequest(detail.Workspace)
+	request := pendingTestWorkspace(t, s, detail)
 	s.MarkWorkspaceDispatched(testUserContext(), request)
 	if err := s.AcceptWorkspaceResult(testUserContext(), "node", "ready", workspaceResult(request, "ready")); err != nil {
 		t.Fatal(err)
@@ -149,13 +149,13 @@ func TestClaimRequiresReadyWorkspaceAndRegisteredEngine(t *testing.T) {
 		t.Fatal("engine unavailable", run, err)
 	}
 	registration.Engines[0].Available = true
-	registration.Projects[0].Repository = "/other"
-	if run, err := s.ClaimNextRun(testUserContext(), registration); err != nil || run != nil {
-		t.Fatal("wrong grant", run, err)
+	other := registration
+	other.NodeID = "other"
+	if run, err := s.ClaimNextRun(testUserContext(), other); err != nil || run != nil {
+		t.Fatal("another node claimed the work", run, err)
 	}
-	registration.Projects[0].Repository = project.Repository
 	run := claim(t, s, registration)
-	if run.Dispatch.Execution.AgentID != detail.Participants[0].ID || run.Dispatch.Execution.SessionID != detail.Participants[0].SessionID || run.Dispatch.Workspace.ID != detail.Thread.ID || run.Dispatch.Config.Model != "model-one" {
+	if run.Dispatch.Execution.AgentID != detail.Participants[0].ID || run.Dispatch.Execution.SessionID != detail.Participants[0].SessionID || run.Dispatch.Workspace.ID != detail.Workspaces[0].ID || run.Dispatch.Config.Model != "model-one" {
 		t.Fatal(run)
 	}
 }

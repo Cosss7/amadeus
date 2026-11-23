@@ -55,7 +55,7 @@ export async function runBrowserRegression(check) {
   const { runtimeExecutables, checkRuntimeNode } = await import(
     pathToFileURL(path.join(root, 'apps/cli/src/runtime.ts'))
   );
-  const { initializeRepository } = await import(pathToFileURL(path.join(root, 'tests/integration/git.ts')));
+  const { git, initializeRepository } = await import(pathToFileURL(path.join(root, 'tests/integration/git.ts')));
   const [controlBinary, nodeBinary] = runtimeExecutables(root, sources);
   checkRuntimeNode(nodeBinary);
   const directory = mkdtempSync(path.join(root, '.build', 'browser-regression-'));
@@ -186,7 +186,10 @@ export async function runBrowserRegression(check) {
     const bob = provisionAccount(controlBinary, root, database, 'bob', 'Bob');
     ({ cookie } = await openSession(base, alice));
     const { nodeId, name, token } = await request(base, '/api/nodes', { name: 'Browser regression' });
-    const project = await request(base, '/api/projects', { name: 'Browser regression', repository, nodeId });
+    const project = await request(base, '/api/projects', {
+      name: 'Browser regression',
+      location: { nodeId, path: repository, useExistingRepository: true },
+    });
     const windowsGit = path.join(process.env.ProgramFiles || 'C:/Program Files', 'Git', 'cmd', 'git.exe');
     nodeConfig = {
       nodeId,
@@ -196,8 +199,6 @@ export async function runBrowserRegression(check) {
       database: path.join(directory, 'amadeusd.db'),
       maxConcurrent: 1,
       roots: [directory],
-      projects: [{ id: project.id, repository }],
-      autoProjects: false,
       engine: 'fake',
       gitBin:
         process.env.AMADEUS_GIT_BIN || (process.platform === 'win32' && existsSync(windowsGit) ? windowsGit : 'git'),
@@ -209,7 +210,12 @@ export async function runBrowserRegression(check) {
       ['failer', 'test/fail-once'],
       ['waiting', 'test/wait'],
     ])
-      agents[name] = await request(base, '/api/agents', { name, engineId: 'fake', ...(model ? { model } : {}) });
+      agents[name] = await request(base, '/api/agents', {
+        name,
+        engineId: 'fake',
+        nodeId,
+        ...(model ? { model } : {}),
+      });
 
     const profile = path.join(directory, 'chrome-profile');
     mkdirSync(profile);
@@ -408,6 +414,7 @@ export async function runBrowserRegression(check) {
       await primary.evaluate(`location.hash = 'projects'`);
       await wait(() => primary.evaluate(`Boolean(document.querySelector('#project-name'))`), 'project form');
       await primary.fill('#project-name', sharedName);
+      await primary.fill('#project-remote', pathToFileURL(repository).href);
       await primary.evaluate(`document.querySelector('#project-name').form.requestSubmit()`);
       await wait(
         () => primary.evaluate(`Boolean(document.querySelector(${JSON.stringify(membersButton)}))`),
@@ -436,6 +443,36 @@ export async function runBrowserRegression(check) {
       assert.equal(await secondary.evaluate(`Boolean(document.querySelector('#project-member-login'))`), false);
       results.push({ name: 'project creator grants another browser session access' });
       console.log('PASS browser: project creator grants another browser session access');
+
+      const sharedProject = (await request(base, '/api/projects')).find((entry) => entry.name === sharedName);
+      assert.ok(sharedProject);
+      const locationsEndpoint = `/api/projects/${sharedProject.id}/locations`;
+      const aliceLocation = await wait(async () => {
+        const [entry] = await request(base, locationsEndpoint);
+        return entry?.state === 'ready' ? entry : undefined;
+      }, 'Alice clones the project created in the browser');
+      assert.equal(git(aliceLocation.resolvedPath, 'rev-parse', 'HEAD'), git(repository, 'rev-parse', 'HEAD'));
+      const locationButton = `button[aria-label="${sharedName}的工作目录"]`;
+      await secondary.evaluate(`document.querySelector(${JSON.stringify(locationButton)}).click()`);
+      await wait(
+        () => secondary.evaluate(`Boolean(document.querySelector('#location-path'))`),
+        'Bob project directory form',
+      );
+      const bobPath = path.join(directory, 'Bob working directory');
+      await secondary.fill('#location-path', bobPath);
+      await secondary.evaluate(`document.querySelector('#location-path').form.requestSubmit()`);
+      const [bobLocation] = await wait(async () => {
+        const locations = await secondary.evaluate(
+          `fetch(${JSON.stringify(locationsEndpoint)}).then(response => response.json())`,
+        );
+        return locations[0]?.path === bobPath ? locations : undefined;
+      }, 'Bob saves his own project directory');
+      assert.notEqual(bobLocation.nodeId, nodeId);
+      assert.equal(bobLocation.state, 'queued');
+      assert.deepEqual(await request(base, locationsEndpoint), [aliceLocation]);
+      assert.ok(!(await secondary.evaluate('document.body.innerText')).includes(aliceLocation.resolvedPath));
+      results.push({ name: 'shared projects clone and present separate personal directories' });
+      console.log('PASS browser: shared projects clone and present separate personal directories');
 
       const title = '共享 Thread 作者回归';
       const firstBody = 'Alice 在共享项目中发布首帖。';
@@ -497,7 +534,7 @@ export async function runBrowserRegression(check) {
         sharedThread.posts.map(({ author }) => author.id),
         [alice.userId, bob.userId],
       );
-      assert.equal(sharedThread.workspace, undefined);
+      assert.deepEqual(sharedThread.workspaces ?? [], []);
       results.push({ name: 'shared Thread preserves both Post authors and the original creator' });
       console.log('PASS browser: shared Thread preserves both Post authors and the original creator');
       await primary.evaluate(`location.hash = 'threads'`);
@@ -597,24 +634,6 @@ export async function runBrowserRegression(check) {
         id: nodeId,
         start: startNode,
         stop: stopNode,
-        authorize: async (authorizedProject) => {
-          nodeConfig.projects = [
-            ...nodeConfig.projects.filter((grant) => grant.id !== authorizedProject.id),
-            { id: authorizedProject.id, repository: authorizedProject.repository },
-          ];
-          node.child.stdin.write(
-            JSON.stringify({ type: 'authorize', roots: nodeConfig.roots, projects: nodeConfig.projects }) + '\n',
-          );
-          await wait(
-            async () =>
-              (await request(base, '/api/state')).nodes
-                .find((entry) => entry.id === nodeId)
-                ?.projects.some(
-                  (grant) => grant.id === authorizedProject.id && grant.repository === authorizedProject.repository,
-                ),
-            'project authorization synchronized',
-          );
-        },
       },
     };
     await check(browser);

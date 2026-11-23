@@ -29,7 +29,7 @@ func noEngineRuntime(t *testing.T, config Config) *Runtime {
 }
 
 func workspaceRequest(config Config, id string) p.PrepareWorkspace {
-	return p.PrepareWorkspace{CommandID: "prepare-" + id, NodeID: config.NodeID, ProjectID: config.Projects[0].ID, WorkspaceID: id, Repository: config.Projects[0].Repository}
+	return p.PrepareWorkspace{CommandID: "prepare-" + id, NodeID: config.NodeID, ProjectID: config.Projects[0].ID, WorkspaceID: id, ThreadID: "thread-" + id, Repository: config.Projects[0].Repository}
 }
 
 func waitWorkspaceCommand(t *testing.T, r *Runtime, id string) workspaceCommand {

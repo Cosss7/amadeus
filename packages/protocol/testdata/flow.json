@@ -1,6 +1,6 @@
 [
   {
-    "version": 7,
+    "version": 8,
     "id": "register-1",
     "type": "register",
     "payload": {
@@ -10,12 +10,11 @@
       "maxConcurrent": 2,
       "engines": [
         { "id": "fake", "available": true, "capabilities": { "resume": true, "interrupt": "turn", "respond": false } }
-      ],
-      "projects": [{ "id": "project-1", "repository": "/work/amadeus" }]
+      ]
     }
   },
   {
-    "version": 7,
+    "version": 8,
     "id": "dispatch-anna-1",
     "type": "dispatch",
     "payload": {
@@ -34,7 +33,7 @@
     }
   },
   {
-    "version": 7,
+    "version": 8,
     "id": "result-anna-1",
     "type": "result",
     "payload": {
@@ -55,7 +54,7 @@
     }
   },
   {
-    "version": 7,
+    "version": 8,
     "id": "dispatch-bruce-1",
     "type": "dispatch",
     "payload": {
@@ -74,7 +73,7 @@
     }
   },
   {
-    "version": 7,
+    "version": 8,
     "id": "result-bruce-1",
     "type": "result",
     "payload": {

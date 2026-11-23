@@ -1,10 +1,10 @@
-# 执行协议 v7
+# 执行协议 v8
 
 修改控制面与 amadeusd 之间的消息、身份关联、确认或重放时读本文。发出请求和处理事实的业务规则见 [控制面工作派发与结算](control-plane/execution.md)，本机账本、接纳和清理见 [节点执行生命周期](amadeusd/execution.md)，进程内调用见 [引擎适配契约](engine-adapter-contract.md)。组件入口见 [控制面](control-plane.md) 与 [amadeusd](amadeusd/README.md)。
 
 ## 1. 数据边界
 
-`Execution` 关联一次执行的 `projectId`、`runId`、`agentId`、`nodeId`、`sessionId` 和 `activityId`，六项均必填。agentId 指 Thread 参与者，sessionId 指逻辑会话，runId 和 activityId 分别标识本次执行尝试和本轮输入活动。节点授权在登记中以项目和仓库表示，config.cwd 携带被请求的仓库路径。路径核验见 [节点配置与授权](amadeusd/configuration.md#节点配置与授权)。
+`Execution` 关联一次执行的 `projectId`、`runId`、`agentId`、`nodeId`、`sessionId` 和 `activityId`，六项均必填。agentId 指 Thread 参与者，sessionId 指逻辑会话，runId 和 activityId 分别标识本次执行尝试和本轮输入活动。`config.cwd` 指已准备的项目目录，节点按本机允许目录和账本核对。[节点配置与授权](amadeusd/configuration.md#节点配置与授权)
 
 `SessionHandle` 包含 `engineId`、`sessionId`、`nativeId`，可带非敏感 `metadata`。`instanceId` 标识本次运行时实例；释放运行时后恢复可沿用会话和原生句柄，但会产生新的执行实例。Run、进程 PID 和引擎品牌都不能充当持久会话身份。
 
@@ -16,7 +16,7 @@
 
 ```json
 {
-  "version": 7,
+  "version": 8,
   "id": "dispatch-1",
   "type": "dispatch",
   "payload": {
@@ -36,7 +36,7 @@
 
 接收端限制单条 WebSocket 消息为 4 MiB。对账响应可以按观察项分帧，每个内嵌 Result 保持完整，各帧沿用同一 requestId。
 
-仅接收和发送 v7，拒绝其他版本、未知消息、未知字段、空身份、空/null payload 及尾随第二个 JSON 值；字段采用下述大小写。新增字段或消息时升级协议版本，控制面与 amadeusd 同步更新，不保留历史协议读取或指纹升级逻辑。`options` 和交互 `answer` 是显式开放的 JSON；普通字符串、整数、布尔值不携带引擎 SDK 对象。
+仅接收和发送 v8，拒绝其他版本、未知消息、未知字段、空身份、空/null payload 及尾随第二个 JSON 值；字段采用下述大小写。新增字段或消息时升级协议版本，控制面与 amadeusd 同步更新，不保留历史协议读取或指纹升级逻辑。`options` 和交互 `answer` 是显式开放的 JSON；普通字符串、整数、布尔值不携带引擎 SDK 对象。
 
 ## 3. 消息目录
 
@@ -44,10 +44,12 @@
 
 | type | 方向 | payload |
 |---|---|---|
-| `register` | N → CP | `nodeId/name/version/maxConcurrent`，`engines[]` 的 `id/version?/capabilities/available/diagnostic?`，`projects[]` 的 `id/repository`。项目 ID 不重复，凭据不随登记广播 |
+| `register` | N → CP | `nodeId/name/version/maxConcurrent`，`engines[]` 的 `id/version?/capabilities/available/diagnostic?` |
 | `heartbeat` | N → CP | `nodeId`；连接时效由接收端记录，只改变可用性 |
-| `workspace.prepare` | CP → N | `commandId/nodeId/projectId/workspaceId/repository`，独立准备已授权仓库中的稳定 worktree，不创建引擎会话 |
-| `workspace.prepared` | N → CP | 同样五项关联和 `state`；ready 必须带 `cwd/baseRevision` 且无 failure，failed 必须带 `failure` 且无 cwd/baseRevision |
+| `project.prepare` | CP → N | `commandId/nodeId/projectId/projectName/directory?/remoteUrl?/useLocal?`，准备或核实项目目录 |
+| `project.prepared` | N → CP | `commandId/nodeId/projectId/state`，ready 携带 `directory` 及可选 `git`，failed 携带 `failure` |
+| `workspace.prepare` | CP → N | `commandId/nodeId/projectId/workspaceId/repository/threadId?`，在已准备的项目目录准备 Thread 工作区 |
+| `workspace.prepared` | N → CP | `commandId/nodeId/projectId/workspaceId/repository/state`，ready 携带 `cwd` 和 `baseRevision` 或 `nonGit`，failed 携带 `failure` |
 | `dispatch` | CP → N | `commandId/execution/config/input`，可选 `resume`、`workspace{id}`；config 包含 `engineId/cwd` 和可选 `model/systemPrompt/options`，由 amadeusd 校验本机授权 |
 | `input` | CP → N | `commandId/execution/instanceId/text`，以现存实例作为下一活动的目标。节点身份核对和实例复用规则见 [接纳与提交](amadeusd/execution.md#接纳与提交) |
 | `cancel` | CP → N | `commandId/execution/reason`，可选 `instanceId`；已知实例必须指定，尚未启动时可按已登记的活动撤销 |
@@ -65,7 +67,7 @@
 
 事件 kind 与载荷：`session.opened` 可带真实 `handle`，无持久句柄时不编造；`activity.started` 无附加载荷；`message` 带 `text`；`tool.call/tool.result` 带 `tool`；`usage` 带非负 `inputTokens/outputTokens`；`interaction.request` 带 `interaction{requestId,kind,prompt}`；`stop` 带停止证据。每条只能带与 kind 对应的载荷。`interaction.kind` 为 `approval` 或 `question`。工具调用至少包含 `callId/name`，结果至少包含 `callId`，可带 `input/output/isError`。
 
-引擎的 available 与 diagnostic 来自驱动 Probe。dsh 的探测只证明启动程序等基本条件；认证和模型访问仍需实际执行验证。控制面如何核对首帧和项目授权、恢复连接状态，见 [连接登记与就绪](control-plane/project-node-binding.md#连接登记与就绪)。
+引擎的 available 与 diagnostic 来自驱动 Probe。dsh 的探测只证明启动程序等基本条件，认证和模型访问仍需实际执行验证。[控制面连接登记与就绪](control-plane/project-node-binding.md#连接登记与就绪)
 
 同一执行实例产生的 event 与 result 共用从 1 开始递增的 `seq`，跨活动延续。重放事实保留原序号和时间，接收端按节点、实例、序号去重并核验活动关联。事实可能因重放乱序到达，`occurredAt` 是观测时间。对账游标按活动记录最近事实，可存在序号间隔。[节点回传账本](amadeusd/execution.md#持久执行与连接恢复) · [控制面事实接收](control-plane/execution.md#接收执行事实)
 
@@ -84,7 +86,7 @@
 
 ### 交付快照
 
-`workspace{id}` 标识项目下的稳定工作区，config.cwd 仍携带授权仓库。`delivery{workspaceId,repository,cwd,baseRevision,diff,artifacts,diagnostic?}` 对应实际 worktree，repository 回显 dispatch.config.cwd，cwd 是实际工作目录。每项 artifact 含 name、mediaType、data，其中 data 是 base64 编码的文件字节。支持 text/plain、image/png、image/jpeg，文件字节与 diff 合计最多 2 MiB。无 diagnostic 的完整快照须伴随可靠停止证据。[节点快照采集](amadeusd/workspace.md#执行与快照)
+`workspace{id}` 标识 Thread 在执行节点上的稳定工作区，`config.cwd` 指项目目录。`delivery{workspaceId,repository,cwd,baseRevision?,nonGit?,diff,artifacts,diagnostic?}` 的 repository 回显 `dispatch.config.cwd`，cwd 是实际工作目录。Git 工作区须提供基准提交，`nonGit: true` 时无基准提交且 diff 为空。每项 artifact 含 name、mediaType、data，其中 data 是 base64 编码的文件字节。支持 text/plain、image/png、image/jpeg，文件字节与 diff 合计最多 2 MiB。无 diagnostic 的完整快照须伴随可靠停止证据。[节点快照采集](amadeusd/workspace.md#执行与快照)
 
 ### 执行停止
 
@@ -120,9 +122,13 @@ requestId 关联当前连接发出的查询轮次。接收端仅用当前连接�
 
 旧响应仍可补齐原生 handle 或回传原 result，经相同事实事务校验、去重和保存后才 ack。handle 的原生身份及 metadata 不可变；快照与内嵌 result 同时携带 handle 时必须完全相同。queued 只表示当前节点仍持有、尚未提交输入的活动；节点重启后的未决记录及查无记录均返回 unknown。快照如何推进 Work 与 Run 见 [控制面断连与对账](control-plane/execution.md#断连与对账)。
 
+### 项目目录准备
+
+`project.prepare` 在指定节点准备项目目录。没有 directory 时节点选择默认路径。带 remoteUrl 时节点可克隆，`useLocal: true` 时须有显式目录并核实已有本地仓库。结果回显命令、节点和项目身份，ready 提供规范路径及 Git 类型。两种准备消息均独立于引擎执行。连接恢复后沿用原 commandId，结果保留原消息 ID，等控制面持久确认后移除待传消息。[控制面目录准备](control-plane/project-node-binding.md#离线项目与工作区准备) · [节点目录准备](amadeusd/workspace.md#项目目录准备)
+
 ### 工作区准备
 
-workspace.prepare 表示在指定节点为项目准备稳定 worktree，以 workspaceId 关联资源，以 commandId 关联单次尝试。准备命令和结果各自独立于模型执行，结果没有实例或事件序号。workspace.prepared 回显原请求的五项关联。ready 表示节点已创建或核实并记录对应 worktree，failed 报告该次尝试的失败原因。
+`workspace.prepare` 在已准备的项目目录创建或核实 Thread 工作区。workspaceId 关联资源，commandId 关联单次尝试。在控制面的 Thread 入口，threadId 随命令提供，普通目录以它命名。准备命令和结果各自独立于模型执行，结果没有实例或事件序号。ready 表示节点已创建或核实相应 Git worktree 或普通目录，failed 提供失败原因。
 
 连接恢复后沿用原准备命令，已有结果保持原消息 ID 和内容。控制面持久接受结果后发送 ack，节点可据此移除待传消息。明确失败后可用新 commandId 重试，沿用原 workspaceId。
 

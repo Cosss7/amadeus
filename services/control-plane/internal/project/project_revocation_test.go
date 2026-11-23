@@ -16,7 +16,7 @@ func TestRemovingProjectMemberSettlesWorkAndBlocksLatePublications(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
-	oldPrepare := workspaceRequest(otherThread.Workspace)
+	oldPrepare := pendingTestWorkspace(t, s, otherThread)
 
 	if _, err := s.AdminRemoveProjectMember(ctx, project.ID, testUser.ID); err != nil {
 		t.Fatal(err)

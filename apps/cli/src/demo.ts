@@ -134,45 +134,51 @@ try {
   ({ cookie } = await openSession(base, account));
   await wait(async () => {
     try {
-      return (await request('/api/state')).nodes.some((node: any) => node.ready) ? true : undefined;
+      return (await request('/api/state')).nodes.some((item: any) => item.id === node.nodeId && item.ready)
+        ? true
+        : undefined;
     } catch {
       return undefined;
     }
   });
-  await request('/api/agents', {
+  const registerAgent = (config: Record<string, unknown>) => request('/api/agents', { ...config, nodeId: node.nodeId });
+  await registerAgent({
     name: 'dsh',
     engineId: 'dsh',
     model: 'deepseek-flash',
     options: { reasoningEffort: 'off', maxTokens: 4096 },
   });
-  await request('/api/agents', {
+  await registerAgent({
     name: 'helper',
     engineId: 'dsh',
     model: 'deepseek-flash',
     options: { reasoningEffort: 'off', maxTokens: 8192 },
   });
-  await request('/api/agents', { name: 'fake', engineId: 'fake' });
-  const collaborator = await request('/api/agents', {
+  await registerAgent({ name: 'fake', engineId: 'fake' });
+  const collaborator = await registerAgent({
     name: 'collaborator',
     engineId: 'fake',
     model: 'test/handoff/reviewer',
   });
-  await request('/api/agents', { name: 'reviewer', engineId: 'fake', model: 'test/handoff-author' });
-  await request('/api/agents', { name: 'editor', engineId: 'fake', model: 'test/demo/correct-twice' });
-  const poster = await request('/api/agents', {
+  await registerAgent({ name: 'reviewer', engineId: 'fake', model: 'test/handoff-author' });
+  await registerAgent({ name: 'editor', engineId: 'fake', model: 'test/demo/correct-twice' });
+  const poster = await registerAgent({
     name: 'poster',
     engineId: 'fake',
     model: 'test/demo/post-collaboration/post-helper',
   });
-  await request('/api/agents', { name: 'post-helper', engineId: 'fake' });
-  await request('/api/agents', { name: 'waiter', engineId: 'fake', model: 'test/wait' });
+  await registerAgent({ name: 'post-helper', engineId: 'fake' });
+  await registerAgent({ name: 'waiter', engineId: 'fake', model: 'test/wait' });
   const registeredBeforeInvitations = await request('/api/agents');
-  const project = await request('/api/projects', { name: 'Amadeus 演示项目', repository });
-  const state = await wait(async () => {
-    const state = await request('/api/state');
-    return state.nodes.some((node: any) => node.ready && node.projects.some((item: any) => item.id === project.id))
-      ? state
-      : undefined;
+  const project = await request('/api/projects', {
+    name: 'Amadeus 演示项目',
+    location: { nodeId: node.nodeId, path: repository, useExistingRepository: true },
+  });
+  await wait(async () => {
+    const locations = await request(`/api/projects/${project.id}/locations`);
+    const location = locations.find((item: any) => item.nodeId === node.nodeId);
+    if (location?.state === 'failed') throw new Error(location.failure.message);
+    return location?.state === 'ready' ? true : undefined;
   });
   const created = await request('/api/threads', {
     clientId: randomUUID(),
@@ -189,10 +195,11 @@ try {
   await post('@dsh 分析这条 Thread 中记录的项目背景。');
   await post(`@${invited.work.participantName} 根据补充信息继续分析。`);
   await post('@helper 从另一个角度检查这些背景。');
-  const thread = await wait(async () => {
+  const { thread, workspace } = await wait(async () => {
     const detail = await request(`/api/threads/${created.thread.id}`);
-    if (detail.workspace.state === 'failed') throw new Error(detail.workspace.failure.message);
-    return detail.workspace.state === 'ready' ? detail : undefined;
+    const workspace = detail.workspaces.find((item: any) => item.nodeId === node.nodeId);
+    if (workspace?.state === 'failed') throw new Error(workspace.failure.message);
+    return workspace?.state === 'ready' ? { thread: detail, workspace } : undefined;
   });
   const executionCreated = await request('/api/threads', {
     clientId: randomUUID(),
@@ -370,6 +377,7 @@ try {
       database.close();
     }
   };
+  const state = await request('/api/state');
   console.log(
     JSON.stringify({
       projects: state.projects,
@@ -397,8 +405,8 @@ try {
       workspaceEvidence: {
         repository,
         baseRevision,
-        worktreeRevision: git(thread.workspace.cwd, 'rev-parse', 'HEAD'),
-        content: readFileSync(path.join(thread.workspace.cwd, 'README.md'), 'utf8'),
+        worktreeRevision: git(workspace.cwd, 'rev-parse', 'HEAD'),
+        content: readFileSync(path.join(workspace.cwd, 'README.md'), 'utf8'),
       },
     }),
   );

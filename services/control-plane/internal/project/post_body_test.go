@@ -76,9 +76,9 @@ func TestPostMentionsRespectCommonMarkAndFullNames(t *testing.T) {
 func TestFormattedUnderscoreMentionTargetsVisibleName(t *testing.T) {
 	ctx := testUserContext()
 	s := testStore(t, ":memory:")
+	project := threadProject(t, s)
 	intended := registerThreadAgent(t, s, "dsh", "")
 	other := registerThreadAgent(t, s, "dsh_", "")
-	project := threadProject(t, s)
 	detail, err := s.CreateThread(ctx, CreateThreadInput{ClientID: "formatted-underscore", ProjectID: project.ID, Title: "格式提及", Body: "_@dsh_ 处理"})
 	if err != nil {
 		t.Fatal(err)

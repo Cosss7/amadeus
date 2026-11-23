@@ -38,7 +38,7 @@ func TestAuthorizationUpdatesRejectInvalidPoliciesAndApplyNarrowingImmediately(t
 		t.Fatal(err)
 	}
 	if allowed("project", outer) || !allowed("retained", inner) {
-		t.Fatal("narrowed policy did not take effect before reconnect")
+		t.Fatal("narrowed policy did not take effect immediately")
 	}
 	duplicate := []p.ProjectAuthorization{config.Projects[0], config.Projects[0]}
 	if err := r.UpdateAuthorization([]string{outer}, duplicate); err == nil {
@@ -49,51 +49,34 @@ func TestAuthorizationUpdatesRejectInvalidPoliciesAndApplyNarrowingImmediately(t
 	}
 }
 
-func TestRepeatedEmptyAuthorizationUpdatesDoNotReconnect(t *testing.T) {
-	for _, state := range []string{"initially empty", "after revocation"} {
-		t.Run(state, func(t *testing.T) {
-			config := testConfig(t)
-			if state == "initially empty" {
-				config.Projects = []p.ProjectAuthorization{}
-			}
-			r := testRuntime(t, config)
-			defer r.Close()
-			if state == "after revocation" {
-				if err := r.UpdateAuthorization(config.Roots, []p.ProjectAuthorization{}); err != nil {
-					t.Fatal(err)
-				}
-				select {
-				case <-r.reconnect:
-				default:
-					t.Fatal("revoking project authorization did not request registration refresh")
-				}
-			}
-			for _, projects := range [][]p.ProjectAuthorization{{}, nil, {}} {
-				if err := r.UpdateAuthorization(config.Roots, projects); err != nil {
-					t.Fatal(err)
-				}
-				select {
-				case <-r.reconnect:
-					t.Fatal("unchanged empty authorization requested a reconnect")
-				default:
-				}
-				encoded, err := p.Encode("registration", r.registration)
-				if err != nil {
-					t.Fatal(err)
-				}
-				var wire struct {
-					Payload struct {
-						Projects json.RawMessage `json:"projects"`
-					} `json:"payload"`
-				}
-				if err := json.Unmarshal(encoded, &wire); err != nil {
-					t.Fatal(err)
-				}
-				if string(wire.Payload.Projects) != "[]" {
-					t.Fatal("empty project registration must be a JSON array", string(encoded))
-				}
-			}
-		})
+func TestLocalAuthorizationUpdatesDoNotRefreshNodeRegistration(t *testing.T) {
+	config := testConfig(t)
+	r := testRuntime(t, config)
+	defer r.Close()
+	initial, err := p.Encode("registration", r.registration)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var wire struct {
+		Payload map[string]json.RawMessage `json:"payload"`
+	}
+	if err := json.Unmarshal(initial, &wire); err != nil {
+		t.Fatal(err)
+	}
+	if wire.Payload["projects"] != nil {
+		t.Fatal("registration transmitted project directories", string(initial))
+	}
+	if err := r.UpdateAuthorization(config.Roots, nil); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-r.reconnect:
+		t.Fatal("local-only authorization requested a reconnect")
+	default:
+	}
+	updated, err := p.Encode("registration", r.registration)
+	if err != nil || string(initial) != string(updated) {
+		t.Fatal("local authorization update changed registration", string(updated), err)
 	}
 }
 

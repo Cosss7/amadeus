@@ -23,6 +23,7 @@ test('同引擎多份注册配置独立保存，允许离线注册且不能修�
   assert.equal(dsh.defaultName, 'dsh');
   assert.equal(dsh.available, false);
   assert.ok(dsh.reason.trim());
+  await json(control.base, '/api/nodes', { name: '离线注册节点' });
   const primary = await json<RegisteredAgent>(control.base, '/api/agents', {
     name: 'dsh',
     engineId: 'dsh',
@@ -61,6 +62,7 @@ test('同引擎多份注册配置独立保存，允许离线注册且不能修�
 test('注册重名和非法配置被拒绝，不覆盖已有注册或留下失败记录', async (t) => {
   const env = fixture(t, 'agent-validation');
   const control = await env.startControl(await freePort());
+  await json(control.base, '/api/nodes', { name: '注册验证节点' });
   const original = await json<RegisteredAgent>(control.base, '/api/agents', { name: 'dsh', engineId: 'dsh' });
   const duplicate = await response(control.base, '/api/agents', { name: 'dsh', engineId: 'dsh', model: 'replacement' });
   assert.equal(duplicate.status, 409);

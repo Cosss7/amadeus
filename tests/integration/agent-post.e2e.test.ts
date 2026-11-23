@@ -156,9 +156,9 @@ test('真实发帖工具发布进展、当场修正非法提及、排队交接�
     const reply = final.posts.find((post) => post.id === run.finalPostId)!;
     assert.equal(reply.body, run.result!.output);
     assert.equal(reply.author.id, run.dispatch.execution.agentId);
-    assert.equal(run.dispatch.workspace.id, created.thread.id);
+    assert.equal(run.dispatch.workspace.id, final.workspaces[0]!.id);
   }
-  assert.ok(env.commands().every((command) => command.workspace?.cwd === final.workspace.cwd));
+  assert.ok(env.commands().every((command) => command.workspace?.cwd === final.workspaces[0]!.cwd));
   assert.ok(final.posts.every((post) => !post.work || post.work.state === 'completed'));
 });
 

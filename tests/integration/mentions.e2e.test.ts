@@ -48,23 +48,24 @@ interface Detail {
 }
 
 async function setup(base: string) {
+  const { nodeId } = await json<FixtureNode>(base, '/api/nodes', { name: '提及验收节点' });
   const primary = await json<Agent>(base, '/api/agents', {
     name: 'dsh',
     engineId: 'dsh',
+    nodeId,
     model: 'primary-model',
     options: { maxTokens: 4096 },
   });
   const helper = await json<Agent>(base, '/api/agents', {
     name: 'helper',
     engineId: 'dsh',
+    nodeId,
     model: 'review-model',
     options: { maxTokens: 8192 },
   });
-  const { nodeId } = await json<FixtureNode>(base, '/api/nodes', { name: '提及验收节点' });
   const project = await json<{ id: string }>(base, '/api/projects', {
     name: '多参与者项目',
-    repository: ROOT,
-    nodeId,
+    location: { nodeId, path: ROOT, useExistingRepository: true },
   });
   return { primary, helper, project };
 }

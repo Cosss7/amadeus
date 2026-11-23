@@ -7,8 +7,6 @@ import { fixture, freePort, json, response, ROOT, stop } from './helpers.ts';
 interface Project {
   id: string;
   name: string;
-  repository?: string;
-  nodeId?: string;
   createdAt: string;
 }
 interface Author {
@@ -47,7 +45,10 @@ test('Thread 与首条 Post 同时创建，失败不残留记录，普通正文�
   const control = await env.startControl(await freePort());
   const user = { kind: 'user', id: control.user.userId, name: control.user.displayName };
   const { nodeId } = await json<FixtureNode>(control.base, '/api/nodes', { name: 'Thread 发帖验收节点' });
-  const project = await json<Project>(control.base, '/api/projects', { name: 'Thread 项目', repository: ROOT, nodeId });
+  const project = await json<Project>(control.base, '/api/projects', {
+    name: 'Thread 项目',
+    location: { nodeId, path: ROOT, useExistingRepository: true },
+  });
   const clientId = randomUUID();
   const input = { clientId, projectId: project.id, title: '项目背景', body: '普通交流' };
   const invalid = [

@@ -194,13 +194,13 @@ func (r *Runtime) collectTerminal(session engine.Session, result *p.Result) erro
 		resource := *rec.Workspace
 		switch {
 		case !stable:
-			copy.Delivery = &p.Delivery{WorkspaceID: resource.ID, Repository: resource.Repository, Cwd: resource.Cwd, BaseRevision: resource.BaseRevision, Artifacts: []p.DeliveryArtifact{}, Diagnostic: "原工作停止后已释放工作区供后续工作使用；未采集可能变化中的交付快照"}
+			copy.Delivery = &p.Delivery{WorkspaceID: resource.ID, Repository: resource.Repository, Cwd: resource.Cwd, BaseRevision: resource.BaseRevision, NonGit: resource.NonGit, Artifacts: []p.DeliveryArtifact{}, Diagnostic: "原工作停止后已释放工作区供后续工作使用；未采集可能变化中的交付快照"}
 		case copy.Stop != nil && copy.Stop.ConfirmsStop():
 			snapshotContext, cancel := context.WithTimeout(r.factContext, 45*time.Second)
 			copy.Delivery = workspace.Git(r.config.GitBin).Snapshot(snapshotContext, resource, result.Execution.RunID)
 			cancel()
 		default:
-			copy.Delivery = &p.Delivery{WorkspaceID: resource.ID, Repository: resource.Repository, Cwd: resource.Cwd, BaseRevision: resource.BaseRevision, Artifacts: []p.DeliveryArtifact{}, Diagnostic: "执行或工具清理尚未确认，未采集交付快照"}
+			copy.Delivery = &p.Delivery{WorkspaceID: resource.ID, Repository: resource.Repository, Cwd: resource.Cwd, BaseRevision: resource.BaseRevision, NonGit: resource.NonGit, Artifacts: []p.DeliveryArtifact{}, Diagnostic: "执行或工具清理尚未确认，未采集交付快照"}
 		}
 		if closeErr != nil {
 			copy.Delivery.Diagnostic += "\n清理诊断：" + closeErr.Error()

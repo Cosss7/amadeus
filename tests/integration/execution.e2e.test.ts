@@ -20,7 +20,7 @@ test('开工时冻结排队背景，结果自动发布后依次执行并接续�
   assert.equal(started.registeredAgentId, runner.id);
   assert.equal(started.dispatch.execution.agentId, firstWork.participantId);
   assert.equal(started.dispatch.execution.sessionId, firstWork.sessionId);
-  assert.equal(started.dispatch.workspace.id, first.thread.id);
+  assert.equal(started.dispatch.workspace.id, first.workspaces[0]!.id);
   assert.equal(started.dispatch.config.cwd, env.repository);
   assert.equal(atStart.triggerPost.id, first.posts[0]!.id);
   assert.deepEqual(
@@ -118,8 +118,9 @@ test('确认失败后按序运行其他参与者，并以原 nativeId 接续原�
   const node = await env.startNode();
   const first = await env.waitRun(firstWork.id, (run) => run.started && !run.result, node);
   const prepared = await env.detail(created.thread.id);
-  assert.ok(prepared.workspace.cwd);
-  const retained = path.join(prepared.workspace.cwd, 'retained.txt');
+  const workspace = prepared.workspaces[0];
+  assert.ok(workspace?.cwd);
+  const retained = path.join(workspace.cwd, 'retained.txt');
   writeFileSync(retained, 'retain shared worktree changes\n');
   const newBackground = await env.post(created.thread.id, '第一轮开始后补充：只修改后端。');
   const invited = await env.post(created.thread.id, '@worker 邀请另一个会话检查。');
@@ -164,7 +165,7 @@ test('确认失败后按序运行其他参与者，并以原 nativeId 接续原�
     [firstWork.id, work(invited).id, work(continued).id],
   );
   assert.equal(env.commands().length, 3);
-  assert.ok(env.commands().every((command) => command.workspace?.cwd === prepared.workspace.cwd));
+  assert.ok(env.commands().every((command) => command.workspace?.cwd === workspace.cwd));
   assert.equal(readFileSync(retained, 'utf8'), 'retain shared worktree changes\n');
   const final = await env.detail(created.thread.id);
   assert.equal(final.participants.length, 2);

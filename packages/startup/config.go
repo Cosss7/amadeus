@@ -45,7 +45,6 @@ type Node struct {
 	MaxConcurrent int       `json:"maxConcurrent" yaml:"maxConcurrent"`
 	Roots         []string  `json:"roots" yaml:"roots"`
 	Projects      []Project `json:"projects" yaml:"projects"`
-	AutoProjects  bool      `json:"autoProjects" yaml:"autoProjects"`
 	Engine        string    `json:"engine" yaml:"engine"`
 	GitBin        string    `json:"gitBin" yaml:"gitBin"`
 	Dsh           Dsh       `json:"dsh" yaml:"dsh"`
@@ -85,7 +84,7 @@ func Load(options Options) (Config, error) {
 	if err != nil {
 		return Config{}, err
 	}
-	config := defaults(cwd, options.Managed)
+	config := defaults(cwd)
 	filename := options.File
 	if filename == "" {
 		filename = DefaultFile
@@ -101,9 +100,7 @@ func Load(options Options) (Config, error) {
 		return Config{}, fmt.Errorf("read deployment configuration: %w", err)
 	}
 	if options.AuthorizationOnly {
-		if err := applyAuthorizationOverrides(&config.Node, cwd, options.WorkDir); err != nil {
-			return Config{}, err
-		}
+		applyRootOverride(&config.Node, cwd, options.WorkDir)
 		return config, nil
 	}
 	if value := os.Getenv("AMADEUS_CONTROL_ADDR"); value != "" {
@@ -134,9 +131,7 @@ func Load(options Options) (Config, error) {
 	if err := applyNodeEnvironment(&config.Node, cwd, options.NodeExecutable, options.Managed); err != nil {
 		return Config{}, err
 	}
-	if err := applyAuthorizationOverrides(&config.Node, cwd, options.WorkDir); err != nil {
-		return Config{}, err
-	}
+	applyRootOverride(&config.Node, cwd, options.WorkDir)
 	if options.NodeDatabase != "" {
 		config.Node.Database = resolveDatabase(cwd, options.NodeDatabase)
 	}
@@ -149,7 +144,7 @@ func Load(options Options) (Config, error) {
 	return config, nil
 }
 
-func defaults(cwd string, managed bool) Config {
+func defaults(cwd string) Config {
 	name, _ := os.Hostname()
 	if name == "" {
 		name = "amadeusd"
@@ -167,7 +162,6 @@ func defaults(cwd string, managed bool) Config {
 			MaxConcurrent: 4,
 			Roots:         []string{cwd},
 			Projects:      []Project{},
-			AutoProjects:  managed,
 			Engine:        "fake",
 			Dsh:           Dsh{Profile: "sdk-minimal", Provider: "deepseek-official", Model: "deepseek-flash", Home: home},
 		},
@@ -289,17 +283,13 @@ func applyNodeEnvironment(node *Node, cwd, nodeExecutable string, managed bool) 
 	return nil
 }
 
-func applyAuthorizationOverrides(node *Node, cwd, workDir string) error {
-	if err := envBool("AMADEUS_NODE_AUTO_PROJECTS", &node.AutoProjects); err != nil {
-		return err
-	}
+func applyRootOverride(node *Node, cwd, workDir string) {
 	if workDir == "" {
 		workDir = os.Getenv("AMADEUS_WORK_DIR")
 	}
 	if workDir != "" {
 		node.Roots = []string{resolvePath(cwd, workDir)}
 	}
-	return nil
 }
 
 func envBool(name string, target *bool) error {

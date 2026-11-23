@@ -11,8 +11,6 @@ interface Project {
   creatorId: string;
   name: string;
   remoteRepository?: string;
-  repository?: string;
-  nodeId?: string;
 }
 
 interface Post {
@@ -32,7 +30,7 @@ interface Detail {
   thread: Thread;
   project: Project;
   posts: Post[];
-  workspace?: { commandId: string };
+  workspaces?: Array<{ nodeId: string; commandId: string }>;
 }
 
 test('项目成员隔离目录、直达访问和重放，撤权不影响已登录会话', async (t) => {
@@ -102,8 +100,6 @@ test('项目成员隔离目录、直达访问和重放，撤权不影响已登�
   assert.equal(shared.creatorId, alice.userId);
   assert.equal(shared.remoteRepository, 'https://example.invalid/shared.git');
   assert.equal(privateProject.creatorId, alice.userId);
-  assert.equal(privateProject.repository, undefined);
-  assert.equal(privateProject.nodeId, undefined);
   assert.deepEqual(await asAlice.json(memberEndpoint(shared)), [member(alice)]);
   assert.deepEqual(await asBob.json('/api/projects'), []);
   await asBob.expectStatus(memberEndpoint(shared), 404);
@@ -125,8 +121,8 @@ test('项目成员隔离目录、直达访问和重放，撤权不影响已登�
   const aliceThread = await asAlice.json<Detail>('/api/threads', sharedCreate);
   const privateThread = await asAlice.json<Detail>('/api/threads', privateCreate);
   assert.equal(aliceThread.thread.creatorId, alice.userId);
-  assert.equal(aliceThread.workspace, undefined);
-  assert.equal(privateThread.workspace, undefined);
+  assert.deepEqual(aliceThread.workspaces ?? [], []);
+  assert.deepEqual(privateThread.workspaces ?? [], []);
   assert.deepEqual((await asBob.json<Detail>(details(aliceThread))).posts[0]?.author, {
     kind: 'user',
     id: alice.userId,
@@ -135,7 +131,7 @@ test('项目成员隔离目录、直达访问和重放，撤权不影响已登�
   const bobThread = await asBob.json<Detail>('/api/threads', sharedCreate);
   assert.equal(bobThread.thread.creatorId, bob.userId);
   assert.notEqual(bobThread.thread.id, aliceThread.thread.id);
-  assert.equal(bobThread.workspace, undefined);
+  assert.deepEqual(bobThread.workspaces ?? [], []);
   assert.deepEqual(await asAlice.json('/api/threads', sharedCreate), aliceThread);
   assert.deepEqual(await asBob.json('/api/threads', sharedCreate), bobThread);
   await asAlice.expectStatus('/api/threads', 409, { ...sharedCreate, projectId: privateProject.id });
@@ -185,28 +181,27 @@ test('项目成员隔离目录、直达访问和重放，撤权不影响已登�
   const { nodeId } = await asAlice.json<FixtureNode>('/api/nodes', { name: 'Alice 离线节点' });
   const placed = await asAlice.json<Project>('/api/projects', {
     name: 'Alice 配置执行位置的项目',
-    repository,
-    nodeId,
+    location: { nodeId, path: repository },
   });
   await asAlice.json(memberEndpoint(placed), { login: 'bob' });
-  await asAlice.json('/api/agents', { name: 'helper', engineId: 'fake' });
+  await asAlice.json('/api/agents', { name: 'helper', engineId: 'fake', nodeId });
   const queuedThread = await asAlice.json<Detail>('/api/threads', newThread(placed, '@helper 处理'));
   const work = queuedThread.posts[0]?.work;
   assert.ok(work);
-  assert.ok(queuedThread.workspace);
+  const workspace = queuedThread.workspaces?.[0];
+  assert.ok(workspace);
   assert.equal(work.state, 'queued');
   const bobPlacedProject = (await asBob.json<{ projects: Project[] }>('/api/state')).projects.find(
     ({ id }) => id === placed.id,
   );
   assert.ok(bobPlacedProject);
-  assert.equal(bobPlacedProject.repository, undefined);
-  assert.equal(bobPlacedProject.nodeId, undefined);
+  assert.deepEqual(await asBob.json(`/api/projects/${placed.id}/locations`), []);
   const bobDetail = await asBob.json<Detail>(details(queuedThread));
-  assert.equal(bobDetail.project.repository, undefined);
-  assert.equal(bobDetail.project.nodeId, undefined);
-  assert.equal(bobDetail.workspace, undefined);
+  assert.deepEqual(bobDetail.project, placed);
+  assert.deepEqual(bobDetail.workspaces ?? [], []);
   assert.equal(bobDetail.posts[0]?.work?.state, 'queued');
-  await asBob.json('/api/agents', { name: 'helper', engineId: 'fake' });
+  const bobNode = await asBob.json<FixtureNode>('/api/nodes', { name: 'Bob 离线节点' });
+  await asBob.json('/api/agents', { name: 'helper', engineId: 'fake', nodeId: bobNode.nodeId });
   const ordinaryMention = await asBob.json<Post>(details(queuedThread) + '/posts', {
     clientId: randomUUID(),
     body: '@helper 这里只是一条回复',
@@ -216,7 +211,8 @@ test('项目成员隔离目录、直达访问和重放，撤权不影响已登�
   await asBob.expectStatus(`${details(queuedThread)}/works/${work.id}/cancel`, 403, {});
   await asBob.expectStatus(`${details(queuedThread)}/works/${work.id}/stop`, 403, {});
   await asBob.expectStatus(`${details(queuedThread)}/workspace/retry`, 403, {
-    commandId: queuedThread.workspace.commandId,
+    commandId: workspace.commandId,
+    nodeId: workspace.nodeId,
   });
   assert.equal((await asAlice.json<Detail>(details(queuedThread))).posts[0]?.work?.state, 'queued');
 

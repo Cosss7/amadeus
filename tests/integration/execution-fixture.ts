@@ -124,10 +124,17 @@ export interface Detail {
   thread: { id: string; title: string; projectId: string };
   posts: Post[];
   participants: Array<{ id: string; name: string; sessionId: string; registeredAgentId: string }>;
-  workspace: { id: string; state: string; cwd?: string; baseRevision?: string };
+  workspaces: Array<{
+    id: string;
+    threadId: string;
+    nodeId: string;
+    state: string;
+    cwd?: string;
+    baseRevision?: string;
+  }>;
 }
 export interface InputSnapshot {
-  project: { id: string; repository: string };
+  project: { id: string; name: string; remoteRepository?: string };
   workingDirectory: string;
   thread: { id: string };
   participant: { id: string; sessionId: string; name: string };
@@ -174,7 +181,7 @@ export interface NodeCommand {
   started: boolean;
 }
 interface State {
-  nodes: Array<{ id: string; ready: boolean; projects: Array<{ id: string }> }>;
+  nodes: Array<{ id: string; ready: boolean }>;
 }
 
 export function readBodies<T>(
@@ -222,8 +229,7 @@ export async function executionFixture(t: TestContext, label: string, maxConcurr
   const { nodeId, name, token } = await json<FixtureNode>(control.base, '/api/nodes', { name: 'Execution fixture' });
   const project = await json<{ id: string }>(control.base, '/api/projects', {
     name: '执行验收项目',
-    repository,
-    nodeId,
+    location: { nodeId, path: repository, useExistingRepository: true },
   });
   const nodeDatabase = path.join(env.directory, 'amadeusd.db');
   const runs = () => readBodies<Run>(controlDatabase, 'execution_run');
@@ -232,7 +238,7 @@ export async function executionFixture(t: TestContext, label: string, maxConcurr
   const postOperations = () => readBodies<AgentPostOperation>(controlDatabase, 'agent_post_operation');
   const nodePosts = () => readBodies<NodeAgentPost>(nodeDatabase, 'agent_post');
   const stops = () => readBodies<WorkStop>(controlDatabase, 'work_stop');
-  const startNode = async (additionalProjects: Array<{ id: string; repository: string }> = []) => {
+  const startNode = async () => {
     const node = env.launch(env.binary('amadeusd'), ['-managed'], { controlPipe: true });
     await sendNodeControl(node, {
       type: 'start',
@@ -244,7 +250,6 @@ export async function executionFixture(t: TestContext, label: string, maxConcurr
         database: nodeDatabase,
         maxConcurrent,
         roots: [env.directory],
-        projects: [{ id: project.id, repository }, ...additionalProjects],
         engine: 'fake',
         gitBin: gitExecutable(),
       },
@@ -253,11 +258,7 @@ export async function executionFixture(t: TestContext, label: string, maxConcurr
       async () => {
         assertRunning(node);
         const state = await json<State>(control.base, '/api/state');
-        return state.nodes.some(
-          (item) => item.id === nodeId && item.ready && item.projects.some((grant) => grant.id === project.id),
-        )
-          ? true
-          : undefined;
+        return state.nodes.some((item) => item.id === nodeId && item.ready) ? true : undefined;
       },
       () => 'Execution node did not register: ' + node.log(),
     );
@@ -267,6 +268,7 @@ export async function executionFixture(t: TestContext, label: string, maxConcurr
     json<{ id: string; name: string }>(control.base, '/api/agents', {
       name,
       engineId: 'fake',
+      nodeId,
       ...(model ? { model } : {}),
     });
   const createThread = (title: string, body: string) =>

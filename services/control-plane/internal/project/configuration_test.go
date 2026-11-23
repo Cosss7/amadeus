@@ -30,6 +30,10 @@ func TestRegistrationsRemainIndependentAcrossProjectsNodesAndRestart(t *testing.
 	ctx := testUserContext()
 	filename := filepath.Join(t.TempDir(), "config.db")
 	s := testStore(t, filename)
+	token := strings.Repeat("t", 32)
+	if err := s.EnrollNode(ctx, "node", "Local", token); err != nil {
+		t.Fatal(err)
+	}
 	first, err := s.CreateAgent(ctx, AgentInput{Name: "dsh", EngineID: "dsh", Model: "first-model", Options: map[string]json.RawMessage{"maxTokens": json.RawMessage(`1024`)}})
 	if err != nil {
 		t.Fatal(err)
@@ -44,18 +48,14 @@ func TestRegistrationsRemainIndependentAcrossProjectsNodesAndRestart(t *testing.
 	if _, err := s.CreateAgent(ctx, AgentInput{Name: "dsh", EngineID: "fake"}); err == nil {
 		t.Fatal("duplicate name overwrote registration")
 	}
-	token := strings.Repeat("t", 32)
-	if err := s.EnrollNode(ctx, "node", "Local", token); err != nil {
-		t.Fatal(err)
-	}
-	project, err := s.CreateProject(ctx, ProjectInput{Name: "A", Repository: "/remote/repo"})
+	project, err := s.CreateProject(ctx, ProjectInput{Name: "A", RemoteRepository: "https://example.test/remote/repo.git"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if project.NodeID != "node" {
-		t.Fatal(project)
+	if locations, err := s.ProjectLocations(ctx, project.ID); err != nil || len(locations) != 1 || locations[0].NodeID != "node" {
+		t.Fatal(locations, err)
 	}
-	registration := p.Register{NodeID: "node", Name: "Local", Version: "test", MaxConcurrent: 1, Engines: []p.EngineRegistration{{ID: "fake", Available: true, Capabilities: p.Capabilities{Interrupt: p.InterruptNone}}}, Projects: []p.ProjectAuthorization{{ID: project.ID, Repository: project.Repository}}}
+	registration := p.Register{NodeID: "node", Name: "Local", Version: "test", MaxConcurrent: 1, Engines: []p.EngineRegistration{{ID: "fake", Available: true, Capabilities: p.Capabilities{Interrupt: p.InterruptNone}}}}
 	if err := s.RegisterNode(ctx, registration); err != nil {
 		t.Fatal(err)
 	}
@@ -82,6 +82,7 @@ func TestRegistrationsRemainIndependentAcrossProjectsNodesAndRestart(t *testing.
 func TestInvalidRegistrationLeavesNoRecords(t *testing.T) {
 	s := testStore(t, ":memory:")
 	ctx := testUserContext()
+	ensureTestNode(t, s, "node")
 	cases := []AgentInput{
 		{Name: " ", EngineID: "dsh"}, {Name: "with space", EngineID: "dsh"}, {Name: "@dsh", EngineID: "dsh"},
 		{Name: "x", EngineID: "unsupported"},
@@ -107,7 +108,7 @@ func TestInvalidRegistrationLeavesNoRecords(t *testing.T) {
 	}
 }
 
-func TestProjectAuthorizationCannotClaimAnotherNodeOrRepository(t *testing.T) {
+func TestProjectDirectoryCannotBePreparedByAnotherNode(t *testing.T) {
 	ctx := testUserContext()
 	s := testStore(t, ":memory:")
 	token := strings.Repeat("a", 32)
@@ -117,29 +118,33 @@ func TestProjectAuthorizationCannotClaimAnotherNodeOrRepository(t *testing.T) {
 	if err := s.EnrollNode(ctx, "other", "Remote", token); err != nil {
 		t.Fatal(err)
 	}
-	project, err := s.CreateProject(ctx, ProjectInput{Name: "A", Repository: "C:/code/repo", NodeID: "node"})
+	project, err := s.CreateProject(ctx, ProjectInput{Name: "A", Location: &CreateProjectLocation{NodeID: "node", ProjectLocationInput: ProjectLocationInput{Path: "C:/code/repo"}}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	registration := p.Register{NodeID: "node", Name: "Local", Version: "test", MaxConcurrent: 1, Engines: []p.EngineRegistration{}, Projects: []p.ProjectAuthorization{{ID: project.ID, Repository: project.Repository}}}
-	if err := s.RegisterNode(ctx, registration); err != nil {
+	if requests, err := s.PendingProjectLocations(ctx, "other"); err != nil || len(requests) != 0 {
+		t.Fatal(requests, err)
+	}
+	requests, err := s.PendingProjectLocations(ctx, "node")
+	if err != nil || len(requests) != 1 {
+		t.Fatal(requests, err)
+	}
+	request := requests[0]
+	if marked, err := s.MarkProjectLocationDispatched(ctx, request); err != nil || !marked {
+		t.Fatal(marked, err)
+	}
+	result := p.ProjectPrepared{CommandID: request.CommandID, ProjectID: project.ID, NodeID: "other", State: "ready", Directory: request.Directory}
+	requireCode(t, s.AcceptProjectLocationResult(ctx, "other", "spoofed", result), "conflict")
+	result.NodeID = "node"
+	if err := s.AcceptProjectLocationResult(ctx, "node", "prepared", result); err != nil {
 		t.Fatal(err)
-	}
-	registration.Projects[0].Repository = "C:/code/sibling"
-	if err := s.RegisterNode(ctx, registration); err == nil {
-		t.Fatal("accepted another repository")
-	}
-	registration.Projects[0].Repository = project.Repository
-	registration.NodeID = "other"
-	if err := s.RegisterNode(ctx, registration); err == nil {
-		t.Fatal("accepted another node")
 	}
 	if err := s.EnrollNode(ctx, "node", "Overwrite", strings.Repeat("b", 32)); err == nil {
 		t.Fatal("replaced enrolled credentials")
 	}
-	registrations, err := s.Registrations(ctx)
-	if err != nil || len(registrations) != 1 || registrations[0].Projects[0].Repository != project.Repository {
-		t.Fatal(registrations, err)
+	locations, err := s.ProjectLocations(ctx, project.ID)
+	if err != nil || len(locations) != 1 || locations[0].ResolvedPath != request.Directory {
+		t.Fatal(locations, err)
 	}
 }
 

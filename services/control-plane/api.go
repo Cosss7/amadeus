@@ -9,7 +9,6 @@ import (
 	"io/fs"
 	"log"
 	"net/http"
-	"slices"
 	"strings"
 
 	p "github.com/Cosss7/amadeus/packages/protocol"
@@ -56,9 +55,6 @@ func newHandler(projects *project.Service, hub *Hub, static fs.FS) http.Handler 
 	})
 	userRoute("GET /api/nodes", func(w http.ResponseWriter, r *http.Request) {
 		snapshot, err := a.ownedNodeSnapshot(r.Context())
-		for i := range snapshot.Nodes {
-			snapshot.Nodes[i].Projects = []p.ProjectAuthorization{}
-		}
 		a.reply(w, snapshot.Nodes, err, 200)
 	})
 	userRoute("GET /api/nodes/{id}", a.ownedNode)
@@ -90,6 +86,28 @@ func newHandler(projects *project.Service, hub *Hub, static fs.FS) http.Handler 
 		}
 		v, err := projects.CreateProject(r.Context(), input)
 		a.reply(w, v, err, 201)
+	})
+	userRoute("GET /api/projects/{id}/locations", func(w http.ResponseWriter, r *http.Request) {
+		v, err := projects.ProjectLocations(r.Context(), r.PathValue("id"))
+		a.reply(w, v, err, 200)
+	})
+	userRoute("PUT /api/projects/{id}/locations/{nodeId}", func(w http.ResponseWriter, r *http.Request) {
+		var input project.ProjectLocationInput
+		if !decodeBody(w, r, &input) {
+			return
+		}
+		v, err := projects.SetProjectLocation(r.Context(), r.PathValue("id"), r.PathValue("nodeId"), input)
+		a.reply(w, v, err, 200)
+	})
+	userRoute("POST /api/projects/{id}/locations/{nodeId}/retry", func(w http.ResponseWriter, r *http.Request) {
+		var input struct {
+			CommandID string `json:"commandId"`
+		}
+		if !decodeBody(w, r, &input) {
+			return
+		}
+		v, err := projects.RetryProjectLocation(r.Context(), r.PathValue("id"), r.PathValue("nodeId"), input.CommandID)
+		a.reply(w, v, err, 200)
 	})
 	userRoute("GET /api/projects/{id}/members", func(w http.ResponseWriter, r *http.Request) {
 		v, err := projects.ProjectMembers(r.Context(), r.PathValue("id"))
@@ -153,7 +171,6 @@ func newHandler(projects *project.Service, hub *Hub, static fs.FS) http.Handler 
 		work, err := projects.StopWork(r.Context(), r.PathValue("id"), r.PathValue("workId"))
 		a.reply(w, work, err, 200)
 	})
-	mux.HandleFunc("GET /api/nodes/projects", a.nodeProjects)
 	mux.HandleFunc("GET /ws/amadeusd", a.serveExecution)
 	mux.HandleFunc("GET /api/", func(w http.ResponseWriter, r *http.Request) { writeError(w, 404, "not_found", "API 不存在") })
 	mux.Handle("GET /", http.FileServerFS(static))
@@ -174,19 +191,6 @@ func (a *API) state(w http.ResponseWriter, r *http.Request) {
 	defaultNodeID := ""
 	if len(snapshot.Nodes) == 1 {
 		defaultNodeID = snapshot.Nodes[0].ID
-	}
-	localProjects := make(map[string]project.Project, len(projects))
-	for _, project := range projects {
-		if project.Repository != "" {
-			localProjects[project.ID] = project
-		}
-	}
-	for i := range snapshot.Nodes {
-		node := &snapshot.Nodes[i]
-		node.Projects = slices.DeleteFunc(node.Projects, func(grant p.ProjectAuthorization) bool {
-			project, allowed := localProjects[grant.ID]
-			return !allowed || project.NodeID != node.ID || project.Repository != grant.Repository
-		})
 	}
 	a.reply(w, struct {
 		Snapshot
@@ -209,7 +213,7 @@ func (a *API) ownedNodeSnapshot(ctx context.Context) (Snapshot, error) {
 	for _, node := range nodes {
 		view, connected := byID[node.ID]
 		if !connected {
-			view = NodeView{ID: node.ID, Name: node.Name, Projects: []p.ProjectAuthorization{}, Engines: []p.EngineRegistration{}}
+			view = NodeView{ID: node.ID, Name: node.Name, Engines: []p.EngineRegistration{}}
 		}
 		snapshot.Nodes = append(snapshot.Nodes, view)
 	}
@@ -224,7 +228,6 @@ func (a *API) ownedNode(w http.ResponseWriter, r *http.Request) {
 	}
 	for _, node := range snapshot.Nodes {
 		if node.ID == r.PathValue("id") {
-			node.Projects = []p.ProjectAuthorization{}
 			a.reply(w, node, nil, 200)
 			return
 		}
@@ -277,16 +280,6 @@ func (a *API) authenticateNode(r *http.Request) (string, bool) {
 	nodeID := r.Header.Get("X-Amadeus-Node")
 	token, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
 	return nodeID, ok && a.projects.AuthenticateNode(r.Context(), nodeID, token)
-}
-
-func (a *API) nodeProjects(w http.ResponseWriter, r *http.Request) {
-	nodeID, ok := a.authenticateNode(r)
-	if !ok {
-		writeError(w, 401, "unauthorized_node", "需要有效的节点登记凭据")
-		return
-	}
-	projects, err := a.projects.NodeProjects(r.Context(), nodeID)
-	a.reply(w, projects, err, 200)
 }
 
 func (a *API) createNode(w http.ResponseWriter, r *http.Request) {

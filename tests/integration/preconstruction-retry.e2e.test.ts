@@ -10,13 +10,14 @@ for (const failure of ['local_policy', 'workspace_unavailable'] as const) {
     const env = await executionFixture(t, 'preconstruction-retry-' + failure);
     const agent = await env.agent('runner');
     await env.agent('helper');
-    await json(env.control.base, '/api/agents', { name: 'setup', engineId: 'dsh' });
+    await json(env.control.base, '/api/agents', { name: 'setup', engineId: 'dsh', nodeId: env.nodeId });
     const registrations = await json(env.control.base, '/api/agents');
     const node = await env.startNode();
     const created = await env.createThread('首次开工前环境故障', '@setup 先准备工作区。');
     const ready = await waitFor(async () => {
       const detail = await env.detail(created.thread.id);
-      return detail.workspace.state === 'ready' ? detail : undefined;
+      const workspace = detail.workspaces[0];
+      return workspace?.state === 'ready' ? workspace : undefined;
     }, 'Thread workspace ready before the intentional environment failure');
     assert.equal(env.runs().length, 0, 'fake 节点只为 dsh 工作准备工作区');
     const setupWork = work(created.posts[0]!);
@@ -26,8 +27,8 @@ for (const failure of ['local_policy', 'workspace_unavailable'] as const) {
       {},
     );
     assert.equal(cancelled.state, 'cancelled');
-    assert.ok(ready.workspace.cwd);
-    const source = failure === 'local_policy' ? env.repository : ready.workspace.cwd;
+    assert.ok(ready.cwd);
+    const source = failure === 'local_policy' ? env.repository : ready.cwd;
     const displaced = source + '.unavailable';
     const withinFixture = path.resolve(env.directory) + path.sep;
     for (const candidate of [source, displaced]) {
@@ -77,7 +78,7 @@ for (const failure of ['local_policy', 'workspace_unavailable'] as const) {
       assert.notEqual(resumed.dispatch.commandId, failed.dispatch.commandId);
       assert.ok(snapshot(resumed).posts.some((post) => post.id === trigger.id));
       assert.ok(snapshot(resumed).posts.some((post) => post.id === continuation.id));
-      assert.equal(snapshot(resumed).workingDirectory, ready.workspace.cwd);
+      assert.equal(snapshot(resumed).workingDirectory, ready.cwd);
       const nextTrigger = await env.post(created.thread.id, '@helper 确认节点容量与Thread队列已恢复。');
       await env.waitRun(
         work(nextTrigger).id,

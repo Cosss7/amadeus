@@ -70,6 +70,7 @@ func call(t *testing.T, server *httptest.Server, method, path, body string, stat
 
 func TestRegistryAPIRejectsInvalidWritesWithoutChangingRecords(t *testing.T) {
 	_, server, _ := testAPI(t)
+	call(t, server, "POST", "/api/nodes", `{"name":"Personal"}`, 201, nil)
 	var agent project.RegisteredAgent
 	call(t, server, "POST", "/api/agents", `{"name":"dsh","engineId":"dsh","model":"model-a"}`, 201, &agent)
 	for _, body := range []string{
@@ -98,7 +99,7 @@ func TestRegistryAPIRejectsInvalidWritesWithoutChangingRecords(t *testing.T) {
 	call(t, server, "GET", "/", "", 200, nil)
 }
 
-func TestNodeConnectionRequiresEnrollmentAndUsesProjectAuthorization(t *testing.T) {
+func TestNodeConnectionRequiresEnrollmentAndProjectLocationsArePrivate(t *testing.T) {
 	store, server, user := testAPI(t)
 	ctx, cancel := context.WithTimeout(project.WithUser(context.Background(), user), 5*time.Second)
 	defer cancel()
@@ -106,32 +107,15 @@ func TestNodeConnectionRequiresEnrollmentAndUsesProjectAuthorization(t *testing.
 	if err := store.EnrollNode(ctx, "node", "Local", token); err != nil {
 		t.Fatal(err)
 	}
-	created, err := store.CreateProject(ctx, project.ProjectInput{Name: "A", Repository: "/repo"})
-	if err != nil {
-		t.Fatal(err)
-	}
 	if err := store.EnrollNode(ctx, "other", "Other", strings.Repeat("z", 32)); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.CreateProject(ctx, project.ProjectInput{Name: "B", Repository: "/other", NodeID: "other"}); err != nil {
-		t.Fatal(err)
-	}
-	call(t, server, "GET", "/api/nodes/projects", "", 401, nil)
-	request, err := http.NewRequestWithContext(ctx, http.MethodGet, server.URL+"/api/nodes/projects", nil)
+	created, err := store.CreateProject(ctx, project.ProjectInput{Name: "A", RemoteRepository: "https://example.invalid/a.git"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	request.Header.Set("Authorization", "Bearer "+token)
-	request.Header.Set("X-Amadeus-Node", "node")
-	response, err := http.DefaultClient.Do(request)
-	if err != nil {
+	if _, err := store.CreateProject(ctx, project.ProjectInput{Name: "B"}); err != nil {
 		t.Fatal(err)
-	}
-	defer response.Body.Close()
-	var candidates []p.ProjectAuthorization
-	if err := json.NewDecoder(response.Body).Decode(&candidates); err != nil || response.StatusCode != 200 || len(candidates) != 1 ||
-		candidates[0] != (p.ProjectAuthorization{ID: created.ID, Repository: created.Repository}) {
-		t.Fatalf("unexpected node candidates (%d): %v, %v", response.StatusCode, candidates, err)
 	}
 	url := strings.Replace(server.URL, "http", "ws", 1) + "/ws/amadeusd"
 	if conn, response, err := websocket.Dial(ctx, url, nil); err == nil {
@@ -159,7 +143,7 @@ func TestNodeConnectionRequiresEnrollmentAndUsesProjectAuthorization(t *testing.
 			t.Fatal(err)
 		}
 	}
-	registration := p.Register{NodeID: "node", Name: "Local", Version: "test", MaxConcurrent: 1, Projects: []p.ProjectAuthorization{{ID: created.ID, Repository: created.Repository}}, Engines: []p.EngineRegistration{{ID: "dsh", Available: true, Capabilities: p.Capabilities{Interrupt: p.InterruptNone}}}}
+	registration := p.Register{NodeID: "node", Name: "Local", Version: "test", MaxConcurrent: 1, Engines: []p.EngineRegistration{{ID: "dsh", Available: true, Capabilities: p.Capabilities{Interrupt: p.InterruptNone}}}}
 	conn := connect()
 	write(conn, registration)
 	type stateView struct {
@@ -179,13 +163,29 @@ func TestNodeConnectionRequiresEnrollmentAndUsesProjectAuthorization(t *testing.
 		case <-time.After(5 * time.Millisecond):
 		}
 	}
-	if state.DefaultNodeID != "" || len(state.Nodes[0].Projects) != 1 {
+	if state.DefaultNodeID != "" {
 		t.Fatal(state)
 	}
 	var engines []engineView
 	call(t, server, "GET", "/api/engines", "", 200, &engines)
 	if len(engines) != 2 || !engines[0].Available {
 		t.Fatal(engines)
+	}
+	bad := connect()
+	registration.NodeID = "other"
+	write(bad, registration)
+	if _, _, err := bad.Read(ctx); err == nil {
+		t.Fatal("accepted a registration for a different node")
+	}
+	write(conn, p.Heartbeat{NodeID: "another"})
+	if _, _, err := conn.Read(ctx); err == nil {
+		t.Fatal("accepted heartbeat for another node")
+	}
+	endpoint := "/api/projects/" + created.ID + "/locations"
+	var location project.ProjectLocation
+	call(t, server, "PUT", endpoint+"/node", `{"path":"/alice/repo","useExistingRepository":true}`, 200, &location)
+	if location.NodeID != "node" || location.Path != "/alice/repo" || location.State != "queued" {
+		t.Fatal(location)
 	}
 	bob, err := store.CreateAccount(ctx, "bob", "Bob")
 	if err != nil {
@@ -201,18 +201,15 @@ func TestNodeConnectionRequiresEnrollmentAndUsesProjectAuthorization(t *testing.
 	call(t, server, "POST", "/api/session", string(credentials), 200, nil)
 	var bobState stateView
 	call(t, server, "GET", "/api/state", "", 200, &bobState)
-	if len(bobState.Projects) != 1 || bobState.Projects[0].ID != created.ID || bobState.Projects[0].Repository != "" ||
+	if len(bobState.Projects) != 1 || bobState.Projects[0].ID != created.ID || bobState.Projects[0].RemoteRepository != created.RemoteRepository ||
 		len(bobState.Nodes) != 0 {
 		t.Fatal("node registration leaked another member's local path", bobState)
 	}
-	bad := connect()
-	registration.Projects[0].Repository = "/another"
-	write(bad, registration)
-	if _, _, err := bad.Read(ctx); err == nil {
-		t.Fatal("accepted wrong repository authorization")
+	var bobLocations []project.ProjectLocation
+	call(t, server, "GET", endpoint, "", 200, &bobLocations)
+	if len(bobLocations) != 0 {
+		t.Fatal("project directory settings leaked the owner's path", bobLocations)
 	}
-	write(conn, p.Heartbeat{NodeID: "another"})
-	if _, _, err := conn.Read(ctx); err == nil {
-		t.Fatal("accepted heartbeat for another node")
-	}
+	call(t, server, "PUT", endpoint+"/node", `{"path":"/forged"}`, 403, nil)
+	call(t, server, "POST", endpoint+"/node/retry", `{"commandId":"`+location.CommandID+`"}`, 403, nil)
 }

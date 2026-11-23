@@ -67,12 +67,8 @@ test('一条命令演示同注册独立邀请、接续、交接、主动发帖�
   assert.equal(output.agents.find((agent: { name: string }) => agent.name === 'fake').engineId, 'fake');
   assert.equal(output.agents.find((agent: { name: string }) => agent.name === 'dsh').options.maxTokens, 4096);
   assert.equal(output.agents.find((agent: { name: string }) => agent.name === 'helper').options.maxTokens, 8192);
-  assert.ok(
-    output.nodes.some(
-      (node: { ready: boolean; projects: Array<{ id: string }> }) =>
-        node.ready && node.projects.some((project) => project.id === output.projects[0].id),
-    ),
-  );
+  const workspace = output.thread.workspaces[0];
+  assert.ok(output.nodes.some((node: { id: string; ready: boolean }) => node.ready && node.id === workspace.nodeId));
   assert.equal(output.threads.length, 6);
   assert.ok(output.threads.some((thread: { id: string }) => thread.id === output.thread.thread.id));
   assert.equal(output.thread.thread.projectId, output.projects[0].id);
@@ -110,12 +106,13 @@ test('一条命令演示同注册独立邀请、接续、交接、主动发帖�
     output.threads.find((thread: { id: string }) => thread.id === output.thread.thread.id).lastPost.id,
     output.thread.posts.at(-1).id,
   );
-  assert.notEqual(path.resolve(output.projects[0].repository), path.resolve(ROOT));
-  assert.ok(path.resolve(output.projects[0].repository).startsWith(path.resolve(ROOT, '.build') + path.sep));
-  assert.equal(output.thread.workspace.state, 'ready');
-  assert.equal(output.thread.workspace.id, output.thread.thread.id);
-  assert.equal(output.thread.workspace.repository, output.projects[0].repository);
-  assert.equal(output.thread.workspace.baseRevision, output.workspaceEvidence.baseRevision);
+  const repository = output.workspaceEvidence.repository;
+  assert.notEqual(path.resolve(repository), path.resolve(ROOT));
+  assert.ok(path.resolve(repository).startsWith(path.resolve(ROOT, '.build') + path.sep));
+  assert.equal(workspace.state, 'ready');
+  assert.equal(workspace.threadId, output.thread.thread.id);
+  assert.equal(workspace.repository, repository);
+  assert.equal(workspace.baseRevision, output.workspaceEvidence.baseRevision);
   assert.equal(output.workspaceEvidence.worktreeRevision, output.workspaceEvidence.baseRevision);
   assert.equal(output.workspaceEvidence.content, '# Amadeus workspace demo\n');
   assert.notEqual(output.executionThread.thread.id, output.thread.thread.id);
@@ -127,8 +124,9 @@ test('一条命令演示同注册独立邀请、接续、交接、主动发帖�
   assert.equal(output.executionThread.posts[1].author.id, output.executionThread.posts[0].work.participantId);
   assert.equal(output.executionThread.posts[1].body, output.executionEvidence.output);
   assert.equal(output.executionThread.posts[1].id, output.executionEvidence.finalPostId);
-  assert.equal(output.executionThread.workspace.state, 'ready');
-  assert.notEqual(output.executionThread.workspace.cwd, output.thread.workspace.cwd);
+  const executionWorkspace = output.executionThread.workspaces[0];
+  assert.equal(executionWorkspace.state, 'ready');
+  assert.notEqual(executionWorkspace.cwd, workspace.cwd);
   assert.ok(output.executionEvidence.output.trim());
   assert.ok(output.executionEvidence.handle.nativeId);
   assert.equal(output.executionEvidence.handle.sessionId, output.executionThread.posts[0].work.sessionId);
@@ -142,7 +140,7 @@ test('一条命令演示同注册独立邀请、接续、交接、主动发帖�
   const snapshot = JSON.parse(output.executionEvidence.input);
   assert.equal(snapshot.thread.id, output.executionThread.thread.id);
   assert.equal(snapshot.triggerPost.id, output.executionThread.posts[0].id);
-  assert.equal(snapshot.workingDirectory, output.executionThread.workspace.cwd);
+  assert.equal(snapshot.workingDirectory, executionWorkspace.cwd);
   const invitations = output.publicationEvidence.execution;
   const registeredFake = output.agents.find((agent: { name: string }) => agent.name === 'fake');
   assert.equal(invitations.length, 3);
@@ -162,9 +160,9 @@ test('一条命令演示同注册独立邀请、接续、交接、主动发帖�
   for (const run of invitations) {
     assert.ok(run.nativeId);
     assert.equal(run.registeredAgentId, registeredFake.id);
-    assert.equal(run.workspaceId, output.executionThread.thread.id);
-    assert.equal(run.workingDirectory, output.executionThread.workspace.cwd);
-    assert.deepEqual(run.config, { engineId: registeredFake.engineId, cwd: output.projects[0].repository });
+    assert.equal(run.workspaceId, executionWorkspace.id);
+    assert.equal(run.workingDirectory, executionWorkspace.cwd);
+    assert.deepEqual(run.config, { engineId: registeredFake.engineId, cwd: repository });
     const reply = output.executionThread.posts.find((post: { id: string }) => post.id === run.finalPostId);
     assert.equal(reply.author.id, run.participantId);
     assert.equal(reply.author.kind, 'agent');
@@ -189,7 +187,9 @@ test('一条命令演示同注册独立邀请、接续、交接、主动发帖�
   assert.equal(collaboration[0].nativeId, collaboration[3].nativeId);
   assert.notEqual(collaboration[0].nativeId, collaboration[1].nativeId);
   assert.ok(
-    collaboration.every((run: { workspaceId: string }) => run.workspaceId === output.collaborationThread.thread.id),
+    collaboration.every(
+      (run: { workspaceId: string }) => run.workspaceId === output.collaborationThread.workspaces[0].id,
+    ),
   );
   assert.ok(
     output.collaborationThread.posts.every(

@@ -13,7 +13,6 @@ export interface NodeView {
   online: boolean;
   ready: boolean;
   lastSeenAt: string;
-  projects: Array<{ id: string; repository: string }>;
   engines: EngineRegistration[];
 }
 
@@ -28,9 +27,21 @@ export interface ProjectView {
   name: string;
   creatorId: string;
   remoteRepository?: string;
-  repository?: string;
-  nodeId?: string;
   createdAt: string;
+}
+
+export interface ProjectLocationInput {
+  path?: string;
+  useExistingRepository?: boolean;
+}
+
+export interface ProjectLocation extends ProjectLocationInput {
+  projectId: string;
+  nodeId: string;
+  commandId: string;
+  state: 'queued' | 'preparing' | 'ready' | 'failed';
+  resolvedPath?: string;
+  failure?: { code: string; message: string };
 }
 
 export interface ProjectMember {
@@ -58,6 +69,7 @@ export interface AgentView {
   id: string;
   ownerId: string;
   name: string;
+  nodeId: string;
   engineId: string;
   model?: string;
   options?: Record<string, unknown>;
@@ -66,6 +78,7 @@ export interface AgentView {
 
 export interface AgentInput {
   name: string;
+  nodeId: string;
   engineId: string;
   model?: string;
   options?: Record<string, unknown>;
@@ -74,8 +87,7 @@ export interface AgentInput {
 export interface ProjectInput {
   name: string;
   remoteRepository?: string;
-  repository?: string;
-  nodeId?: string;
+  location?: ProjectLocationInput & { nodeId: string };
 }
 
 export interface ThreadView {
@@ -109,6 +121,7 @@ export interface WorkView {
   participantId: string;
   participantName: string;
   sessionId: string;
+  nodeId?: string;
   sequence: number;
   state:
     | 'queued'
@@ -148,7 +161,7 @@ export interface ThreadDetail {
   project: ProjectView;
   posts: PostView[];
   participants: ParticipantView[];
-  workspace?: WorkspaceView;
+  workspaces?: WorkspaceView[];
 }
 
 export interface WorkspaceView {
@@ -156,12 +169,12 @@ export interface WorkspaceView {
   threadId: string;
   projectId: string;
   nodeId: string;
-  repository: string;
   commandId: string;
   state: 'queued' | 'preparing' | 'ready' | 'failed';
   cwd?: string;
   baseRevision?: string;
   failure?: { code: string; message: string };
+  locationFailure?: { code: string; message: string };
   createdAt: string;
   updatedAt: string;
 }
@@ -216,6 +229,8 @@ export const sessionAPI = {
   logout: () => requestJSON<{ ok: boolean }>('/api/session', { method: 'DELETE' }),
 };
 
+const projectLocationsPath = (projectId: string) => `/api/projects/${encodeURIComponent(projectId)}/locations`;
+
 export function createWorkspaceAPI(lifetime: AbortSignal, onUnauthorized: () => void) {
   async function request<T>(path: string, init?: RequestInit): Promise<T> {
     const signal = AbortSignal.any([lifetime, init?.signal ?? AbortSignal.timeout(10_000)]);
@@ -238,6 +253,18 @@ export function createWorkspaceAPI(lifetime: AbortSignal, onUnauthorized: () => 
       request<AgentView>('/api/agents', { method: 'POST', body: JSON.stringify(input) }),
     createProject: (input: ProjectInput) =>
       request<ProjectView>('/api/projects', { method: 'POST', body: JSON.stringify(input) }),
+    projectLocations: (projectId: string, signal: AbortSignal) =>
+      request<ProjectLocation[]>(projectLocationsPath(projectId), { signal }),
+    saveProjectLocation: (projectId: string, nodeId: string, input: ProjectLocationInput) =>
+      request<ProjectLocation>(`${projectLocationsPath(projectId)}/${encodeURIComponent(nodeId)}`, {
+        method: 'PUT',
+        body: JSON.stringify(input),
+      }),
+    retryProjectLocation: (projectId: string, nodeId: string, commandId: string) =>
+      request<ProjectLocation>(`${projectLocationsPath(projectId)}/${encodeURIComponent(nodeId)}/retry`, {
+        method: 'POST',
+        body: JSON.stringify({ commandId }),
+      }),
     projectMembers: (projectId: string, signal: AbortSignal) =>
       request<ProjectMember[]>(`/api/projects/${encodeURIComponent(projectId)}/members`, { signal }),
     addProjectMember: (projectId: string, login: string) =>
@@ -255,10 +282,10 @@ export function createWorkspaceAPI(lifetime: AbortSignal, onUnauthorized: () => 
         method: 'POST',
         body: JSON.stringify({ clientId, body }),
       }),
-    retryWorkspace: (threadId: string, commandId: string) =>
+    retryWorkspace: (threadId: string, nodeId: string, commandId: string) =>
       request<WorkspaceView>(`/api/threads/${encodeURIComponent(threadId)}/workspace/retry`, {
         method: 'POST',
-        body: JSON.stringify({ commandId }),
+        body: JSON.stringify({ nodeId, commandId }),
       }),
     cancelWork: (threadId: string, workId: string) =>
       request<WorkView>(`/api/threads/${encodeURIComponent(threadId)}/works/${encodeURIComponent(workId)}/cancel`, {

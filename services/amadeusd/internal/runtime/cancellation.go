@@ -76,6 +76,11 @@ func (r *Runtime) cancelCommand(command p.Cancel) error {
 	} else if exists {
 		return engine.ErrConflict
 	}
+	if _, exists, err := r.journal.getProjectCommand(command.CommandID); err != nil {
+		return err
+	} else if exists {
+		return engine.ErrConflict
+	}
 	prior, exists, err := r.journal.get(command.CommandID)
 	if err != nil {
 		return err

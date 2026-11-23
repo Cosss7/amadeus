@@ -8,12 +8,11 @@ import (
 )
 
 type Register struct {
-	NodeID        string                 `json:"nodeId"`
-	Name          string                 `json:"name"`
-	Version       string                 `json:"version"`
-	MaxConcurrent int                    `json:"maxConcurrent"`
-	Engines       []EngineRegistration   `json:"engines"`
-	Projects      []ProjectAuthorization `json:"projects"`
+	NodeID        string               `json:"nodeId"`
+	Name          string               `json:"name"`
+	Version       string               `json:"version"`
+	MaxConcurrent int                  `json:"maxConcurrent"`
+	Engines       []EngineRegistration `json:"engines"`
 }
 
 type EngineRegistration struct {
@@ -48,16 +47,6 @@ func (m Register) Validate() error {
 			return err
 		}
 		engines[engine.ID] = true
-	}
-	projects := map[string]bool{}
-	for _, project := range m.Projects {
-		if err := required("project.id", project.ID, "project.repository", project.Repository); err != nil {
-			return err
-		}
-		if projects[project.ID] {
-			return fmt.Errorf("duplicate project %q", project.ID)
-		}
-		projects[project.ID] = true
 	}
 	return nil
 }

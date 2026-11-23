@@ -34,15 +34,19 @@ create table if not exists ` + accountSessionsTable + ` (
 create index if not exists account_session_expiry on ` + accountSessionsTable + `(expiry);
 create table if not exists project (
  id text primary key, name text not null, creator_id text not null references user_account(id), body text not null);
-create table if not exists project_execution_location (
- project_id text primary key not null references project(id), node_id text not null, repository text not null);
-create index if not exists project_execution_location_node on project_execution_location(node_id);
+create table if not exists project_directory_attempt (
+ command_id text primary key, project_id text not null references project(id), node_id text not null references node_identity(id),
+ state text not null, request text not null, body text not null, result text, result_message_id text unique);
+create index if not exists project_directory_attempt_node on project_directory_attempt(node_id,state);
+create table if not exists project_directory (
+ project_id text not null references project(id), node_id text not null references node_identity(id),
+ command_id text not null references project_directory_attempt(command_id), primary key(project_id,node_id));
 create table if not exists project_member (
  project_id text not null references project(id), user_id text not null references user_account(id),
  primary key(project_id,user_id));
 create index if not exists project_member_user on project_member(user_id,project_id);
 create table if not exists registered_agent (
- id text primary key, owner_id text not null, name text not null, body text not null,
+ id text primary key, owner_id text not null, node_id text not null references node_identity(id), name text not null, body text not null,
  unique(owner_id,name));
 create table if not exists node_identity (
  id text primary key,name text not null,owner_id text not null references user_account(id),
@@ -68,11 +72,13 @@ create table if not exists participant (
 create table if not exists work (
  id text primary key,thread_id text not null references thread(id),
  post_id text not null unique references post(id),participant_id text not null references participant(id),
- session_id text not null references session(id),sequence integer not null,state text not null,stop_id text not null default '',body text not null,
+ session_id text not null references session(id),node_id text not null references node_identity(id),
+ sequence integer not null,state text not null,stop_id text not null default '',body text not null,
  unique(thread_id,sequence));
 create table if not exists workspace (
- id text primary key,thread_id text not null unique references thread(id),
- node_id text not null,command_id text not null unique,state text not null,body text not null);
+ id text primary key,thread_id text not null references thread(id),
+ node_id text not null references node_identity(id),location_command_id text not null references project_directory_attempt(command_id),
+ command_id text not null unique,state text not null,body text not null,unique(thread_id,node_id));
 create table if not exists workspace_attempt (
  command_id text primary key,workspace_id text not null references workspace(id),
  dispatched integer not null default 0,request text not null,

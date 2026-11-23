@@ -99,7 +99,7 @@ test('节点离线且工作区未就绪时取消，重启上线仍不派发，�
   await env.agent('worker');
   const created = await env.createThread('离线队列取消', '@worker 先排队。');
   const original = work(created.posts[0]!);
-  assert.equal(created.workspace.state, 'queued');
+  assert.equal(created.workspaces[0]?.state, 'queued');
   assert.equal(env.runs().length, 0);
   const endpoint = `/api/threads/${created.thread.id}/works/${original.id}/cancel`;
   const cancelled = await json<Work>(env.control.base, endpoint, {});
@@ -109,7 +109,7 @@ test('节点离线且工作区未就绪时取消，重启上线仍不派发，�
   assert.equal(beforeRestart.posts.length, 1);
   assert.equal(beforeRestart.posts[0]!.body, created.posts[0]!.body);
   assert.equal(beforeRestart.participants.length, 1);
-  assert.equal(beforeRestart.workspace.state, 'queued');
+  assert.equal(beforeRestart.workspaces[0]?.state, 'queued');
   const session = env.sessions().find((session) => session.id === original.sessionId)!;
   assert.equal(session.handle, undefined);
   assert.equal(session.lastPostSequence ?? 0, 0);
@@ -118,7 +118,7 @@ test('节点离线且工作区未就绪时取消，重启上线仍不派发，�
   const node = await env.startNode();
   const prepared = await waitFor(async () => {
     const detail = await env.detail(created.thread.id);
-    return detail.workspace.state === 'ready' ? detail : undefined;
+    return detail.workspaces[0]?.state === 'ready' ? detail : undefined;
   }, 'cancelled Thread still prepares its independent workspace after reconnect');
   assert.equal(work(prepared.posts[0]!).state, 'cancelled');
   assert.equal(prepared.posts.length, 1);

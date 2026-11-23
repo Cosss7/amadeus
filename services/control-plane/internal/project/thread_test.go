@@ -15,7 +15,7 @@ import (
 func threadProject(t *testing.T, s *Service) Project {
 	t.Helper()
 	ensureTestNode(t, s, "offline")
-	project, err := s.CreateProject(testUserContext(), ProjectInput{Name: "Project A", Repository: "/repo", NodeID: "offline"})
+	project, err := s.CreateProject(testUserContext(), ProjectInput{Name: "Project A"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -25,7 +25,7 @@ func threadProject(t *testing.T, s *Service) Project {
 func ensureTestNode(t *testing.T, s *Service, id string) {
 	t.Helper()
 	ctx := testUserContext()
-	if err := s.RequireOwnedNode(ctx, id); err == nil {
+	if err := requireOwnedNode(ctx, s.db, testUser.ID, id); err == nil {
 		return
 	}
 	if err := s.EnrollNode(ctx, id, id, strings.Repeat("x", 32)); err != nil {
@@ -366,7 +366,7 @@ func TestThreadModelUsesExpectedJSONFields(t *testing.T) {
 	if err := json.Unmarshal(encoded, &actual); err != nil {
 		t.Fatal(err)
 	}
-	if len(actual) != 4 || actual["thread"] == nil || actual["project"] == nil || actual["posts"] == nil || actual["participants"] == nil {
+	if len(actual) != 5 || actual["thread"] == nil || actual["project"] == nil || actual["posts"] == nil || actual["participants"] == nil || actual["workspaces"] == nil {
 		t.Fatal(string(encoded))
 	}
 	post := actual["posts"].([]any)[0].(map[string]any)
