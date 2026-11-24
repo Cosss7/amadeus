@@ -2,19 +2,17 @@ package main
 
 import (
 	"context"
-	"log"
-	"net/http"
+	"fmt"
 	"sync"
 	"time"
 
 	p "github.com/Cosss7/amadeus/packages/protocol"
-	"github.com/coder/websocket"
 )
 
 type executionPeer struct {
 	registration       p.Register
 	generation         uint64
-	conn               *websocket.Conn
+	link               p.Link
 	cancel             context.CancelFunc
 	reconcileMu        sync.Mutex
 	reconciliations    map[string]uint64
@@ -42,7 +40,6 @@ func (h *Hub) attachExecution(peer *executionPeer) {
 	h.mu.Unlock()
 	if old != nil {
 		old.cancel()
-		old.conn.CloseNow()
 	}
 }
 
@@ -60,139 +57,119 @@ func (h *Hub) dropExecution(peer *executionPeer) bool {
 	return true
 }
 
-// Workspace preparation is independent of engine execution. Execution facts
-// without a corresponding product request remain rejected.
-func (a *API) serveExecution(w http.ResponseWriter, request *http.Request) {
-	nodeID, ok := a.authenticateNode(request)
-	if !ok {
-		writeError(w, 401, "unauthorized_node", "需要有效的节点登记凭据")
-		return
-	}
-	conn, err := websocket.Accept(w, request, nil)
-	if err != nil {
-		return
-	}
-	defer conn.CloseNow()
-	conn.SetReadLimit(4 << 20)
-	ctx, cancel := context.WithCancel(request.Context())
+// runExecutionLink preserves dispatch, acknowledgments and recovery across transports.
+func (a *API) runExecutionLink(lifetime, dispatchLifetime context.Context, nodeID string, link p.Link) (linkErr error) {
+	ctx, cancel := context.WithCancel(lifetime)
 	defer cancel()
 	firstCtx, firstCancel := context.WithTimeout(ctx, 5*time.Second)
-	_, data, err := conn.Read(firstCtx)
+	data, err := link.Read(firstCtx)
 	firstCancel()
 	if err != nil {
-		return
+		return err
 	}
 	frame, err := p.Decode(data)
 	if err != nil {
-		return
+		return err
 	}
 	registration, ok := frame.Message.(*p.Register)
 	if !ok || registration.NodeID != nodeID {
-		return
+		return fmt.Errorf("expected registration for node %s", nodeID)
 	}
 	if err := a.projects.RegisterNode(ctx, *registration); err != nil {
-		log.Printf("Node %s registration rejected: %v", nodeID, err)
-		conn.Close(websocket.StatusPolicyViolation, "Node registration does not match control plane")
-		return
+		return fmt.Errorf("%w: %v", executionPolicyError("Node registration does not match control plane"), err)
 	}
-	peer := &executionPeer{registration: *registration, conn: conn, cancel: cancel}
+	peer := &executionPeer{registration: *registration, link: link, cancel: cancel}
 	if err := a.attachNodeExecution(ctx, peer); err != nil {
-		log.Printf("Node %s execution recovery: %v", nodeID, err)
-		return
+		return fmt.Errorf("execution recovery: %w", err)
 	}
 	defer a.detachNodeExecution(peer)
-	writerDone := make(chan struct{})
+
+	dispatchCtx, cancelDispatch := context.WithCancel(ctx)
+	afterDispatch := context.AfterFunc(dispatchLifetime, cancelDispatch)
+	defer afterDispatch()
+	writerDone := make(chan error, 1)
 	go func() {
-		defer close(writerDone)
-		if err := a.dispatchRequests(ctx, peer); err != nil && ctx.Err() == nil {
-			log.Printf("Node %s request connection: %v", nodeID, err)
+		err := a.dispatchRequests(dispatchCtx, peer)
+		if dispatchCtx.Err() != nil {
+			writerDone <- nil
+			return
 		}
 		cancel()
-		conn.CloseNow()
+		writerDone <- err
 	}()
 	defer func() {
-		cancel()
-		conn.CloseNow()
-		<-writerDone
+		cancelDispatch()
+		if err := <-writerDone; err != nil {
+			linkErr = err
+		}
 	}()
+
 	for {
-		_, data, err := conn.Read(ctx)
+		data, err := link.Read(ctx)
 		if err != nil {
-			return
+			return err
 		}
 		frame, err := p.Decode(data)
 		if err != nil {
-			return
+			return err
 		}
-		switch message := frame.Message.(type) {
-		case *p.Heartbeat:
-			if message.NodeID != nodeID {
-				return
-			}
-			a.hub.heartbeatGeneration(nodeID, peer.generation)
-		case *p.WorkspacePrepared:
-			if err := a.projects.AcceptWorkspaceResult(ctx, nodeID, frame.ID, *message); err != nil {
-				log.Printf("Node %s workspace result rejected: %v", nodeID, err)
-				conn.Close(websocket.StatusPolicyViolation, "Workspace result does not match a persisted request")
-				return
-			}
-			if err := writeExecution(ctx, conn, "ack-"+frame.ID, p.Ack{NodeID: nodeID, MessageID: frame.ID}); err != nil {
-				return
-			}
-		case *p.ProjectPrepared:
-			if err := a.projects.AcceptProjectLocationResult(ctx, nodeID, frame.ID, *message); err != nil {
-				log.Printf("Node %s project directory result rejected: %v", nodeID, err)
-				conn.Close(websocket.StatusPolicyViolation, "Project directory result does not match a persisted request")
-				return
-			}
-			if err := writeExecution(ctx, conn, "ack-"+frame.ID, p.Ack{NodeID: nodeID, MessageID: frame.ID}); err != nil {
-				return
-			}
-		case *p.Receipt, *p.Event, *p.Result:
-			if err := a.projects.AcceptExecutionFact(ctx, nodeID, frame.ID, message); err != nil {
-				log.Printf("Node %s execution fact rejected: %v", nodeID, err)
-				conn.Close(websocket.StatusPolicyViolation, "Execution fact does not match a persisted command")
-				return
-			}
-			if err := writeExecution(ctx, conn, "ack-"+frame.ID, p.Ack{NodeID: nodeID, MessageID: frame.ID}); err != nil {
-				return
-			}
-		case *p.ReconcileResponse:
-			if err := a.acceptReconciliation(ctx, peer, frame.ID, *message); err != nil {
-				log.Printf("Node %s reconciliation rejected: %v", nodeID, err)
-				conn.Close(websocket.StatusPolicyViolation, "Reconciliation does not match persisted execution")
-				return
-			}
-			if err := writeExecution(ctx, conn, "ack-"+frame.ID, p.Ack{NodeID: nodeID, MessageID: frame.ID}); err != nil {
-				return
-			}
-		case *p.AgentPostRequest:
-			result, err := a.projects.AcceptPostRequest(ctx, nodeID, frame.ID, *message)
-			if err != nil {
-				log.Printf("Node %s agent post request rejected: %v", nodeID, err)
-				conn.Close(websocket.StatusPolicyViolation, "Agent post does not match a persisted execution")
-				return
-			}
-			// The committed decision is the acknowledgement. The node keeps its
-			// stable request pending until this result has been saved locally.
-			if err := writeExecution(ctx, conn, "agent-post-result-"+message.RequestID, result); err != nil {
-				return
-			}
-		default:
-			conn.Close(websocket.StatusPolicyViolation, "Unexpected execution fact")
-			return
+		if err := a.receiveExecution(ctx, peer, frame); err != nil {
+			return err
 		}
 	}
 }
 
-func writeExecution(ctx context.Context, conn *websocket.Conn, id string, message p.Message) error {
+type executionPolicyError string
+
+func (e executionPolicyError) Error() string { return string(e) }
+
+func (a *API) receiveExecution(ctx context.Context, peer *executionPeer, frame p.Frame) error {
+	nodeID := peer.registration.NodeID
+	switch message := frame.Message.(type) {
+	case *p.Heartbeat:
+		if message.NodeID != nodeID {
+			return executionPolicyError("Heartbeat belongs to another node")
+		}
+		a.hub.heartbeatGeneration(nodeID, peer.generation)
+		return nil
+	case *p.WorkspacePrepared:
+		if err := a.projects.AcceptWorkspaceResult(ctx, nodeID, frame.ID, *message); err != nil {
+			return fmt.Errorf("%w: %v", executionPolicyError("Workspace result does not match a persisted request"), err)
+		}
+	case *p.ProjectPrepared:
+		if err := a.projects.AcceptProjectLocationResult(ctx, nodeID, frame.ID, *message); err != nil {
+			return fmt.Errorf("%w: %v", executionPolicyError("Project directory result does not match a persisted request"), err)
+		}
+	case *p.Receipt, *p.Event, *p.Result:
+		if err := a.projects.AcceptExecutionFact(ctx, nodeID, frame.ID, message); err != nil {
+			return fmt.Errorf("%w: %v", executionPolicyError("Execution fact does not match a persisted command"), err)
+		}
+	case *p.ReconcileResponse:
+		if err := a.acceptReconciliation(ctx, peer, frame.ID, *message); err != nil {
+			return fmt.Errorf("%w: %v", executionPolicyError("Reconciliation does not match persisted execution"), err)
+		}
+	case *p.AgentPostRequest:
+		result, err := a.projects.AcceptPostRequest(ctx, nodeID, frame.ID, *message)
+		if err != nil {
+			return fmt.Errorf("%w: %v", executionPolicyError("Agent post does not match a persisted execution"), err)
+		}
+		// The committed decision is the acknowledgement. The node keeps its
+		// stable request pending until this result has been saved locally.
+		return writeExecution(ctx, peer.link, "agent-post-result-"+message.RequestID, result)
+	default:
+		return executionPolicyError("Unexpected execution fact")
+	}
+	return writeExecution(ctx, peer.link, "ack-"+frame.ID, p.Ack{NodeID: nodeID, MessageID: frame.ID})
+}
+
+func writeExecution(ctx context.Context, link p.Link, id string, message p.Message) error {
 	data, err := p.Encode(id, message)
 	if err != nil {
 		return err
 	}
 	writeCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
-	return conn.Write(writeCtx, websocket.MessageText, data)
+	return link.Write(writeCtx, data)
 }
 
 func (a *API) dispatchRequests(ctx context.Context, peer *executionPeer) error {
@@ -222,7 +199,7 @@ func (a *API) dispatchRequests(ctx context.Context, peer *executionPeer) error {
 				if !ready {
 					continue
 				}
-				if err := writeExecution(ctx, peer.conn, request.CommandID, request); err != nil {
+				if err := writeExecution(ctx, peer.link, request.CommandID, request); err != nil {
 					return err
 				}
 				pending[request.CommandID] = time.Now()
@@ -244,7 +221,7 @@ func (a *API) dispatchRequests(ctx context.Context, peer *executionPeer) error {
 				if !ready {
 					continue
 				}
-				if err := writeExecution(ctx, peer.conn, request.CommandID, request); err != nil {
+				if err := writeExecution(ctx, peer.link, request.CommandID, request); err != nil {
 					return err
 				}
 				pending[request.CommandID] = time.Now()

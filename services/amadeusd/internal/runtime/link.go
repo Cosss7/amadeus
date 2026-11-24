@@ -2,50 +2,21 @@ package runtime
 
 import (
 	"context"
+	"errors"
 	"fmt"
-	"log"
-	"net/http"
-	"net/url"
 	"time"
 
 	p "github.com/Cosss7/amadeus/packages/protocol"
-	"github.com/coder/websocket"
+	"github.com/Cosss7/amadeus/services/amadeusd/internal/engine"
 )
 
-func (r *Runtime) Run(ctx context.Context) error {
-	u, err := url.Parse(r.config.URL)
-	if err != nil || (u.Scheme != "ws" && u.Scheme != "wss") || u.Host == "" || u.User != nil || r.config.Token == "" {
-		return fmt.Errorf("a ws/wss control-plane URL and enrollment token are required")
-	}
-	for ctx.Err() == nil {
-		if err := r.connect(ctx); err != nil && ctx.Err() == nil {
-			log.Printf("control-plane link disconnected: %v", err)
-		}
-		timer := time.NewTimer(300 * time.Millisecond)
-		select {
-		case <-ctx.Done():
-			timer.Stop()
-			return ctx.Err()
-		case <-timer.C:
-		}
-	}
-	return ctx.Err()
-}
-func (r *Runtime) connect(lifetime context.Context) error {
-	dialCtx, cancel := context.WithTimeout(lifetime, 5*time.Second)
-	conn, _, err := websocket.Dial(dialCtx, r.config.URL, &websocket.DialOptions{HTTPHeader: http.Header{"Authorization": []string{"Bearer " + r.config.Token}, "X-Amadeus-Node": []string{r.config.NodeID}}})
-	cancel()
-	if err != nil {
-		return err
-	}
-	defer conn.CloseNow()
-	conn.SetReadLimit(4 << 20)
+func (r *Runtime) runExecutionLink(lifetime context.Context, link p.Link, reconnect <-chan struct{}) (linkErr error) {
 	ctx, cancel := context.WithCancel(lifetime)
 	defer cancel()
 	write := func(frame []byte) error {
 		callCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
 		defer cancel()
-		return conn.Write(callCtx, websocket.MessageText, frame)
+		return link.Write(callCtx, frame)
 	}
 	r.mu.Lock()
 	registration, err := p.Encode(newID(), r.registration)
@@ -56,25 +27,20 @@ func (r *Runtime) connect(lifetime context.Context) error {
 	if err := write(registration); err != nil {
 		return err
 	}
-	errors := make(chan error, 1)
+
+	readerDone := make(chan error, 1)
 	go func() {
-		for {
-			_, data, err := conn.Read(ctx)
-			if err != nil {
-				errors <- err
-				return
-			}
-			frame, err := p.Decode(data)
-			if err != nil {
-				errors <- err
-				return
-			}
-			if err := r.Handle(lifetime, frame.Message); err != nil {
-				errors <- fmt.Errorf("command rejected: %w", err)
-				return
-			}
+		err := r.readExecutionLink(ctx, link)
+		cancel()
+		readerDone <- err
+	}()
+	defer func() {
+		cancel()
+		if err := <-readerDone; lifetime.Err() == nil && errors.Is(linkErr, context.Canceled) {
+			linkErr = err
 		}
 	}()
+
 	ticker := time.NewTicker(time.Second)
 	defer ticker.Stop()
 	for {
@@ -90,16 +56,35 @@ func (r *Runtime) connect(lifetime context.Context) error {
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
-		case err := <-errors:
-			return err
 		case <-r.wake:
-		case <-r.reconnect:
+		case <-reconnect:
 			return nil
 		case <-ticker.C:
-			heartbeat, _ := p.Encode(newID(), p.Heartbeat{NodeID: r.config.NodeID})
+			heartbeat, err := p.Encode(newID(), p.Heartbeat{NodeID: r.config.NodeID})
+			if err != nil {
+				return err
+			}
 			if err := write(heartbeat); err != nil {
 				return err
 			}
+		}
+	}
+}
+
+func (r *Runtime) readExecutionLink(ctx context.Context, link p.Link) error {
+	for {
+		data, err := link.Read(ctx)
+		if err != nil {
+			return err
+		}
+		frame, err := p.Decode(data)
+		if err != nil {
+			return err
+		}
+		// A command racing with quiesce stays pending for the next startup.
+		// Continue accepting acknowledgments for facts obtained while draining.
+		if err := r.Handle(ctx, frame.Message); err != nil && !errors.Is(err, engine.ErrClosed) {
+			return fmt.Errorf("command rejected: %w", err)
 		}
 	}
 }

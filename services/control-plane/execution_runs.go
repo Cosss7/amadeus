@@ -113,7 +113,7 @@ func (a *API) reconcileRuns(ctx context.Context, peer *executionPeer, pending []
 	peer.reconciliations[id] = peer.reconcileNext
 	peer.reconcileMu.Unlock()
 	peer.lastReconciliation = time.Now()
-	return writeExecution(ctx, peer.conn, id, p.ReconcileRequest{NodeID: peer.registration.NodeID, RequestID: id, Known: known})
+	return writeExecution(ctx, peer.link, id, p.ReconcileRequest{NodeID: peer.registration.NodeID, RequestID: id, Known: known})
 }
 
 func (a *API) acceptReconciliation(ctx context.Context, peer *executionPeer, messageID string, response p.ReconcileResponse) error {
@@ -166,7 +166,7 @@ func (a *API) dispatchStops(ctx context.Context, peer *executionPeer) error {
 		if !ready {
 			continue
 		}
-		if err := writeExecution(ctx, peer.conn, request.ID, request.Request); err != nil {
+		if err := writeExecution(ctx, peer.link, request.ID, request.Request); err != nil {
 			return err
 		}
 		pending[request.ID] = time.Now()
@@ -180,5 +180,5 @@ func (a *API) sendRun(ctx context.Context, peer *executionPeer, run project.Run)
 	if err != nil || !ready {
 		return err
 	}
-	return writeExecution(ctx, peer.conn, run.Dispatch.CommandID, run.Dispatch)
+	return writeExecution(ctx, peer.link, run.Dispatch.CommandID, run.Dispatch)
 }
