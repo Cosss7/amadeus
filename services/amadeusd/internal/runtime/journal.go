@@ -127,8 +127,17 @@ func prepareDelivery(message p.Message) (delivery, error) {
 		return entry, nil
 	}
 	body, err := p.Encode(entry.id, message)
+	if err != nil {
+		return delivery{}, err
+	}
+	switch message.(type) {
+	case p.ReconcileResponse, *p.ReconcileResponse:
+		if len(body) > 4<<20 {
+			return delivery{}, fmt.Errorf("single reconciliation observation exceeds 4 MiB")
+		}
+	}
 	entry.body = body
-	return entry, err
+	return entry, nil
 }
 
 func (j *journal) putRecords(records []record, messages ...p.Message) error {

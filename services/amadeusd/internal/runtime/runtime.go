@@ -696,13 +696,6 @@ func (r *Runtime) reconcile(request p.ReconcileRequest) error {
 	} else {
 		for _, observation := range response.Observations {
 			part := p.ReconcileResponse{NodeID: response.NodeID, RequestID: request.RequestID, Observations: []p.Observation{observation}}
-			encoded, encodeErr := p.Encode("reconciliation-size-check", part)
-			if encodeErr != nil {
-				return encodeErr
-			}
-			if len(encoded) > 4<<20 {
-				return fmt.Errorf("single reconciliation observation exceeds 4 MiB")
-			}
 			if err = r.journal.enqueue(part); err != nil {
 				break
 			}
