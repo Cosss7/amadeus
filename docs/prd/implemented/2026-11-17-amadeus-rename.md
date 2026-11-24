@@ -20,9 +20,3 @@
 2. 在新目录执行 `pnpm format`、`pnpm run format:check`、`pnpm verify` 通过，常规验收保持离线。
 3. `pnpm test:browser` 使用 Chrome 与 Go fake 通过，覆盖 Thread 创建、邀请、接续、主动发帖及取消停止；320px 与 375px 宽度下页头导航保持完整可读。
 4. 使用新目录和默认配置完成本机启动、停止与重复停止，数据、节点配置和实例记录使用 `.amadeus/`；Windows 运行快照使用 Amadeus 目录。
-
-## 实施状态
-
-源码、配置、文档、GitHub 仓库及本地目录已完成改名，Git remote 已更新。改名代码已独立提交；新目录中暴露的 demo 整体超时和并发停止误报由[离线演示提速与并发停止回归修复](2026-11-17-offline-demo-and-stop-regressions.md)处理。
-
-在 `C:/Users/cosss/code/ai/amadeus` 执行格式、文档、构建、类型、Go 与 Node 完整离线检查及浏览器回归均通过。默认配置在新目录下的隔离副本中验证了启动、节点就绪、默认数据路径、Windows 运行快照、数据库标识、停止与重复停止。

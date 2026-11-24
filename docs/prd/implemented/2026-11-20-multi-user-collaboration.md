@@ -34,9 +34,3 @@
 2. Alice 在私有项目创建 Thread 并能打开详情。Bob 的项目和 Thread 列表中没有这些记录，经直达链接或 HTTP 请求也无法读取或发帖。
 3. Alice 为共享项目填写远程仓库地址，使用自己的节点克隆到默认项目目录。两人分别注册自己的节点和一个同名 Agent，在各自创建的 Thread 中发起工作。两个 Work 分别在各自绑定的 fake 节点及本地工作区执行成功，两个浏览器都能读到两个 Thread 各自的 Agent 回复。
 4. Bob 打开 Alice 创建的 Thread，可以读到 Agent 回复并发表普通回复。Bob 的回复框没有 Agent 调用入口，直接提交指向任一 Agent 的 `mention` 也被拒绝，且没有新增 Post 或 Work。Alice 可以在该 Thread 中接续自己的原 Agent。
-
-## 验收记录
-
-Chrome 回归使用 Alice 和 Bob 两个独立会话，验证共享 Thread 保留各自的 Post 作者和原创建者，私有项目与 Thread 在另一账号的目录、直达链接和 HTTP 接口中均不可访问。[双账号浏览器场景](../../../scripts/browser/harness.mjs)
-
-同一实例上的两个 fake 节点各自准备本地 Git 目录。Alice 和 Bob 分别调用本人注册的同名 Agent，两个 Work 均在各自的工作区完成并回帖。Bob 可在 Alice 的 Thread 普通回复，直接调用 Agent 的请求被拒绝。Alice 接续后沿用原会话。撤销 Alice 的项目权限后，Bob 的已排队 Work 在其节点重连后完成。[个人项目目录端到端测试](../../../tests/integration/personal-project-workspaces.e2e.test.ts) · [项目成员权限测试](../../../tests/integration/project-access.e2e.test.ts)

@@ -39,9 +39,3 @@ Agent 的活动发帖与最终回复可以用正文提及一个目标。派发�
 4. Bob 在 Alice 创建的 Thread 中看不到 Agent 调用入口。Bob 直接提交自己的注册 ID、Alice 的注册 ID 或 Alice 的参与者 ID 时，服务端拒绝。Bob 在自己创建的 Thread 中提交 Alice 的注册 ID 或其他 Thread 的参与者 ID 时也被拒绝。核对没有新增 Post、参与者、会话、Work 或准备请求。Bob 在 Alice 的 Thread 中仍可发普通回复，正文中的 `@helper` 作为文本保存。Alice 使用同一 `clientId` 原样重试已接受的邀请时只存在一项 Work，更换目标后重试被拒绝。
 5. 在派发前为 Alice 和 Bob 各增加一个独有注册，核对两项 Run 的候选分别来自各自目录。在离线执行回传中覆盖活动发帖和最终回复，验证按原 Run 核对目标及权限，自己的唯一目标可被提及，对方独有或同名歧义目标被拒绝。派生 Work 继承原 Work 的发起用户。
 6. Alice 在自己的节点成功注册第二个 Agent。Bob 提交 Alice 的节点 ID 创建注册时被拒绝，双方同属一个项目时结果相同。Alice 的节点离线后，她的 Work 等待该节点上线，Bob 的节点不会收到对应的准备、派发或停止请求，也不能确认这些请求。
-
-## 验收记录
-
-双账号 Chrome 场景使用独立 fake 节点，验证同名注册各自可见、两人的 Work 在各自节点执行、正式回复回到原 Thread，以及其他成员只能发普通回复。选择器场景验证首帖邀请、接续、移除选择后的普通回复和失败时保留草稿。[双账号验收](../../../scripts/browser/harness.mjs) · [提及与草稿验收](../../../scripts/browser/collaboration.mjs)
-
-离线测试覆盖本人节点绑定、同名注册与参与者的 ID 选择、跨 Thread 和跨用户调用拒绝、事务回滚及重放。重开控制面数据库后，活动发帖和最终回复仍按原 Run 的目录校验目标，拒绝歧义、他人注册及派发后新增的目标。[提及集成测试](../../../tests/integration/mentions.e2e.test.ts) · [成员权限集成测试](../../../tests/integration/project-access.e2e.test.ts) · [原 Run 发布测试](../../../services/control-plane/internal/project/agent_post_test.go)

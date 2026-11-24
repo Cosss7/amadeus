@@ -55,4 +55,4 @@ flowchart LR
 
 ## 其他阅读入口
 
-产品目标与用户故事见 [产品愿景](../vision.md)。启动与配置见 [使用说明](../../README.md)。首版分阶段实施和验收记录见 [Thread 核心重构](../prd/implemented/2026-11-16-thread-core-refactor.md)。
+产品目标与用户故事见 [产品愿景](../vision.md)。启动与配置见 [使用说明](../../README.md)。首版重构范围和验收条件见 [Thread 核心重构](../prd/implemented/2026-11-16-thread-core-refactor.md)。

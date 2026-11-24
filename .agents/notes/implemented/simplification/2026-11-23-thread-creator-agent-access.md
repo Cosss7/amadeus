@@ -16,7 +16,3 @@
 ## 收益与代价
 
 这条边界使同一 Thread 的调用和派生 Work 都由一个用户负责。其他成员需要在自己创建的 Thread 中发起 Agent 工作。US-008 的跨用户调用和接续场景留待后续重新确定权限和执行语义。 [US-008](../../../../docs/vision.md#us-008)
-
-## 验证
-
-双账号浏览器测试验证 Alice、Bob 分别在自己的 Thread 和节点调用 Agent。Bob 可以阅读 Alice 的结果并发布普通回复，直接提交 Agent 目标会被拒绝。 [Agent 工作验收](../../../../docs/prd/implemented/2026-11-20-multi-user-agent-work.md#验收记录)

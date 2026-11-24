@@ -26,7 +26,3 @@
 4. 八份系统测试在新目录运行通过，TypeScript 检查覆盖新目录，Node 测试入口自动发现它们。
 5. 当前版本的重放、冲突、取消与恢复测试通过，清理兼容分支不破坏这些行为。
 6. `pnpm format`、`pnpm run format:check`、`pnpm verify` 和 `git diff --check` 通过。
-
-## 验收记录
-
-2026-11-16 完成实现与验收。完整 `pnpm verify` 通过，覆盖格式与文档检查、Web 与 Go 构建、类型检查、Go 测试及 Node 测试。迁出的八份系统测试已在新目录运行通过。
