@@ -9,7 +9,7 @@
 | 状态 | 存放位置 | 谁决定变化 |
 |---|---|---|
 | 允许目录、引擎启动配置和容量上限 | 本机配置，生效值在内存 | 本机操作者 |
-| 允许目录热更新 | amadeusd 内存 | 直接启动时读取文件变更，托管模式由 CLI 经私有管道交接 |
+| 允许目录热更新 | amadeusd 内存 | 服务按启动时的配置来源与覆盖项读取 |
 | 服务退出请求 | amadeusd 内存 | 进程退出信号、托管控制管道或服务内部错误触发 |
 | 项目目录、工作区、Git 基准提交、准备命令及结果 | 本机文件系统和执行账本 | Runtime 核实真实路径后准备或复用 |
 | 命令接纳、原生句柄关联、执行结果、清理证明 | 执行账本 | Runtime 按命令、适配器回报及本机观察推进 |
@@ -25,7 +25,7 @@
 
 ```mermaid
 flowchart LR
-  CLI["本机启动器"] -->|"启动配置、目录更新与停止"| Daemon
+  CLI["本机启动器"] -->|"启动配置、授权来源与停止"| Daemon
   subgraph Daemon["amadeusd"]
     RT["Runtime"]
     RT --> E["引擎工厂与会话实例"]
@@ -37,7 +37,7 @@ flowchart LR
   P -->|"活动发帖"| G
 ```
 
-CLI 托管时，配置交给服务入口，由服务打开本机数据库并启动 Web。目录热更新只交给 Runtime，停止请求由服务统一处理。 [CLI 启动](../cli.md#启动与实例归属) · [目录授权](configuration.md#节点配置与授权) · [服务退出](execution.md#服务退出) · [服务入口](../../../services/amadeusd/local_daemon.go)
+CLI 托管时，配置交给服务入口，由服务打开本机数据库并启动 Web。服务重载允许目录并交给 Runtime，统一处理停止请求。 [CLI 启动](../cli.md#启动与实例归属) · [目录授权](configuration.md#节点配置与授权) · [服务退出](execution.md#服务退出) · [服务入口](../../../services/amadeusd/local_daemon.go)
 
 Runtime 通过进程内链路提供本机执行身份、引擎探测结果和容量。`amadeusd` 收到已提交的项目目录与工作区证据后派发工作。重启时重新建立链路，根据协作表和执行账本恢复未决工作并核对持久事实。 [执行消息目录](../execution-protocol.md#3-消息目录) · [本机执行端就绪](../app/project-node-binding.md#连接登记与就绪) · [执行账本与连接恢复](execution.md#持久执行与连接恢复)
 

@@ -128,10 +128,10 @@ export function fixture(t: TestContext, label: string) {
   const launch = (
     executable: string,
     args: string[],
-    options: { controlPipe?: boolean; env?: NodeJS.ProcessEnv | undefined } = {},
+    options: { controlPipe?: boolean; env?: NodeJS.ProcessEnv | undefined; cwd?: string } = {},
   ): RunningProcess => {
     const child = spawn(executable, args, {
-      cwd: ROOT,
+      cwd: options.cwd ?? ROOT,
       env: options.env,
       windowsHide: true,
       stdio: [options.controlPipe ? 'pipe' : 'ignore', 'pipe', 'pipe'],

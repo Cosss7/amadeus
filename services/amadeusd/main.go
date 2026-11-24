@@ -33,7 +33,6 @@ func main() {
 	flag.StringVar(&options.NodeExecutable, "node-executable", "", "Node.js executable for the dsh entry point")
 	managed := flag.Bool("managed", false, "Read configuration and runtime commands from the launcher pipe")
 	resolve := flag.Bool("resolve-config", false, "Write the resolved configuration as JSON and exit")
-	resolveAuthorization := flag.Bool("resolve-authorization", false, "Write the resolved execution roots as JSON and exit")
 	checkEnvironment := flag.Bool("check-environment", false, "Check operating-system execution identity and exit")
 	flag.Parse()
 	if flag.NArg() != 0 {
@@ -53,40 +52,39 @@ func main() {
 	defer cancel()
 	var config startup.Config
 	var control chan error
-	roots := make(chan []string, 1)
+	var roots chan []string
 	if *managed {
 		if flag.NFlag() != 1 {
 			log.Fatal("Managed startup receives configuration only from the launcher")
 		}
 		decoder := json.NewDecoder(os.Stdin)
 		decoder.DisallowUnknownFields()
-		var err error
-		config, err = receiveStartup(decoder)
+		first, err := receiveStartup(decoder)
 		if err != nil {
 			log.Fatal(err)
 		}
+		config = *first.Config
 		control = make(chan error, 1)
-		go func() { control <- receiveControl(ctx, decoder, roots) }()
+		go func() { control <- receiveControl(decoder) }()
+		if source := first.Authorization; source != nil {
+			options = startup.Options{Directory: source.Directory, File: source.File, WorkDir: source.WorkDir}
+			roots = make(chan []string, 1)
+		}
 	} else {
-		options.AuthorizationOnly = *resolveAuthorization
 		var err error
 		config, err = startup.Load(options)
 		if err != nil {
 			log.Fatal(err)
 		}
-	}
-	if !*resolveAuthorization {
-		if err := config.Validate(); err != nil {
-			log.Fatal(err)
+		if *resolve {
+			if err := json.NewEncoder(os.Stdout).Encode(config); err != nil {
+				log.Fatal(err)
+			}
+			return
 		}
+		roots = make(chan []string, 1)
 	}
-	if *resolve || *resolveAuthorization {
-		if err := json.NewEncoder(os.Stdout).Encode(config); err != nil {
-			log.Fatal(err)
-		}
-		return
-	}
-	if !*managed {
+	if roots != nil {
 		go watchAuthorization(ctx, options, config.Execution.Roots, roots)
 	}
 	if err := runLocal(ctx, config, control, roots); err != nil && !errors.Is(err, context.Canceled) {

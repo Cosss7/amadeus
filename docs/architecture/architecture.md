@@ -1,6 +1,6 @@
 # Amadeus 架构
 
-Amadeus 围绕 Thread 保存协作背景。`amadeusd` 提供本机 Web，管理项目、Thread、Post 和 Agent 注册，由进程内的 Runtime 管理工作区和执行。CLI 启动服务、重载允许目录并协调退出。
+Amadeus 围绕 Thread 保存协作背景。`amadeusd` 提供本机 Web，管理项目、Thread、Post 和 Agent 注册，由进程内的 Runtime 管理工作区和执行。CLI 启动服务并协调退出，服务重载允许目录。
 
 ## 系统边界
 
@@ -36,7 +36,7 @@ flowchart LR
 | 修改本机 HTTP 或共享数据库约定 | [本机 HTTP 与存储](app.md) |
 | 修改 Work 领取、派发、最终回复、停止或对账 | [工作派发与结算](app/execution.md) |
 | 修改 Web 草稿、迟到响应、详情刷新或界面工作反馈 | [Web 协作状态](web.md) |
-| 修改本机启动、实例记录、CLI 配置重载或停止确认 | [本机 CLI 与实例管理](cli.md) |
+| 修改本机启动、实例记录、配置交接或停止确认 | [本机 CLI 与实例管理](cli.md) |
 | 修改本机授权、工作区、运行实例、发帖工具或执行恢复 | [Runtime](amadeusd/README.md) |
 | 修改进程内消息、身份关联、确认或重启对账 | [执行协议](execution-protocol.md) |
 | 修改 Runtime 与引擎之间的能力、会话操作或停止语义 | [引擎适配契约](engine-adapter-contract.md) |

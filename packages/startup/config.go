@@ -45,6 +45,7 @@ type Dsh struct {
 // Options lists the explicit process entry overrides. An empty File selects
 // the optional configuration at DefaultFile in the invocation directory.
 type Options struct {
+	Directory         string
 	File              string
 	AuthorizationOnly bool
 	Addr              string
@@ -55,9 +56,13 @@ type Options struct {
 }
 
 func Load(options Options) (Config, error) {
-	cwd, err := os.Getwd()
-	if err != nil {
-		return Config{}, err
+	cwd := options.Directory
+	if cwd == "" {
+		var err error
+		cwd, err = os.Getwd()
+		if err != nil {
+			return Config{}, err
+		}
 	}
 	config := defaults(cwd)
 	filename := options.File

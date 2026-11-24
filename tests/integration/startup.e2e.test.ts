@@ -4,7 +4,7 @@ import { existsSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
 import { initializeRepository } from './git.ts';
-import { fixture, freePort, json, waitFor, waitForApp, type RunningProcess } from './helpers.ts';
+import { fixture, freePort, json, waitFor, waitForApp, ROOT, type RunningProcess } from './helpers.ts';
 
 interface State {
   defaultNodeId: string;
@@ -38,14 +38,19 @@ test('直接启动本地项目，保持配置只读并在重启后恢复项目�
 addr: 127.0.0.1:${port}
 database: "project data.db"
 execution:
-  roots: ${JSON.stringify(roots)}
+  roots: ${JSON.stringify(roots.map((entry) => path.relative(env.directory, entry)))}
 `;
   const originalConfig = config([root]);
   writeFileSync(configPath, originalConfig, { mode: 0o600 });
   const start = () =>
-    env.launch(process.execPath, ['apps/cli/src/main.ts', 'up', '--config', configPath, '--engine', 'fake'], {
-      env: { ...process.env, AMADEUS_ADDR: undefined, AMADEUS_DB: undefined },
-    });
+    env.launch(
+      process.execPath,
+      [path.join(ROOT, 'apps/cli/src/main.ts'), 'up', '--config', path.basename(configPath), '--engine', 'fake'],
+      {
+        cwd: env.directory,
+        env: { ...process.env, AMADEUS_ADDR: undefined, AMADEUS_DB: undefined, AMADEUS_WORK_DIR: undefined },
+      },
+    );
   let child = start();
   const stopCli = () => stopLauncher(env, child, port);
   const ready = async () => {

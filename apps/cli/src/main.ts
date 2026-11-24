@@ -54,20 +54,15 @@ async function waitForExit(child: ChildProcess, timeoutMs: number): Promise<bool
 async function up(args: string[]): Promise<void> {
   if (!existsSync(AMADEUSD)) throw new Error(`${AMADEUSD} is missing. Run pnpm build first.`);
   const binary = runtimeExecutables(ROOT, [AMADEUSD])[0]!;
-  const configuration = launchConfiguration(binary, args);
-  const { effective, filename } = configuration;
+  const { effective, filename, authorization } = launchConfiguration(binary, args);
   const base = serviceBase(effective.addr);
   checkRuntimeNode(binary);
 
   let child: ChildProcess | undefined;
   let stopping: Promise<void> | undefined;
-  let reloadTimer: ReturnType<typeof setInterval> | undefined;
-  let lastAuthorization = JSON.stringify(effective.execution.roots);
-  let lastAuthorizationError = '';
   const instance = await startInstanceControl(ROOT, base, () => stop(0).catch(reportFailure));
   function stop(code: number): Promise<void> {
     stopping ??= (async () => {
-      clearInterval(reloadTimer);
       if (child && !childExited(child)) {
         child.stdin?.end(JSON.stringify({ type: 'stop' }) + '\n');
         if (!(await waitForExit(child, 15_000))) {
@@ -111,25 +106,7 @@ async function up(args: string[]): Promise<void> {
   daemon.on('exit', (code) => {
     if (!stopping) void stop(code ?? 1).catch(reportFailure);
   });
-  daemon.stdin.write(JSON.stringify({ type: 'start', config: effective }) + '\n');
-  reloadTimer = setInterval(() => {
-    if (stopping) return;
-    try {
-      const roots = configuration.reloadRoots();
-      if (roots) {
-        const nextAuthorization = JSON.stringify(roots);
-        if (nextAuthorization !== lastAuthorization) {
-          daemon.stdin.write(JSON.stringify({ type: 'authorize', roots }) + '\n');
-          lastAuthorization = nextAuthorization;
-        }
-      }
-      lastAuthorizationError = '';
-    } catch (error) {
-      const message = String(error);
-      if (message !== lastAuthorizationError) console.error('[amadeus] Local directory access: ' + message);
-      lastAuthorizationError = message;
-    }
-  }, 1500);
+  daemon.stdin.write(JSON.stringify({ type: 'start', config: effective, authorization }) + '\n');
 
   const deadline = Date.now() + 15_000;
   for (;;) {

@@ -4,7 +4,7 @@
 
 ## 节点配置与授权
 
-直接运行 `amadeusd -config FILE` 时，服务从指定配置文件读取设置，默认查找当前工作目录的 `.amadeus/config.yaml`。CLI 托管时，启动器调用同一解析器，并经私有 stdin 传入解析后的配置。配置文件在读取、热更新和退出时保持原样。 [CLI 启动与实例归属](../cli.md#启动与实例归属) · [配置解析](../../../packages/startup/config.go)
+直接运行 `amadeusd -config FILE` 时，服务从指定配置文件读取设置，默认查找当前工作目录的 `.amadeus/config.yaml`。CLI 托管时，启动器调用同一解析器，并经私有 stdin 传入解析后的启动配置和授权配置来源。配置文件在读取、热更新和退出时保持原样。 [CLI 启动与实例归属](../cli.md#启动与实例归属) · [配置解析](../../../packages/startup/config.go)
 
 ```yaml
 addr: '127.0.0.1:7801'
@@ -19,7 +19,7 @@ execution:
 
 Runtime 按 `execution.roots` 校验真实路径。未设置允许目录时使用启动目录及可用的系统用户主目录，`--work-dir` 或 `AMADEUS_WORK_DIR` 可将其覆盖为单一目录。`amadeusd` 发送目录准备命令，Runtime 核实用户指定的目录并将绑定写入账本。接纳派发时重新验证目录绑定和引擎可用性，打开会话前再次核实工作区。 [项目目录准备请求](../app/project-node-binding.md#项目目录准备) · [项目目录核对](workspace.md#项目目录准备) · [派发中的身份与目录字段](../execution-protocol.md#1-数据边界) · [执行接纳](execution.md#接纳与提交)
 
-直接运行的服务定期从配置文件读取允许目录，托管时由 CLI 通过私有管道更新。Runtime 解析实际路径并确认各项均为目录后，才替换内存中的允许范围。已接纳的活动继续执行，后续授权检查使用更新后的范围。解析失败时继续使用当前生效的范围。其他启动设置在重启时生效。 [CLI 同步本机授权](../cli.md#同步本机授权) · [服务端读取变更](../../../services/amadeusd/launcher.go) · [应用目录授权](../../../services/amadeusd/internal/runtime/runtime.go)
+直启和 CLI 托管均由服务定期从配置文件读取允许目录。托管服务以 CLI 的调用目录定位相对配置路径及工作目录覆盖项，YAML 中的相对目录仍以配置文件所在目录为基准。Runtime 解析实际路径并确认各项均为目录后，才替换内存中的允许范围。已接纳的活动继续执行，后续授权检查使用更新后的范围。解析失败时继续使用当前生效的范围。其他启动设置在重启时生效。 [CLI 交接授权配置来源](../cli.md#同步本机授权) · [服务端读取变更](../../../services/amadeusd/launcher.go) · [应用目录授权](../../../services/amadeusd/internal/runtime/runtime.go)
 
 ## 执行身份检查
 
