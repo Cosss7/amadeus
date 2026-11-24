@@ -47,6 +47,8 @@ pnpm demo      # 使用 .build 下的独立仓库和数据进行离线演示
 pnpm clean     # 清理构建产物
 ```
 
+演示使用独立的环回端口、Git 仓库和数据库，通过正式启动和停止流程，用离线 fake 引擎发布回复并接续原参与者。演示数据保存在 `.build/demo-*`。
+
 Windows 启动器将构建产物复制到 `%LOCALAPPDATA%/Amadeus/runtime/`，按仓库和二进制内容保存运行镜像。启动器和 amadeusd 都检查实际执行身份，低完整性启动者会收到诊断。可以使用 `amadeusd.exe -check-environment` 单独检查。 [Windows 运行快照](docs/architecture/cli.md#windows-运行快照)
 
 前端先构建到 `.build` 下的临时目录，完成后替换 `services/amadeusd/web` 中的嵌入资源。构建失败时仍可使用上一次成功构建的资源。

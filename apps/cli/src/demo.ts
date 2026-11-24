@@ -5,6 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
+import { freePort } from '../../../scripts/loopback-port.ts';
 import { stopInstance } from './instance-control.ts';
 
 const root = fileURLToPath(new URL('../../..', import.meta.url));
@@ -56,7 +57,7 @@ git(
 const baseRevision = git(repository, 'rev-parse', 'HEAD');
 const configPath = path.join(directory, 'config.yaml');
 const db = path.join(directory, 'projects.db');
-const port = process.env.AMADEUS_PORT || '7801';
+const port = process.env.AMADEUS_PORT || (await freePort());
 const base = `http://127.0.0.1:${port}`;
 writeFileSync(configPath, '{}\n', { mode: 0o600 });
 let log = '';
@@ -93,345 +94,129 @@ async function request(endpoint: string, body?: unknown): Promise<any> {
   if (body !== undefined) headers.set('content-type', 'application/json');
   const response = await fetch(base + endpoint, {
     headers,
+    signal: AbortSignal.timeout(3000),
     ...(body === undefined ? {} : { method: 'POST', body: JSON.stringify(body) }),
   });
   if (!response.ok) throw new Error(`${endpoint}: ${response.status} ${await response.text()}`);
   return await response.json();
 }
-async function wait<T>(probe: () => Promise<T | undefined>): Promise<T> {
-  const deadline = Date.now() + 20_000;
+const deadline = Date.now() + 20_000;
+async function wait<T>(label: string, probe: () => Promise<T | undefined>): Promise<T> {
   for (;;) {
     if (failure) throw failure;
-    if (child.exitCode !== null) throw new Error(log);
+    if (child.exitCode !== null || child.signalCode !== null)
+      throw new Error(`Demo launcher exited with ${child.signalCode ?? child.exitCode}`);
     const value = await probe();
     if (value !== undefined) return value;
-    if (Date.now() > deadline) throw new Error('Demo timeout\n' + log);
+    if (Date.now() > deadline) throw new Error(`Demo timed out waiting for ${label}`);
     await new Promise((resolve) => setTimeout(resolve, 50));
   }
 }
+
+let evidence: object | undefined;
 try {
-  await wait(async () => {
-    try {
-      const health = await fetch(base + '/health', { signal: AbortSignal.timeout(700) });
-      await health.body?.cancel();
-      return health.ok || undefined;
-    } catch {
-      return undefined;
-    }
+  await wait('owned service startup', async () => log.includes(`Amadeus: ${base}\n`) || undefined);
+  const nodeId = await wait('execution readiness', async () => {
+    const state = await request('/api/state');
+    return state.nodes.some((item: any) => item.id === state.defaultNodeId && item.ready)
+      ? (state.defaultNodeId as string)
+      : undefined;
   });
-  const nodeId = await wait(async () => {
-    try {
-      const state = await request('/api/state');
-      return state.nodes.some((item: any) => item.id === state.defaultNodeId && item.ready)
-        ? (state.defaultNodeId as string)
-        : undefined;
-    } catch {
-      return undefined;
-    }
-  });
-  const registerAgent = (config: Record<string, unknown>) => request('/api/agents', { ...config, nodeId });
-  const dsh = await registerAgent({
-    name: 'dsh',
-    engineId: 'dsh',
-    model: 'deepseek-flash',
-    options: { reasoningEffort: 'off', maxTokens: 4096 },
-  });
-  const helper = await registerAgent({
-    name: 'helper',
-    engineId: 'dsh',
-    model: 'deepseek-flash',
-    options: { reasoningEffort: 'off', maxTokens: 8192 },
-  });
-  const fake = await registerAgent({ name: 'fake', engineId: 'fake' });
-  const collaborator = await registerAgent({
-    name: 'collaborator',
-    engineId: 'fake',
-    model: 'test/handoff/reviewer',
-  });
-  await registerAgent({ name: 'reviewer', engineId: 'fake', model: 'test/handoff-author' });
-  const editor = await registerAgent({ name: 'editor', engineId: 'fake', model: 'test/demo/correct-twice' });
-  const poster = await registerAgent({
-    name: 'poster',
-    engineId: 'fake',
-    model: 'test/demo/post-collaboration/post-helper',
-  });
-  await registerAgent({ name: 'post-helper', engineId: 'fake' });
-  const waiter = await registerAgent({ name: 'waiter', engineId: 'fake', model: 'test/wait' });
-  const registeredBeforeInvitations = await request('/api/agents');
+  const agent = await request('/api/agents', { name: 'fake', engineId: 'fake', nodeId });
   const project = await request('/api/projects', {
     name: 'Amadeus 演示项目',
     path: repository,
   });
-  await wait(async () => {
+  await wait('project directory', async () => {
     const location = await request(`/api/projects/${project.id}/directory`);
     if (location?.state === 'failed') throw new Error(location.failure.message);
     return location?.state === 'ready' ? true : undefined;
   });
   const created = await request('/api/threads', {
     clientId: randomUUID(),
-    title: '记录项目协作背景',
+    title: '在本机项目中接续协作',
     projectId: project.id,
-    body: '先记录这一轮工作背景。\n\n- 明确要解决的问题\n- 持续补充交流',
+    body: '读取这条 Thread 的背景并给出回复。',
+    mention: { kind: 'registered_agent', id: agent.id },
   });
-  await request(`/api/threads/${created.thread.id}/posts`, {
-    clientId: randomUUID(),
-    body: '补充：下次打开这条 Thread 时，可以沿用这些背景继续交流。',
-  });
-  const invite = (id: string) => ({ kind: 'registered_agent', id }) as const;
-  const resume = (id: string) => ({ kind: 'participant', id }) as const;
-  const post = (body: string, mention: ReturnType<typeof invite> | ReturnType<typeof resume>) =>
-    request(`/api/threads/${created.thread.id}/posts`, { clientId: randomUUID(), body, mention });
-  const invited = await post('分析这条 Thread 中记录的项目背景。', invite(dsh.id));
-  await post('分析这条 Thread 中记录的项目背景。', invite(dsh.id));
-  await post('根据补充信息继续分析。', resume(invited.work.participantId));
-  await post('从另一个角度检查这些背景。', invite(helper.id));
-  const { thread, workspace } = await wait(async () => {
-    const detail = await request(`/api/threads/${created.thread.id}`);
-    const workspace = detail.workspaces.find((item: any) => item.nodeId === nodeId);
-    if (workspace?.state === 'failed') throw new Error(workspace.failure.message);
-    return workspace?.state === 'ready' ? { thread: detail, workspace } : undefined;
-  });
-  const executionCreated = await request('/api/threads', {
-    clientId: randomUUID(),
-    title: '同一注册 Agent 的独立会话与接续',
-    projectId: project.id,
-    body: '读取这条 Thread 的背景并给出普通回复。',
-    mention: invite(fake.id),
-  });
-  const executionInitial = await wait(async () => {
-    const detail = await request(`/api/threads/${executionCreated.thread.id}`);
-    const work = detail.posts[0].work;
-    if (work.state === 'failed') throw new Error(work.failure?.message || 'Fake execution failed');
-    return work.state === 'completed' ? detail : undefined;
-  });
-  const executionEvidence = await wait(async () => {
-    const database = new DatabaseSync(db, { readOnly: true });
-    try {
-      const row = database
-        .prepare('select body from execution_run where work_id=? order by rowid desc limit 1')
-        .get(executionInitial.posts[0].work.id);
-      if (!row) return undefined;
-      const run = JSON.parse(String(row.body));
-      return run.result && !run.nodeHeld
-        ? {
-            runId: run.id,
-            commandId: run.dispatch.commandId,
-            registeredAgentId: run.registeredAgentId,
-            input: run.dispatch.input,
-            output: run.result.output,
-            handle: run.result.handle,
-            threadHeld: run.threadHeld,
-            nodeHeld: run.nodeHeld,
-            finalPostId: run.finalPostId,
-          }
-        : undefined;
-    } finally {
-      database.close();
-    }
-  });
-  const waitPublished = (threadId: string, replyCount: number) =>
-    wait(async () => {
-      const detail = await request(`/api/threads/${threadId}`);
-      const works = detail.posts.flatMap((post: any) => (post.work ? [post.work] : []));
-      const failure = works.find((work: any) => work.state === 'failed');
-      if (failure) throw new Error(failure.failure?.message || 'Demo work failed');
-      return detail.posts.filter((post: any) => post.author.kind === 'agent').length === replyCount &&
-        works.every((work: any) => work.state === 'completed')
-        ? detail
-        : undefined;
+  const endpoint = `/api/threads/${created.thread.id}`;
+  const waitForReply = (workId: string) =>
+    wait('Agent reply', async () => {
+      const detail = await request(endpoint);
+      const work = detail.posts.find((item: any) => item.work?.id === workId)?.work;
+      if (work?.state === 'failed') throw new Error(work.failure?.message || 'Fake execution failed');
+      return work?.state === 'completed' ? detail : undefined;
     });
-  await request(`/api/threads/${executionCreated.thread.id}/posts`, {
+  const invited = created.posts[0].work;
+  await waitForReply(invited.id);
+  const resumed = await request(endpoint + '/posts', {
     clientId: randomUUID(),
-    body: '检查这条 Thread 的背景。',
-    mention: invite(fake.id),
+    body: '请在原会话继续处理补充信息。',
+    mention: { kind: 'participant', id: invited.participantId },
   });
-  await request(`/api/threads/${executionCreated.thread.id}/posts`, {
-    clientId: randomUUID(),
-    body: '在原会话继续处理补充信息。',
-    mention: resume(executionInitial.posts[0].work.participantId),
-  });
-  const executionThread = await waitPublished(executionCreated.thread.id, 3);
-  const collaborationCreated = await request('/api/threads', {
-    clientId: randomUUID(),
-    title: '多个参与者交接并接续原会话',
-    projectId: project.id,
-    body: '先处理，再交给另一位参与者检查。',
-    mention: invite(collaborator.id),
-  });
-  const collaborationInitial = await waitPublished(collaborationCreated.thread.id, 3);
-  const continuing = collaborationInitial.participants.find(
-    (participant: any) => participant.registeredAgentId === collaborator.id,
-  );
-  await request(`/api/threads/${collaborationCreated.thread.id}/posts`, {
-    clientId: randomUUID(),
-    body: '请在原会话补充最后的说明。',
-    mention: resume(continuing.id),
-  });
-  const collaborationThread = await waitPublished(collaborationCreated.thread.id, 4);
-  const correctionCreated = await request('/api/threads', {
-    clientId: randomUUID(),
-    title: '最终回复发布失败后原会话修正',
-    projectId: project.id,
-    body: '在原会话修正两次非法提及后回复。',
-    mention: invite(editor.id),
-  });
-  const correctionThread = await waitPublished(correctionCreated.thread.id, 1);
-  const activeCreated = await request('/api/threads', {
-    clientId: randomUUID(),
-    title: '工作中主动发帖、修正和提问',
-    projectId: project.id,
-    body: '通过发帖工具报告进展并提出问题，结束本轮后等待回答。',
-    mention: invite(poster.id),
-  });
-  const asked = await waitPublished(activeCreated.thread.id, 7);
-  const questioner = asked.participants.find((participant: any) => participant.registeredAgentId === poster.id);
-  await request(`/api/threads/${activeCreated.thread.id}/posts`, {
-    clientId: randomUUID(),
-    body: '我的回答是采用方案一，请在原会话继续。',
-    mention: resume(questioner.id),
-  });
-  const activeThread = await waitPublished(activeCreated.thread.id, 8);
-  const interruptionCreated = await request('/api/threads', {
-    clientId: randomUUID(),
-    title: '取消排队项并停止当前工作',
-    projectId: project.id,
-    body: '保持本轮工作，等待用户停止。',
-    mention: invite(waiter.id),
-  });
-  await wait(async () => {
-    const detail = await request(`/api/threads/${interruptionCreated.thread.id}`);
-    return detail.posts[0].work.state === 'running' ? true : undefined;
-  });
-  const cancelQueued = await request(`/api/threads/${interruptionCreated.thread.id}/posts`, {
-    clientId: randomUUID(),
-    body: '这一项将单独取消。',
-    mention: invite(fake.id),
-  });
-  const retainedQueued = await request(`/api/threads/${interruptionCreated.thread.id}/posts`, {
-    clientId: randomUUID(),
-    body: '原活动确认停止后，保留并继续这一项。',
-    mention: invite(fake.id),
-  });
-  await request(`/api/threads/${interruptionCreated.thread.id}/works/${cancelQueued.work.id}/cancel`, {});
-  await request(`/api/threads/${interruptionCreated.thread.id}/works/${interruptionCreated.posts[0].work.id}/stop`, {});
-  const interruptionThread = await wait(async () => {
-    const detail = await request(`/api/threads/${interruptionCreated.thread.id}`);
-    return detail.posts[0].work.state === 'cancelled' &&
-      detail.posts[0].work.stopId &&
-      detail.posts.find((post: any) => post.id === cancelQueued.id).work.state === 'cancelled' &&
-      detail.posts.find((post: any) => post.id === retainedQueued.id).work.state === 'completed'
-      ? detail
-      : undefined;
-  });
-  const interruptionStops = (() => {
-    const database = new DatabaseSync(db, { readOnly: true });
-    try {
-      return database
-        .prepare(
-          'select work_stop.body from work_stop join execution_run on execution_run.id=work_stop.run_id where execution_run.thread_id=? order by work_stop.rowid',
-        )
-        .all(interruptionThread.thread.id)
-        .map((row) => JSON.parse(String(row.body)));
-    } finally {
-      database.close();
-    }
-  })();
-  const postOperations = (() => {
-    const database = new DatabaseSync(db, { readOnly: true });
-    try {
-      return database
-        .prepare(
-          'select body from agent_post_operation where run_id in (select id from execution_run where thread_id=?) order by rowid',
-        )
-        .all(activeThread.thread.id)
-        .map((row) => JSON.parse(String(row.body)));
-    } finally {
-      database.close();
-    }
-  })();
-  const publicationRuns = (threadId: string) => {
-    const database = new DatabaseSync(db, { readOnly: true });
-    try {
-      return database
-        .prepare('select body from execution_run where thread_id=? order by rowid')
-        .all(threadId)
-        .map((row) => {
-          const run = JSON.parse(String(row.body));
-          return {
-            runId: run.id,
-            workId: run.workId,
-            registeredAgentId: run.registeredAgentId,
-            participantId: run.dispatch.execution.agentId,
-            sessionId: run.dispatch.execution.sessionId,
-            commandId: run.dispatch.commandId,
-            nativeId: run.result?.handle?.nativeId,
-            resumeNativeId: run.dispatch.resume?.nativeId,
-            config: run.dispatch.config,
-            workspaceId: run.dispatch.workspace.id,
-            workingDirectory: JSON.parse(run.dispatch.input).workingDirectory,
-            feedbackFor: run.feedbackFor,
-            finalPostId: run.finalPostId,
-            publicationFailure: run.publicationFailure,
-          };
-        });
-    } finally {
-      database.close();
-    }
-  };
-  const state = await request('/api/state');
-  console.log(
-    JSON.stringify({
-      projects: state.projects,
-      agents: await request('/api/agents'),
-      registeredBeforeInvitations,
-      nodes: state.nodes,
-      threads: await request('/api/threads'),
+  const thread = await waitForReply(resumed.work.id);
+  const workspace = thread.workspaces.find((item: any) => item.nodeId === nodeId);
+  const database = new DatabaseSync(db, { readOnly: true });
+  try {
+    const runs = database
+      .prepare('select body from execution_run where thread_id=? order by rowid')
+      .all(thread.thread.id)
+      .map((row) => {
+        const run = JSON.parse(String(row.body));
+        return {
+          workId: run.workId,
+          nativeId: run.result?.handle?.nativeId,
+          resumeNativeId: run.dispatch.resume?.nativeId,
+          output: run.result?.output,
+          finalPostId: run.finalPostId,
+        };
+      });
+    evidence = {
+      base,
+      database: db,
+      repository,
+      project,
+      agent,
       thread,
-      queue: thread.posts.flatMap((post: any) => (post.work ? [post.work] : [])),
-      executionThread,
-      executionEvidence,
-      collaborationThread,
-      correctionThread,
-      activeThread,
-      interruptionThread,
-      interruptionStops,
-      postOperations,
-      publicationEvidence: {
-        execution: publicationRuns(executionThread.thread.id),
-        collaboration: publicationRuns(collaborationThread.thread.id),
-        corrections: publicationRuns(correctionThread.thread.id),
-        active: publicationRuns(activeThread.thread.id),
-        interrupted: publicationRuns(interruptionThread.thread.id),
-      },
-      workspaceEvidence: {
-        repository,
-        baseRevision,
-        worktreeRevision: git(workspace.cwd, 'rev-parse', 'HEAD'),
-        content: readFileSync(path.join(workspace.cwd, 'README.md'), 'utf8'),
-      },
-    }),
-  );
-  console.log(
-    'Thread 工作区已准备；同一 fake 注册的两次邀请独立执行并接续原会话；fake 已完成回复发布、多参与者交接、原会话接续和两次校验修正，以及工作中主动发帖与提问接续、单项取消与当前工作停止；项目数据库：' +
-      db,
-  );
+      runs,
+      baseRevision,
+      worktreeRevision: git(workspace.cwd, 'rev-parse', 'HEAD'),
+      worktreeBaseline: readFileSync(path.join(workspace.cwd, 'README.md'), 'utf8'),
+    };
+  } finally {
+    database.close();
+  }
 } catch (error) {
-  console.error(String(error) + '\n' + log);
+  console.error(String(error));
   process.exitCode = 1;
 } finally {
   if (child.pid && child.exitCode === null && child.signalCode === null) {
     const closed = once(child, 'exit');
     try {
-      await stopInstance(root, base);
+      if ((await stopInstance(root, base, 10_000, child.pid)) !== 'stopped')
+        throw new Error('The demo launcher did not confirm a formal stop');
     } catch (error) {
       console.error(String(error));
       process.exitCode = 1;
       child.kill();
     }
-    const timeout = setTimeout(() => {
-      child.kill();
-    }, 10_000);
-    await closed;
-    clearTimeout(timeout);
+    const timeout = setTimeout(() => child.kill(), 5000);
+    try {
+      await closed;
+    } finally {
+      clearTimeout(timeout);
+    }
+  } else if (evidence) {
+    console.error('Demo launcher exited before a formal stop could be requested');
+    process.exitCode = 1;
   }
+  if (child.exitCode !== 0 || child.signalCode !== null) {
+    console.error(`Demo launcher exited with ${child.signalCode ?? child.exitCode}`);
+    process.exitCode = 1;
+  }
+  if (process.exitCode) console.error(log);
+}
+if (!process.exitCode && evidence) {
+  console.log(JSON.stringify(evidence));
+  console.log(`本机项目已完成发帖与原会话接续，演示实例已停止。项目数据库：${db}`);
 }

@@ -27,7 +27,7 @@ func TestMain(m *testing.M) {
 }
 
 func TestScriptedPostHelperExitsBeforeTurnStopAndSessionCanContinue(t *testing.T) {
-	for _, model := range []string{"test/post-retry", "test/demo/post-collaboration/post-helper"} {
+	for _, model := range []string{"test/post-retry", "test/post-collaboration/post-helper"} {
 		t.Run(model, func(t *testing.T) {
 			directory := t.TempDir()
 			marker := filepath.Join(directory, "pending-cli")

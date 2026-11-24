@@ -26,42 +26,38 @@ func completeScriptedRound(t *testing.T, session engine.Session, input p.Input) 
 }
 
 func TestFinalReplyCorrectionKeepsNativeHistoryAcrossThreeInstances(t *testing.T) {
-	for _, model := range []string{"test/correct-twice", "test/demo/correct-twice"} {
-		t.Run(model, func(t *testing.T) {
-			driver := fake.NewScripted()
-			configuration := options("correcting-session")
-			configuration.Config.Model = model
-			session, err := driver.Create(ctx, configuration)
+	driver := fake.NewScripted()
+	configuration := options("correcting-session")
+	configuration.Config.Model = "test/correct-twice"
+	session, err := driver.Create(ctx, configuration)
+	if err != nil {
+		t.Fatal(err)
+	}
+	native := session.Info().Handle.NativeID
+	instances := map[string]bool{}
+	for round, expectedMentions := range []int{1, 2, 0} {
+		instance := session.Info().InstanceID
+		if instances[instance] {
+			t.Fatal("resume reused a released runtime instance", instance)
+		}
+		instances[instance] = true
+		input := scriptedInput(session, []string{"first", "feedback-1", "feedback-2"}[round])
+		if round > 0 {
+			input.Text = "最终回复发布被拒绝，请按相同规则修正后再次回复。"
+		}
+		result := completeScriptedRound(t, session, input)
+		if result.Handle.NativeID != native || strings.Count(result.Output, "@") != expectedMentions {
+			t.Fatal("correction changed native history or failed its output scenario", round, result)
+		}
+		if round < 2 {
+			session, err = driver.Resume(ctx, *result.Handle, configuration)
 			if err != nil {
 				t.Fatal(err)
 			}
-			native := session.Info().Handle.NativeID
-			instances := map[string]bool{}
-			for round, expectedMentions := range []int{1, 2, 0} {
-				instance := session.Info().InstanceID
-				if instances[instance] {
-					t.Fatal("resume reused a released runtime instance", instance)
-				}
-				instances[instance] = true
-				input := scriptedInput(session, []string{"first", "feedback-1", "feedback-2"}[round])
-				if round > 0 {
-					input.Text = "最终回复发布被拒绝，请按相同规则修正后再次回复。"
-				}
-				result := completeScriptedRound(t, session, input)
-				if result.Handle.NativeID != native || strings.Count(result.Output, "@") != expectedMentions {
-					t.Fatal("correction changed native history or failed its output scenario", round, result)
-				}
-				if round < 2 {
-					session, err = driver.Resume(ctx, *result.Handle, configuration)
-					if err != nil {
-						t.Fatal(err)
-					}
-				}
-			}
-			if history := driver.History(native); len(history) != 6 || history[2] != history[4] {
-				t.Fatal("distinct feedback inputs were lost or outputs were counted as turns", history)
-			}
-		})
+		}
+	}
+	if history := driver.History(native); len(history) != 6 || history[2] != history[4] {
+		t.Fatal("distinct feedback inputs were lost or outputs were counted as turns", history)
 	}
 }
 

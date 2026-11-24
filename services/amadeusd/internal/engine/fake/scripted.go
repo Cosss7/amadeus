@@ -33,19 +33,13 @@ func (d *Scripted) Resume(ctx context.Context, h p.SessionHandle, o engine.OpenO
 }
 
 func newScriptedSession(session *Session, o engine.OpenOptions) *scriptedSession {
-	model := o.Config.Model
-	demoTiming := model == "test/demo/correct-twice" || strings.HasPrefix(model, "test/demo/post-collaboration/")
-	if demoTiming {
-		model = "test/" + strings.TrimPrefix(model, "test/demo/")
-	}
-	return &scriptedSession{Session: session, options: o.Config.Options, model: model, demoTiming: demoTiming, toolEnvironment: o.ToolEnvironment, scheduled: map[string]bool{}}
+	return &scriptedSession{Session: session, options: o.Config.Options, model: o.Config.Model, toolEnvironment: o.ToolEnvironment, scheduled: map[string]bool{}}
 }
 
 type scriptedSession struct {
 	*Session
 	options         map[string]json.RawMessage
 	model           string
-	demoTiming      bool
 	mu              sync.Mutex
 	scheduled       map[string]bool
 	toolEnvironment map[string]string
@@ -79,9 +73,6 @@ func (s *scriptedSession) Submit(ctx context.Context, in p.Input) (p.Receipt, er
 	}
 	if strings.HasPrefix(s.model, "test/post-") {
 		delay = 1000
-	}
-	if s.demoTiming {
-		delay = 100
 	}
 	if s.model == "test/wait" {
 		return r, nil

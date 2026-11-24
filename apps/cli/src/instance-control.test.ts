@@ -15,11 +15,11 @@ import path from 'node:path';
 import { test, type TestContext } from 'node:test';
 import { instanceFile, startInstanceControl, stopInstance } from './instance-control.ts';
 
-async function launcher(t: TestContext) {
+async function launcher(t: TestContext, onStop = async () => {}) {
   const parent = path.resolve(os.tmpdir());
   const root = mkdtempSync(path.join(parent, 'amadeus-instance-test-'));
   const base = 'http://127.0.0.1:7801';
-  const control = await startInstanceControl(root, base, async () => {});
+  const control = await startInstanceControl(root, base, onStop);
   t.after(async () => {
     try {
       await control.close();
@@ -48,6 +48,15 @@ test('stop accepts cleanup completed while the owner exit is being observed', as
   assert.equal(await stopInstance(owner.root, owner.base), 'stopped');
   assert.equal(kill.mock.callCount(), 1);
   assert.equal(existsSync(owner.filename), false);
+});
+
+test('scoped stop leaves another launcher running at the same address', async (t) => {
+  const onStop = t.mock.fn(async () => {});
+  const owner = await launcher(t, onStop);
+
+  await assert.rejects(stopInstance(owner.root, owner.base, 1000, process.pid + 1), /expected process/);
+  assert.equal(onStop.mock.callCount(), 0);
+  assert.equal(existsSync(owner.filename), true);
 });
 
 test('stop rejects an exited owner whose cleanup record is still retained', async (t) => {

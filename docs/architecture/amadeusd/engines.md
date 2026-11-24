@@ -10,7 +10,7 @@ Runtime 将启动时的 `available`、`version`、`capabilities` 和 `diagnostic
 
 ## fake
 
-fake 提供可人工控制的会话和 scripted 演示模式，默认返回普通 Thread 文本。离线验收通过 model=test/slow、test/fail-once、test/wait 选择慢结果、同一原生会话首轮失败和持续运行场景。test/correct-twice 连续两次输出非法提及后给出合法回复，test/handoff/目标名 与 test/handoff-author 分别邀请指定对象和交回触发 Post 的 Agent 作者。test/post-collaboration/目标名 和 test/post-retry 实际启动本机发帖 CLI，验证进展、错误回传、交接和待确认重试。
+fake 提供可人工控制的会话和确定性脚本。离线演示使用默认脚本发布 Thread 回复并接续原生会话。离线验收通过 model=test/slow、test/fail-once、test/wait 选择慢结果、同一原生会话首轮失败和持续运行场景。test/correct-twice 连续两次输出非法提及后给出合法回复，test/handoff/目标名 与 test/handoff-author 分别邀请指定对象和交回触发 Post 的 Agent 作者。test/post-collaboration/目标名 和 test/post-retry 实际启动本机发帖 CLI，验证进展、错误回传、交接和待确认重试。
 
 每个会话独立，历史保存在当前驱动内存中。同一驱动可以按句柄恢复会话。服务重启后，尝试用旧句柄接续时会报告原历史缺失。普通 fake 活动的进程停止证据为 `not_applicable`。发帖场景将 CLI 子进程作为工作负载管理，`Close` 或 `Interrupt` 先取消并等待任务和子进程退出。观察到退出时记录 `workload=exited`，缺少证据时保持 `unproven`。 [活动发帖工具](agent-post.md#活动作用域) · [引擎停止证据](../engine-adapter-contract.md#6-取消与资源释放)
 

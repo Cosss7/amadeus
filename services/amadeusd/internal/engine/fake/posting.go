@@ -43,9 +43,6 @@ func (s *scriptedSession) post(ctx context.Context, environment map[string]strin
 
 func (s *scriptedSession) publishScenario(ctx context.Context, environment map[string]string, activity string) error {
 	pause := func(duration time.Duration) error {
-		if s.demoTiming {
-			return ctx.Err()
-		}
 		timer := time.NewTimer(duration)
 		defer timer.Stop()
 		select {

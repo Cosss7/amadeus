@@ -273,7 +273,12 @@ export async function startInstanceControl(
 }
 
 /** Request the owning launcher to stop, and require its confirmed cleanup. */
-export async function stopInstance(root: string, base: string, timeoutMs = 30_000): Promise<'stopped' | 'not-running'> {
+export async function stopInstance(
+  root: string,
+  base: string,
+  timeoutMs = 30_000,
+  expectedPid?: number,
+): Promise<'stopped' | 'not-running'> {
   const deadline = Date.now() + timeoutMs;
   const record = await withInstanceLock(root, base, () => readInstance(root, base));
   if (!record) {
@@ -283,6 +288,8 @@ export async function stopInstance(root: string, base: string, timeoutMs = 30_00
       );
     return 'not-running';
   }
+  if (expectedPid !== undefined && record.pid !== expectedPid)
+    throw new Error(`The Amadeus launcher at ${base} does not match the expected process.`);
   try {
     await request(record, 'status');
   } catch {

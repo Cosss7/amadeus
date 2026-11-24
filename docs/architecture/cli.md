@@ -29,6 +29,8 @@ CLI 管理自己启动的 `amadeusd` 子进程，取得生效的启动配置，�
 
 `down` 在原启动器退出且其记录已移除或更换后报告完成。对没有匹配记录的运行中服务，命令报告无法验证归属。 [停止确认](../../apps/cli/src/instance-control.ts)
 
+离线演示启动自己的实例，等待启动器确认 Web 归属。结束时使用同一停止流程，先核对实例记录中的 PID 与本次创建的启动器一致。 [演示入口](../../apps/cli/src/demo.ts)
+
 ## Windows 运行快照
 
 Windows CLI 检查启动者完整性，将 `.build` 中的 amadeusd 程序字节写入 `%LOCALAPPDATA%/Amadeus/runtime/`，目录由规范化仓库身份和二进制内容哈希区分。新文件继承运行目录的安全属性。已有快照在运行前校验文件类型和哈希，再以 `amadeusd -check-environment` 核对实际运行身份。其他系统直接使用构建路径。 [运行快照](../../apps/cli/src/runtime.ts) · [执行身份检查](amadeusd/configuration.md#执行身份检查)

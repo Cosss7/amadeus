@@ -2,6 +2,12 @@
 
 类型：技术需求
 
+## 当前适用范围
+
+下面记录当时的六场景演示。现在的一键演示覆盖正式启动、独立本机项目、fake 回复、原参与者接续和正式停止，系统回归保留 35 秒总时限和失败诊断。六场景的详细断言由独立回归提供，专用 fake 加速模式已移除。[演示回归](../../../tests/integration/demo.e2e.test.ts) · [同注册独立邀请与接续](../../../tests/integration/reuse-registration.e2e.test.ts) · [最终回复修正与交接](../../../tests/integration/publication.e2e.test.ts) · [主动发帖](../../../tests/integration/agent-post.e2e.test.ts) · [队列与取消](../../../tests/integration/queued-cancel.e2e.test.ts) · [工作停止](../../../tests/integration/work-stop.e2e.test.ts)
+
+下文的实例记录短锁、并发停止和退出确认仍适用。[实例管理](../../architecture/cli.md) · [停止回归](../../../tests/integration/shutdown.e2e.test.ts)
+
 ## 解决的问题
 
 完整离线演示混用了用于观察执行中状态的 fake 延迟，叠加项目授权轮询等待后，可能超过现有 35 秒总时限。失败断言缺少子进程错误与信号，难以直接判断超时原因。
