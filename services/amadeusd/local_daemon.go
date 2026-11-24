@@ -102,7 +102,7 @@ func runLocal(ctx context.Context, config startup.Config, control <-chan error, 
 		if exited == 0 {
 			flushCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 			if err := node.Flush(flushCtx); err != nil {
-				log.Printf("Unacknowledged execution facts retained for restart: %v", err)
+				log.Printf("Pending execution facts retained for restart: %v", err)
 			}
 			cancel()
 		}

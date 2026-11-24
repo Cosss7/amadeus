@@ -228,10 +228,6 @@ func (j *journal) hasPending() (bool, error) {
 	err := j.db.QueryRow("select exists(select 1 from outbox)").Scan(&pending)
 	return pending, err
 }
-func (j *journal) ack(messageID string) error {
-	_, err := j.db.Exec("delete from outbox where id=? and result_command_id is null and not exists(select 1 from agent_post where frame_id=?)", messageID, messageID)
-	return err
-}
 func (j *journal) recover() error {
 	records, err := j.all()
 	if err != nil {

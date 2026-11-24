@@ -39,7 +39,6 @@ func TestExecutionConnectionPublishesOnceAndAdvancesFIFOAfterStop(t *testing.T) 
 	}
 	registration := p.Register{NodeID: LocalNodeID, Name: "Local", Version: "test", MaxConcurrent: 1, Engines: []p.EngineRegistration{{ID: "fake", Available: true, Capabilities: p.Capabilities{Resume: true, Interrupt: p.InterruptTurn}}}}
 	wire := connectExecution(t, ctx, api, db, registration)
-	write := wire.send
 	read := func() p.Message {
 		t.Helper()
 		for {
@@ -70,22 +69,8 @@ func TestExecutionConnectionPublishesOnceAndAdvancesFIFOAfterStop(t *testing.T) 
 	}
 	wire.publishResult("same-result-new-notification", result)
 	stop := p.Event{Execution: dispatch.Execution, CommandID: dispatch.CommandID, InstanceID: "instance", Seq: 4, OccurredAt: time.Now().UTC(), Kind: p.StopReported, Stop: &p.StopEvidence{Mode: p.InterruptProcess, ActivityStopped: true, Root: p.ExitNotApplicable, Workload: p.ExitNotApplicable}}
-	write("stop", stop)
-	var next *p.Dispatch
-	for {
-		message := read()
-		if command, ok := message.(*p.Dispatch); ok {
-			next = command
-			continue
-		}
-		if ack, ok := message.(*p.Ack); !ok || ack.MessageID != "stop" {
-			t.Fatal("missing committed stop acknowledgement", message)
-		}
-		break
-	}
-	if next == nil {
-		next, ok = read().(*p.Dispatch)
-	}
+	wire.publishFact("stop", stop)
+	next, _ := read().(*p.Dispatch)
 	if next == nil || next.Workspace.ID != thread.Workspaces[0].ID || next.Execution.AgentID != dispatch.Execution.AgentID || next.Resume == nil || next.Resume.NativeID != result.Handle.NativeID {
 		t.Fatal("confirmed stop did not release the next FIFO work", next)
 	}

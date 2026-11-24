@@ -100,9 +100,6 @@ func TestPostGatewayPersistsRequestAndDecisionBeforeCompletingCLI(t *testing.T) 
 	if operation.Request.Execution != d.Execution || operation.Request.CommandID != d.CommandID || operation.Request.InstanceID == "" || operation.Request.Body != "progress" {
 		t.Fatal(operation)
 	}
-	if err := r.Handle(ctx, &p.Ack{NodeID: d.Execution.NodeID, MessageID: postFrameID(operation.Request.RequestID)}); err != nil {
-		t.Fatal(err)
-	}
 	assertPostPending(t, r, operation.Request.RequestID, true)
 	decision := postDecision(operation.Request)
 	if _, err := r.journal.db.Exec("create trigger reject_post_decision before update on agent_post begin select raise(abort,'injected decision failure'); end"); err != nil {

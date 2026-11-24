@@ -335,13 +335,6 @@ func (m Result) Validate() error {
 	return nil
 }
 
-type Ack struct {
-	NodeID    string `json:"nodeId"`
-	MessageID string `json:"messageId"`
-}
-
-func (m Ack) Validate() error { return required("nodeId", m.NodeID, "messageId", m.MessageID) }
-
 type Cursor struct {
 	Execution  Execution `json:"execution"`
 	InstanceID string    `json:"instanceId,omitempty"`

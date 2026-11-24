@@ -31,7 +31,6 @@ func TestMessageRoundTrips(t *testing.T) {
 		p.Event{Execution: execution(), InstanceID: "instance-1", CommandID: "command-1", Seq: 1, OccurredAt: r.OccurredAt,
 			Kind: p.ToolCall, Tool: &p.Tool{CallID: "tool-1", Name: "read", Input: json.RawMessage(`{"path":"a.txt"}`)}},
 		r,
-		p.Ack{NodeID: "node-1", MessageID: "result-1"},
 		p.ReconcileRequest{NodeID: "node-1", RequestID: "reconcile-1", Known: []p.Cursor{{Execution: execution(), InstanceID: "instance-1", LastSeq: 1}}},
 		p.ReconcileResponse{NodeID: "node-1", RequestID: "reconcile-1", Observations: []p.Observation{{Cursor: p.Cursor{Execution: execution(), InstanceID: "instance-1", LastSeq: 2}, State: "completed", Result: &r}}},
 	}
@@ -83,23 +82,23 @@ func TestLanguageNeutralFlowFixture(t *testing.T) {
 }
 
 func TestDecodeRejectsMalformedOrUnsupportedFrames(t *testing.T) {
-	valid := `{"version":8,"id":"f","type":"ack","payload":{"nodeId":"n","messageId":"m"}}`
+	valid := `{"version":8,"id":"f","type":"register","payload":{"nodeId":"n","name":"local","version":"dev","maxConcurrent":1}}`
 	cases := map[string]string{
-		"future version":                `{"version":9,"id":"f","type":"ack","payload":{"nodeId":"n","messageId":"m"}}`,
-		"previous tool version":         `{"version":6,"id":"f","type":"ack","payload":{"nodeId":"n","messageId":"m"}}`,
-		"previous execution version":    `{"version":5,"id":"f","type":"ack","payload":{"nodeId":"n","messageId":"m"}}`,
-		"previous workspace version":    `{"version":4,"id":"f","type":"ack","payload":{"nodeId":"n","messageId":"m"}}`,
-		"previous registration version": `{"version":3,"id":"f","type":"ack","payload":{"nodeId":"n","messageId":"m"}}`,
-		"old version":                   `{"version":1,"id":"f","type":"ack","payload":{"nodeId":"n","messageId":"m"}}`,
-		"previous version":              `{"version":2,"id":"f","type":"ack","payload":{"nodeId":"n","messageId":"m"}}`,
-		"missing version":               `{"id":"f","type":"ack","payload":{"nodeId":"n","messageId":"m"}}`,
+		"future version":                `{"version":9,"id":"f","type":"register","payload":{"nodeId":"n","name":"local","version":"dev","maxConcurrent":1}}`,
+		"previous tool version":         `{"version":6,"id":"f","type":"register","payload":{"nodeId":"n","name":"local","version":"dev","maxConcurrent":1}}`,
+		"previous execution version":    `{"version":5,"id":"f","type":"register","payload":{"nodeId":"n","name":"local","version":"dev","maxConcurrent":1}}`,
+		"previous workspace version":    `{"version":4,"id":"f","type":"register","payload":{"nodeId":"n","name":"local","version":"dev","maxConcurrent":1}}`,
+		"previous registration version": `{"version":3,"id":"f","type":"register","payload":{"nodeId":"n","name":"local","version":"dev","maxConcurrent":1}}`,
+		"old version":                   `{"version":1,"id":"f","type":"register","payload":{"nodeId":"n","name":"local","version":"dev","maxConcurrent":1}}`,
+		"previous version":              `{"version":2,"id":"f","type":"register","payload":{"nodeId":"n","name":"local","version":"dev","maxConcurrent":1}}`,
+		"missing version":               `{"id":"f","type":"register","payload":{"nodeId":"n","name":"local","version":"dev","maxConcurrent":1}}`,
 		"business RPC":                  `{"version":8,"id":"f","type":"task.create","payload":{}}`,
-		"unknown envelope field":        `{"version":8,"id":"f","type":"ack","payload":{"nodeId":"n","messageId":"m"},"secret":true}`,
-		"unknown payload field":         `{"version":8,"id":"f","type":"ack","payload":{"nodeId":"n","messageId":"m","homeNodeId":"n"}}`,
+		"unknown envelope field":        `{"version":8,"id":"f","type":"register","payload":{"nodeId":"n","name":"local","version":"dev","maxConcurrent":1},"secret":true}`,
+		"unknown payload field":         `{"version":8,"id":"f","type":"register","payload":{"nodeId":"n","name":"local","version":"dev","maxConcurrent":1,"homeNodeId":"n"}}`,
 		"old agent registration":        `{"version":8,"id":"f","type":"register","payload":{"nodeId":"n","name":"node","version":"dev","maxConcurrent":1,"agents":[]}}`,
-		"null payload":                  `{"version":8,"id":"f","type":"ack","payload":null}`,
-		"missing payload":               `{"version":8,"id":"f","type":"ack"}`,
-		"missing identity":              `{"version":8,"type":"ack","payload":{"nodeId":"n","messageId":"m"}}`,
+		"null payload":                  `{"version":8,"id":"f","type":"register","payload":null}`,
+		"missing payload":               `{"version":8,"id":"f","type":"register"}`,
+		"missing identity":              `{"version":8,"type":"register","payload":{"nodeId":"n","name":"local","version":"dev","maxConcurrent":1}}`,
 		"trailing value":                valid + `{}`,
 		"array":                         `[]`,
 		"empty":                         ``,
@@ -111,11 +110,11 @@ func TestDecodeRejectsMalformedOrUnsupportedFrames(t *testing.T) {
 			}
 		})
 	}
-	var typedNil *p.Ack
+	var typedNil *p.Register
 	if _, err := p.Encode("f", typedNil); err == nil {
 		t.Fatal("accepted typed nil")
 	}
-	if _, err := p.Encode("", p.Ack{NodeID: "n", MessageID: "m"}); err == nil {
+	if _, err := p.Encode("", p.Register{NodeID: "n", Name: "local", Version: "dev", MaxConcurrent: 1}); err == nil {
 		t.Fatal("accepted empty identity")
 	}
 }

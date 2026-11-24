@@ -16,11 +16,11 @@ Runtime 将明确未构造的 BeforeOpen 工厂错误回传为 engine_not_opened
 
 执行账本使用服务打开的本机 SQLite，和协作记录共用连接。Runtime 管理账本中的命令、待传记录、项目目录、工作区及活动发帖操作。 [本机数据与事务](../app.md#数据与事务) · [账本存储](../../../services/amadeusd/internal/runtime/journal.go)
 
-首次回执、回执内容的更新和执行事件与账本同事务写入 outbox，收到持久确认后移除待传记录。只涉及内部执行阶段、工作区关联、目标取消意图或终态与清理检查点时，Runtime 只更新账本。重启补传沿用待传记录的身份，重复命令可以用新的消息交接已保存回执。构造失败时也保存已知句柄和停止证明。 [应用侧处理与去重](../app/execution.md#接收执行事实) · [消息身份与重放](../execution-protocol.md#2-消息封装)
+首次回执、回执内容的更新和执行事件与账本同事务写入 outbox，应用侧在接收事务中移除待传记录。只涉及内部执行阶段、工作区关联、目标取消意图或终态与清理检查点时，Runtime 只更新账本。重启补传沿用待传记录的身份，重复命令可以用新的消息交接已保存回执。构造失败时也保存已知句柄和停止证明。 [应用侧处理与去重](../app/execution.md#接收执行事实) · [消息身份与重放](../execution-protocol.md#2-消息封装)
 
 Runtime 将最终结果和引用原命令的待处理记录同事务保存，随后发送 `LocalResultReady`。应用侧读取原结果后，在发布事务中移除该记录。活动发帖请求由匹配的发布决定结束重传。 [最终结果通知](../execution-protocol.md#最终结果通知) · [应用侧发布](../app/execution.md#最终回复与工作结算) · [活动发帖的确认条件](agent-post.md#发布与重放)
 
-进程内链路在服务启动时建立，任一端异常退出都会触发服务关闭。下次启动时，Runtime 补传未确认消息和待处理的结果通知，并回答新链路上的对账查询。对账响应保留 `requestId`，分条发送时保留原结果身份。`running` 需要本进程仍持有已开始、状态明确的实例，`queued` 需要本进程已接纳且尚处在打开会话前。重启后，持久的最终结果仍按原终态报告，其余无法核实的请求报告 `unknown`。 [重放与对账协议](../execution-protocol.md#5-重复断连与恢复规则) · [应用对账结果](../app/execution.md#断连与对账) · [Runtime 对账](../../../services/amadeusd/internal/runtime/runtime.go)
+进程内链路在服务启动时建立，任一端异常退出都会触发服务关闭。下次启动时，Runtime 补传待传消息和待处理的结果通知，并回答新链路上的对账查询。对账响应保留 `requestId`，分条发送时保留原结果身份。`running` 需要本进程仍持有已开始、状态明确的实例，`queued` 需要本进程已接纳且尚处在打开会话前。重启后，持久的最终结果仍按原终态报告，其余无法核实的请求报告 `unknown`。 [重放与对账协议](../execution-protocol.md#5-重复断连与恢复规则) · [应用对账结果](../app/execution.md#断连与对账) · [Runtime 对账](../../../services/amadeusd/internal/runtime/runtime.go)
 
 ## 终态、停止与容量释放
 

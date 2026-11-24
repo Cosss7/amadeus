@@ -125,7 +125,7 @@ func (s *Service) ApplyReconciliation(ctx context.Context, nodeID, messageID str
 		return err
 	}
 	key := fmt.Sprintf("reconciliation:%x", sha256.Sum256(body))
-	return s.change(ctx, func(tx *sql.Tx) error {
+	return s.acceptOutboxFact(ctx, messageID, func(tx *sql.Tx) error {
 		seen, err := storeFact(ctx, tx, nodeID, messageID, key, body)
 		if err != nil || seen {
 			return err

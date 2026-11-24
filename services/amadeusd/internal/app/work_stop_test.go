@@ -9,7 +9,7 @@ import (
 	"github.com/Cosss7/amadeus/services/amadeusd/internal/app/project"
 )
 
-func TestStopReceiptNeedsProofAndSurvivesLostAckWithoutInventingResult(t *testing.T) {
+func TestStopReceiptNeedsProofAndSurvivesReplayWithoutInventingResult(t *testing.T) {
 	api, server, db := testExecutionAPI(t)
 	store, user := api.projects, api.local
 	ctx, cancel := context.WithTimeout(project.WithUser(context.Background(), user), 12*time.Second)
@@ -38,8 +38,7 @@ func TestStopReceiptNeedsProofAndSurvivesLostAckWithoutInventingResult(t *testin
 	}
 	wire.persistDispatch(dispatch)
 	handle := &p.SessionHandle{EngineID: "fake", SessionID: dispatch.Execution.SessionID, NativeID: "native"}
-	wire.send("opened", p.Event{Execution: dispatch.Execution, CommandID: dispatch.CommandID, InstanceID: "instance", Seq: 1, OccurredAt: time.Now().UTC(), Kind: p.SessionOpened, Handle: handle})
-	wire.ack("opened")
+	wire.publishFact("opened", p.Event{Execution: dispatch.Execution, CommandID: dispatch.CommandID, InstanceID: "instance", Seq: 1, OccurredAt: time.Now().UTC(), Kind: p.SessionOpened, Handle: handle})
 	queued, err := store.CreatePost(ctx, thread.Thread.ID, project.CreatePostInput{ClientID: "queued", Body: "后面的工作", Mention: registeredAgentTarget(helper.ID)})
 	if err != nil {
 		t.Fatal(err)
@@ -65,28 +64,8 @@ func TestStopReceiptNeedsProofAndSurvivesLostAckWithoutInventingResult(t *testin
 	if command.CommandID != stopped.StopID || command.Execution != dispatch.Execution || command.InstanceID != "instance" {
 		t.Fatal(command)
 	}
-	ack := func(id string) {
-		t.Helper()
-		for {
-			switch message := wire.read().(type) {
-			case *p.Ack:
-				if message.MessageID != id {
-					t.Fatal(message)
-				}
-				return
-			case *p.Cancel:
-				if message.CommandID != command.CommandID {
-					t.Fatal("stop changed target", message)
-				}
-			case *p.ReconcileRequest:
-			default:
-				t.Fatalf("unexpected message while awaiting stop ack: %T", message)
-			}
-		}
-	}
 	receipt := p.Receipt{CommandID: command.CommandID, Execution: command.Execution, InstanceID: command.InstanceID, Admission: p.Accepted}
-	wire.send("cancel-accepted", receipt)
-	ack("cancel-accepted")
+	wire.publishFact("cancel-accepted", receipt)
 	run, err := store.Run(ctx, dispatch.Execution.RunID)
 	if err != nil || !run.NodeHeld || !run.ThreadHeld || run.InputAccepted || run.Result != nil {
 		t.Fatal("acceptance was mistaken for stop or original input evidence", run, err)
@@ -95,31 +74,17 @@ func TestStopReceiptNeedsProofAndSurvivesLostAckWithoutInventingResult(t *testin
 	if err != nil || current.Posts[1].Work.State != "queued" {
 		t.Fatal(current, err)
 	}
-	// Remove the waiting item to isolate lost-ack recovery from new dispatches.
+	// Remove the waiting item to isolate stop-proof replay from new dispatches.
 	call(t, server, "POST", "/api/threads/"+thread.Thread.ID+"/works/"+queued.Work.ID+"/cancel", `{}`, 200, nil)
 	receipt.Stop = &p.StopEvidence{Mode: p.InterruptProcess, ActivityStopped: true, Root: p.ExitNotApplicable, Workload: p.ExitNotApplicable}
-	wire.send("stop-proof-lost-ack", receipt)
-	for {
-		run, err = store.Run(ctx, dispatch.Execution.RunID)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if !run.NodeHeld && !run.ThreadHeld {
-			break
-		}
-		select {
-		case <-ctx.Done():
-			t.Fatal(ctx.Err())
-		case <-time.After(time.Millisecond):
-		}
-	}
-	if run.Result != nil {
-		t.Fatal("independent stop proof invented an engine result", run.Result)
+	wire.publishFact("stop-proof", receipt)
+	run, err = store.Run(ctx, dispatch.Execution.RunID)
+	if err != nil || run.NodeHeld || run.ThreadHeld || run.Result != nil {
+		t.Fatal("independent stop proof did not release work or invented an engine result", run, err)
 	}
 	wire.close()
 	wire = connect()
-	wire.send("stop-proof-lost-ack", receipt)
-	ack("stop-proof-lost-ack")
+	wire.publishFact("stop-proof", receipt)
 	current, err = store.Thread(ctx, thread.Thread.ID)
 	if err != nil || current.Posts[0].Work.State != "cancelled" || current.Posts[0].Work.CanStop {
 		t.Fatal(current, err)

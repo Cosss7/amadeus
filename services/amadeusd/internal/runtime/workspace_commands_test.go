@@ -79,7 +79,8 @@ func TestWorkspacePreparationReplayUsesStableResultWithoutEngine(t *testing.T) {
 	if frame.ID != first.MessageID {
 		t.Fatal(frame)
 	}
-	if err := r.Handle(context.Background(), &p.Ack{NodeID: config.NodeID, MessageID: first.MessageID}); err != nil {
+	// Simulate the application consuming the pending frame.
+	if _, err := r.journal.db.Exec("delete from outbox where id=?", first.MessageID); err != nil {
 		t.Fatal(err)
 	}
 	if frames, err := r.journal.pending(); err != nil || len(frames) != 0 {

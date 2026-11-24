@@ -19,7 +19,6 @@ func (Cancel) messageType() string            { return "cancel" }
 func (Receipt) messageType() string           { return "receipt" }
 func (Event) messageType() string             { return "event" }
 func (Result) messageType() string            { return "result" }
-func (Ack) messageType() string               { return "ack" }
 func (ReconcileRequest) messageType() string  { return "reconcile.request" }
 func (ReconcileResponse) messageType() string { return "reconcile.response" }
 
@@ -105,8 +104,6 @@ func Decode(data []byte) (Frame, error) {
 		message = &Event{}
 	case "result":
 		message = &Result{}
-	case "ack":
-		message = &Ack{}
 	case "reconcile.request":
 		message = &ReconcileRequest{}
 	case "reconcile.response":

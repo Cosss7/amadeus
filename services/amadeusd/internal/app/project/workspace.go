@@ -151,8 +151,6 @@ func (s *Service) MarkWorkspaceDispatched(ctx context.Context, request p.Prepare
 	return current, err
 }
 
-// AcceptWorkspaceResult commits the fact and current resource together. Its
-// caller may ack only after this transaction commits.
 func (s *Service) AcceptWorkspaceResult(ctx context.Context, nodeID, messageID string, result p.WorkspacePrepared) error {
 	if err := result.Validate(); err != nil {
 		return problem("invalid_argument", err.Error())
@@ -160,7 +158,7 @@ func (s *Service) AcceptWorkspaceResult(ctx context.Context, nodeID, messageID s
 	if result.NodeID != nodeID || strings.TrimSpace(messageID) == "" {
 		return problem("conflict", "工作区结果的节点关联无效")
 	}
-	return s.change(ctx, func(tx *sql.Tx) error {
+	return s.acceptOutboxFact(ctx, messageID, func(tx *sql.Tx) error {
 		var rawRequest string
 		var oldResult, oldMessageID sql.NullString
 		var dispatched bool

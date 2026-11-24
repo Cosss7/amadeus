@@ -74,7 +74,7 @@ func (r *Runtime) readExecutionLink(ctx context.Context, link p.Link) error {
 			return err
 		}
 		// A command racing with quiesce stays pending for the next startup.
-		// Continue accepting acknowledgments for facts obtained while draining.
+		// Continue accepting Agent post decisions while draining.
 		if err := r.Handle(ctx, frame.Message); err != nil && !errors.Is(err, engine.ErrClosed) {
 			return fmt.Errorf("command rejected: %w", err)
 		}

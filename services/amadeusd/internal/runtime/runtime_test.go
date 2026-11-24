@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"reflect"
 	"testing"
 	"time"
 
@@ -250,6 +251,10 @@ func TestDurableReplayAndRequestContextDoNotRepeatExecution(t *testing.T) {
 	if err := r.Handle(context.Background(), &d); err != nil {
 		t.Fatal(err)
 	}
+	pending, err := r.journal.pending()
+	if err != nil || len(pending) < 2 {
+		t.Fatal("expected durable receipts and terminal notification", pending, err)
+	}
 	if err := r.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -270,17 +275,17 @@ func TestDurableReplayAndRequestContextDoNotRepeatExecution(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if len(frames) < len(pending) || !reflect.DeepEqual(frames[:len(pending)], pending) {
+		t.Fatal("restart lost or changed unconsumed facts", pending, frames)
+	}
+	notices := 0
 	for _, frame := range frames {
-		if err := r.Handle(context.Background(), &p.Ack{NodeID: config.NodeID, MessageID: frame.ID}); err != nil {
-			t.Fatal(err)
+		if notice, ok := frame.Message.(*p.LocalResultReady); ok && notice.CommandID == d.CommandID {
+			notices++
 		}
 	}
-	frames, err = r.journal.pending()
-	if err != nil || len(frames) != 1 {
-		t.Fatal("only the durable result should remain pending after ordinary acknowledgments", frames, err)
-	}
-	if pending, ok := frames[0].Message.(*p.LocalResultReady); !ok || pending.CommandID != d.CommandID {
-		t.Fatal(frames[0])
+	if notices != 1 {
+		t.Fatal("expected one durable terminal notification", frames)
 	}
 }
 func TestInterruptedAdmissionBecomesUnknownInsteadOfBeingExecuted(t *testing.T) {
@@ -416,8 +421,6 @@ func TestPendingResultIsReplayedAfterRestart(t *testing.T) {
 					t.Fatalf("result notice belongs to %q", notice.CommandID)
 				}
 				return frame
-			default:
-				write("ack", p.Ack{NodeID: config.NodeID, MessageID: frame.ID})
 			}
 		}
 	}

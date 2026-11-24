@@ -205,7 +205,7 @@ func TestFailedWorkspaceRetryIsIdempotentAndPreservesCollaboration(t *testing.T)
 		t.Fatal("old retry replay created a third attempt", stale, err)
 	}
 	if err := s.AcceptWorkspaceResult(ctx, "offline", "failed-1", failure); err != nil {
-		t.Fatal("old result replay was not acknowledged", err)
+		t.Fatal("old result replay was rejected", err)
 	}
 	loaded, err := s.Thread(ctx, detail.Thread.ID)
 	if err != nil || !reflect.DeepEqual(loaded.Posts, detail.Posts) || !reflect.DeepEqual(loaded.Participants, detail.Participants) || loaded.Workspaces[0].CommandID != retry.CommandID {

@@ -38,9 +38,9 @@ func TestAgentPostDecisionSurvivesLostResponseAndActivityEnd(t *testing.T) {
 	}
 	wire.persistDispatch(dispatch)
 	handle := &p.SessionHandle{EngineID: "fake", SessionID: dispatch.Execution.SessionID, NativeID: "native"}
-	wire.send("accepted", p.Receipt{Execution: dispatch.Execution, CommandID: dispatch.CommandID, InstanceID: "instance", Admission: p.Accepted, Handle: handle})
-	wire.ack("accepted")
+	wire.publishFact("accepted", p.Receipt{Execution: dispatch.Execution, CommandID: dispatch.CommandID, InstanceID: "instance", Admission: p.Accepted, Handle: handle})
 	postRequest := p.AgentPostRequest{RequestID: "progress-1", CommandID: dispatch.CommandID, Execution: dispatch.Execution, InstanceID: "instance", Body: "已开始处理。"}
+	wire.persistFact("request-first", postRequest)
 	wire.send("request-first", postRequest)
 	// Prove commit without consuming the response, then reconnect and replay.
 	for {
@@ -57,6 +57,9 @@ func TestAgentPostDecisionSurvivesLostResponseAndActivityEnd(t *testing.T) {
 		case <-time.After(time.Millisecond):
 		}
 	}
+	if !wire.pending("request-first") {
+		t.Fatal("application commit consumed the unpublished Agent post decision")
+	}
 	wire.close()
 	wire = connect()
 	decision := func() p.AgentPostResult {
@@ -66,7 +69,6 @@ func TestAgentPostDecisionSurvivesLostResponseAndActivityEnd(t *testing.T) {
 			case *p.AgentPostResult:
 				return *message
 			case *p.ReconcileRequest:
-				wire.queries = append(wire.queries, message)
 			default:
 				t.Fatalf("unexpected message while waiting for post decision: %T", message)
 			}
@@ -76,6 +78,9 @@ func TestAgentPostDecisionSurvivesLostResponseAndActivityEnd(t *testing.T) {
 	first := decision()
 	if first.Failure != nil || first.PostID == "" || first.Execution != dispatch.Execution || first.InstanceID != "instance" || first.CommandID != dispatch.CommandID {
 		t.Fatal(first)
+	}
+	if !wire.pending("request-first") {
+		t.Fatal("returning the decision cleared the Agent post before Runtime stored it")
 	}
 	wire.send("repacked-request", postRequest)
 	if replay := decision(); replay.PostID != first.PostID || replay.Failure != nil {

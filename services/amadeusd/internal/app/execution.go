@@ -90,7 +90,6 @@ func (a *API) receiveExecution(ctx context.Context, peer *executionPeer, frame p
 		if err := a.projects.AcceptPendingResult(ctx, nodeID, frame.ID, *message); err != nil {
 			return fmt.Errorf("apply pending execution result: %w", err)
 		}
-		return nil
 	case *p.Receipt, *p.Event:
 		if err := a.projects.AcceptExecutionFact(ctx, nodeID, frame.ID, message); err != nil {
 			return fmt.Errorf("%w: %v", executionPolicyError("Execution fact does not match a persisted command"), err)
@@ -104,13 +103,12 @@ func (a *API) receiveExecution(ctx context.Context, peer *executionPeer, frame p
 		if err != nil {
 			return fmt.Errorf("%w: %v", executionPolicyError("Agent post does not match a persisted execution"), err)
 		}
-		// The committed decision is the acknowledgement. The node keeps its
-		// stable request pending until this result has been saved locally.
+		// Runtime keeps the request pending until it saves the decision.
 		return writeExecution(ctx, peer.link, "agent-post-result-"+message.RequestID, result)
 	default:
 		return executionPolicyError("Unexpected execution fact")
 	}
-	return writeExecution(ctx, peer.link, "ack-"+frame.ID, p.Ack{NodeID: nodeID, MessageID: frame.ID})
+	return nil
 }
 
 func writeExecution(ctx context.Context, link p.Link, id string, message p.Message) error {

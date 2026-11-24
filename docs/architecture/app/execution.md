@@ -24,7 +24,7 @@ Run 上的 `NodeHeld` 计入该节点的派发配额。数据库保证同一 Thr
 
 ## 接收执行事实
 
-`amadeusd` 核对本机执行身份、已发送的命令、完整 Execution 和实例，并在事务内保存事实、消息身份及受影响的业务状态。提交回执和事件后，`amadeusd` 发送 ack。收到 `LocalResultReady` 时，`AcceptPendingResult` 从共享库读取 Runtime 已持久保存的最终结果，在应用结果的事务中移除该待处理记录。存储错误使该事务回滚并触发服务关闭，重启后沿用原结果和待处理记录重试。 [待处理结果](../../../services/amadeusd/internal/app/project/pending_result.go) · [结果通知契约](../execution-protocol.md#最终结果通知) · [执行账本和回传](../amadeusd/execution.md#持久执行与连接恢复) · [发布恢复验收](../../../tests/integration/fact-persistence.e2e.test.ts)
+`amadeusd` 核对本机执行身份、已发送的命令、完整 Execution 和实例，并在同一事务中保存事实、消息身份及受影响的业务状态，移除回执和事件对应的待传记录。收到 `LocalResultReady` 时，`AcceptPendingResult` 从共享库读取 Runtime 已持久保存的最终结果，在应用结果的事务中移除该待处理记录。接收事务因存储错误回滚时，服务开始关闭并保留待传记录，重启后沿用原身份重试。 [普通事实事务](../../../services/amadeusd/internal/app/project/outbox.go) · [待处理结果](../../../services/amadeusd/internal/app/project/pending_result.go) · [结果通知契约](../execution-protocol.md#最终结果通知) · [执行账本和回传](../amadeusd/execution.md#持久执行与连接恢复) · [发布恢复验收](../../../tests/integration/fact-persistence.e2e.test.ts)
 
 事件和结果按节点、实例、序号去重，回执按内容去重。迟到的接受或开始事实可补齐原输入证据，保留已观察终态和待对账状态。清理证据按序号和证明强度更新。
 
@@ -56,7 +56,7 @@ completed 的原始 output 经原 Run 的[Agent 发帖规则](thread-posts.md#ag
 
 ## 服务退出
 
-服务退出先取消派发循环。已开始的派发数据库操作可以完成，新一轮派发和消息发送受取消信号约束。链路仍可用时，应用侧在 Runtime 收尾期间继续确认回执和事件并处理待发布结果。服务等待链路两端退出后关闭共享数据库。 [派发循环](../../../services/amadeusd/internal/app/execution.go) · [Runtime 收尾](../amadeusd/execution.md#服务退出)
+服务退出先取消派发循环。已开始的派发数据库操作可以完成，新一轮派发和消息发送受取消信号约束。链路仍可用时，应用侧在 Runtime 收尾期间继续接收事实并处理待发布结果。服务等待链路两端退出后关闭共享数据库。 [派发循环](../../../services/amadeusd/internal/app/execution.go) · [Runtime 收尾](../amadeusd/execution.md#服务退出)
 
 ## 断连与对账
 
@@ -66,4 +66,4 @@ completed 的原始 output 经原 Run 的[Agent 发帖规则](thread-posts.md#ag
 
 同一启动事务将仍占用节点、已发出且没有终态的 Run 标为待核实。它们保留原命令、输入及未确认的占用。应用侧随后向 Runtime 查询。只有当前连接发出的有效轮次和未落后的序号可更新非终态。旧轮次仍可带回可校验的原 Result 或补齐真实句柄。缺失观察或 unknown 继续等待核实。每条连接最多保留八个查询身份，最近已应用的轮次保留以接收同轮分帧，窗口满时暂停发起新查询。
 
-对账包装与内嵌事实在同一事务核验并保存，成功后才发送 ack。旧 Run 的迟到事实按原身份处理，Work 当前状态仍以它的最新 Run 为准。[对账事务](../../../services/amadeusd/internal/app/project/reconcile.go) · [连接查询与派发](../../../services/amadeusd/internal/app/execution_runs.go) · [协议的重复与对账规则](../execution-protocol.md#5-重复断连与恢复规则) · [Runtime 账本与连接恢复](../amadeusd/execution.md#持久执行与连接恢复)
+对账包装、内嵌事实与对应待传记录的移除同事务处理。旧 Run 的迟到事实按原身份处理，Work 当前状态仍以它的最新 Run 为准。[对账事务](../../../services/amadeusd/internal/app/project/reconcile.go) · [连接查询与派发](../../../services/amadeusd/internal/app/execution_runs.go) · [协议的重复与对账规则](../execution-protocol.md#5-重复断连与恢复规则) · [Runtime 账本与连接恢复](../amadeusd/execution.md#持久执行与连接恢复)

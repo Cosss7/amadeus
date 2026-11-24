@@ -12,9 +12,9 @@ Runtime 与适配器如何使用句柄与运行时实例，见 [适配器身份�
 
 ## 2. 消息封装
 
-共享实现位于 `packages/protocol`。两端经无缓冲的进程内通道交接 `Frame`，其中包含消息 ID 和通过校验的 Go 消息。发送成功表示对端已取走消息及其可变字段。关闭链路会释放两端等待中的收发。持久接收由各消息的确认规则决定。 [进程内链路](../../packages/protocol/local_link.go) · [接收执行事实](app/execution.md#接收执行事实) · [执行账本与确认](amadeusd/execution.md#持久执行与连接恢复)
+共享实现位于 `packages/protocol`。两端经无缓冲的进程内通道交接 `Frame`，其中包含消息 ID 和通过校验的 Go 消息。发送成功表示对端已取走消息及其可变字段。关闭链路会释放两端等待中的收发。待传记录消失表明对应的接收事务已提交。 [进程内链路](../../packages/protocol/local_link.go) · [接收执行事实](app/execution.md#接收执行事实) · [执行账本与补传](amadeusd/execution.md#持久执行与连接恢复)
 
-`id` 标识传输封装，重发同一待传帧时保留原 ID。`commandId` 标识操作，同一命令的回执、进度和结果都关联它。重投重复命令时，已存事实可能重新封装为新消息，仍按事实身份去重。取消使用自己的命令 ID，并指向已有活动。
+`id` 标识传输封装，重发同一待传帧时保留原 ID。应用侧核对回执、事件、准备结果和对账响应后，在应用事实的同一 SQLite 事务中删除对应的 `outbox` 记录。处理或删除出错时整个事务回滚。`commandId` 标识操作，同一命令的回执、进度和结果都关联它。重投重复命令时，已存事实可能重新封装为新消息，仍按事实身份去重。取消使用自己的命令 ID，并指向已有活动。
 
 大小预算由生产端按编码后的大小执行。`amadeusd` 校验完整 `dispatch` 封装，超过 4 MiB 时将本次尝试记为 `input_too_large` 并保留 Thread 原有内容。Runtime 把非空对账响应拆成单项消息，每条沿用同一 `requestId` 并完整携带该项的 Result。待投递记录的实际编码超过 4 MiB 时返回错误。带工作区的 Result 预留对账封装空间，超出快照预算时保留原始输出并裁剪交付内容。 [派发输入与失败结算](app/execution.md#领取与派发) · [Runtime 对账](amadeusd/execution.md#持久执行与连接恢复) · [交付快照预算](amadeusd/workspace.md#执行与快照)
 
@@ -37,7 +37,6 @@ Runtime 与适配器如何使用句柄与运行时实例，见 [适配器身份�
 | `event` | Runtime → `amadeusd` | `execution/instanceId/commandId/seq/occurredAt/kind` 和对应载荷；见下文 |
 | `result` | 执行账本及对账响应 | 同样的关联、序号与时间，`state`，可选 `output/failure/usage/handle/stop/delivery/sessionNotCreated` |
 | `LocalResultReady` | Runtime → `amadeusd` | `CommandID`，`Frame.ID` 标识所引用的待处理记录。见 [最终结果通知](#最终结果通知) |
-| `ack` | `amadeusd` → Runtime | `nodeId/messageId`，确认已提交的执行回执、事件、项目目录或工作区准备结果及对账响应 |
 | `reconcile.request` | `amadeusd` → Runtime | `nodeId/requestId/known[]`；每项含 `execution/instanceId?/lastSeq` |
 | `reconcile.response` | Runtime → `amadeusd` | `nodeId/requestId/observations[]`；每项含上述游标、`state` 和可选 `result/handle` |
 | `agent.post.request` | Runtime → `amadeusd` | `requestId/commandId/execution/instanceId/body`，原活动作用域内已经持久接受的主动发帖操作 |
@@ -90,20 +89,20 @@ Runtime 与适配器如何使用句柄与运行时实例，见 [适配器身份�
 | 同一 commandId、不同请求 | 拒绝身份冲突，不覆盖先前执行；重试业务尝试使用新的 Run 和命令 |
 | 引擎可能已接受但回执丢失 | 保留 unknown/待确认并对账；恢复传输不等于允许重新执行命令 |
 | 旧 activity/instance 的取消迟到 | 只查询或处理原目标，不能取消新活动或新实例 |
-| 运行中的链路任一端退出 | 服务进入关闭流程，已保存且未确认的事实保留在账本 |
-| 服务再次启动并登记本机执行端 | 重发待确认的消息和待处理的结果通知，已入账且仍不确定的执行等待核实。应用侧在派发启动前用共享命令账本识别未接纳的 Run |
-| 取消回执或确认丢失 | 沿用原取消命令身份，补传原目标的证据 |
+| 运行中的链路任一端退出 | 服务进入关闭流程，已保存且尚未完成接收事务的事实保留在待传队列 |
+| 服务再次启动并登记本机执行端 | 重发待传消息和待处理的结果通知，已入账且仍不确定的执行等待核实。应用侧在派发启动前用共享命令账本识别未接纳的 Run |
+| 取消回执尚未接收 | 沿用原取消命令身份，补传原目标的证据 |
 | 对账没有相关记录 | 返回 unknown，响应本身不提供未接纳的证明 |
 | 对账返回终态 | 必须附可校验的原 result，关联、状态和序号与快照一致，沿用执行事实校验和去重逻辑 |
 | 恢复历史缺失、工作环境不匹配或能力不支持 | 明确拒绝；新建会话需要独立决定，不能冒充原生恢复 |
 
-正常关闭时暂时保留链路以处理已经保存的事实。重新启动时建立新链路，从共享库补传待确认的消息和待处理的结果通知。 [服务退出顺序](amadeusd/execution.md#服务退出) · [恢复 Work 状态](app/execution.md#断连与对账)
+正常关闭时暂时保留链路以处理已经保存的事实。重新启动时建立新链路，从共享库补传尚待处理的消息和结果通知。 [服务退出顺序](amadeusd/execution.md#服务退出) · [恢复 Work 状态](app/execution.md#断连与对账)
 
 对账的非终态为 `unknown/queued/running`。`running` 和包含已知序号的观察都需要标明实例。对账响应覆盖请求中的活动，并额外回报本机未确认的活动。`amadeusd` 将缺少响应的条目保留为待对账。跨进程的幂等性依赖持久的命令与事实记录。
 
 requestId 关联当前连接发出的查询轮次。接收端仅用当前连接已发出、且不早于已应用轮次的响应更新非终态。同轮分帧响应均可应用，已收到较新轮次后忽略旧轮次的动态状态。
 
-旧响应仍可补齐原生 `handle` 或回传原 Result，经相同事实事务校验、去重和保存后才 ack。句柄的原生身份和 `metadata` 不可变。快照与内嵌 Result 各自携带句柄时，两者必须完全相同。`queued` 要求当前进程仍持有该活动，且记录仍在打开会话前的 `admitted` 阶段。从重启前恢复的活动若仍无终态，以及查无记录的活动，均返回 `unknown`。 [Runtime 如何得出观察状态](amadeusd/execution.md#持久执行与连接恢复) · [更新 Work 与 Run](app/execution.md#断连与对账)
+旧响应仍可补齐原生 `handle` 或回传原 Result，在同一事务中完成校验、去重、保存及出队。句柄的原生身份和 `metadata` 不可变。快照与内嵌 Result 各自携带句柄时，两者必须完全相同。`queued` 要求当前进程仍持有该活动，且记录仍在打开会话前的 `admitted` 阶段。从重启前恢复的活动若仍无终态，以及查无记录的活动，均返回 `unknown`。 [Runtime 如何得出观察状态](amadeusd/execution.md#持久执行与连接恢复) · [更新 Work 与 Run](app/execution.md#断连与对账)
 
 ### 最终结果通知
 
@@ -111,13 +110,13 @@ Runtime 将最终 `Result` 写入命令账本，并在同一事务中写入指�
 
 ### 项目目录准备
 
-`amadeusd` 发送 `project.prepare` 时，`directory` 是用户选择的本机绝对路径。结果回显命令、执行端和项目身份，ready 提供规范路径及 Git 类型。准备消息独立于引擎执行。重启恢复时沿用原 commandId 和结果消息 ID，`amadeusd` 持久确认后移除待传消息。[项目目录准备请求](app/project-node-binding.md#项目目录准备) · [Runtime 目录准备](amadeusd/workspace.md#项目目录准备)
+`amadeusd` 发送 `project.prepare` 时，`directory` 是用户选择的本机绝对路径。结果回显命令、执行端和项目身份，ready 提供规范路径及 Git 类型。准备消息独立于引擎执行。重启恢复时沿用原 commandId 和结果消息 ID，`amadeusd` 在保存结果的事务中移除待传消息。[项目目录准备请求](app/project-node-binding.md#项目目录准备) · [Runtime 目录准备](amadeusd/workspace.md#项目目录准备)
 
 ### 工作区准备
 
 `workspace.prepare` 在已准备的项目目录创建或核实 Thread 工作区。workspaceId 关联资源，commandId 关联单次尝试。准备 Thread 工作区时，threadId 随命令提供，普通目录以它命名。准备命令和结果各自独立于模型执行，结果没有实例或事件序号。ready 表示 Runtime 已创建或核实相应 Git worktree 或普通目录，failed 提供失败原因。
 
-服务重启后沿用原准备命令，已有结果保持原消息 ID 和内容。`amadeusd` 持久接受结果后发送 ack，Runtime 可据此移除待传消息。明确失败后可用新 commandId 重试，沿用原 workspaceId。
+服务重启后沿用原准备命令，已有结果保持原消息 ID 和内容。`amadeusd` 在持久接受结果的事务中移除待传消息。明确失败后可用新 commandId 重试，沿用原 workspaceId。
 
 路径、资源状态和恢复见 [Runtime 工作区准备](amadeusd/workspace.md#资源与准备命令)，命令派发、结果核对和重试见 [Thread 工作区准备状态](app/workspace.md#请求与结果)。
 
@@ -125,11 +124,11 @@ Runtime 将最终 `Result` 写入命令账本，并在同一事务中写入指�
 
 `agent.post.request` 表示 Runtime 已在原活动作用域内持久接纳操作。请求可晚于该活动的终态或对账响应到达，始终指向原命令、Execution 和实例。同一节点重投同一 requestId 时保留原身份和正文。
 
-`agent.post.result` 回显 requestId、commandId、Execution 和 instanceId，携带成功的 postId 或拒绝原因。它证明 `amadeusd` 已持久保存该操作的决定。重复请求沿用原决定，完整匹配的结果由 Runtime 持久保存后才结束该请求的重传。普通 ack 不结算发帖请求。
+`agent.post.result` 回显 requestId、commandId、Execution 和 instanceId，携带成功的 postId 或拒绝原因。它证明 `amadeusd` 已持久保存该操作的决定。重复请求沿用原决定。Runtime 核对结果的身份关联，在同一事务保存决定并删除待传请求，随后结束重传。
 
 发帖凭据的校验、持久接纳与重传见 [Runtime 活动发帖](amadeusd/agent-post.md#发布与重放)，原派发核对与决定落库见 [Agent 发帖的发布规则](app/thread-posts.md#agent-发帖)。
 
-## 6. 派发与事实确认示例
+## 6. 派发与事实落盘示例
 
 [`flow.json`](../../packages/protocol/testdata/flow.json) 提供 JSON 编解码样例。本机处理回执、事件和最终结果的流程如下。
 
@@ -146,9 +145,7 @@ sequenceDiagram
   E-->>N: 接受与活动开始证据
   N->>N: 持久保存回执和事件
   N-->>C: receipt / event
-  C->>C: 校验关联、去重并持久保存
-  C->>N: ack（原 messageId）
-  N->>N: 删除已确认的 outbox 消息
+  C->>C: 校验并去重，同事务应用事实及删除待传记录
   E-->>N: 终态证据
   N->>N: 保存终态检查点
   N->>N: 核实清理并采集交付

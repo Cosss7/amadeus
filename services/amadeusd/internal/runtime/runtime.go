@@ -147,11 +147,6 @@ func (r *Runtime) Handle(ctx context.Context, message p.Message) error {
 		return r.dispatch(ctx, *m)
 	case *p.Cancel:
 		return r.cancelCommand(*m)
-	case *p.Ack:
-		if m.NodeID != r.config.NodeID {
-			return fmt.Errorf("ack belongs to another node")
-		}
-		return r.journal.ack(m.MessageID)
 	case *p.ReconcileRequest:
 		return r.reconcile(*m)
 	case *p.AgentPostResult:

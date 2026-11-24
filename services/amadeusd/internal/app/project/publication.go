@@ -52,7 +52,7 @@ func releaseThreadOwner(ctx context.Context, tx *sql.Tx, threadID string) error 
 }
 
 // Native result, publication decision and spawned work share one transaction.
-// A database failure leaves the original result unacknowledged for redelivery.
+// A database failure leaves the original result pending for redelivery.
 func publishFinalResult(ctx context.Context, tx *sql.Tx, run *Run, initiatorID string) error {
 	if run.Result == nil || run.Result.State != p.Completed || run.FinalPostID != "" || run.PublicationFailure != nil || run.Failure != nil {
 		return nil

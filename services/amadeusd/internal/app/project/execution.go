@@ -319,7 +319,9 @@ func (s *Service) AcceptExecutionFact(ctx context.Context, nodeID, messageID str
 	if messageID == "" {
 		return problem("invalid_argument", "事实消息身份不能为空")
 	}
-	return s.change(ctx, func(tx *sql.Tx) error { return acceptExecutionFactTx(ctx, tx, nodeID, messageID, message) })
+	return s.acceptOutboxFact(ctx, messageID, func(tx *sql.Tx) error {
+		return acceptExecutionFactTx(ctx, tx, nodeID, messageID, message)
+	})
 }
 
 func acceptExecutionFactTx(ctx context.Context, tx *sql.Tx, nodeID, messageID string, message p.Message) error {

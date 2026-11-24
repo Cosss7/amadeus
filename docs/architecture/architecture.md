@@ -23,7 +23,7 @@ flowchart LR
 
 `amadeusd` 持有注册 Agent、项目、Thread/Post、参与者、逻辑 Session 和 Work。用户从已有本机目录建立项目。`amadeusd` 核对用户发帖时提交的显式提及目标，并解析 Agent 正文中的实际提及。有效提及随 Post 保存并排队，首次发起 Work 的事务还登记 Thread 工作区。Work 开工时，`amadeusd` 冻结本轮背景，通过进程内链路向 Runtime 发送含稳定命令、Run 和 Activity 身份的请求。Runtime 核对本机允许目录和工作区，用 Git worktree 或独立的 Thread 目录启动或恢复引擎会话。 [Thread 发帖与提及](app/thread-posts.md#thread-参与者与会话) · [Runtime](amadeusd/README.md)
 
-引擎提供原生句柄和执行观察。Runtime 将最终结果和待处理记录一起写入本机 SQLite。应用侧收到通知后读取原结果，在保存发布决定的事务中清除待处理记录。释放派发配额与 Thread 占用时，应用侧核对停止证据。Runtime 持久保存可靠停止证据后释放本机执行容量。 [本机存储](app.md#数据与事务) · [结果通知](execution-protocol.md#最终结果通知) · [派发与结算](app/execution.md)
+引擎提供原生句柄和执行观察。Runtime 将执行事实登记到本机 SQLite 的待传队列。应用侧保存普通事实和更新业务状态时，在同一事务中移除对应的待传记录。Runtime 将最终结果和待处理记录一起写入本机 SQLite。应用侧收到通知后读取原结果，在保存发布决定的事务中清除待处理记录。释放派发配额与 Thread 占用时，应用侧核对停止证据。Runtime 持久保存可靠停止证据后释放本机执行容量。 [本机存储](app.md#数据与事务) · [结果通知](execution-protocol.md#最终结果通知) · [派发与结算](app/execution.md)
 
 ## 按任务阅读
 
@@ -38,7 +38,7 @@ flowchart LR
 | 修改 Web 草稿、迟到响应、详情刷新或界面工作反馈 | [Web 协作状态](web.md) |
 | 修改本机启动、实例记录、配置交接或停止确认 | [本机 CLI 与实例管理](cli.md) |
 | 修改本机授权、工作区、运行实例、发帖工具或执行恢复 | [Runtime](amadeusd/README.md) |
-| 修改进程内消息、身份关联、确认或重启对账 | [执行协议](execution-protocol.md) |
+| 修改进程内消息、身份关联、落盘或重启对账 | [执行协议](execution-protocol.md) |
 | 修改 Runtime 与引擎之间的能力、会话操作或停止语义 | [引擎适配契约](engine-adapter-contract.md) |
 
 从任务涉及的状态所有者开始阅读。跨越组件时沿相关的契约链接继续，例如修改 Git 工作区准备读 Runtime 的工作区文档，只有准备消息或结果含义变化时才继续读执行协议。

@@ -36,13 +36,12 @@ func TestSlowReconciliationKeepsOutstandingRequestsUntilAnswered(t *testing.T) {
 }
 
 type recoveryWire struct {
-	t       *testing.T
-	ctx     context.Context
-	db      *sql.DB
-	link    *p.LocalLink
-	done    chan struct{}
-	err     error
-	queries []*p.ReconcileRequest
+	t    *testing.T
+	ctx  context.Context
+	db   *sql.DB
+	link *p.LocalLink
+	done chan struct{}
+	err  error
 }
 
 func testExecutionAPI(t *testing.T) (*API, *httptest.Server, *sql.DB) {
@@ -127,6 +126,33 @@ func (wire *recoveryWire) persistDispatch(dispatch *p.Dispatch) {
 	}
 }
 
+func (wire *recoveryWire) persistFact(id string, message p.Message) {
+	wire.t.Helper()
+	frame, err := p.Encode(id, message)
+	if err != nil {
+		wire.t.Fatal(err)
+	}
+	if _, err := wire.db.ExecContext(wire.ctx, "insert into outbox(id,frame) values(?,?)", id, frame); err != nil {
+		wire.t.Fatal(err)
+	}
+}
+
+func (wire *recoveryWire) publishFact(id string, message p.Message) {
+	wire.t.Helper()
+	wire.persistFact(id, message)
+	wire.send(id, message)
+	wire.awaitConsumed(id)
+}
+
+func (wire *recoveryWire) pending(id string) bool {
+	wire.t.Helper()
+	var pending bool
+	if err := wire.db.QueryRowContext(wire.ctx, "select exists(select 1 from outbox where id=?)", id).Scan(&pending); err != nil {
+		wire.t.Fatal(err)
+	}
+	return pending
+}
+
 func (wire *recoveryWire) persistResult(id string, result p.Result) {
 	wire.t.Helper()
 	body, err := json.Marshal(struct {
@@ -155,21 +181,19 @@ func (wire *recoveryWire) persistResult(id string, result p.Result) {
 func (wire *recoveryWire) notifyResult(id, commandID string) {
 	wire.t.Helper()
 	wire.send(id, p.LocalResultReady{CommandID: commandID})
+	wire.awaitConsumed(id)
+}
+
+func (wire *recoveryWire) awaitConsumed(id string) {
+	wire.t.Helper()
 	ticker := time.NewTicker(time.Millisecond)
 	defer ticker.Stop()
-	for {
-		var pending bool
-		if err := wire.db.QueryRowContext(wire.ctx, "select exists(select 1 from outbox where id=?)", id).Scan(&pending); err != nil {
-			wire.t.Fatal(err)
-		}
-		if !pending {
-			return
-		}
+	for wire.pending(id) {
 		select {
 		case <-wire.ctx.Done():
 			wire.t.Fatal(wire.ctx.Err())
 		case <-wire.done:
-			wire.t.Fatal("execution link closed before publishing result", wire.err)
+			wire.t.Fatal("execution link closed before consuming", id, wire.err)
 		case <-ticker.C:
 		}
 	}
@@ -195,30 +219,8 @@ func (wire *recoveryWire) readFrame() p.Frame {
 	return frame
 }
 
-func (wire *recoveryWire) ack(id string) {
-	wire.t.Helper()
-	for {
-		switch message := wire.read().(type) {
-		case *p.Ack:
-			if message.MessageID != id {
-				wire.t.Fatalf("ack=%s, want %s", message.MessageID, id)
-			}
-			return
-		case *p.ReconcileRequest:
-			wire.queries = append(wire.queries, message)
-		default:
-			wire.t.Fatalf("unexpected command while awaiting ack: %T", message)
-		}
-	}
-}
-
 func (wire *recoveryWire) query() *p.ReconcileRequest {
 	wire.t.Helper()
-	if len(wire.queries) > 0 {
-		query := wire.queries[0]
-		wire.queries = wire.queries[1:]
-		return query
-	}
 	message := wire.read()
 	query, ok := message.(*p.ReconcileRequest)
 	if !ok {
@@ -263,13 +265,10 @@ func TestConnectionRecoveryRejectsStaleSnapshotsAndReplaysCommittedResults(t *te
 		t.Fatal("admitted command lost its original Run", known)
 	}
 	handle := &p.SessionHandle{EngineID: "fake", SessionID: dispatch.Execution.SessionID, NativeID: "original-native"}
-	wire.send("accepted", p.Receipt{Execution: dispatch.Execution, CommandID: dispatch.CommandID, InstanceID: "instance", Admission: p.Accepted, Handle: handle})
-	wire.ack("accepted")
+	wire.publishFact("accepted", p.Receipt{Execution: dispatch.Execution, CommandID: dispatch.CommandID, InstanceID: "instance", Admission: p.Accepted, Handle: handle})
 	started := p.Event{Execution: dispatch.Execution, CommandID: dispatch.CommandID, InstanceID: "instance", Seq: 1, OccurredAt: time.Now().UTC(), Kind: p.ActivityStarted}
-	wire.send("started", started)
-	wire.ack("started")
-	wire.send("acceptance-unknown", p.Receipt{Execution: dispatch.Execution, CommandID: dispatch.CommandID, InstanceID: "instance", Admission: p.Unknown, Failure: &p.Failure{Code: "native_acceptance_unknown", Message: "acceptance reply was lost"}})
-	wire.ack("acceptance-unknown")
+	wire.publishFact("started", started)
+	wire.publishFact("acceptance-unknown", p.Receipt{Execution: dispatch.Execution, CommandID: dispatch.CommandID, InstanceID: "instance", Admission: p.Unknown, Failure: &p.Failure{Code: "native_acceptance_unknown", Message: "acceptance reply was lost"}})
 	oldQuery := wire.query()
 	wire.close()
 	wire = connect()
@@ -277,8 +276,7 @@ func TestConnectionRecoveryRejectsStaleSnapshotsAndReplaysCommittedResults(t *te
 	response := func(requestID string, value p.Observation) p.ReconcileResponse {
 		return p.ReconcileResponse{NodeID: LocalNodeID, RequestID: requestID, Observations: []p.Observation{value}}
 	}
-	wire.send("old-connection", response(oldQuery.RequestID, observation))
-	wire.ack("old-connection")
+	wire.publishFact("old-connection", response(oldQuery.RequestID, observation))
 	assertUnknown := func() {
 		t.Helper()
 		run, err := store.Run(ctx, dispatch.Execution.RunID)
@@ -290,14 +288,11 @@ func TestConnectionRecoveryRejectsStaleSnapshotsAndReplaysCommittedResults(t *te
 	firstQuery, laterQuery := wire.query(), wire.query()
 	unknown := observation
 	unknown.State = "unknown"
-	wire.send("current-unknown", response(laterQuery.RequestID, unknown))
-	wire.ack("current-unknown")
-	wire.send("earlier-round", response(firstQuery.RequestID, observation))
-	wire.ack("earlier-round")
+	wire.publishFact("current-unknown", response(laterQuery.RequestID, unknown))
+	wire.publishFact("earlier-round", response(firstQuery.RequestID, observation))
 	assertUnknown()
 	current := wire.query()
-	wire.send("current-running", response(current.RequestID, observation))
-	wire.ack("current-running")
+	wire.publishFact("current-running", response(current.RequestID, observation))
 	run, err := store.Run(ctx, dispatch.Execution.RunID)
 	if err != nil || run.State != "running" || run.NeedsReconcile {
 		t.Fatal("fresh running evidence did not restore the existing run", run, err)

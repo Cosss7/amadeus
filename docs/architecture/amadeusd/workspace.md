@@ -6,7 +6,7 @@
 
 收到 `project.prepare` 时，执行端先持久登记 `commandId`，再解析用户选择的绝对路径，并核对目录是否存在且落在 `execution.roots` 的范围内。同一真实目录最多绑定一个项目。Runtime 串行核对目录归属并保存成功绑定。如果目录本身包含 `.git`，执行端核实该目录是 Git 工作目录的根。其余目录按普通目录处理。 [本机目录授权](configuration.md#节点配置与授权)
 
-Runtime 在执行账本的 `runtime_project_directory` 保存实际目录绑定，在 `project_directory_command` 保存准备命令和结果。`project.prepared` 的成功结果提供规范路径和 Git 类型，失败结果提供原因。Runtime 同事务保存结果、成功绑定和待传消息。应用侧保存匹配结果后发送 ack，Runtime 据此清除待传消息。 [应用侧项目目录状态](../app/project-node-binding.md#项目目录准备) · [目录结果的身份与确认](../execution-protocol.md#项目目录准备) · [项目目录命令](../../../services/amadeusd/internal/runtime/project_directories.go) · [本机路径检查](../../../services/amadeusd/internal/workspace/project.go)
+Runtime 在执行账本的 `runtime_project_directory` 保存实际目录绑定，在 `project_directory_command` 保存准备命令和结果。`project.prepared` 的成功结果提供规范路径和 Git 类型，失败结果提供原因。Runtime 同事务保存结果、成功绑定和待传消息。应用侧在保存匹配结果的事务中清除对应待传消息。 [应用侧项目目录状态](../app/project-node-binding.md#项目目录准备) · [目录结果的身份与落盘](../execution-protocol.md#项目目录准备) · [项目目录命令](../../../services/amadeusd/internal/runtime/project_directories.go) · [本机路径检查](../../../services/amadeusd/internal/workspace/project.go)
 
 ## 资源与准备命令
 

@@ -27,7 +27,7 @@ CLI 通过 `/health` 确认本次启动的 Web 服务，Web 通过 `/api/state` 
 
 ## 项目目录准备
 
-`amadeusd` 在发送 `project.prepare` 前持久标记为 preparing，再按原项目、执行身份和命令核对 `project.prepared`。结果及其消息身份保存后才发送确认。重放原结果可补发确认。[目录准备协议](../execution-protocol.md#项目目录准备) · [项目目录事务](../../../services/amadeusd/internal/app/project/project_locations.go)
+`amadeusd` 在发送 `project.prepare` 前持久标记为 preparing，再按原项目、执行身份和命令核对 `project.prepared`。结果、消息身份和待传记录的移除同事务提交。重放原结果时按原消息身份核对并清除对应待传记录。[目录准备协议](../execution-protocol.md#项目目录准备) · [项目目录事务](../../../services/amadeusd/internal/app/project/project_locations.go)
 
 重试提交当前失败的 commandId。同一项目、执行身份和失败命令只创建一次后继尝试，重放返回当前尝试。修改目录配置会建立新尝试，仍为 queued 且尚未写入仓库路径的工作区改等新目录。已经准备的工作区继续使用原目录。目录就绪后，`amadeusd` 才能向 Runtime 发送关联的工作区准备命令。[Runtime 项目目录核对](../amadeusd/workspace.md#项目目录准备) · [Thread 工作区准备状态](workspace.md#请求与结果)
 

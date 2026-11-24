@@ -176,7 +176,7 @@ func (s *Service) AcceptProjectLocationResult(ctx context.Context, nodeID, messa
 	if err != nil {
 		return err
 	}
-	return s.change(ctx, func(tx *sql.Tx) error {
+	return s.acceptOutboxFact(ctx, messageID, func(tx *sql.Tx) error {
 		var body string
 		var oldResult, oldMessageID sql.NullString
 		err := tx.QueryRowContext(ctx, `select body,result,result_message_id from project_directory_attempt
