@@ -1,5 +1,6 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { APIError, type ProjectLocation, type ProjectView, type StateView, type WorkspaceAPI } from './api.ts';
+import { useCallback, useRef, useState, type FormEvent } from 'react';
+import type { ProjectLocation, ProjectView, StateView, WorkspaceAPI } from './api.ts';
+import { usePollingSnapshot } from './use-polling-snapshot.ts';
 
 const errorMessage = (error: unknown) => (error instanceof Error ? error.message : String(error));
 const localLocation = (path: string) => ({ path: path.trim(), useExistingRepository: true });
@@ -22,15 +23,7 @@ function DirectoryField({ id, path, onChange }: { id: string; path: string; onCh
   );
 }
 
-export function ProjectForm({
-  api,
-  nodeId,
-  onCreated,
-}: {
-  api: WorkspaceAPI;
-  nodeId: string;
-  onCreated: (project: ProjectView) => void;
-}) {
+export function ProjectForm({ api, nodeId, onCreated }: { api: WorkspaceAPI; nodeId: string; onCreated: () => void }) {
   const [name, setName] = useState('');
   const [path, setPath] = useState('');
   const [saving, setSaving] = useState(false);
@@ -47,7 +40,7 @@ export function ProjectForm({
     setNotice('');
     try {
       const project = await api.createProject({ name: name.trim(), location: { nodeId, ...localLocation(path) } });
-      onCreated(project);
+      onCreated();
       setName('');
       setPath('');
       setNotice(`已创建 ${project.name}`);
@@ -102,7 +95,7 @@ function ProjectLocationForm({
   projectId: string;
   nodeId: string;
   location: ProjectLocation | undefined;
-  onChanged: (location: ProjectLocation) => void;
+  onChanged: () => Promise<boolean>;
 }) {
   const [edited, setEdited] = useState<string | null>(null);
   const [pending, setPending] = useState<'save' | 'retry' | null>(null);
@@ -117,12 +110,12 @@ function ProjectLocationForm({
     setPending(action);
     setError('');
     try {
-      const updated =
-        action === 'retry' && location
-          ? await api.retryProjectLocation(projectId, nodeId, location.commandId)
-          : await api.saveProjectLocation(projectId, nodeId, localLocation(path));
-      onChanged(updated);
-      setEdited(null);
+      if (action === 'retry' && location) {
+        await api.retryProjectLocation(projectId, nodeId, location.commandId);
+      } else {
+        await api.saveProjectLocation(projectId, nodeId, localLocation(path));
+      }
+      if (await onChanged()) setEdited(null);
     } catch (cause) {
       setError(errorMessage(cause));
     } finally {
@@ -186,68 +179,18 @@ function ProjectLocationForm({
 }
 
 function ProjectDirectory({ api, project, nodeId }: { api: WorkspaceAPI; project: ProjectView; nodeId: string }) {
-  const [location, setLocation] = useState<ProjectLocation | null | undefined>(undefined);
-  const [error, setError] = useState('');
-  const revision = useRef(0);
   const projectId = project.id;
-
-  useEffect(() => {
-    let active = true;
-    let controller: AbortController | null = null;
-    const load = async () => {
-      if (controller) return;
-      const startedAt = revision.current;
-      controller = new AbortController();
-      try {
-        const next = await api.projectLocations(
-          projectId,
-          AbortSignal.any([controller.signal, AbortSignal.timeout(10_000)]),
-        );
-        if (active && startedAt === revision.current) {
-          setLocation(next.find((item) => item.nodeId === nodeId) ?? null);
-          setError('');
-        }
-      } catch (cause) {
-        if (active && startedAt === revision.current) {
-          if (cause instanceof APIError && cause.status === 404) setLocation(undefined);
-          setError(errorMessage(cause));
-        }
-      } finally {
-        controller = null;
-      }
-    };
-    void load();
-    const timer = setInterval(() => void load(), 2000);
-    return () => {
-      active = false;
-      clearInterval(timer);
-      controller?.abort();
-    };
-  }, [api, nodeId, projectId]);
-
-  const locationChanged = (updated: ProjectLocation) => {
-    revision.current++;
-    setLocation((current) => {
-      const stage = { queued: 0, preparing: 1, ready: 2, failed: 2 };
-      // A poll may observe later preparation progress before the write response arrives.
-      if (current?.commandId === updated.commandId && stage[current.state] >= stage[updated.state]) return current;
-      return updated;
-    });
-  };
+  const read = useCallback((signal: AbortSignal) => api.projectLocations(projectId, signal), [api, projectId]);
+  const { snapshot: locations, error, refresh } = usePollingSnapshot(read, true);
+  const location = locations?.find((item) => item.nodeId === nodeId);
 
   return (
     <section className="project-settings" id="project-locations" aria-labelledby="project-locations-heading">
       <h2 id="project-locations-heading">{project.name}的工作目录</h2>
-      {location === undefined ? (
+      {locations === null ? (
         !error && <p role="status">正在读取工作目录…</p>
       ) : (
-        <ProjectLocationForm
-          api={api}
-          projectId={projectId}
-          nodeId={nodeId}
-          location={location ?? undefined}
-          onChanged={locationChanged}
-        />
+        <ProjectLocationForm api={api} projectId={projectId} nodeId={nodeId} location={location} onChanged={refresh} />
       )}
       {error && (
         <p className="error" role="alert">

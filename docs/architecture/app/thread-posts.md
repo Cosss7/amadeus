@@ -24,7 +24,7 @@ Post 保存发布时的提及目标。详情中的 `Post.work` 从 Work 权威�
 
 用户回复按 Thread、当前用户 ID 和 clientId 去重，比较原正文及提及目标的类型和 ID。原样重放返回原 Post 和当前 Work 状态。正文或提及目标变更会返回冲突。新的 clientId 表示新的发布操作。
 
-Post 要求有效的非空 UTF-8 正文，用户正文中的 @ 是普通文本。成功发布后保留原正文，分配 Thread 内 Post 序号和全局发布顺序。HTTP 响应返回 Post 及其关联的可选 Work，Web 按 Post ID 合并更新。[Post 发布事务](../../../services/amadeusd/internal/app/project/thread.go) · [Web 发帖响应合并](../web.md#详情刷新与写入响应)
+Post 要求有效的非空 UTF-8 正文，用户正文中的 @ 是普通文本。成功发布后保留原正文，分配 Thread 内 Post 序号和全局发布顺序。HTTP 响应返回 Post 及其关联的可选 Work，Web 在提交成功后重新读取权威详情。[Post 发布事务](../../../services/amadeusd/internal/app/project/thread.go) · [Web 写后刷新](../web.md#详情刷新与写入响应)
 
 ## Thread 参与者与会话
 

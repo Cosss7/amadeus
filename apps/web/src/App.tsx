@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import type { AgentView, EngineView, ProjectView, StateView, WorkspaceAPI } from './api.ts';
+import type { AgentView, EngineView, WorkspaceAPI } from './api.ts';
 import { ProjectForm, Projects } from './Projects.tsx';
 import { ThreadPages } from './Threads.tsx';
 import { currentRoute, type Route } from './thread-route.ts';
+import { usePollingSnapshot } from './use-polling-snapshot.ts';
 
 const errorMessage = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
@@ -23,7 +24,7 @@ function AgentForm({
   api: WorkspaceAPI;
   engines: EngineView[];
   nodeId: string;
-  onCreated: (agent: AgentView) => void;
+  onCreated: () => void;
 }) {
   const initialEngine = engines.find((engine) => engine.id === 'dsh') ?? engines[0];
   const [engineId, setEngineId] = useState(initialEngine?.id ?? '');
@@ -61,7 +62,7 @@ function AgentForm({
         ...(model.trim() ? { model: model.trim() } : {}),
         ...(Object.keys(options).length ? { options } : {}),
       });
-      onCreated(agent);
+      onCreated();
       setName('');
       setModel('');
       setReasoningEffort('');
@@ -213,9 +214,8 @@ function Agents({ agents, engines }: { agents: AgentView[]; engines: EngineView[
 
 export function App({ api }: { api: WorkspaceAPI }) {
   const [route, setRoute] = useState<Route>(currentRoute);
-  const [directory, setDirectory] = useState<StateView | null>(null);
-  const [connectionError, setConnectionError] = useState('');
-  const revision = useRef(0);
+  const { snapshot: directory, error: connectionError, refresh } = usePollingSnapshot(api.state);
+  const directoryChanged = () => void refresh();
 
   useEffect(() => {
     const changePage = () => setRoute(currentRoute());
@@ -223,56 +223,6 @@ export function App({ api }: { api: WorkspaceAPI }) {
     return () => window.removeEventListener('hashchange', changePage);
   }, []);
 
-  useEffect(() => {
-    let active = true;
-    let loading = false;
-    let controller: AbortController | undefined;
-    const load = async () => {
-      if (loading) return;
-      loading = true;
-      const startedAtRevision = revision.current;
-      const requestController = new AbortController();
-      controller = requestController;
-      const timeout = setTimeout(() => requestController.abort(), 10_000);
-      try {
-        const state = await api.state(requestController.signal);
-        if (active && startedAtRevision === revision.current) {
-          setDirectory(state);
-          setConnectionError('');
-        }
-      } catch (cause) {
-        if (active && startedAtRevision === revision.current) setConnectionError(errorMessage(cause));
-      } finally {
-        clearTimeout(timeout);
-        requestController.abort();
-        loading = false;
-      }
-    };
-    void load();
-    const timer = setInterval(() => void load(), 2000);
-    return () => {
-      active = false;
-      clearInterval(timer);
-      controller?.abort();
-    };
-  }, [api]);
-
-  const agentCreated = (agent: AgentView) => {
-    revision.current++;
-    setDirectory(
-      (current) => current && { ...current, agents: [...current.agents.filter((item) => item.id !== agent.id), agent] },
-    );
-  };
-  const projectCreated = (project: ProjectView) => {
-    revision.current++;
-    setDirectory(
-      (current) =>
-        current && {
-          ...current,
-          projects: [...current.projects.filter((item) => item.id !== project.id), project],
-        },
-    );
-  };
   const settingsPage = route.kind === 'projects' || route.kind === 'agents' ? route.kind : null;
   const threadSection = route.kind === 'threads' || route.kind === 'newThread' || route.kind === 'thread';
 
@@ -318,13 +268,13 @@ export function App({ api }: { api: WorkspaceAPI }) {
                   )}
                 </section>
                 {settingsPage === 'projects' ? (
-                  <ProjectForm api={api} nodeId={directory.defaultNodeId} onCreated={projectCreated} />
+                  <ProjectForm api={api} nodeId={directory.defaultNodeId} onCreated={directoryChanged} />
                 ) : (
                   <AgentForm
                     api={api}
                     engines={directory.engines}
                     nodeId={directory.defaultNodeId}
-                    onCreated={agentCreated}
+                    onCreated={directoryChanged}
                   />
                 )}
               </div>

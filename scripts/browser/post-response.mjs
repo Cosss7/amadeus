@@ -41,6 +41,16 @@ export async function postResponseRegression({
             await new Promise(resolve => gate.releasePost = () => { gate.holdReads = true; resolve(); });
             return new Response(text, { status: response.status, headers: response.headers });
           }
+          if (url.pathname === ${JSON.stringify(threadPath)} && gate.holdOldRead) {
+            gate.holdOldRead = false;
+            const old = await response.json();
+            old.posts = old.posts.map(post => post.id === gate.post.id ? gate.post : post);
+            await new Promise(resolve => {
+              init.signal.addEventListener('abort', () => { gate.oldReadCancelled = true; }, { once: true });
+              gate.releaseOldRead = resolve;
+            });
+            return new Response(JSON.stringify(old), { status: response.status, headers: response.headers });
+          }
           if (url.pathname === ${JSON.stringify(threadPath)} && gate.holdReads) {
             const text = await response.text();
             gate.readRequests++;
@@ -86,6 +96,10 @@ export async function postResponseRegression({
     );
     const before = await evaluate(`document.querySelector(${JSON.stringify(selector)}).innerText`);
     await screenshot(name + '-before-old-response');
+    if (name === 'completed') {
+      await evaluate(`window.__regression.holdOldRead = true`);
+      await wait(() => evaluate(`Boolean(window.__regression.releaseOldRead)`), 'older detail read held');
+    }
     await evaluate(`window.__regression.releasePost()`);
     await wait(
       () =>
@@ -94,6 +108,10 @@ export async function postResponseRegression({
         ),
       name + ' response applied with refresh blocked',
     );
+    if (name === 'completed') {
+      assert.equal(await evaluate(`window.__regression.oldReadCancelled`), true);
+      await evaluate(`window.__regression.releaseOldRead()`);
+    }
     await evaluate(`new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))`);
     const after = await evaluate(`document.querySelector(${JSON.stringify(selector)}).innerText`);
     await screenshot(name + '-after-old-response');

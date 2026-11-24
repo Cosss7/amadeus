@@ -1,18 +1,17 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { useCallback, useRef, useState, type FormEvent } from 'react';
 import Markdown from 'react-markdown';
 import {
-  APIError,
   type AgentView,
   type PostView,
   type ProjectView,
   type ThreadDetail,
-  type ThreadSummary,
   type WorkspaceAPI,
   type WorkspaceView,
   type WorkView,
 } from './api.ts';
 import { PostComposerField, type PostContent } from './PostComposerField.tsx';
 import { currentRoute, threadURL, type Route } from './thread-route.ts';
+import { usePollingSnapshot } from './use-polling-snapshot.ts';
 
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
 const formatTime = (value: string) =>
@@ -39,25 +38,6 @@ function editDraft<T extends PostDraft>(current: T, content: Partial<T>): T {
 function mentionInput(draft: PostDraft) {
   const mention = draft.mention;
   return mention ? { kind: mention.kind, id: mention.id } : undefined;
-}
-
-function newerWorkspace(current: WorkspaceView, incoming: WorkspaceView, retriedCommandId?: string) {
-  // amadeusd 使用 UTC RFC3339Nano；补齐小数位，保留同一毫秒内的状态顺序。
-  const updatedAt = (workspace: WorkspaceView) =>
-    workspace.updatedAt.replace(
-      /(?:\.(\d+))?Z$/,
-      (_match, fraction: string | undefined) => `.${(fraction ?? '').padEnd(9, '0')}Z`,
-    );
-  if (current.commandId !== incoming.commandId) {
-    if (current.commandId === retriedCommandId) return incoming;
-    if (incoming.commandId === retriedCommandId) return current;
-    return updatedAt(incoming) > updatedAt(current) ? incoming : current;
-  }
-  const stage = { queued: 0, preparing: 1, ready: 2, failed: 2 };
-  if (stage[incoming.state] !== stage[current.state])
-    return stage[incoming.state] > stage[current.state] ? incoming : current;
-  // Directory preparation can fail or be retried independently of the workspace.
-  return updatedAt(incoming) >= updatedAt(current) ? incoming : current;
 }
 
 function WorkspaceFeedback({
@@ -213,40 +193,7 @@ function WorkFeedback({
 }
 
 function ThreadList({ api }: { api: WorkspaceAPI }) {
-  const [threads, setThreads] = useState<ThreadSummary[] | null>(null);
-  const [error, setError] = useState('');
-  useEffect(() => {
-    let active = true;
-    let loading = false;
-    let controller: AbortController | undefined;
-    const load = async () => {
-      if (loading) return;
-      loading = true;
-      const requestController = new AbortController();
-      controller = requestController;
-      const timeout = setTimeout(() => requestController.abort(), 10_000);
-      try {
-        const next = await api.threads(requestController.signal);
-        if (active) {
-          setThreads(next);
-          setError('');
-        }
-      } catch (cause) {
-        if (active) setError(message(cause));
-      } finally {
-        clearTimeout(timeout);
-        requestController.abort();
-        loading = false;
-      }
-    };
-    void load();
-    const timer = setInterval(() => void load(), 2000);
-    return () => {
-      active = false;
-      clearInterval(timer);
-      controller?.abort();
-    };
-  }, [api]);
+  const { snapshot: threads, error } = usePollingSnapshot(api.threads);
 
   return (
     <div className="thread-container">
@@ -407,61 +354,9 @@ function ThreadPage({
   draft: PostDraft;
   updateDraft: UpdateDraft;
 }) {
-  const [detail, setDetail] = useState<ThreadDetail | null>(null);
-  const [error, setError] = useState('');
-  const revision = useRef(0);
-  const active = useRef(false);
+  const read = useCallback((signal: AbortSignal) => api.thread(id, signal), [api, id]);
+  const { snapshot: detail, error, refresh } = usePollingSnapshot(read, true);
   const submitting = useRef(false);
-  const refresh = useRef<() => void>(() => {});
-  useEffect(() => {
-    let alive = true;
-    active.current = true;
-    let loading = false;
-    let controller: AbortController | undefined;
-    let latestRequest = 0;
-    const load = async (force = false) => {
-      if (loading && !force) return;
-      if (force) controller?.abort();
-      loading = true;
-      const request = ++latestRequest;
-      const startedAtRevision = revision.current;
-      const requestController = new AbortController();
-      controller = requestController;
-      const timeout = setTimeout(() => requestController.abort(), 10_000);
-      try {
-        const next = await api.thread(id, requestController.signal);
-        if (alive && request === latestRequest && startedAtRevision === revision.current) {
-          setDetail((current) => ({
-            ...next,
-            workspaces: (next.workspaces ?? []).map((incoming) => {
-              const previous = current?.workspaces?.find((item) => item.nodeId === incoming.nodeId);
-              return previous ? newerWorkspace(previous, incoming) : incoming;
-            }),
-          }));
-          setError('');
-        }
-      } catch (cause) {
-        if (alive && request === latestRequest && startedAtRevision === revision.current) {
-          if (cause instanceof APIError && cause.status === 404) setDetail(null);
-          setError(message(cause));
-        }
-      } finally {
-        clearTimeout(timeout);
-        requestController.abort();
-        if (request === latestRequest) loading = false;
-      }
-    };
-    refresh.current = () => void load(true);
-    void load();
-    const timer = setInterval(() => void load(), 2000);
-    return () => {
-      alive = false;
-      active.current = false;
-      refresh.current = () => {};
-      clearInterval(timer);
-      controller?.abort();
-    };
-  }, [api, id]);
 
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -475,20 +370,8 @@ function ThreadPage({
     const submittedVersion = draft.version;
     updateDraft((current) => ({ ...current, clientId, pending: true, error: '' }));
     try {
-      const post = await api.createPost(id, clientId, draft.body, mentionInput(draft));
-      if (active.current) {
-        revision.current++;
-        setDetail(
-          (current) =>
-            current && {
-              ...current,
-              posts: current.posts.some((item) => item.id === post.id)
-                ? current.posts
-                : [...current.posts, post].sort((left, right) => left.sequence - right.sequence),
-            },
-        );
-        refresh.current();
-      }
+      await api.createPost(id, clientId, draft.body, mentionInput(draft));
+      void refresh();
       updateDraft((current) =>
         current.version === submittedVersion
           ? { ...emptyDraft, version: current.version + 1 }
@@ -506,52 +389,21 @@ function ThreadPage({
   };
 
   const retryWorkspace = async (nodeId: string, commandId: string) => {
-    const workspace = await api.retryWorkspace(id, nodeId, commandId);
-    if (active.current) {
-      revision.current++;
-      setDetail((current) =>
-        current?.workspaces
-          ? {
-              ...current,
-              workspaces: current.workspaces.map((item) =>
-                item.nodeId === workspace.nodeId ? newerWorkspace(item, workspace, commandId) : item,
-              ),
-            }
-          : current,
-      );
-      refresh.current();
-    }
+    await api.retryWorkspace(id, nodeId, commandId);
+    await refresh();
   };
 
   const changeWork = async (workId: string, action: 'cancel' | 'stop') => {
     try {
-      const work = await (action === 'cancel' ? api.cancelWork : api.stopWork)(id, workId);
-      if (active.current) {
-        revision.current++;
-        setDetail((current) =>
-          current?.thread.id === work.threadId
-            ? {
-                ...current,
-                posts: current.posts.map((post) => {
-                  if (post.work?.id !== work.id) return post;
-                  if (post.work.state === 'completed' && work.state !== 'completed') return post;
-                  if (
-                    work.state === 'stopping' &&
-                    (post.work.state === 'cancelled' || (post.work.state === 'failed' && post.work.stopId))
-                  )
-                    return post;
-                  return { ...post, work };
-                }),
-              }
-            : current,
-        );
-      }
-    } finally {
-      if (active.current) refresh.current();
+      await (action === 'cancel' ? api.cancelWork : api.stopWork)(id, workId);
+    } catch (cause) {
+      void refresh();
+      throw cause;
     }
+    await refresh();
   };
-
   const workspaces = detail?.workspaces ?? [];
+
   return (
     <div className="thread-container">
       <a className="back-link" href="#threads">
