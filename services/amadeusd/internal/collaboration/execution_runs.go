@@ -38,6 +38,10 @@ func (a *API) detachNodeExecution(peer *executionPeer) {
 func (a *API) dispatchRuns(ctx context.Context, peer *executionPeer) error {
 	unlock := a.hub.lockNodeExecution(peer.registration.NodeID)
 	defer unlock()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	storeCtx := context.WithoutCancel(ctx)
 	a.hub.mu.Lock()
 	current := a.hub.peers[peer.registration.NodeID] == peer && a.hub.nodes[peer.registration.NodeID].Online
 	onlineNodes := make([]string, 0, len(a.hub.peers))
@@ -53,7 +57,7 @@ func (a *API) dispatchRuns(ctx context.Context, peer *executionPeer) error {
 	if err := a.dispatchStops(ctx, peer); err != nil {
 		return err
 	}
-	pending, err := a.projects.PendingRuns(ctx, peer.registration.NodeID)
+	pending, err := a.projects.PendingRuns(storeCtx, peer.registration.NodeID)
 	if err != nil {
 		return err
 	}
@@ -70,7 +74,10 @@ func (a *API) dispatchRuns(ctx context.Context, peer *executionPeer) error {
 		}
 	}
 	for range peer.registration.MaxConcurrent {
-		run, err := a.projects.ClaimNextRun(ctx, peer.registration, onlineNodes...)
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		run, err := a.projects.ClaimNextRun(storeCtx, peer.registration, onlineNodes...)
 		if err != nil {
 			return err
 		}
@@ -148,7 +155,8 @@ func (a *API) acceptReconciliation(ctx context.Context, peer *executionPeer, mes
 }
 
 func (a *API) dispatchStops(ctx context.Context, peer *executionPeer) error {
-	requests, err := a.projects.PendingStops(ctx, peer.registration.NodeID)
+	storeCtx := context.WithoutCancel(ctx)
+	requests, err := a.projects.PendingStops(storeCtx, peer.registration.NodeID)
 	if err != nil {
 		return err
 	}
@@ -159,7 +167,7 @@ func (a *API) dispatchStops(ctx context.Context, peer *executionPeer) error {
 		if !last.IsZero() && time.Since(last) < time.Second {
 			continue
 		}
-		ready, err := a.projects.MarkStopDispatched(ctx, request.ID)
+		ready, err := a.projects.MarkStopDispatched(storeCtx, request.ID)
 		if err != nil {
 			return err
 		}
@@ -176,7 +184,10 @@ func (a *API) dispatchStops(ctx context.Context, peer *executionPeer) error {
 }
 
 func (a *API) sendRun(ctx context.Context, peer *executionPeer, run project.Run) error {
-	ready, err := a.projects.MarkRunDispatched(ctx, run.ID)
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	ready, err := a.projects.MarkRunDispatched(context.WithoutCancel(ctx), run.ID)
 	if err != nil || !ready {
 		return err
 	}

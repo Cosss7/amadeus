@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http/httptest"
+	"path/filepath"
 	"testing"
 	"testing/fstest"
 	"time"
@@ -41,7 +42,7 @@ type recoveryWire struct {
 
 func testExecutionAPI(t *testing.T) (*API, *httptest.Server) {
 	t.Helper()
-	api, err := OpenLocal(t.Context(), ":memory:")
+	api, err := OpenLocal(t.Context(), filepath.Join(t.TempDir(), "projects.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -165,6 +165,9 @@ func (a *API) receiveExecution(ctx context.Context, peer *executionPeer, frame p
 }
 
 func writeExecution(ctx context.Context, link p.Link, id string, message p.Message) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	data, err := p.Encode(id, message)
 	if err != nil {
 		return err
@@ -177,13 +180,16 @@ func writeExecution(ctx context.Context, link p.Link, id string, message p.Messa
 func (a *API) dispatchRequests(ctx context.Context, peer *executionPeer) error {
 	ticker := time.NewTicker(250 * time.Millisecond)
 	defer ticker.Stop()
+	// Stop starting dispatch work when the link closes. Let an in-flight
+	// SQLite operation finish before the service releases the store.
+	storeCtx := context.WithoutCancel(ctx)
 	sent := map[string]time.Time{}
-	for {
+	for ctx.Err() == nil {
 		a.hub.mu.Lock()
 		current := a.hub.peers[peer.registration.NodeID] == peer && a.hub.nodes[peer.registration.NodeID].Online
 		a.hub.mu.Unlock()
 		if current {
-			locations, err := a.projects.PendingProjectLocations(ctx, peer.registration.NodeID)
+			locations, err := a.projects.PendingProjectLocations(storeCtx, peer.registration.NodeID)
 			if err != nil {
 				return err
 			}
@@ -194,7 +200,7 @@ func (a *API) dispatchRequests(ctx context.Context, peer *executionPeer) error {
 				if !last.IsZero() && time.Since(last) < 5*time.Second {
 					continue
 				}
-				ready, err := a.projects.MarkProjectLocationDispatched(ctx, request)
+				ready, err := a.projects.MarkProjectLocationDispatched(storeCtx, request)
 				if err != nil {
 					return err
 				}
@@ -206,7 +212,7 @@ func (a *API) dispatchRequests(ctx context.Context, peer *executionPeer) error {
 				}
 				pending[request.CommandID] = time.Now()
 			}
-			requests, err := a.projects.PendingWorkspaceRequests(ctx, peer.registration)
+			requests, err := a.projects.PendingWorkspaceRequests(storeCtx, peer.registration)
 			if err != nil {
 				return err
 			}
@@ -216,7 +222,7 @@ func (a *API) dispatchRequests(ctx context.Context, peer *executionPeer) error {
 				if !last.IsZero() && time.Since(last) < 5*time.Second {
 					continue
 				}
-				ready, err := a.projects.MarkWorkspaceDispatched(ctx, request)
+				ready, err := a.projects.MarkWorkspaceDispatched(storeCtx, request)
 				if err != nil {
 					return err
 				}
@@ -239,4 +245,5 @@ func (a *API) dispatchRequests(ctx context.Context, peer *executionPeer) error {
 		case <-ticker.C:
 		}
 	}
+	return ctx.Err()
 }
