@@ -21,14 +21,13 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version: stable
-          cache-dependency-path: |
-            services/amadeusd/go.sum
+          cache-dependency-path: go.sum
 
       - run: pnpm install --frozen-lockfile
 
       - name: Download Go dependencies
         run: |
-          go -C services/amadeusd mod download
+          go mod download
 
       # 安装后离线验证；真实模型验收必须显式开启，不进入 CI。
       - run: pnpm verify
@@ -39,7 +38,7 @@ jobs:
 
       - name: Go race checks
         run: |
-          go -C services/amadeusd test -race ./...
+          go test -race ./...
         env:
           GOPROXY: 'off'
           GOSUMDB: 'off'

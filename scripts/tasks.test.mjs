@@ -71,13 +71,12 @@ const realSentinels = {
   AMADEUS_OFFLINE_SENTINEL: 'ordinary-environment-preserved',
 };
 
-test('Go test tasks pass only offline engine settings into each controlled module', (t) => {
+test('Go test discovers nested packages under the offline environment', (t) => {
   const { write, run } = fixture(t);
-  for (const directory of ['packages/protocol', 'packages/startup', 'services/amadeusd']) {
-    write(directory + '/go.mod', 'module example.test/offline\n\ngo 1.24.0\n');
-    write(
-      directory + '/offline_test.go',
-      `package offline
+  write('go.mod', 'module example.test/offline\n\ngo 1.24.0\n');
+  write(
+    'packages/check/offline_test.go',
+    `package offline
 import ("os"; "strings"; "testing")
 func TestOfflineEnvironment(t *testing.T) {
   if os.Getenv("AMADEUS_ENGINE") != "fake" { t.Errorf("real engine leaked into Go test child") }
@@ -88,15 +87,12 @@ func TestOfflineEnvironment(t *testing.T) {
   if !strings.HasSuffix(os.Getenv("PATH"), ${JSON.stringify(process.env.PATH ?? '')}) { t.Error("ordinary PATH was lost") }
 }
 `,
-    );
-  }
+  );
   const result = run('test:go', {
     environment: { ...realSentinels, GOWORK: 'off', GOPROXY: 'off', GOSUMDB: 'off', GOTOOLCHAIN: 'local' },
   });
   assert.equal(result.status, 0, result.stdout + result.stderr);
-  for (const directory of ['packages/protocol', 'packages/startup', 'services/amadeusd']) {
-    assert.ok(result.stdout.includes('-C ' + directory + ' test'), result.stdout);
-  }
+  assert.match(result.stdout, /ok\s+example\.test\/offline\/packages\/check/u);
 });
 
 test('Node test task isolates inherited real switches and forwards targeted test arguments', (t) => {

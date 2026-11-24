@@ -6,7 +6,6 @@ import { formatGoFailures } from './go-test-failures.mjs';
 import { offlineEnvironment } from './offline-environment.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
-const goModules = ['packages/protocol', 'packages/startup', 'services/amadeusd'];
 
 function run(command, args, { capture = false, quiet = false, env = process.env } = {}) {
   if (!quiet) console.log(`[amadeus] ${command} ${args.join(' ')}`);
@@ -63,26 +62,24 @@ async function build() {
   await buildWeb();
   await mkdir(path.join(root, '.build'), { recursive: true });
   const extension = (await run('go', ['env', 'GOEXE'], { capture: true })).trim();
-  await run('go', ['-C', 'services/amadeusd', 'build', '-o', path.join(root, '.build', 'amadeusd' + extension), '.']);
+  await run('go', ['build', '-o', path.join(root, '.build', 'amadeusd' + extension), './services/amadeusd']);
 }
 
 async function testGo(quiet = false) {
-  for (const module of goModules) {
-    try {
-      await run('go', ['-C', module, 'test', ...(quiet ? ['-json'] : []), './...'], {
-        quiet,
-        env: offlineEnvironment(),
-      });
-    } catch (error) {
-      if (quiet) {
-        const output = formatGoFailures(error.stdout ?? '') + (error.stderr ?? '');
-        if (output) {
-          process.stderr.write(output.endsWith('\n') ? output : output + '\n');
-          error.reported = true;
-        }
+  try {
+    await run('go', ['test', ...(quiet ? ['-json'] : []), './...'], {
+      quiet,
+      env: offlineEnvironment(),
+    });
+  } catch (error) {
+    if (quiet) {
+      const output = formatGoFailures(error.stdout ?? '') + (error.stderr ?? '');
+      if (output) {
+        process.stderr.write(output.endsWith('\n') ? output : output + '\n');
+        error.reported = true;
       }
-      throw error;
     }
+    throw error;
   }
 }
 
