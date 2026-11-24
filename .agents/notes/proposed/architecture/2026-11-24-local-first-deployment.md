@@ -6,7 +6,7 @@
 
 ## 拟议方案
 
-方向已确定，实施待完成。单机方案将替代旧交付方案。现有架构文档仍用于查阅运行代码。当前阶段由一个本机 `amadeusd` 进程提供 Web、项目与 Thread 存储、任务调度和执行。用户在本机选项目目录和 Agent，即可创建 Thread、工作和接续，无需云账号或远程节点登记。多人协作仍在产品最终愿景里。 [产品愿景](../../../../docs/vision.md) · [云端协作场景](../../../../docs/vision.md#us-008)
+方向已确定，实施待完成。先归档旧交付方案的 Note 和 PRD，现有架构文档仍用于查阅运行代码。当前阶段由一个本机 `amadeusd` 进程提供 Web、项目与 Thread 存储、任务调度和执行。用户在本机选项目目录和 Agent，即可创建 Thread、工作和接续，无需云账号或远程节点登记。多人协作仍在产品最终愿景里。 [产品愿景](../../../../docs/vision.md) · [云端协作场景](../../../../docs/vision.md#us-008)
 
 迁入项目、Thread/Post、参与者、逻辑 Session、Work 排队和结果发布等业务逻辑。保留协作记录与本机执行之间的边界，通过进程内调用派发命令和回收结果。外部引擎和 Git 操作仍有进程外副作用，需保留命令身份、持久执行记录、结果去重和停止证明。重启后未知的执行须先核实。 [发帖事务](../../../../services/control-plane/internal/project/thread.go)
 
@@ -23,8 +23,8 @@
 
 ## 风险
 
-已有多人实现把 Agent 调用限制在 Thread 创建者本人。云端实现共享 Agent 时，需要明确谁可以发起和接续、由谁的设备执行、结果如何署名，以及撤权后如何处理在途工作。现有运行时只连接一个控制面，后续需明确云项目的任务和结果如何路由，并统一协调本机容量和工作区。 [旧权限决策](../../implemented/simplification/2026-11-23-thread-creator-agent-access.md) · [旧身份决策](../../implemented/architecture/2026-11-20-user-identity-system.md) · [现有节点连接](../../../../services/amadeusd/internal/runtime/link.go)
+已有多人实现把 Agent 调用限制在 Thread 创建者本人。云端实现共享 Agent 时，需要明确谁可以发起和接续、由谁的设备执行、结果如何署名，以及撤权后如何处理在途工作。现有运行时只连接一个控制面，后续需明确云项目的任务和结果如何路由，并统一协调本机容量和工作区。 [旧权限决策](../../archived/simplification/2026-11-23-thread-creator-agent-access.md) · [旧身份决策](../../archived/architecture/2026-11-20-user-identity-system.md) · [现有节点连接](../../../../services/amadeusd/internal/runtime/link.go)
 
-## 相关的旧决定
+## 已归档的旧方案
 
-- 独立控制面的决策包括[用户身份系统选型](../../implemented/architecture/2026-11-20-user-identity-system.md)和[Thread 的 Agent 调用权限](../../implemented/simplification/2026-11-23-thread-creator-agent-access.md)。[开发期数据库版本](../../implemented/architecture/2026-11-23-pre-release-database-version.md)仍适用于现有存储，随单机存储方案决定其适用范围。
+- 独立控制面的决策包括[用户身份系统选型](../../archived/architecture/2026-11-20-user-identity-system.md)和[Thread 的 Agent 调用权限](../../archived/simplification/2026-11-23-thread-creator-agent-access.md)。[开发期数据库版本](../../implemented/architecture/2026-11-23-pre-release-database-version.md)仍适用于现有存储，随单机存储方案决定其适用范围。

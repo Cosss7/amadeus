@@ -12,7 +12,7 @@
 
 在进程内交接执行命令与结果，保留命令身份、持久执行记录、结果去重和停止证明。启动与停止沿用只读配置加载，工作区按 Thread 隔离，接续时复用已准备的工作区。
 
-旧版交付范围见[同一实例中的两人协作](../implemented/2026-11-20-multi-user-collaboration.md)、[统一启动配置](../implemented/2026-11-20-startup-configuration.md)和[本机后台实例停止](../implemented/2026-11-15-local-shutdown.md)。移除旧代码和测试时，用 Git 基线 `c63803a` 修复归档文档中指向这些文件的链接。
+旧版交付范围见[同一实例中的两人协作](../archived/2026-11-20-multi-user-collaboration.md)、[统一启动配置](../archived/2026-11-20-startup-configuration.md)和[本机后台实例停止](../archived/2026-11-15-local-shutdown.md)。移除旧代码和测试时，用 Git 基线 `c63803a` 修复归档文档中指向这些文件的链接。
 
 ## 验收条件
 

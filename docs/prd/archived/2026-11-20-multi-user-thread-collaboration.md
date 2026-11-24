@@ -3,6 +3,10 @@
 类型：产品需求
 对应用户故事：[US-007](../../vision.md#us-007)、[US-008](../../vision.md#us-008)
 
+## 归档原因
+
+旧需求面向同一实例内多个登录账号发帖。单机阶段继续保存 Post 作者并处理重复提交，这里保留多账号协作和重放隔离的验收条件。 [单机与云端决策](../../../.agents/notes/proposed/architecture/2026-11-24-local-first-deployment.md)
+
 本需求属于[同一实例中的两人协作](2026-11-20-multi-user-collaboration.md)，依赖[项目访问隔离](2026-11-20-multi-user-project-access.md)提供的账号身份和项目成员授权。
 
 ## 解决的问题

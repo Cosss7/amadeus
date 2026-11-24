@@ -1,14 +1,18 @@
 # 用户身份系统选型
 
+## 归档原因
+
+单机阶段采用本机身份，独立控制面的开户与密码会话随该阶段退出交付。此记录保留账号方案的取舍，以及业务用户 ID 与登录方式分离的设计，供云端账号方案参考。 [单机与云端决策](../../proposed/architecture/2026-11-24-local-first-deployment.md)
+
 ## 问题
 
-Amadeus 此前以固定的本地用户处理协作请求。为支持多人在同一实例协作并为将来部署到公网打基础，控制面需要从登录确定实际操作人，并据此保存协作记录和检查项目权限。首批账号由实例管理员开通。选型需要权衡当前的部署成本，以及将来更换登录方式时对已有用户和协作记录的影响。 [账号与登录](../../../../docs/prd/implemented/2026-11-20-multi-user-accounts.md)
+Amadeus 此前以固定的本地用户处理协作请求。为支持多人在同一实例协作并为将来部署到公网打基础，控制面需要从登录确定实际操作人，并据此保存协作记录和检查项目权限。首批账号由实例管理员开通。选型需要权衡当前的部署成本，以及将来更换登录方式时对已有用户和协作记录的影响。 [账号与登录](../../../../docs/prd/archived/2026-11-20-multi-user-accounts.md)
 
 ## 决定
 
 Go 控制面维护本地账号和密码登录，使用 SCS 与其官方 SQLite 适配器管理应用会话，沿用控制面的 SQLite 驱动和数据库。退出时由服务端撤销当前会话。有效会话可在重启后继续使用。 [账号开通和会话实现](../../../../docs/architecture/control-plane/accounts.md) · [SCS](https://github.com/alexedwards/scs) · [SQLite 适配器](https://pkg.go.dev/github.com/alexedwards/scs/sqlite3store)
 
-Amadeus 为每个用户分配稳定的内部 `user_id`。登录模块处理登录名和凭据。业务入口接收经服务端验证的用户 ID，Thread 创建身份、Post 作者和 Agent 注册所有者使用该 ID。项目成员授权也以该 ID 为输入，按项目访问隔离需求落地。 [项目访问隔离](../../../../docs/prd/implemented/2026-11-20-multi-user-project-access.md)
+Amadeus 为每个用户分配稳定的内部 `user_id`。登录模块处理登录名和凭据。业务入口接收经服务端验证的用户 ID，Thread 创建身份、Post 作者和 Agent 注册所有者使用该 ID。项目成员授权也以该 ID 为输入，按项目访问隔离需求落地。 [项目访问隔离](../../../../docs/prd/archived/2026-11-20-multi-user-project-access.md)
 
 ## 考虑过的方案
 

@@ -2,6 +2,10 @@
 
 类型：技术需求
 
+## 归档原因
+
+单机阶段可直接使用本机执行环境。这里保留旧实例的远程节点登记、设备身份校验和重连用例，供云端接入设备时参考。 [单机与云端决策](../../../.agents/notes/proposed/architecture/2026-11-24-local-first-deployment.md)
+
 本需求支持 [US-008](../../vision.md#us-008) 中的个人节点注册，为[同一实例中的两人协作](2026-11-20-multi-user-collaboration.md)提供执行环境，依赖[账号与登录](2026-11-20-multi-user-accounts.md)。
 
 ## 解决的问题

@@ -3,7 +3,11 @@
 类型：产品需求
 对应用户故事：[US-001](../../vision.md#us-001)
 
-本需求属于[同一实例中的两人协作](2026-11-20-multi-user-collaboration.md)，依赖[共享 Thread 与作者](2026-11-20-multi-user-thread-collaboration.md)提供 Thread 创建者与 Post 作者归属，依赖[个人执行节点](2026-11-23-personal-execution-nodes.md)和[个人项目目录](2026-11-23-personal-project-workspaces.md)提供执行位置。[Thread 的 Agent 调用权限](../../../.agents/notes/implemented/simplification/2026-11-23-thread-creator-agent-access.md)记录本阶段的权限取舍。
+## 归档原因
+
+单机阶段沿用 Thread 内调用和接续 Agent 的能力。此处的成员身份、Thread 创建者权限及按个人节点派发是旧版多人协作的设计，供云端重新定义调用授权时参考。 [单机与云端决策](../../../.agents/notes/proposed/architecture/2026-11-24-local-first-deployment.md)
+
+本需求属于[同一实例中的两人协作](2026-11-20-multi-user-collaboration.md)，依赖[共享 Thread 与作者](2026-11-20-multi-user-thread-collaboration.md)提供 Thread 创建者与 Post 作者归属，依赖[个人执行节点](2026-11-23-personal-execution-nodes.md)和[个人项目目录](2026-11-23-personal-project-workspaces.md)提供执行位置。[Thread 的 Agent 调用权限](../../../.agents/notes/archived/simplification/2026-11-23-thread-creator-agent-access.md)记录本阶段的权限取舍。
 
 ## 解决的问题
 

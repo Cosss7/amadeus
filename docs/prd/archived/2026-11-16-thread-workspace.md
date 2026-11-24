@@ -4,7 +4,7 @@
 
 ## 归档原因
 
-创建任意 Thread 时为固定项目节点准备工作区的流程，已由[个人项目目录与工作区](../implemented/2026-11-23-personal-project-workspaces.md)替代。现行实现按 Thread 和实际执行节点定位工作区，由首次 Agent 工作触发准备。
+创建任意 Thread 时为固定项目节点准备工作区的流程，已由[个人项目目录与工作区](2026-11-23-personal-project-workspaces.md)替代。现行实现按 Thread 和实际执行节点定位工作区，由首次 Agent 工作触发准备。
 
 支持的产品需求：[工作执行与接续](../implemented/2026-11-16-thread-execution.md)。本需求是 [核心重构方案](../implemented/2026-11-16-thread-core-refactor.md) 的 3A。
 
