@@ -135,7 +135,7 @@ func (r *Runtime) collectTerminal(session engine.Session, result *p.Result) erro
 			if !(current.CancelRequested && current.Cleanup != nil && current.Cleanup.ConfirmsStop()) {
 				current.Stage = "collecting_delivery"
 			}
-			if err := r.journal.put(current, current.Receipt); err != nil {
+			if err := r.journal.put(current); err != nil {
 				return err
 			}
 		}
@@ -167,7 +167,7 @@ func (r *Runtime) collectTerminal(session engine.Session, result *p.Result) erro
 			if !(current.CancelRequested && current.Cleanup.ConfirmsStop()) {
 				current.Stage = "snapshotting_delivery"
 			}
-			if err := r.journal.put(current, current.Receipt); err != nil {
+			if err := r.journal.put(current); err != nil {
 				return err
 			}
 			rec = current

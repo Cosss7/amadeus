@@ -381,7 +381,7 @@ func (r *Runtime) execute(ctx context.Context, d p.Dispatch) {
 		return
 	}
 	initial.Stage = "opening"
-	if err := r.journal.put(initial, initial.Receipt); err != nil {
+	if err := r.journal.put(initial); err != nil {
 		r.mu.Unlock()
 		return
 	}
@@ -528,7 +528,7 @@ func (r *Runtime) prepareWorkspace(ctx context.Context, d p.Dispatch) (p.Dispatc
 	err = readErr
 	if err == nil {
 		rec.Workspace = &resource
-		err = r.journal.put(rec, rec.Receipt)
+		err = r.journal.put(rec)
 	}
 	r.mu.Unlock()
 	if err != nil {

@@ -111,7 +111,7 @@ func (r *Runtime) cancelCommand(command p.Cancel) error {
 			return engine.ErrStaleActivity
 		}
 		target.CancelRequested = true
-		if err := r.journal.put(target, target.Receipt); err != nil {
+		if err := r.journal.put(target); err != nil {
 			return err
 		}
 		if target.Result == nil && target.Stage == "admitted" && target.Receipt.Admission == p.Admitted && (command.InstanceID == "" || command.InstanceID == target.Receipt.InstanceID) {

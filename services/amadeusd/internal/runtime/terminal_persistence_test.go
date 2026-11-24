@@ -209,9 +209,20 @@ func TestTerminalPersistenceRecoversWithoutRestartOrRepeatingSideEffects(t *test
 				t.Fatal(err)
 			}
 			results := 0
+			receiptIDs := make(map[string]string)
 			for _, frame := range frames {
 				if result, ok := frame.Message.(*p.LocalResultReady); ok && result.CommandID == dispatch.CommandID {
 					results++
+				}
+				if receipt, ok := frame.Message.(*p.Receipt); ok {
+					encoded, err := p.Encode("receipt", receipt)
+					if err != nil {
+						t.Fatal(err)
+					}
+					if priorID, exists := receiptIDs[string(encoded)]; exists {
+						t.Fatalf("receipt for %s queued twice with IDs %s and %s", receipt.CommandID, priorID, frame.ID)
+					}
+					receiptIDs[string(encoded)] = frame.ID
 				}
 			}
 			if results != 1 {
