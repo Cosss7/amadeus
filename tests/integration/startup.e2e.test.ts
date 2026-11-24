@@ -6,9 +6,16 @@ import { test } from 'node:test';
 import { initializeRepository } from './git.ts';
 import { fixture, freePort, json, waitFor, waitForApp, ROOT, type RunningProcess } from './helpers.ts';
 
+interface ProjectDirectory {
+  path: string;
+  state: string;
+  commandId: string;
+  resolvedPath?: string;
+}
+
 interface State {
   defaultNodeId: string;
-  projects: Array<{ id: string }>;
+  projects: Array<{ id: string; directory?: ProjectDirectory }>;
   nodes: Array<{ id: string; ready: boolean }>;
 }
 
@@ -89,40 +96,46 @@ execution:
       options: { maxTokens: 8192 },
     });
     const registered = await json(base, '/api/agents');
-    const stateOf = (project: { id: string }) =>
-      json<Array<{ nodeId: string; state: string; commandId: string; resolvedPath?: string }>>(
-        base,
-        `/api/projects/${project.id}/locations`,
-      );
+    const stateOf = (project: { id: string }) => json<ProjectDirectory>(base, `/api/projects/${project.id}/directory`);
     const settled = (project: { id: string }, expected: string) =>
       waitFor(async () => {
-        const locations = await stateOf(project);
-        return locations.find((location) => location.state === expected);
+        const directory = await stateOf(project);
+        return directory.state === expected ? directory : undefined;
       }, `project directory enters ${expected}`);
     const created = await json<{ id: string }>(base, '/api/projects', {
       name: '本机项目',
-      location: { nodeId, path: repository, useExistingRepository: true },
+      path: repository,
     });
     const prepared = await settled(created, 'ready');
-    assert.equal(prepared.nodeId, nodeId);
+    assert.equal(prepared.path, repository);
     assert.equal(prepared.resolvedPath, repository);
     const outsideDirectory = path.join(env.directory, 'later authorized');
     initializeRepository(outsideDirectory);
     const outside = await json<{ id: string }>(base, '/api/projects', {
       name: 'roots 外的项目',
-      location: { nodeId, path: outsideDirectory, useExistingRepository: true },
+      path: outsideDirectory,
     });
     const redirectedPath = path.join(root, 'outside-link');
     symlinkSync(env.directory, redirectedPath, 'junction');
     const redirected = await json<{ id: string }>(base, '/api/projects', {
       name: '链接指向 roots 外的项目',
-      location: { nodeId, path: redirectedPath, useExistingRepository: true },
+      path: redirectedPath,
     });
     const second = await json<{ id: string }>(base, '/api/projects', {
       name: '第二个本机项目',
-      location: { nodeId, path: root, useExistingRepository: true },
+      path: root,
     });
     await Promise.all([settled(outside, 'failed'), settled(redirected, 'failed'), settled(second, 'ready')]);
+    const directoryPath = `/api/projects/${second.id}/directory`;
+    const updatedPath = path.join(root, 'replacement');
+    initializeRepository(updatedPath);
+    const configured = await json<ProjectDirectory>(base, directoryPath, { path: updatedPath }, 'PUT');
+    const updated = await settled(second, 'ready');
+    assert.equal(updated.commandId, configured.commandId);
+    assert.equal(updated.path, updatedPath);
+    assert.equal(updated.resolvedPath, updatedPath);
+    const catalog = await json<State>(base, '/api/state');
+    assert.deepEqual(catalog.projects.find((project) => project.id === second.id)?.directory, updated);
     assert.equal(readFileSync(configPath, 'utf8'), originalConfig);
     assert.deepEqual(await json(base, '/api/agents'), registered);
 
@@ -130,11 +143,11 @@ execution:
     writeFileSync(configPath, updatedConfig);
     let retried = '';
     await waitFor(async () => {
-      const [location] = await stateOf(outside);
+      const location = await stateOf(outside);
       if (location?.state === 'ready') return true;
       if (location?.state === 'failed' && location.commandId !== retried) {
         retried = location.commandId;
-        await json(base, `/api/projects/${outside.id}/locations/${nodeId}/retry`, { commandId: retried });
+        await json(base, `/api/projects/${outside.id}/directory/retry`, { commandId: retried });
       }
       return undefined;
     }, 'restart-free authorization of an existing project directory');
@@ -242,7 +255,7 @@ execution:
   const { defaultNodeId: nodeId } = await json<State>(base, '/api/state');
   const project = await json<{ id: string }>(base, '/api/projects', {
     name: 'dsh fixture',
-    location: { nodeId, path: repository, useExistingRepository: true },
+    path: repository,
   });
   const run = async (agent: string, model?: string) => {
     const registration = await json<{ id: string }>(base, '/api/agents', {

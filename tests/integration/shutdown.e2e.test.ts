@@ -232,7 +232,7 @@ test(
     const { defaultNodeId: nodeId } = await request(a.base, '/api/state');
     const project = await request(a.base, '/api/projects', {
       name: 'shutdown preserves this project',
-      location: { nodeId, path: ROOT, useExistingRepository: true },
+      path: ROOT,
     });
     const agent = await request(a.base, '/api/agents', {
       name: 'dsh',

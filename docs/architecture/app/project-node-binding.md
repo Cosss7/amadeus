@@ -15,11 +15,11 @@
 
 ## 保存项目
 
-创建本地项目时，Web 提交名称、已有本机目录的绝对路径和从 `/api/state` 取得的本机执行 ID。`amadeusd` 检查路径格式和执行身份归属，在同一事务中保存项目并登记首次目录准备。`201` 返回已保存的项目。Runtime 异步核对目录是否存在、真实路径是否在允许范围内及是否为 Git 仓库根目录，Web 通过位置接口读取准备进度，失败时可修正目录或重试当前失败命令。[本机 HTTP 调用约定](../app.md#http-api) · [Web 项目设置](../web.md#项目和-agent-目录) · [项目写入](../../../services/amadeusd/internal/app/project/service.go)
+创建本地项目时，Web 提交名称和已有本机目录的绝对路径。`amadeusd` 选择本机执行身份并检查路径格式，在同一事务中保存项目并登记首次目录准备。`201` 返回已保存的项目。Runtime 异步核对目录是否存在、真实路径是否在允许范围内及是否为 Git 仓库根目录，Web 从协作目录快照读取准备进度，失败时可修正目录或重试当前失败命令。[本机 HTTP 调用约定](../app.md#http-api) · [Web 项目设置](../web.md#项目和-agent-目录) · [项目写入](../../../services/amadeusd/internal/app/project/service.go)
 
 ## 连接登记与就绪
 
-启动时，`amadeusd` 在本机数据库中初始化本机用户 `local-user` 和执行身份 `local-node`。Runtime 在链路首条消息中提供执行身份、引擎探测结果和容量。`amadeusd` 核对本机执行身份、恢复未发和待核实的执行记录，再让这条链路进入 `ready`。`/api/state` 在同一读事务中取得本机项目列表、注册 Agent 和执行身份，从当前链路的内存登记补充 `nodes[].ready` 和引擎可用性。恰有一个本机执行身份时返回该 ID 为 `defaultNodeId`。各项目的目录准备状态通过目录接口报告。 [本机身份](../../../services/amadeusd/internal/app/local.go) · [执行链路](../../../services/amadeusd/internal/app/execution.go) · [消息目录](../execution-protocol.md#3-消息目录) · [Runtime 探测与登记](../amadeusd/engines.md#探测与登记) · [Agent 可用性](../agent-registration.md#注册如何进入执行)
+启动时，`amadeusd` 在本机数据库中初始化本机用户 `local-user` 和执行身份 `local-node`。Runtime 在链路首条消息中提供执行身份、引擎探测结果和容量。`amadeusd` 核对本机执行身份并恢复执行记录，再让这条链路进入 `ready`。`/api/state` 在同一读事务中取得本机项目及当前目录准备状态、注册 Agent 和执行身份，从当前链路的内存登记补充 `nodes[].ready` 和引擎可用性。恰有一个本机执行身份时返回该 ID 为 `defaultNodeId`。 [本机身份](../../../services/amadeusd/internal/app/local.go) · [执行链路](../../../services/amadeusd/internal/app/execution.go) · [恢复未决执行](execution.md#断连与对账) · [消息目录](../execution-protocol.md#3-消息目录) · [Runtime 探测与登记](../amadeusd/engines.md#探测与登记) · [Agent 可用性](../agent-registration.md#注册如何进入执行)
 
 CLI 通过 `/health` 确认本次启动的 Web 服务，Web 通过 `/api/state` 取得执行状态和执行身份。[CLI 启动与实例归属](../cli.md#启动与实例归属) · [Web 项目和 Agent 目录](../web.md#项目和-agent-目录)
 
@@ -38,10 +38,10 @@ CLI 通过 `/health` 确认本次启动的 Web 服务，Web 通过 `/api/state` 
 | 入口 | 行为 |
 |---|---|
 | `GET /api/projects` | 读取本机项目 |
-| `POST /api/projects` | 以 `{name,location:{nodeId,path,useExistingRepository:true}}` 创建项目并排队准备目录，返回 `201` 和项目记录 |
-| `GET /api/projects/{id}/locations` | 读取项目目录设置与状态 |
-| `PUT /api/projects/{id}/locations/{nodeId}` | 以 `{path,useExistingRepository:true}` 保存本机目录，重复设置返回当前尝试 |
-| `POST /api/projects/{id}/locations/{nodeId}/retry` | 以 `{commandId}` 重试失败的目录准备 |
-| `GET /api/state` | 读取项目、注册 Agent、引擎可用性和执行状态。`defaultNodeId` 提供本机执行 ID，`nodes[].ready` 表示执行端登记完成 |
+| `POST /api/projects` | 以 `{name,path}` 创建项目并排队准备目录，返回 `201` 和项目记录 |
+| `GET /api/projects/{id}/directory` | 读取当前本机目录和准备状态 |
+| `PUT /api/projects/{id}/directory` | 以 `{path}` 保存本机目录，重复设置返回当前尝试 |
+| `POST /api/projects/{id}/directory/retry` | 以 `{commandId}` 重试失败的目录准备 |
+| `GET /api/state` | 读取项目及其 `directory`、注册 Agent、引擎可用性和执行状态。`defaultNodeId` 提供本机执行 ID，`nodes[].ready` 表示执行端登记完成 |
 
-协作请求由服务注入本机身份。运行中的目录允许范围可以热更新。[本机 HTTP 调用约定](../app.md#http-api) · [CLI 同步本机授权](../cli.md#同步本机授权)
+协作请求由服务注入本机身份。目录读取、保存、重试以及项目快照使用同一模型，包括配置路径、当前命令 ID、准备状态、就绪时的实际路径或失败信息。运行中的目录允许范围可以热更新。[本机 HTTP 调用约定](../app.md#http-api) · [CLI 同步本机授权](../cli.md#同步本机授权)

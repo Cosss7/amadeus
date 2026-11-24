@@ -64,7 +64,7 @@ async function setup({ base, nodeId }: { base: string; nodeId: string }, directo
   });
   const project = await json<{ id: string }>(base, '/api/projects', {
     name: '多参与者项目',
-    location: { nodeId, path: directory, useExistingRepository: true },
+    path: directory,
   });
   return { primary, helper, project, nodeId };
 }

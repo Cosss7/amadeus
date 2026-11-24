@@ -265,7 +265,7 @@ export class Harness {
     this.nodeId = await this.startApp();
     this.project = await this.api('/api/projects', {
       name: this.scenario.name,
-      location: { nodeId: this.nodeId, path: this.repository, useExistingRepository: true },
+      path: this.repository,
     });
     this.agents = [];
     for (const agent of this.config.agents)

@@ -44,7 +44,7 @@ function createProject(app: { base: string; nodeId: string }, directory: string,
   mkdirSync(repository);
   return json<Project>(app.base, '/api/projects', {
     name,
-    location: { nodeId: app.nodeId, path: repository, useExistingRepository: true },
+    path: repository,
   });
 }
 

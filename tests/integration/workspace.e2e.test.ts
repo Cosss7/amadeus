@@ -47,7 +47,7 @@ async function environment(t: TestContext, name: string, initialize = true) {
   const { nodeId } = app;
   const project = await json<{ id: string }>(app.base, '/api/projects', {
     name: '隔离工作区项目',
-    location: { nodeId, path: repository, useExistingRepository: true },
+    path: repository,
   });
   const dsh = await json<{ id: string }>(app.base, '/api/agents', { name: 'dsh', engineId: 'dsh', nodeId });
   return {

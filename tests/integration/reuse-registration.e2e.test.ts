@@ -15,7 +15,7 @@ test('同一注册配置跨两个项目执行，同项目再次邀请仍共享�
   const otherHead = initializeRepository(otherRepository);
   const otherProject = await json<{ id: string }>(env.app.base, '/api/projects', {
     name: '第二个执行项目',
-    location: { nodeId: env.nodeId, path: otherRepository, useExistingRepository: true },
+    path: otherRepository,
   });
   const first = await env.createThread('第一项目使用共享注册', '@shared 在第一个项目工作。', env.invite('shared'));
   const firstWork = work(first.posts[0]!);

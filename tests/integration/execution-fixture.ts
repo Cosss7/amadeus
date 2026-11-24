@@ -234,7 +234,7 @@ export async function executionFixture(t: TestContext, label: string, maxConcurr
   const { base, nodeId } = app;
   const project = await json<{ id: string }>(base, '/api/projects', {
     name: '执行验收项目',
-    location: { nodeId, path: repository, useExistingRepository: true },
+    path: repository,
   });
   const runs = () => readBodies<Run>(database, 'execution_run');
   const sessions = () => readBodies<Session>(database, 'session');

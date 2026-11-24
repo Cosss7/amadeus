@@ -308,12 +308,20 @@ export async function runBrowserRegression(check) {
       const projects = await request('/api/projects');
       return projects.find((entry) => entry.name === name);
     }, 'project created directly from the local directory');
-    const locationsPath = '/api/projects/' + project.id + '/locations';
+    const directoryPath = '/api/projects/' + project.id + '/directory';
     const location = await wait(async () => {
-      const [location] = await request(locationsPath);
+      const location = await request(directoryPath);
       return location?.state === 'ready' ? location : undefined;
     }, 'project directory ready');
     assert.equal(location.path, repository);
+    const projectRow = 'tr:has(.project-locations-toggle)';
+    await wait(
+      () => evaluate(`document.querySelector(${JSON.stringify(projectRow)})?.textContent.includes('目录已就绪')`),
+      'project directory status is visible before opening settings',
+    );
+    assert.equal(await evaluate(`document.querySelector('${projectRow} code').textContent`), location.resolvedPath);
+    await evaluate(`document.querySelector('.project-locations-toggle').click()`);
+    assert.equal(await evaluate(`document.querySelector('#location-path').value`), repository);
 
     await evaluate(`location.hash = 'agents'`);
     await wait(() => evaluate(`Boolean(document.querySelector('#agent-name'))`), 'local Agent form');

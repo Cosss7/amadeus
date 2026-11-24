@@ -160,11 +160,10 @@ try {
   const registeredBeforeInvitations = await request('/api/agents');
   const project = await request('/api/projects', {
     name: 'Amadeus 演示项目',
-    location: { nodeId, path: repository, useExistingRepository: true },
+    path: repository,
   });
   await wait(async () => {
-    const locations = await request(`/api/projects/${project.id}/locations`);
-    const location = locations.find((item: any) => item.nodeId === nodeId);
+    const location = await request(`/api/projects/${project.id}/directory`);
     if (location?.state === 'failed') throw new Error(location.failure.message);
     return location?.state === 'ready' ? true : undefined;
   });

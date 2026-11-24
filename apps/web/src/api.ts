@@ -2,16 +2,11 @@ export interface ProjectView {
   id: string;
   name: string;
   createdAt: string;
+  directory?: ProjectDirectoryView;
 }
 
-export interface ProjectLocationInput {
-  path?: string;
-  useExistingRepository?: boolean;
-}
-
-export interface ProjectLocation extends ProjectLocationInput {
-  projectId: string;
-  nodeId: string;
+export interface ProjectDirectoryView {
+  path: string;
   commandId: string;
   state: 'queued' | 'preparing' | 'ready' | 'failed';
   resolvedPath?: string;
@@ -51,7 +46,7 @@ export interface AgentInput {
 
 export interface ProjectInput {
   name: string;
-  location: ProjectLocationInput & { nodeId: string };
+  path: string;
 }
 
 export interface ThreadView {
@@ -188,7 +183,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   return body;
 }
 
-const projectLocationsPath = (projectId: string) => `/api/projects/${encodeURIComponent(projectId)}/locations`;
+const projectDirectoryPath = (projectId: string) => `/api/projects/${encodeURIComponent(projectId)}/directory`;
 
 export const workspaceAPI = {
   state: (signal?: AbortSignal) => request<StateView>('/api/state', signal ? { signal } : undefined),
@@ -196,15 +191,13 @@ export const workspaceAPI = {
     request<AgentView>('/api/agents', { method: 'POST', body: JSON.stringify(input) }),
   createProject: (input: ProjectInput) =>
     request<ProjectView>('/api/projects', { method: 'POST', body: JSON.stringify(input) }),
-  projectLocations: (projectId: string, signal: AbortSignal) =>
-    request<ProjectLocation[]>(projectLocationsPath(projectId), { signal }),
-  saveProjectLocation: (projectId: string, nodeId: string, input: ProjectLocationInput) =>
-    request<ProjectLocation>(`${projectLocationsPath(projectId)}/${encodeURIComponent(nodeId)}`, {
+  saveProjectDirectory: (projectId: string, path: string) =>
+    request<ProjectDirectoryView>(projectDirectoryPath(projectId), {
       method: 'PUT',
-      body: JSON.stringify(input),
+      body: JSON.stringify({ path }),
     }),
-  retryProjectLocation: (projectId: string, nodeId: string, commandId: string) =>
-    request<ProjectLocation>(`${projectLocationsPath(projectId)}/${encodeURIComponent(nodeId)}/retry`, {
+  retryProjectDirectory: (projectId: string, commandId: string) =>
+    request<ProjectDirectoryView>(`${projectDirectoryPath(projectId)}/retry`, {
       method: 'POST',
       body: JSON.stringify({ commandId }),
     }),

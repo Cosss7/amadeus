@@ -1,9 +1,7 @@
-import { useCallback, useRef, useState, type FormEvent } from 'react';
-import type { ProjectLocation, ProjectView, StateView, WorkspaceAPI } from './api.ts';
-import { usePollingSnapshot } from './use-polling-snapshot.ts';
+import { useRef, useState, type FormEvent } from 'react';
+import type { ProjectDirectoryView, ProjectView, WorkspaceAPI } from './api.ts';
 
 const errorMessage = (error: unknown) => (error instanceof Error ? error.message : String(error));
-const localLocation = (path: string) => ({ path: path.trim(), useExistingRepository: true });
 
 function DirectoryField({ id, path, onChange }: { id: string; path: string; onChange: (path: string) => void }) {
   return (
@@ -23,7 +21,7 @@ function DirectoryField({ id, path, onChange }: { id: string; path: string; onCh
   );
 }
 
-export function ProjectForm({ api, nodeId, onCreated }: { api: WorkspaceAPI; nodeId: string; onCreated: () => void }) {
+export function ProjectForm({ api, onCreated }: { api: WorkspaceAPI; onCreated: () => void }) {
   const [name, setName] = useState('');
   const [path, setPath] = useState('');
   const [saving, setSaving] = useState(false);
@@ -39,7 +37,7 @@ export function ProjectForm({ api, nodeId, onCreated }: { api: WorkspaceAPI; nod
     setError('');
     setNotice('');
     try {
-      const project = await api.createProject({ name: name.trim(), location: { nodeId, ...localLocation(path) } });
+      const project = await api.createProject({ name: name.trim(), path: path.trim() });
       onCreated();
       setName('');
       setPath('');
@@ -84,25 +82,22 @@ export function ProjectForm({ api, nodeId, onCreated }: { api: WorkspaceAPI; nod
   );
 }
 
-function ProjectLocationForm({
+function ProjectDirectoryForm({
   api,
-  projectId,
-  nodeId,
-  location,
-  onChanged,
+  project,
+  refresh,
 }: {
   api: WorkspaceAPI;
-  projectId: string;
-  nodeId: string;
-  location: ProjectLocation | undefined;
-  onChanged: () => Promise<boolean>;
+  project: ProjectView;
+  refresh: () => Promise<boolean>;
 }) {
+  const directory = project.directory;
   const [edited, setEdited] = useState<string | null>(null);
   const [pending, setPending] = useState<'save' | 'retry' | null>(null);
   const [error, setError] = useState('');
   const submitting = useRef(false);
-  const path = edited ?? location?.path ?? '';
-  const canSave = Boolean(path.trim()) && path.trim() !== location?.path;
+  const path = edited ?? directory?.path ?? '';
+  const canSave = Boolean(path.trim()) && path.trim() !== directory?.path;
 
   const change = async (action: 'save' | 'retry') => {
     if (submitting.current) return;
@@ -110,25 +105,18 @@ function ProjectLocationForm({
     setPending(action);
     setError('');
     try {
-      if (action === 'retry' && location) {
-        await api.retryProjectLocation(projectId, nodeId, location.commandId);
+      if (action === 'retry' && directory) {
+        await api.retryProjectDirectory(project.id, directory.commandId);
       } else {
-        await api.saveProjectLocation(projectId, nodeId, localLocation(path));
+        await api.saveProjectDirectory(project.id, path.trim());
       }
-      if (await onChanged()) setEdited(null);
+      if (await refresh()) setEdited(null);
     } catch (cause) {
       setError(errorMessage(cause));
     } finally {
       submitting.current = false;
       setPending(null);
     }
-  };
-
-  const labels = {
-    queued: '等待准备',
-    preparing: '正在准备目录',
-    ready: '目录已就绪',
-    failed: location?.failure?.message || '目录准备失败',
   };
 
   return (
@@ -151,24 +139,13 @@ function ProjectLocationForm({
           <button className="primary" disabled={!canSave}>
             {pending === 'save' ? '保存中…' : '保存目录'}
           </button>
-          {location?.state === 'failed' && !canSave && (
+          {directory?.state === 'failed' && !canSave && (
             <button type="button" onClick={() => void change('retry')}>
               {pending === 'retry' ? '重试中…' : '重试准备'}
             </button>
           )}
         </div>
       </fieldset>
-      {location && (
-        <p
-          className={location.state === 'failed' ? 'error' : 'location-feedback'}
-          role={location.state === 'failed' ? 'alert' : 'status'}
-        >
-          {labels[location.state]}
-          {location.state === 'ready' && location.resolvedPath && location.resolvedPath !== path && (
-            <code>{location.resolvedPath}</code>
-          )}
-        </p>
-      )}
       {error && (
         <p className="error" role="alert">
           {error}
@@ -178,33 +155,34 @@ function ProjectLocationForm({
   );
 }
 
-function ProjectDirectory({ api, project, nodeId }: { api: WorkspaceAPI; project: ProjectView; nodeId: string }) {
-  const projectId = project.id;
-  const read = useCallback((signal: AbortSignal) => api.projectLocations(projectId, signal), [api, projectId]);
-  const { snapshot: locations, error, refresh } = usePollingSnapshot(read, true);
-  const location = locations?.find((item) => item.nodeId === nodeId);
-
+function DirectorySummary({ directory }: { directory: ProjectDirectoryView | undefined }) {
+  if (!directory) return <span className="status">尚未设置</span>;
+  const labels = {
+    queued: '等待准备',
+    preparing: '正在准备目录',
+    ready: '目录已就绪',
+    failed: directory.failure?.message || '目录准备失败',
+  };
   return (
-    <section className="project-settings" id="project-locations" aria-labelledby="project-locations-heading">
-      <h2 id="project-locations-heading">{project.name}的工作目录</h2>
-      {locations === null ? (
-        !error && <p role="status">正在读取工作目录…</p>
-      ) : (
-        <ProjectLocationForm api={api} projectId={projectId} nodeId={nodeId} location={location} onChanged={refresh} />
-      )}
-      {error && (
-        <p className="error" role="alert">
-          {error}
-        </p>
-      )}
-    </section>
+    <div className="location-feedback">
+      <code>{directory.resolvedPath || directory.path}</code>
+      <span className={directory.state === 'failed' ? 'error' : 'status'}>{labels[directory.state]}</span>
+    </div>
   );
 }
 
-export function Projects({ api, state }: { api: WorkspaceAPI; state: StateView }) {
+export function Projects({
+  api,
+  projects,
+  refresh,
+}: {
+  api: WorkspaceAPI;
+  projects: ProjectView[];
+  refresh: () => Promise<boolean>;
+}) {
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const selected = state.projects.find((project) => project.id === selectedId);
-  if (!state.projects.length) return <p className="empty">还没有项目</p>;
+  const selected = projects.find((project) => project.id === selectedId);
+  if (!projects.length) return <p className="empty">还没有项目</p>;
   return (
     <>
       <div className="table-scroll">
@@ -216,12 +194,13 @@ export function Projects({ api, state }: { api: WorkspaceAPI; state: StateView }
             </tr>
           </thead>
           <tbody>
-            {state.projects.map((project) => {
+            {projects.map((project) => {
               const open = selected?.id === project.id;
               return (
                 <tr key={project.id}>
                   <td className="name-cell">{project.name}</td>
                   <td>
+                    <DirectorySummary directory={project.directory} />
                     <button
                       type="button"
                       className="project-locations-toggle"
@@ -230,7 +209,7 @@ export function Projects({ api, state }: { api: WorkspaceAPI; state: StateView }
                       aria-controls={open ? 'project-locations' : undefined}
                       onClick={() => setSelectedId(open ? null : project.id)}
                     >
-                      工作目录
+                      编辑
                     </button>
                   </td>
                 </tr>
@@ -239,7 +218,12 @@ export function Projects({ api, state }: { api: WorkspaceAPI; state: StateView }
           </tbody>
         </table>
       </div>
-      {selected && <ProjectDirectory key={selected.id} api={api} project={selected} nodeId={state.defaultNodeId} />}
+      {selected && (
+        <section className="project-settings" id="project-locations" aria-labelledby="project-locations-heading">
+          <h2 id="project-locations-heading">{selected.name}的工作目录</h2>
+          <ProjectDirectoryForm key={selected.id} api={api} project={selected} refresh={refresh} />
+        </section>
+      )}
     </>
   );
 }

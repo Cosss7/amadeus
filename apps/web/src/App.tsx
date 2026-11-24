@@ -254,7 +254,7 @@ export function App({ api }: { api: WorkspaceAPI }) {
         {settingsPage && (
           <>
             <h1>{settingsPage === 'projects' ? '项目' : 'Agent'}</h1>
-            {!directory?.defaultNodeId ? (
+            {!directory || (settingsPage === 'agents' && !directory.defaultNodeId) ? (
               <p className="empty" role="status">
                 正在读取配置…
               </p>
@@ -262,13 +262,13 @@ export function App({ api }: { api: WorkspaceAPI }) {
               <div className="workspace">
                 <section className="collection" aria-label={settingsPage === 'projects' ? '项目列表' : '已注册 Agent'}>
                   {settingsPage === 'projects' ? (
-                    <Projects api={api} state={directory} />
+                    <Projects api={api} projects={directory.projects} refresh={refresh} />
                   ) : (
                     <Agents agents={directory.agents} engines={directory.engines} />
                   )}
                 </section>
                 {settingsPage === 'projects' ? (
-                  <ProjectForm api={api} nodeId={directory.defaultNodeId} onCreated={directoryChanged} />
+                  <ProjectForm api={api} onCreated={directoryChanged} />
                 ) : (
                   <AgentForm
                     api={api}

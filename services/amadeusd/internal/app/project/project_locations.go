@@ -34,17 +34,15 @@ func requireOwnedNode(ctx context.Context, q queryer, userID, nodeID string) err
 	return nil
 }
 
-func (s *Service) ProjectLocations(ctx context.Context, projectID string) ([]ProjectLocation, error) {
+func (s *Service) ProjectLocation(ctx context.Context, projectID, nodeID string) (ProjectLocation, error) {
 	user, err := requestUser(ctx)
 	if err != nil {
-		return nil, err
+		return ProjectLocation{}, err
 	}
-	if _, err := ownedProject(ctx, s.db, projectID, user.ID); err != nil {
-		return nil, err
-	}
-	return many[ProjectLocation](ctx, s.db, currentProjectLocation+`
- join node_identity node on node.id=location.node_id
- where location.project_id=? and node.owner_id=? order by location.rowid`, projectID, user.ID)
+	return one[ProjectLocation](ctx, s.db, currentProjectLocation+`
+ join project on project.id=location.project_id
+ join node_identity node on node.id=location.node_id and node.owner_id=project.creator_id
+ where location.project_id=? and location.node_id=? and project.creator_id=?`, projectID, nodeID, user.ID)
 }
 
 func (s *Service) SetProjectLocation(ctx context.Context, projectID, nodeID string, input ProjectLocationInput) (ProjectLocation, error) {

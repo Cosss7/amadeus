@@ -73,42 +73,55 @@ func (a *API) handler(static fs.FS) http.Handler {
 		a.reply(w, v, err, 200)
 	})
 	jsonUserRoute("POST /api/projects", func(w http.ResponseWriter, r *http.Request) {
-		var input project.ProjectInput
-		if !decodeBody(w, r, &input, "name") {
+		var input struct {
+			Name string `json:"name"`
+			Path string `json:"path"`
+		}
+		if !decodeBody(w, r, &input, "name", "path") {
 			return
 		}
-		if input.RemoteRepository != "" || input.Location == nil || !input.Location.UseExistingRepository || strings.TrimSpace(input.Location.Path) == "" {
+		if strings.TrimSpace(input.Path) == "" {
 			writeError(w, 400, "invalid_argument", "请选择已有的本地项目目录")
 			return
 		}
-		v, err := projects.CreateProject(r.Context(), input)
+		v, err := projects.CreateProject(r.Context(), project.ProjectInput{
+			Name: input.Name,
+			Location: &project.CreateProjectLocation{
+				NodeID:               LocalNodeID,
+				ProjectLocationInput: project.ProjectLocationInput{Path: input.Path, UseExistingRepository: true},
+			},
+		})
 		a.reply(w, v, err, 201)
 	})
-	userRoute("GET /api/projects/{id}/locations", func(w http.ResponseWriter, r *http.Request) {
-		v, err := projects.ProjectLocations(r.Context(), r.PathValue("id"))
-		a.reply(w, v, err, 200)
+	userRoute("GET /api/projects/{id}/directory", func(w http.ResponseWriter, r *http.Request) {
+		v, err := projects.ProjectLocation(r.Context(), r.PathValue("id"), LocalNodeID)
+		a.reply(w, v.Directory(), err, 200)
 	})
-	jsonUserRoute("PUT /api/projects/{id}/locations/{nodeId}", func(w http.ResponseWriter, r *http.Request) {
-		var input project.ProjectLocationInput
-		if !decodeBody(w, r, &input) {
+	jsonUserRoute("PUT /api/projects/{id}/directory", func(w http.ResponseWriter, r *http.Request) {
+		var input struct {
+			Path string `json:"path"`
+		}
+		if !decodeBody(w, r, &input, "path") {
 			return
 		}
-		if !input.UseExistingRepository || strings.TrimSpace(input.Path) == "" {
+		if strings.TrimSpace(input.Path) == "" {
 			writeError(w, 400, "invalid_argument", "请选择已有的本地项目目录")
 			return
 		}
-		v, err := projects.SetProjectLocation(r.Context(), r.PathValue("id"), r.PathValue("nodeId"), input)
-		a.reply(w, v, err, 200)
+		v, err := projects.SetProjectLocation(r.Context(), r.PathValue("id"), LocalNodeID, project.ProjectLocationInput{
+			Path: input.Path, UseExistingRepository: true,
+		})
+		a.reply(w, v.Directory(), err, 200)
 	})
-	jsonUserRoute("POST /api/projects/{id}/locations/{nodeId}/retry", func(w http.ResponseWriter, r *http.Request) {
+	jsonUserRoute("POST /api/projects/{id}/directory/retry", func(w http.ResponseWriter, r *http.Request) {
 		var input struct {
 			CommandID string `json:"commandId"`
 		}
 		if !decodeBody(w, r, &input, "commandId") {
 			return
 		}
-		v, err := projects.RetryProjectLocation(r.Context(), r.PathValue("id"), r.PathValue("nodeId"), input.CommandID)
-		a.reply(w, v, err, 200)
+		v, err := projects.RetryProjectLocation(r.Context(), r.PathValue("id"), LocalNodeID, input.CommandID)
+		a.reply(w, v.Directory(), err, 200)
 	})
 	userRoute("GET /api/threads", func(w http.ResponseWriter, r *http.Request) {
 		v, err := projects.Threads(r.Context())
@@ -164,7 +177,7 @@ func (a *API) handler(static fs.FS) http.Handler {
 }
 
 func (a *API) state(w http.ResponseWriter, r *http.Request) {
-	directory, err := a.projects.Directory(r.Context())
+	directory, err := a.projects.Directory(r.Context(), LocalNodeID)
 	if err != nil {
 		a.reply(w, nil, err, 200)
 		return
@@ -176,10 +189,10 @@ func (a *API) state(w http.ResponseWriter, r *http.Request) {
 	}
 	a.reply(w, struct {
 		Snapshot
-		Projects      []project.Project         `json:"projects"`
-		Agents        []project.RegisteredAgent `json:"agents"`
-		Engines       []engineView              `json:"engines"`
-		DefaultNodeID string                    `json:"defaultNodeId"`
+		Projects      []project.ProjectWithDirectory `json:"projects"`
+		Agents        []project.RegisteredAgent      `json:"agents"`
+		Engines       []engineView                   `json:"engines"`
+		DefaultNodeID string                         `json:"defaultNodeId"`
 	}{snapshot, directory.Projects, directory.Agents, engineViews(snapshot.Nodes), defaultNodeID}, nil, 200)
 }
 

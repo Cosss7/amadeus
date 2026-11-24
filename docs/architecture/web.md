@@ -4,7 +4,7 @@
 
 ## 本机入口
 
-Web 加载后根据 URL 的片段打开 Thread 列表、详情、新建页面或设置页。服务端使用本机身份处理协作请求。目录在应用启动时读取，Thread 列表、Thread 详情和项目工作目录在进入对应页面时读取。它们共用每两秒一次的轮询，跳过前一次读取尚未完成的轮次，仍在等待的读取会在十秒后取消。强制刷新会替换未完成的读取，离开页面会取消读取。只有当前读取能更新快照。读取失败会显示错误，后续轮询仍可恢复。Thread 详情和项目工作目录收到 `404` 时清除各自快照。 [轮询实现](../../apps/web/src/use-polling-snapshot.ts) · [本机 HTTP 接口](app.md#http-api) · [Thread 读取接口](app/thread-posts.md#读取与-http-入口) · [Web 路由](../../apps/web/src/thread-route.ts)
+Web 加载后根据 URL 的片段打开 Thread 列表、详情、新建页面或设置页。服务端使用本机身份处理协作请求。协作目录在应用启动时读取，Thread 列表和 Thread 详情在进入对应页面时读取。它们共用每两秒一次的轮询，跳过前一次读取尚未完成的轮次，仍在等待的读取会在十秒后取消。强制刷新会替换未完成的读取，离开页面会取消读取。只有当前读取能更新快照。读取失败会显示错误，后续轮询仍可恢复。Thread 详情收到 `404` 时清除其快照。 [轮询实现](../../apps/web/src/use-polling-snapshot.ts) · [本机 HTTP 接口](app.md#http-api) · [Thread 读取接口](app/thread-posts.md#读取与-http-入口) · [Web 路由](../../apps/web/src/thread-route.ts)
 
 ## 草稿与提交身份
 
@@ -30,8 +30,8 @@ Web 渲染正式 Post 的 Markdown 段落、列表和代码，并跳过原始 HT
 
 ## 项目和 Agent 目录
 
-Web 通过 `GET /api/state` 一次读取项目、本机执行 ID、引擎状态和注册 Agent。新增项目或 Agent 成功后会替换在途读取，并刷新目录快照。项目位置与授权见 [项目接口](app/project-node-binding.md#接口)，引擎可用性与注册配置见 [Agent 注册](agent-registration.md#注册如何进入执行)。[目录刷新](../../apps/web/src/App.tsx)
+Web 通过 `GET /api/state` 一次读取项目及本机目录准备状态、本机执行 ID、引擎状态和注册 Agent。新增项目或 Agent 成功后会替换在途读取，并刷新目录快照。项目位置与授权见 [项目接口](app/project-node-binding.md#接口)，引擎可用性与注册配置见 [Agent 注册](agent-registration.md#注册如何进入执行)。[目录刷新](../../apps/web/src/App.tsx)
 
-新增项目时提交已有本地目录的绝对路径。创建响应返回项目记录，目录准备进度通过项目的目录接口另行读取。打开工作目录设置时，页面轮询本机目录和准备状态。编辑中的目录输入独立于读取快照。保存或重试后立即刷新，刷新成功后再使用最新的目录值。Agent 注册表单选择本机引擎，并显示探测状态。 [保存项目与目录准备](app/project-node-binding.md#保存项目) · [项目页面](../../apps/web/src/Projects.tsx)
+新增项目时提交名称和已有本机目录的绝对路径。项目列表用协作目录快照展示当前路径、准备状态和失败原因。打开项目工作目录设置时，编辑中的输入独立于读取快照。保存或重试后立即刷新协作目录，刷新成功后再使用最新的目录值。Agent 注册表单选择本机引擎，并显示探测状态。 [保存项目与目录准备](app/project-node-binding.md#保存项目) · [项目页面](../../apps/web/src/Projects.tsx)
 
 修改迟到响应、跨 Thread 草稿或停止反馈时，用 [浏览器回归](../../README.md#测试与验收) 验证。现有用例会延迟发帖响应，等详情展示较新的 Work 状态，再释放旧响应并检查状态与草稿。[迟到发帖响应](../../scripts/browser/post-response.mjs) · [协作交互回归](../../scripts/browser/collaboration.mjs)

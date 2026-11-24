@@ -92,10 +92,12 @@ func TestLocalAPIRestrictsDirectoriesAndNetworkOrigins(t *testing.T) {
 	call(t, server, "GET", "/api/nodes", "", 404, nil)
 	call(t, server, "GET", "/ws/amadeusd", "", 404, nil)
 	call(t, server, "POST", "/api/projects", `{"name":"bare"}`, 400, nil)
-	body := `{"name":"local","location":{"nodeId":"` + LocalNodeID + `","path":"/project","useExistingRepository":true}}`
+	body := `{"name":"local","path":"/project"}`
 	var local project.Project
 	call(t, server, "POST", "/api/projects", body, 201, &local)
 	call(t, server, "GET", "/api/projects/"+local.ID+"/members", "", 404, nil)
+	call(t, server, "POST", "/api/projects", `{"name":"other","path":"/project","nodeId":"another-node"}`, 400, nil)
+	call(t, server, "PUT", "/api/projects/"+local.ID+"/directory", `{"path":"/other","nodeId":"another-node"}`, 400, nil)
 	call(t, server, "POST", "/api/projects", strings.Replace(body, `"name":`, `"remoteRepository":"https://example.invalid/repo","name":`, 1), 400, nil)
 
 	for _, tc := range []struct{ host, origin string }{{"example.invalid", ""}, {"", "http://example.invalid"}} {

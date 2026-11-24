@@ -99,7 +99,7 @@ test('重启单机应用后，原参与者用本机历史和原工作区接续',
   const initial = await start();
   const project = await json<{ id: string }>(base, '/api/projects', {
     name: '本地项目',
-    location: { nodeId: initial.nodeId, path: repository, useExistingRepository: true },
+    path: repository,
   });
   const agent = await json<{ id: string }>(base, '/api/agents', {
     name: 'worker',

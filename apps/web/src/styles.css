@@ -520,6 +520,7 @@ td:last-child {
   overflow-wrap: anywhere;
 }
 .project-locations-toggle {
+  margin-top: 6px;
   padding: 3px 8px;
   font-size: 12px;
   font-weight: 400;
@@ -545,7 +546,7 @@ td:last-child {
 }
 .location-feedback code {
   display: block;
-  margin-top: 4px;
+  overflow-wrap: anywhere;
 }
 .option-value {
   display: block;

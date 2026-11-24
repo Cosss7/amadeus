@@ -58,8 +58,8 @@ func TestRegistrationsRemainIndependentAcrossProjectsNodesAndRestart(t *testing.
 	if err != nil {
 		t.Fatal(err)
 	}
-	if locations, err := s.ProjectLocations(ctx, project.ID); err != nil || len(locations) != 1 || locations[0].NodeID != "node" {
-		t.Fatal(locations, err)
+	if location, err := s.ProjectLocation(ctx, project.ID, "node"); err != nil || location.NodeID != "node" {
+		t.Fatal(location, err)
 	}
 	registration := p.Register{NodeID: "node", Name: "Local", Version: "test", MaxConcurrent: 1, Engines: []p.EngineRegistration{{ID: "fake", Available: true, Capabilities: p.Capabilities{Interrupt: p.InterruptNone}}}}
 	if err := s.ValidateNodeRegistration(ctx, registration); err != nil {
@@ -138,9 +138,9 @@ func TestProjectDirectoryCannotBePreparedByAnotherNode(t *testing.T) {
 	if err := s.AcceptProjectLocationResult(ctx, "node", "prepared", result); err != nil {
 		t.Fatal(err)
 	}
-	locations, err := s.ProjectLocations(ctx, project.ID)
-	if err != nil || len(locations) != 1 || locations[0].ResolvedPath != request.Directory {
-		t.Fatal(locations, err)
+	location, err := s.ProjectLocation(ctx, project.ID, "node")
+	if err != nil || location.ResolvedPath != request.Directory {
+		t.Fatal(location, err)
 	}
 }
 

@@ -77,10 +77,10 @@ func TestWorkspaceConnectionPersistsResultsBeforeAcknowledgement(t *testing.T) {
 	if ack, ok := wire.readFrame().Message.(*p.Ack); !ok || ack.MessageID != "project-prepared" || ack.NodeID != LocalNodeID {
 		t.Fatal("missing committed project directory acknowledgment", ack)
 	}
-	var locations []project.ProjectLocation
-	call(t, server, "GET", "/api/projects/"+created.ID+"/locations", "", 200, &locations)
-	if len(locations) != 1 || locations[0].ResolvedPath != "/repo" || locations[0].State != "ready" {
-		t.Fatal("project directory acknowledgment preceded durable state", locations)
+	var directory project.ProjectDirectory
+	call(t, server, "GET", "/api/projects/"+created.ID+"/directory", "", 200, &directory)
+	if directory.ResolvedPath != "/repo" || directory.State != "ready" {
+		t.Fatal("project directory acknowledgment preceded durable state", directory)
 	}
 	frame := wire.readFrame()
 	request, ok := frame.Message.(*p.PrepareWorkspace)

@@ -266,7 +266,7 @@ export async function collaborationRegression(browser) {
   git(awaitingRepository, 'init', '-q', '--template=');
   const awaitingProject = await request('/api/projects', {
     name: '浏览器等待原因回归',
-    location: { nodeId, path: awaitingRepository, useExistingRepository: true },
+    path: awaitingRepository,
   });
   const waitingDetail = await request('/api/threads', {
     clientId: randomUUID(),
