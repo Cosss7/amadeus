@@ -156,7 +156,6 @@ vite.config.ts.timestamp-*
 
 # 构建产物
 .build/
-apps/web/dist/
 services/amadeusd/web/
 .amadeus/
 

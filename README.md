@@ -49,6 +49,8 @@ pnpm clean     # 清理构建产物
 
 Windows 启动器将构建产物复制到 `%LOCALAPPDATA%/Amadeus/runtime/`，按仓库和二进制内容保存运行镜像。启动器和 amadeusd 都检查实际执行身份，低完整性启动者会收到诊断。可以使用 `amadeusd.exe -check-environment` 单独检查。 [Windows 运行快照](docs/architecture/cli.md#windows-运行快照)
 
+前端先构建到 `.build` 下的临时目录，完成后替换 `services/amadeusd/web` 中的嵌入资源。构建失败时仍可使用上一次成功构建的资源。
+
 ## 使用真实 dsh
 
 准备可用的 profile、认证与原生历史目录，在 `.amadeus/config.yaml` 中配置以下内容，再运行 `pnpm start`。

@@ -1,6 +1,16 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
@@ -44,9 +54,11 @@ test('web build replaces stale embedded assets and preserves the last build on f
   write(
     'apps/web/build.mjs',
     `import { mkdir, writeFile } from 'node:fs/promises';
-await mkdir(new URL('./dist/assets/', import.meta.url), { recursive: true });
-await writeFile(new URL('./dist/index.html', import.meta.url), 'new index');
-await writeFile(new URL('./dist/assets/app.js', import.meta.url), 'new asset');
+import path from 'node:path';
+const output = process.argv[2];
+await mkdir(path.join(output, 'assets'), { recursive: true });
+await writeFile(path.join(output, 'index.html'), 'new index');
+await writeFile(path.join(output, 'assets/app.js'), 'new asset');
 `,
   );
   const built = run('build:web');
@@ -55,11 +67,20 @@ await writeFile(new URL('./dist/assets/app.js', import.meta.url), 'new asset');
   assert.equal(readFileSync(path.join(root, 'services/amadeusd/web/index.html'), 'utf8'), 'new index');
   assert.equal(readFileSync(path.join(root, 'services/amadeusd/web/assets/app.js'), 'utf8'), 'new asset');
 
+  assert.equal(existsSync(path.join(root, 'apps/web/dist')), false);
+  assert.deepEqual(readdirSync(path.join(root, '.build')), []);
+
   write('apps/web/build.mjs', 'process.exit(7);\n');
   const failed = run('build:web');
   assert.equal(failed.status, 7, failed.stderr);
+  assert.deepEqual(readdirSync(path.join(root, '.build')), []);
+
+  write('apps/web/build.mjs', '// Simulate missing output at publication.\n');
+  const missing = run('build:web');
+  assert.equal(missing.status, 1, missing.stderr);
   assert.equal(readFileSync(path.join(root, 'services/amadeusd/web/index.html'), 'utf8'), 'new index');
   assert.equal(readFileSync(path.join(root, 'services/amadeusd/web/assets/app.js'), 'utf8'), 'new asset');
+  assert.deepEqual(readdirSync(path.join(root, '.build')), []);
 });
 
 const realSentinels = {
@@ -123,7 +144,7 @@ test('unselected case', () => assert.fail('test name filter was not forwarded'))
 
 test('clean removes only build outputs, preserves project data, and can run twice', (t) => {
   const { root, write, run } = fixture(t);
-  for (const name of ['.build/amadeusd', 'services/amadeusd/web/index.html', 'apps/web/dist/index.html']) {
+  for (const name of ['.build/amadeusd', 'services/amadeusd/web/index.html']) {
     write(name, 'build output');
   }
   const preserved = ['.amadeus/projects.db', 'services/amadeusd/main.go', 'apps/web/src/main.tsx'];
@@ -132,9 +153,23 @@ test('clean removes only build outputs, preserves project data, and can run twic
   for (let attempt = 0; attempt < 2; attempt++) {
     const result = run('clean');
     assert.equal(result.status, 0, result.stderr);
-    for (const name of ['.build', 'services/amadeusd/web', 'apps/web/dist']) {
+    for (const name of ['.build', 'services/amadeusd/web']) {
       assert.equal(existsSync(path.join(root, name)), false, name);
     }
     for (const name of preserved) assert.equal(readFileSync(path.join(root, name), 'utf8'), 'preserve', name);
+  }
+});
+
+test('clean and web build refuse to use an output parent outside the repository', (t) => {
+  const { root, run } = fixture(t);
+  const outside = fixture(t);
+  outside.write('amadeusd/web/index.html', 'keep outside');
+  symlinkSync(outside.root, path.join(root, 'services'), 'junction');
+
+  for (const task of ['clean', 'build:web']) {
+    const result = run(task);
+    assert.equal(result.status, 1, result.stdout + result.stderr);
+    assert.match(result.stderr, /Output must be inside the repository/u);
+    assert.equal(readFileSync(path.join(outside.root, 'amadeusd/web/index.html'), 'utf8'), 'keep outside');
   }
 });
