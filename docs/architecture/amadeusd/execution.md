@@ -26,15 +26,15 @@ Runtime 将最终结果和引用原命令的待处理记录同事务保存，随
 
 Runtime 先保存原生终态的 `ObservedResult` 检查点，再核实清理并保存取得的停止证据。在满足快照条件时采集工作区交付，随后在同一事务中提交最终 `Result`、待处理记录并清除原生终态检查点。保存重试时释放全局锁，重读账本并保留并发写入的可靠停止证明，复用已经完成的 `Close` 和快照。尚在采集的终态在本进程对账中保持待核实。重启时复用已提交的 `Result`。只有检查点时，Runtime 保留原终态和输出，有已就绪的工作区则同时标明交付未确认。 [终态采集](../../../services/amadeusd/internal/runtime/terminal.go) · [账本恢复](../../../services/amadeusd/internal/runtime/journal.go) · [工作区快照条件](workspace.md#执行与快照) · [工作结算](../app/execution.md#最终回复与工作结算)
 
-有终态但清理尚无可靠证明时，Runtime 继续保留本机容量和原会话的占用。终态提交后，Runtime 对仍持有的原实例在后台重试 `Close`，逐步延长重试间隔。证明实例已关闭后，Runtime 复核原命令和实例，用原 Run 的下一序号保存停止事实，提交成功后才释放占用。重启后没有可核实的原实例时，保留账本中的待确认状态。 [后台清理与停止事实](../../../services/amadeusd/internal/runtime/cleanup.go)
+原生终态可附带单轮停止证明。带工作区的活动还须确认工具工作负载和根实例已退出或不适用，且原实例不可继续使用，才能采集交付并释放占用。缺少该证明时，Runtime 保留原终态及本机容量和会话占用。终态提交后，Runtime 对仍持有的原实例在后台重试 `Close`，逐步延长重试间隔。证明实例已关闭后，Runtime 复核原命令和实例，用原 Run 的下一序号保存停止事实，提交成功后才释放占用。重启后，账本中缺少可靠实例关闭证明的工作区保留待确认占用，原终态照常恢复。 [后台清理与停止事实](../../../services/amadeusd/internal/runtime/cleanup.go)
 
 ### 执行停止
 
-Runtime 独立持久保存 Cancel 命令和目标命令的取消意图，以原 Execution 和已知实例定位目标。构造会话期间收到取消会阻止后续提交输入。对已有实例，Runtime 可收集正在进行的清理证据，或按实际能力发起活动中断。实例缺少中断入口时调用 Close。同一实例上的关闭和中断串行处理，并发的同类请求共享结果。已证明实例关闭时复用该证明。旧取消只处理原活动和实例。
+Runtime 独立持久保存 Cancel 命令和目标命令的取消意图，以原 Execution 和已知实例定位目标。构造会话期间收到取消会阻止后续提交输入。对已有实例，Runtime 可收集正在进行的清理证据。带工作区的停止调用 Close，并按实例关闭证据确认。无工作区的活动可按实际能力发起 turn 中断，缺少中断入口时调用 Close。同一实例上的关闭和中断串行处理，并发的同类请求共享结果。已证明实例关闭时复用该证明。旧取消只处理原活动和实例。
 
 取消早于原 Dispatch 到达时，Runtime 保存意图，后续收到该 Dispatch 时跳过原生会话构造和输入。若取消带有 Runtime 未观察到的实例 ID，原命令记为 unknown 并保留占用。只有明确处于构造前且无已有恢复绑定或实例时，才可报告 SessionNotCreated。
 
-获得可靠停止证据后，Runtime 同事务保存目标的 stopped 和 cleanup、取消命令与回执 outbox，然后释放本机执行容量。保存失败或证据不明时保持占用，重启时从账本恢复。独立取消回执可先于原 Result 回传，并为原 Work 的停止结算提供依据。[执行停止协议](../execution-protocol.md#执行停止) · [Work 停止与结算](../app/execution.md#单项取消与当前工作停止) · [Runtime 取消事务](../../../services/amadeusd/internal/runtime/cancellation.go)
+获得可靠停止证据后，Runtime 同事务保存目标的 stopped 和 cleanup、取消命令与回执 outbox，然后释放本机执行容量。保存失败或证据不明时保持占用，重启时从账本恢复。没有原生终态也未证实停止时，取消回执保持待核实，并沿用原命令重试。独立取消回执可先于原 Result 回传，并为原 Work 的停止结算提供依据。[执行停止协议](../execution-protocol.md#执行停止) · [Work 停止与结算](../app/execution.md#单项取消与当前工作停止) · [Runtime 取消事务](../../../services/amadeusd/internal/runtime/cancellation.go)
 
 工作区派发在前一活动释放后沿原生句柄打开新实例。已经开始采集的工作区先完成原结果。独立停止证明先放行时，迟到结果仍归原实例，交付记录说明工作区已交给后续活动。工作区路径和快照内容见 [Runtime 工作区与交付](workspace.md)。
 

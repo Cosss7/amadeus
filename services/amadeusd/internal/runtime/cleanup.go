@@ -66,8 +66,8 @@ func (s *liveSession) stopNative(ctx context.Context, activity string) (p.StopEv
 		} else {
 			attempt.proof, attempt.err = s.Session.(engine.Interrupter).Interrupt(ctx, activity)
 		}
-		attempt.closed = attempt.proof.ConfirmsStop() && !attempt.proof.SessionUsable && (activity == "" || attempt.proof.Mode == p.InterruptProcess)
-		attempt.cancelled = ctx.Err() != nil && !attempt.proof.ConfirmsStop()
+		attempt.closed = attempt.proof.ConfirmsRelease(true) && (activity == "" || attempt.proof.Mode == p.InterruptProcess)
+		attempt.cancelled = ctx.Err() != nil && !attempt.proof.ConfirmsRelease(activity == "")
 		s.stopMu.Lock()
 		if !attempt.closed {
 			s.stop = nil
@@ -76,6 +76,23 @@ func (s *liveSession) stopNative(ctx context.Context, activity string) (p.StopEv
 		s.stopMu.Unlock()
 		return attempt.proof, attempt.err
 	}
+}
+
+func releaseProof(target record, local *p.StopEvidence) *p.StopEvidence {
+	proofs := []*p.StopEvidence{target.Cleanup}
+	if target.Result != nil {
+		proofs = append(proofs, target.Result.Stop)
+	}
+	if target.ObservedResult != nil {
+		proofs = append(proofs, target.ObservedResult.Stop)
+	}
+	proofs = append(proofs, target.Receipt.Stop, local)
+	for _, proof := range proofs {
+		if proof.ConfirmsRelease(target.Workspace != nil) {
+			return proof
+		}
+	}
+	return nil
 }
 
 func (r *Runtime) retrySessionCleanup(result *p.Result, session *liveSession) {
@@ -96,7 +113,7 @@ func (r *Runtime) retrySessionCleanup(result *p.Result, session *liveSession) {
 		ctx, cancel := context.WithTimeout(r.ctx, time.Second)
 		proof, _ := session.Close(ctx)
 		cancel()
-		if !proof.ConfirmsStop() || proof.SessionUsable {
+		if !proof.ConfirmsRelease(true) {
 			continue
 		}
 		_ = r.persistTerminal("retried session cleanup", func() error {

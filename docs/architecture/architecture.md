@@ -23,7 +23,7 @@ flowchart LR
 
 `amadeusd` 持有注册 Agent、项目、Thread/Post、参与者、逻辑 Session 和 Work。用户从已有本机目录建立项目。`amadeusd` 核对用户发帖时提交的显式提及目标，并解析 Agent 正文中的实际提及。有效提及随 Post 保存并排队，首次发起 Work 的事务还登记 Thread 工作区。Work 开工时，`amadeusd` 冻结本轮背景，通过进程内链路向 Runtime 发送含稳定命令、Run 和 Activity 身份的请求。Runtime 核对本机允许目录和工作区，用 Git worktree 或独立的 Thread 目录启动或恢复引擎会话。 [Thread 发帖与提及](app/thread-posts.md#thread-参与者与会话) · [Runtime](amadeusd/README.md)
 
-引擎提供原生句柄和执行观察。Runtime 将执行事实登记到本机 SQLite 的待传队列。应用侧保存普通事实和更新业务状态时，在同一事务中移除对应的待传记录。Runtime 将最终结果和待处理记录一起写入本机 SQLite。应用侧收到通知后读取原结果，在保存发布决定的事务中清除待处理记录。释放派发配额与 Thread 占用时，应用侧核对停止证据。Runtime 持久保存可靠停止证据后释放本机执行容量。 [本机存储](app.md#数据与事务) · [结果通知](execution-protocol.md#最终结果通知) · [派发与结算](app/execution.md)
+引擎提供原生句柄和执行观察。Runtime 将执行事实登记到本机 SQLite 的待传队列。应用侧保存普通事实和更新业务状态时，在同一事务中移除对应的待传记录。Runtime 将最终结果和待处理记录一起写入本机 SQLite。应用侧收到通知后读取原结果，在保存发布决定的事务中清除待处理记录。应用侧和 Runtime 按同一规则核对停止证据，带工作区的执行在确认原生实例释放后才解除占用。 [本机存储](app.md#数据与事务) · [结果通知](execution-protocol.md#最终结果通知) · [派发与结算](app/execution.md)
 
 ## 按任务阅读
 

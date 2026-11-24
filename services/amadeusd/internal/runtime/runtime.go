@@ -105,8 +105,8 @@ func NewWithDatabase(config Config, registry *engine.Registry, engines []p.Engin
 	factContext, stopFacts := context.WithCancel(context.Background())
 	active := map[string]bool{}
 	for _, rec := range records {
-		unresolved := rec.Result == nil || (rec.Cleanup != nil && !rec.Cleanup.ConfirmsStop()) || (rec.Cleanup == nil && rec.Result != nil && (rec.Result.Stop == nil || !rec.Result.Stop.ConfirmsStop()))
-		if rec.CancelRequested && rec.Cleanup != nil && rec.Cleanup.ConfirmsStop() {
+		unresolved := rec.Result == nil || releaseProof(rec, nil) == nil
+		if rec.CancelRequested && rec.Cleanup.ConfirmsRelease(rec.Workspace != nil) {
 			unresolved = false
 		}
 		if rec.Kind != "cancel" && unresolved && rec.Receipt.Admission != p.Rejected {
@@ -241,7 +241,7 @@ func (r *Runtime) dispatch(ctx context.Context, d p.Dispatch) error {
 				receipt.Failure = &p.Failure{Code: "session_exists", Message: "existing logical session requires an explicit native resume handle"}
 				break
 			}
-			busy := prior.Result == nil && prior.Receipt.Admission != p.Rejected && !(prior.CancelRequested && prior.Cleanup != nil && prior.Cleanup.ConfirmsStop())
+			busy := prior.Result == nil && prior.Receipt.Admission != p.Rejected && !(prior.CancelRequested && prior.Cleanup.ConfirmsRelease(prior.Workspace != nil))
 			if prior.Execution.SessionID == d.Execution.SessionID && (busy || prior.Result != nil && r.active[prior.CommandID]) {
 				receipt.Admission = p.Rejected
 				receipt.Failure = &p.Failure{Code: "session_busy", Message: "session has an unresolved activity or cleanup"}
@@ -345,7 +345,7 @@ func (r *Runtime) execute(ctx context.Context, d p.Dispatch) {
 			cleanup, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 			proof, closeErr := cached.Close(cleanup)
 			cancel()
-			if closeErr != nil || !proof.ConfirmsStop() {
+			if closeErr != nil || !proof.ConfirmsRelease(true) {
 				r.refuse(d.CommandID, "cleanup_unproven", engine.ErrUncertain)
 				return
 			}
@@ -389,19 +389,7 @@ func (r *Runtime) execute(ctx context.Context, d p.Dispatch) {
 	}
 	if err == nil && rec.CancelRequested {
 		r.mu.Unlock()
-		cleanup, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-		proof, closeErr := session.Close(cleanup)
-		cancel()
-		r.mu.Lock()
-		if closeErr == nil && proof.ConfirmsStop() {
-			if err := r.cancelUnsubmittedLocked(&rec, &proof); err == nil {
-				delete(r.sessions, d.Execution.SessionID)
-				delete(r.sessionConfigs, d.Execution.SessionID)
-			} else {
-				log.Printf("persist constructed cancellation: %v", err)
-			}
-		}
-		r.mu.Unlock()
+		r.cancelConstructedSession(session, d)
 		return
 	}
 	if err == nil {
@@ -484,7 +472,7 @@ func (r *Runtime) refuse(commandID, code string, cause error) {
 			}
 			if opened.Stop != nil && opened.Stop.Validate() == nil {
 				rec.Receipt.Stop = opened.Stop
-				if opened.Stop.ConfirmsStop() {
+				if opened.Stop.ConfirmsRelease(rec.Workspace != nil) {
 					rec.Receipt.Admission = p.Rejected
 				}
 			}
@@ -724,7 +712,7 @@ func (r *Runtime) publishReleaseLocked(session engine.Session, proof p.StopEvide
 			latest = &copy
 		}
 	}
-	if latest == nil || (latest.Cleanup != nil && latest.Cleanup.ConfirmsStop() && !latest.Cleanup.SessionUsable) {
+	if latest == nil || latest.Cleanup.ConfirmsRelease(true) {
 		return nil
 	}
 	return r.saveStopObservationLocked(*latest, proof)

@@ -63,13 +63,15 @@ Runtime 与适配器如何使用句柄与运行时实例，见 [适配器身份�
 
 ### 交付快照
 
-`workspace{id}` 标识 Thread 在执行节点上的稳定工作区，`config.cwd` 指项目目录。`delivery{workspaceId,repository,cwd,baseRevision?,nonGit?,diff,artifacts,diagnostic?}` 的 repository 回显 `dispatch.config.cwd`，cwd 是实际工作目录。Git 工作区须提供基准提交，`nonGit: true` 时无基准提交且 diff 为空。每项 artifact 含 name、mediaType、data，文件字节在 Go 中以 `[]byte` 表示，写入 JSON 时使用 base64。支持 text/plain、image/png、image/jpeg，文件字节与 diff 合计最多 2 MiB。无 diagnostic 的完整快照须伴随可靠停止证据。[Runtime 快照采集](amadeusd/workspace.md#执行与快照)
+`workspace{id}` 标识 Thread 在执行节点上的稳定工作区，`config.cwd` 指项目目录。`delivery{workspaceId,repository,cwd,baseRevision?,nonGit?,diff,artifacts,diagnostic?}` 的 repository 回显 `dispatch.config.cwd`，cwd 是实际工作目录。Git 工作区须提供基准提交，`nonGit: true` 时无基准提交且 diff 为空。每项 artifact 含 name、mediaType、data，文件字节在 Go 中以 `[]byte` 表示，写入 JSON 时使用 base64。支持 text/plain、image/png、image/jpeg，文件字节与 diff 合计最多 2 MiB。Runtime 在确认实例已释放且仍持有工作区时采集完整快照。 [Runtime 快照采集](amadeusd/workspace.md#执行与快照)
 
 ### 执行停止
 
 `StopEvidence` 分别表达 `mode`（none/turn/process）、`requested`、`activityStopped`、`sessionUsable`、`root` 和 `workload`，可带诊断 `detail`。root/workload 为 `live/unproven/exited/not_applicable`。`requested` 表示已向目标发出请求，不证明停止。`not_applicable` 只用于确实没有对应受管进程的情况，不能用于掩盖观测缺失。
 
 取消终态必须证明活动已停止，且其工具工作负载已退出或确实不适用。process 降级还要求父进程退出或不适用，且不能宣称会话仍可用。turn 取消允许父进程继续存活。只有取得并保存可靠停止证据，才能产生 cancelled。
+
+工作区的占用还要求原生实例可释放，即 `sessionUsable=false`，且 `root` 为 `exited` 或 `not_applicable`。带工作区的 `cancelled` 可以先用可靠的 turn 证据入账，之后用取消回执或 `stop` 事件补齐实例释放证明。不带工作区的可复用实例可用可靠的 turn 证据释放活动容量。 [共享释放判定](../../packages/protocol/types.go) · [应用侧工作结算](app/execution.md#最终回复与工作结算) · [Runtime 容量释放](amadeusd/execution.md#终态停止与容量释放)
 
 原生活动完成先赢得终态时，迟到取消不改写 completed；随后清理错误用独立 `stop` 事件记录。completed 可同时携带未证实清理的信息，这不抹掉已经观测到的模型结果，也不允许未经核查直接复用仍占用的执行资源。
 

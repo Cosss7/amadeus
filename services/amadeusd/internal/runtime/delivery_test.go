@@ -85,6 +85,54 @@ func TestObservedTerminalSurvivesRestartDuringDeliveryCollection(t *testing.T) {
 	}
 }
 
+func TestRestartKeepsWorkspaceHeldWithOnlyNativeTurnStop(t *testing.T) {
+	for _, checkpoint := range []bool{false, true} {
+		t.Run(fmt.Sprintf("checkpoint=%t", checkpoint), func(t *testing.T) {
+			config := testConfig(t)
+			r := testRuntime(t, config)
+			defer r.Close()
+			for _, workdir := range []bool{false, true} {
+				d := testDispatch(config)
+				d.CommandID = fmt.Sprintf("command-workdir-%t", workdir)
+				d.Execution.RunID = fmt.Sprintf("run-workdir-%t", workdir)
+				d.Execution.SessionID = fmt.Sprintf("session-workdir-%t", workdir)
+				instance := fmt.Sprintf("instance-workdir-%t", workdir)
+				stop := &p.StopEvidence{Mode: p.InterruptTurn, ActivityStopped: true, SessionUsable: true, Root: p.ExitLive, Workload: p.ExitNotApplicable}
+				result := &p.Result{Execution: d.Execution, CommandID: d.CommandID, InstanceID: instance, Seq: 2, OccurredAt: time.Now().UTC(), State: p.Cancelled, Stop: stop}
+				receipt := p.Receipt{Execution: d.Execution, CommandID: d.CommandID, InstanceID: instance, Admission: p.Accepted}
+				rec := record{Kind: "dispatch", CommandID: d.CommandID, Execution: d.Execution, Receipt: receipt, CancelRequested: true, LastSeq: 2}
+				if workdir {
+					rec.Workspace = &workspace.Resource{ID: "thread", ProjectID: d.Execution.ProjectID}
+				}
+				if checkpoint {
+					rec.ObservedResult = result
+				} else {
+					rec.Result, rec.Cleanup = result, stop
+				}
+				if err := r.journal.put(rec); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := r.Close(); err != nil {
+				t.Fatal(err)
+			}
+			restarted := testRuntime(t, config)
+			defer restarted.Close()
+			for _, workdir := range []bool{false, true} {
+				commandID := fmt.Sprintf("command-workdir-%t", workdir)
+				rec, exists, err := restarted.journal.get(commandID)
+				if err != nil || !exists || rec.Result == nil || rec.Result.State != p.Cancelled ||
+					rec.Result.Stop == nil || !rec.Result.Stop.SessionUsable {
+					t.Fatal("recovery lost the native terminal", workdir, rec, err)
+				}
+				if released := rec.Cleanup.ConfirmsRelease(workdir); released == workdir || restarted.active[commandID] != workdir {
+					t.Fatal("recovery projected the wrong capacity", workdir, rec)
+				}
+			}
+		})
+	}
+}
+
 func TestObserveRunsReturnsBothLargePersistedDeliveries(t *testing.T) {
 	config := testConfig(t)
 	r := testRuntime(t, config)
@@ -157,7 +205,10 @@ func TestUnprovenCleanupKeepsTerminalFactAndBlocksWorkspaceReuse(t *testing.T) {
 			if err := r.Handle(context.Background(), &d); err != nil {
 				t.Fatal(err)
 			}
-			waitRecord(t, r, func(rec record) bool { return rec.Started })
+			started := waitRecord(t, r, func(rec record) bool { return rec.Started })
+			if err := os.WriteFile(filepath.Join(started.Workspace.Cwd, "main.txt"), []byte("do not sample while close is uncertain"), 0600); err != nil {
+				t.Fatal(err)
+			}
 			r.mu.Lock()
 			session := r.sessions[d.Execution.SessionID].Session.(*cleanupUnknownSession)
 			r.mu.Unlock()
@@ -170,11 +221,25 @@ func TestUnprovenCleanupKeepsTerminalFactAndBlocksWorkspaceReuse(t *testing.T) {
 				t.Fatal(err)
 			}
 			ended := waitRecord(t, r, func(rec record) bool { return rec.Result != nil && rec.Cleanup != nil })
-			if ended.Result.Delivery == nil || ended.Result.Delivery.Diagnostic == "" || ended.Result.Delivery.Diff != "" || len(ended.Result.Delivery.Artifacts) != 0 || ended.Cleanup.ConfirmsStop() {
+			if ended.Result.Delivery == nil || !strings.Contains(ended.Result.Delivery.Diagnostic, "未采集交付快照") ||
+				ended.Result.Delivery.Diff != "" || len(ended.Result.Delivery.Artifacts) != 0 || ended.Cleanup.ConfirmsRelease(true) {
 				t.Fatal("unproven cleanup produced a complete snapshot", ended)
 			}
 			if cancelled && ended.Result.State != p.Cancelled || !cancelled && ended.Result.State != p.Completed {
 				t.Fatal("cleanup replaced the observed terminal fact", ended.Result)
+			}
+			if cancelled {
+				if ended.Result.Stop == nil || !ended.Result.Stop.ConfirmsStop() || ended.Result.Stop.ConfirmsRelease(true) {
+					t.Fatal("the original turn stop was lost or treated as a closed instance", ended.Result)
+				}
+				stop := p.Cancel{CommandID: "verify-closed", Execution: d.Execution, InstanceID: started.Receipt.InstanceID, Reason: "verify the workspace is released"}
+				if err := r.Handle(t.Context(), &stop); err != nil {
+					t.Fatal(err)
+				}
+				cancelReply := waitCommand(t, r, stop.CommandID, func(rec record) bool { return rec.Receipt.Admission == p.Accepted })
+				if cancelReply.Receipt.Stop != nil {
+					t.Fatal("late cancellation promoted a turn proof to an instance release", cancelReply)
+				}
 			}
 			next := d
 			next.CommandID = "blocked"

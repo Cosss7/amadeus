@@ -187,10 +187,17 @@ func (s StopEvidence) Validate() error {
 
 // ConfirmsStop concerns the target activity and its workload, not just a signal.
 func (s StopEvidence) ConfirmsStop() bool {
-	settled := func(status ExitStatus) bool { return status == ExitExited || status == ExitNotApplicable }
-	return s.Validate() == nil && s.ActivityStopped && settled(s.Workload) &&
-		(s.Mode != InterruptProcess || settled(s.Root))
+	return s.Validate() == nil && s.ActivityStopped && exitSettled(s.Workload) &&
+		(s.Mode != InterruptProcess || exitSettled(s.Root))
 }
+
+// ConfirmsRelease applies the resource release requirement to an activity stop.
+// Releasing a workspace requires the native instance to be released as well.
+func (s *StopEvidence) ConfirmsRelease(requireInstanceRelease bool) bool {
+	return s != nil && s.ConfirmsStop() && (!requireInstanceRelease || !s.SessionUsable && exitSettled(s.Root))
+}
+
+func exitSettled(status ExitStatus) bool { return status == ExitExited || status == ExitNotApplicable }
 
 type Usage struct {
 	InputTokens  int64 `json:"inputTokens"`

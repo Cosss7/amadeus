@@ -121,22 +121,6 @@ func (r *Runtime) cancelCommand(command p.Cancel) error {
 	r.notify()
 	return nil
 }
-func provenStop(target record, local *p.StopEvidence) *p.StopEvidence {
-	proofs := []*p.StopEvidence{target.Cleanup}
-	if target.Result != nil {
-		proofs = append(proofs, target.Result.Stop)
-	}
-	if target.ObservedResult != nil {
-		proofs = append(proofs, target.ObservedResult.Stop)
-	}
-	proofs = append(proofs, target.Receipt.Stop, local)
-	for _, proof := range proofs {
-		if proof != nil && proof.ConfirmsStop() {
-			return proof
-		}
-	}
-	return nil
-}
 
 // The cancellation receipt owns this proof independently of native event seq.
 // Save both records and the receipt before releasing capacity or the instance.
@@ -156,13 +140,14 @@ func (r *Runtime) finishCancelLocked(command p.Cancel, target record, proof *p.S
 		instance = "admission-" + newID()
 	}
 	cancellation.Receipt = p.Receipt{CommandID: command.CommandID, Execution: command.Execution, InstanceID: instance, Admission: p.Accepted, Stop: proof, Handle: target.Handle}
-	if proof != nil && proof.ConfirmsStop() {
+	released := proof.ConfirmsRelease(target.Workspace != nil)
+	if released {
 		target.CancelRequested, target.Cleanup, target.Stage = true, proof, "stopped"
 	}
 	if err := r.journal.putRecords([]record{target, cancellation}, cancellation.Receipt); err != nil {
 		return err
 	}
-	if proof != nil && proof.ConfirmsStop() {
+	if released {
 		delete(r.active, target.CommandID)
 		if session := r.sessions[target.Execution.SessionID]; session != nil && session.Info().InstanceID == instance && !proof.SessionUsable {
 			delete(r.sessions, target.Execution.SessionID)
@@ -184,6 +169,7 @@ func (r *Runtime) performCancel(command p.Cancel) {
 		r.mu.Lock()
 		records, err := r.journal.all()
 		var target *record
+		workspace := false
 		if err == nil {
 			for _, rec := range records {
 				if rec.Kind != "cancel" && rec.Execution == command.Execution {
@@ -194,14 +180,15 @@ func (r *Runtime) performCancel(command p.Cancel) {
 			}
 		}
 		if target != nil {
+			workspace = target.Workspace != nil
 			if stoppedInfo != nil && (target.Receipt.InstanceID == "" || target.Receipt.InstanceID == stoppedInfo.InstanceID) {
 				target.Receipt.InstanceID = stoppedInfo.InstanceID
 				if target.Handle == nil && stoppedInfo.Handle != nil {
 					target.Handle, target.Receipt.Handle = stoppedInfo.Handle, stoppedInfo.Handle
 				}
 			}
-			confirmed := provenStop(*target, proof)
-			if target.Workspace != nil && target.ObservedResult != nil && target.Result == nil {
+			confirmed := releaseProof(*target, proof)
+			if workspace && target.ObservedResult != nil && target.Result == nil {
 				// The collector owns the workspace until it has saved the result.
 				confirmed = nil
 			}
@@ -224,7 +211,8 @@ func (r *Runtime) performCancel(command p.Cancel) {
 		if target != nil {
 			session = r.sessions[target.Execution.SessionID]
 			pending = r.terminals[target.CommandID]
-			if session != nil && target.Receipt.InstanceID != "" && session.Info().InstanceID != target.Receipt.InstanceID {
+			instance := target.Receipt.InstanceID
+			if session != nil && (workspace && instance == "" || instance != "" && session.Info().InstanceID != instance) {
 				session = nil
 			}
 		}
@@ -241,6 +229,8 @@ func (r *Runtime) performCancel(command p.Cancel) {
 				if observed != nil {
 					result = *observed
 				}
+			} else if workspace {
+				result, interruptErr = session.Close(ctx)
 			} else {
 				result, interruptErr = session.stopActivity(ctx, command.Execution.ActivityID)
 			}
@@ -254,7 +244,7 @@ func (r *Runtime) performCancel(command p.Cancel) {
 				proof = &result
 			}
 		}
-		if proof != nil && proof.ConfirmsStop() {
+		if proof.ConfirmsRelease(workspace) {
 			// Even shutdown cancellation must durably save a proven stop through
 			// the two-record transaction, rather than a weaker timeout receipt.
 			continue

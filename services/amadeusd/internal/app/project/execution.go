@@ -404,9 +404,7 @@ func acceptExecutionFactTx(ctx context.Context, tx *sql.Tx, nodeID, messageID st
 				run.Receipt = value
 			}
 		}
-		if value.Stop != nil && run.Cleanup == nil {
-			run.Cleanup = value.Stop
-		}
+		run.recordCleanup(value.Stop, 0)
 	case *p.Event:
 		instance = value.InstanceID
 		nativeObserved = value.Kind != p.StopReported
@@ -428,9 +426,8 @@ func acceptExecutionFactTx(ctx context.Context, tx *sql.Tx, nodeID, messageID st
 				work.State = "running"
 			}
 		}
-		if value.Kind == p.StopReported && value.Seq >= run.CleanupSeq && (run.Cleanup == nil || !run.Cleanup.ConfirmsStop() || value.Stop.ConfirmsStop()) {
-			run.Cleanup = value.Stop
-			run.CleanupSeq = value.Seq
+		if value.Kind == p.StopReported {
+			run.recordCleanup(value.Stop, value.Seq)
 		}
 	case *p.Result:
 		instance = value.InstanceID
@@ -452,10 +449,7 @@ func acceptExecutionFactTx(ctx context.Context, tx *sql.Tx, nodeID, messageID st
 		}
 		run.Result = value
 		run.NeedsReconcile = false
-		if value.Stop != nil && value.Seq >= run.CleanupSeq && (run.Cleanup == nil || !run.Cleanup.ConfirmsStop() || value.Stop.ConfirmsStop()) {
-			run.Cleanup = value.Stop
-			run.CleanupSeq = value.Seq
-		}
+		run.recordCleanup(value.Stop, value.Seq)
 		if value.State == p.Completed {
 			run.InputAccepted = true
 		}
@@ -488,7 +482,7 @@ func acceptExecutionFactTx(ctx context.Context, tx *sql.Tx, nodeID, messageID st
 		work.Failure = run.Failure
 		beforeOpen := beforeOpenRejection(run)
 		run.Retryable = run.InstanceID == "" && (run.Failure.Code == "capacity" || run.Failure.Code == "node_shutdown")
-		if run.InstanceID == "" && beforeOpen || run.Cleanup != nil && run.Cleanup.ConfirmsStop() {
+		if run.InstanceID == "" && beforeOpen || run.cleanupConfirmsRelease() {
 			run.NodeHeld = false
 			run.ThreadHeld = false
 		}

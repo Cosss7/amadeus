@@ -26,7 +26,7 @@ Run 上的 `NodeHeld` 计入该节点的派发配额。数据库保证同一 Thr
 
 `amadeusd` 核对本机执行身份、已发送的命令、完整 Execution 和实例，并在同一事务中保存事实、消息身份及受影响的业务状态，移除回执和事件对应的待传记录。收到 `LocalResultReady` 时，`AcceptPendingResult` 从共享库读取 Runtime 已持久保存的最终结果，在应用结果的事务中移除该待处理记录。接收事务因存储错误回滚时，服务开始关闭并保留待传记录，重启后沿用原身份重试。 [普通事实事务](../../../services/amadeusd/internal/app/project/outbox.go) · [待处理结果](../../../services/amadeusd/internal/app/project/pending_result.go) · [结果通知契约](../execution-protocol.md#最终结果通知) · [执行账本和回传](../amadeusd/execution.md#持久执行与连接恢复) · [发布恢复验收](../../../tests/integration/fact-persistence.e2e.test.ts)
 
-事件和结果按节点、实例、序号去重，回执按内容去重。迟到的接受或开始事实可补齐原输入证据，保留已观察终态和待对账状态。清理证据按序号和证明强度更新。
+事件和结果按节点、实例、序号去重，回执按内容去重。迟到的接受或开始事实可补齐原输入证据，保留已观察终态和待对账状态。实例释放证明可以通过无序号的取消回执升级已有的活动停止证明。证据强度相同时按序号更新，迟到的较弱证据不覆盖已确认的释放。
 
 Session 在收到真实句柄后绑定执行位置。输入的 accepted 回执、activity.started、completed 结果或有效的 running 对账可以确认输入，把 Post 游标推进到该 Run 冻结的范围。只观察到原生会话存在，例如收到可信的活动发帖请求，不代表原输入已获确认。可能已有原生会话但缺少可恢复句柄时，继续用原名字派发会以 `session_unavailable` 失败。
 
@@ -36,7 +36,7 @@ Session 在收到真实句柄后绑定执行位置。输入的 accepted 回执�
 
 completed 的原始 output 经原 Run 的[Agent 发帖规则](thread-posts.md#agent-发帖)校验并发布。应用侧在同一事务中保存 Run 上的结果和发布决定，并清除结果通知关联的待处理记录。发布成功时，同一事务还保存正式 Post 及提及派生的 Work，Run 记录 `FinalPostID`，重放复用原发布。无完整最终输出时以 `missing_final_reply` 结算失败，事件文本和工具日志各自保留。 [结果通知契约](../execution-protocol.md#最终结果通知) · [Runtime 的终态与停止证据](../amadeusd/execution.md#终态停止与容量释放)
 
-发布成功且仍缺少可靠停止证据时，Work 为 awaiting_post 并继续占用。证据落库后释放配额和 Thread 占用，Work 进入 completed，队首下一项可参与领取。引擎失败或取消会投影到 Work，资源清理待证实时继续保留占用。
+发布成功且仍缺少释放证据时，Work 为 awaiting_post 并继续占用。带工作区的 Run 须确认原生会话已不可用且根进程已退出或不适用，才释放节点配额和 Thread 占用。引擎失败或取消仍可先保存原终态；实例释放证明落库后，队首下一项可参与领取。 [活动停止与实例释放](../execution-protocol.md#执行停止)
 
 正文校验拒绝时，发布操作回滚，Run 保存 `PublicationFailure`，Work 保存 `PendingFeedbackFor` 并进入 correcting。可靠停止证据释放节点占用后，下一次领取在原 Work、参与者和 Session 下建立新 Run、Activity 和命令，将 Thread 占用转交给新 Run，并带上当时的增量背景及原发布错误。修正沿用原 Work 的排队顺序。[最终发布与状态更新](../../../services/amadeusd/internal/app/project/publication.go)
 
@@ -48,7 +48,7 @@ completed 的原始 output 经原 Run 的[Agent 发帖规则](thread-posts.md#ag
 
 `StopWork` 对当前占用的 Work 保存 stopId 和 WorkStop，冻结原 Run、Execution、已知实例和独立 Cancel 命令。重复操作沿用该记录。尚未标记发送的 Run 可直接结算。运行期间，已发送且缺少可靠停止证据时保留占用并进入 stopping。启动恢复证明原命令未接纳时，也可直接结算已保存的停止意图。停止清除待修正标记并阻止后续领取或发送。
 
-进程内链路优先发送持久的停止请求，重启时沿用原命令。`amadeusd` 根据停止命令核对回执的原 Execution 和实例，事务内保存停止进展。可靠停止证据可先于原 Result 解除该 Run 的节点与 Thread 占用。取消回执不推进原输入的 Post 游标。
+进程内链路优先发送持久的停止请求，重启时沿用原命令。`amadeusd` 根据停止命令核对回执的原 Execution 和实例，事务内保存停止进展。符合该 Run 释放条件的证明可先于原 Result 解除占用。带工作区且只证实本轮停止时，用户请求的停止仍待确认。取消回执不推进原输入的 Post 游标。
 
 对有停止意图的 Run，应用执行事实时在同一事务中根据停止证据结算一次停止状态。若已有最终结果，先处理最终回复再结算。迟到的真实 completed 在最终回复发布成功后可以将已停止的 Work 结算为 completed。后续 Run 的占用及投影使用各自的事实。 [执行事实事务](../../../services/amadeusd/internal/app/project/execution.go) · [Runtime 停止证据](../amadeusd/execution.md#执行停止)
 

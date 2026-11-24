@@ -38,7 +38,7 @@ func (r *Runtime) retryIdentity(session engine.Session, d p.Dispatch, cause erro
 		}
 		if err == nil && current.CancelRequested {
 			r.mu.Unlock()
-			r.abandonUnpersistedIdentity(session, d, cause)
+			r.cancelConstructedSession(session, d)
 			return false
 		}
 		if err == nil {
@@ -74,6 +74,47 @@ func (r *Runtime) retryIdentity(session engine.Session, d p.Dispatch, cause erro
 	}
 }
 
+// The new instance is visible to cancellation only after its identity is durable.
+func (r *Runtime) cancelConstructedSession(session engine.Session, dispatch p.Dispatch) {
+	info := session.Info()
+	if err := r.persistTerminal("constructed cancellation identity", func() error {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		current, _, err := r.journal.get(dispatch.CommandID)
+		if err != nil {
+			return err
+		}
+		current.Receipt.InstanceID = info.InstanceID
+		if info.Handle != nil && info.Handle.Validate() == nil {
+			handle := *info.Handle
+			current.Handle, current.Receipt.Handle = &handle, &handle
+		}
+		return r.journal.put(current)
+	}); err != nil {
+		r.abandonUnpersistedIdentity(session, dispatch, err)
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	proof, _ := session.Close(ctx)
+	cancel()
+	if !proof.ConfirmsRelease(true) {
+		return
+	}
+	_ = r.persistTerminal("constructed cancellation", func() error {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		current, _, err := r.journal.get(dispatch.CommandID)
+		if err != nil {
+			return err
+		}
+		if err := r.cancelUnsubmittedLocked(&current, &proof); err != nil {
+			return err
+		}
+		r.releaseAbandonedLocked(current, info.InstanceID)
+		return nil
+	})
+}
+
 // abandonUnpersistedIdentity closes the native session when the submission
 // checkpoint cannot be saved and no retry remains. No input was submitted, so
 // closing and recording a terminal fact is safe; retrying that fact keeps the
@@ -98,7 +139,7 @@ func (r *Runtime) abandonUnpersistedIdentity(session engine.Session, d p.Dispatc
 		}
 		log.Printf("close unsubmitted execution after identity persistence failure: %v", closeErr)
 	}
-	if !proof.ConfirmsStop() {
+	if !proof.ConfirmsRelease(true) {
 		return
 	}
 	_ = r.persistTerminal("unsubmitted execution failure", func() error {
@@ -111,16 +152,8 @@ func (r *Runtime) abandonUnpersistedIdentity(session engine.Session, d p.Dispatc
 		if !exists {
 			return fmt.Errorf("execution record for %s disappeared", d.CommandID)
 		}
-		if current.Result != nil {
-			if provenStop(current, &proof) != nil {
-				r.releaseAbandonedLocked(current, info.InstanceID)
-			}
-			return nil
-		}
-		if current.Receipt.Admission == p.Rejected {
-			if provenStop(current, &proof) != nil {
-				r.releaseAbandonedLocked(current, info.InstanceID)
-			}
+		if current.Result != nil || current.Receipt.Admission == p.Rejected {
+			r.releaseAbandonedLocked(current, info.InstanceID)
 			return nil
 		}
 		current.Receipt.InstanceID = info.InstanceID

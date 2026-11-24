@@ -193,3 +193,78 @@ func TestQuiesceJoinsBackgroundCleanupBeforeClosingTheInstance(t *testing.T) {
 		t.Fatal("shutdown raced cleanup or lost its stop proof", settled, native.calls.Load(), err)
 	}
 }
+
+type workspaceStopDriver struct {
+	*fake.Driver
+	allowClose atomic.Bool
+}
+
+func (d *workspaceStopDriver) Create(ctx context.Context, options engine.OpenOptions) (engine.Session, error) {
+	session, err := d.Driver.Create(ctx, options)
+	if err != nil {
+		return nil, err
+	}
+	return &workspaceStopSession{Session: session.(*fake.Session), allowClose: &d.allowClose}, nil
+}
+
+type workspaceStopSession struct {
+	*fake.Session
+	allowClose *atomic.Bool
+}
+
+func (s *workspaceStopSession) Close(ctx context.Context) (p.StopEvidence, error) {
+	if s.allowClose.Load() {
+		return s.Session.Close(ctx)
+	}
+	return p.StopEvidence{Mode: p.InterruptProcess, Root: p.ExitUnproven, Workload: p.ExitUnproven}, nil
+}
+
+func TestWorkspaceCancelRetriesWhenCloseRemainsUnproven(t *testing.T) {
+	config := testConfig(t)
+	gitFixture(t, config.Roots[0])
+	driver := &workspaceStopDriver{Driver: fake.New()}
+	registry := &engine.Registry{}
+	if err := registry.Register(driver); err != nil {
+		t.Fatal(err)
+	}
+	r, err := newRuntimeFixture(config, registry, []p.EngineRegistration{{ID: "fake", Available: true, Capabilities: driver.Definition().Capabilities}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		driver.allowClose.Store(true)
+		r.Close()
+	})
+	dispatch := testDispatch(config)
+	dispatch.Workspace = &p.WorkspaceRequest{ID: "thread"}
+	if err := r.Handle(t.Context(), &dispatch); err != nil {
+		t.Fatal(err)
+	}
+	started := waitRecord(t, r, func(rec record) bool { return rec.Started })
+	cancel := p.Cancel{CommandID: "stop-workspace", Execution: dispatch.Execution, InstanceID: started.Receipt.InstanceID, Reason: "stop the workspace"}
+	if err := r.Handle(t.Context(), &cancel); err != nil {
+		t.Fatal(err)
+	}
+	receipt := waitCommand(t, r, cancel.CommandID, func(rec record) bool {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		return rec.Receipt.Admission == p.Unknown && !r.cancelTasks[cancel.CommandID]
+	}).Receipt
+	r.mu.Lock()
+	target, _, err := r.journal.get(dispatch.CommandID)
+	held := r.active[dispatch.CommandID]
+	r.mu.Unlock()
+	if err != nil || !held || target.Result != nil || target.ObservedResult != nil ||
+		receipt.Stop.ConfirmsRelease(true) || receipt.Failure == nil || receipt.Failure.Code != "stop_unproven" {
+		t.Fatal("unproven close settled the cancellation or released the workspace", receipt, target, held, err)
+	}
+
+	driver.allowClose.Store(true)
+	if err := r.Handle(t.Context(), &cancel); err != nil {
+		t.Fatal(err)
+	}
+	stopped := waitRecord(t, r, func(rec record) bool { return rec.Result != nil && rec.Cleanup.ConfirmsRelease(true) })
+	if stopped.Result.State != p.Cancelled || !stopped.Result.Stop.ConfirmsRelease(true) {
+		t.Fatal("retry lost the native cancellation or its instance closure", stopped)
+	}
+}

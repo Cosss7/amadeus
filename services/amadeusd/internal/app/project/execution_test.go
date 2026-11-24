@@ -59,7 +59,7 @@ func sent(t *testing.T, s *projectFixture, run Run) {
 }
 
 func provenStop() *p.StopEvidence {
-	return &p.StopEvidence{Mode: p.InterruptTurn, ActivityStopped: true, SessionUsable: true, Root: p.ExitNotApplicable, Workload: p.ExitNotApplicable}
+	return &p.StopEvidence{Mode: p.InterruptProcess, ActivityStopped: true, Root: p.ExitExited, Workload: p.ExitExited}
 }
 
 func event(run Run, seq uint64, kind p.EventKind) p.Event {

@@ -51,7 +51,9 @@ func identityRuntime(t *testing.T, driver engine.Driver) *runtimeFixture {
 
 func failIdentityWrites(t *testing.T, r *runtimeFixture) {
 	t.Helper()
-	if _, err := r.journal.db.Exec(`create trigger identity_fault before update on command when instr(new.body, '"stage":"submitting"')>0 begin select raise(abort,'identity storage unavailable'); end`); err != nil {
+	if _, err := r.journal.db.Exec(`create trigger identity_fault before update on command
+ when new.id='command' and json_extract(new.body,'$.receipt.instanceId') is not null
+ begin select raise(abort,'identity storage unavailable'); end`); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -65,10 +67,10 @@ func captureIdentityFault(t *testing.T) *identityFaultLog {
 	return capture
 }
 
-func waitIdentityFault(t *testing.T, capture *identityFaultLog) {
+func waitIdentityFault(t *testing.T, capture *identityFaultLog, operation string) {
 	t.Helper()
 	deadline := time.Now().Add(5 * time.Second)
-	for !capture.contains("persist execution identity") {
+	for !capture.contains(operation) {
 		if time.Now().After(deadline) {
 			t.Fatal("the intended identity persistence fault was not reached")
 		}
@@ -85,7 +87,7 @@ func TestUnpersistedIdentityRetriesAndSubmitsOnce(t *testing.T) {
 	if err := r.Handle(context.Background(), &d); err != nil {
 		t.Fatal(err)
 	}
-	waitIdentityFault(t, capture)
+	waitIdentityFault(t, capture, "persist execution identity")
 	if _, err := r.journal.db.Exec("drop trigger identity_fault"); err != nil {
 		t.Fatal(err)
 	}
@@ -115,7 +117,7 @@ func TestUnpersistedIdentityCancelClosesWithoutSubmit(t *testing.T) {
 	if err := r.Handle(context.Background(), &d); err != nil {
 		t.Fatal(err)
 	}
-	waitIdentityFault(t, capture)
+	waitIdentityFault(t, capture, "persist execution identity")
 	stop := p.Cancel{CommandID: "cancel", Execution: d.Execution, Reason: "stop before submission"}
 	if err := r.Handle(context.Background(), &stop); err != nil {
 		t.Fatal(err)
@@ -123,9 +125,10 @@ func TestUnpersistedIdentityCancelClosesWithoutSubmit(t *testing.T) {
 	r.mu.Lock()
 	target, _, err := r.journal.get(d.CommandID)
 	r.mu.Unlock()
-	if err != nil || !target.CancelRequested {
-		t.Fatal("stop was not persisted while identity storage was unavailable", target, err)
+	if err != nil || !target.CancelRequested || target.Result != nil || target.Receipt.InstanceID != "" {
+		t.Fatal("stop was not recorded independently of native identity", target, err)
 	}
+	waitIdentityFault(t, capture, "persist constructed cancellation identity")
 	if _, err := r.journal.db.Exec("drop trigger identity_fault"); err != nil {
 		t.Fatal(err)
 	}

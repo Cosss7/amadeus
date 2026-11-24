@@ -95,7 +95,7 @@ func updateResultWork(ctx context.Context, tx *sql.Tx, run *Run, work *Work) err
 	if run.Result == nil {
 		return nil
 	}
-	if run.Cleanup != nil && run.Cleanup.ConfirmsStop() {
+	if run.cleanupConfirmsRelease() {
 		run.NodeHeld = false
 	}
 	if run.Result.State != p.Completed {

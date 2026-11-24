@@ -308,8 +308,8 @@ func TestWorkspaceLateCancelledResultCannotCloseNextNativeInstance(t *testing.T)
 		t.Fatal("native cancelled result was not held")
 	}
 	stop := waitCommand(t, r, command.CommandID, func(rec record) bool { return rec.Receipt.Admission == p.Accepted })
-	if stop.Receipt.Stop == nil || !stop.Receipt.Stop.ConfirmsStop() {
-		t.Fatal(stop)
+	if !stop.Receipt.Stop.ConfirmsRelease(true) {
+		t.Fatal("independent cancellation released the workspace without closing its instance", stop)
 	}
 	next := d
 	next.CommandID = "next"

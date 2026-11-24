@@ -37,6 +37,68 @@ func stopReceipt(stop WorkStop, proof *p.StopEvidence) p.Receipt {
 	return p.Receipt{CommandID: stop.ID, Execution: stop.Request.Execution, InstanceID: instance, Admission: p.Accepted, Stop: proof}
 }
 
+func TestWorkspaceStopWaitsForInstanceReleaseBeforeDispatchingNextWork(t *testing.T) {
+	for _, source := range []string{"native-result", "stop-receipt"} {
+		t.Run(source, func(t *testing.T) {
+			ctx := testUserContext()
+			s := testStore(t, ":memory:")
+			project, registration := executionProject(t, s)
+			registration.MaxConcurrent = 2
+			thread := executionThread(t, s, project, "first")
+			queued, err := s.CreatePost(ctx, thread.Thread.ID, CreatePostInput{ClientID: "queued", Body: "下一项", Mention: registeredMention(t, s, "helper")})
+			if err != nil {
+				t.Fatal(err)
+			}
+			run := claim(t, s, registration)
+			sent(t, s, run)
+			turn := p.StopEvidence{Mode: p.InterruptTurn, ActivityStopped: true, SessionUsable: true, Root: p.ExitLive, Workload: p.ExitExited}
+			var stop WorkStop
+			if source == "native-result" {
+				result := terminal(run, 1, p.Cancelled)
+				result.Stop = &turn
+				accept(t, s, "cancelled", result)
+			} else {
+				stop = stopWork(t, s, run)
+				sendStop(t, s, stop)
+				accept(t, s, "turn-stopped", stopReceipt(stop, &turn))
+			}
+			assertHeld := func() {
+				t.Helper()
+				current, err := s.Run(ctx, run.ID)
+				if err != nil || !current.NodeHeld || !current.ThreadHeld {
+					t.Fatal("turn stop released the workspace before its instance exited", current, err)
+				}
+				if next, err := s.ClaimNextRun(ctx, registration); err != nil || next != nil {
+					t.Fatal("next work was dispatched before instance release", next, err)
+				}
+			}
+			assertHeld()
+			lateTurn := turn
+			lateTurn.SessionUsable = false
+			cleanup := event(run, 2, p.StopReported)
+			cleanup.Stop = &lateTurn
+			accept(t, s, "root-still-live", cleanup)
+			assertHeld()
+
+			if source == "native-result" {
+				cleanup.Seq, cleanup.Stop = 3, provenStop()
+				accept(t, s, "instance-released", cleanup)
+			} else {
+				accept(t, s, "instance-released", stopReceipt(stop, provenStop()))
+			}
+			cleanup.Seq, cleanup.Stop = 4, &turn
+			accept(t, s, "late-turn", cleanup)
+			current, err := s.Run(ctx, run.ID)
+			if err != nil || current.State != "cancelled" || current.NodeHeld || current.ThreadHeld || !current.Cleanup.ConfirmsRelease(true) {
+				t.Fatal("instance release was lost or did not settle work", current, err)
+			}
+			if next := claim(t, s, registration); next.WorkID != queued.Work.ID {
+				t.Fatal("wrong work claimed after workspace release", next)
+			}
+		})
+	}
+}
+
 func TestStopUnsentReservationIsLocalAndCannotBeSentOrRequeued(t *testing.T) {
 	ctx := testUserContext()
 	s := testStore(t, ":memory:")

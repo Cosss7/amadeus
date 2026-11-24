@@ -228,7 +228,7 @@ func (j *journal) recover() error {
 		return err
 	}
 	for _, r := range records {
-		if r.CancelRequested && r.Cleanup != nil && r.Cleanup.ConfirmsStop() && r.ObservedResult == nil {
+		if r.CancelRequested && r.Cleanup.ConfirmsRelease(r.Workspace != nil) && r.ObservedResult == nil {
 			continue
 		}
 		if r.Kind == "cancel" && r.Receipt.Admission == p.Accepted {
@@ -254,11 +254,7 @@ func (j *journal) recover() error {
 			if result.Seq > r.LastSeq {
 				r.LastSeq = result.Seq
 			}
-			proof := r.Cleanup
-			if proof == nil {
-				proof = result.Stop
-			}
-			if proof != nil && proof.ConfirmsStop() {
+			if proof := releaseProof(r, nil); proof != nil {
 				r.Cleanup = proof
 				result.Stop = strongerStop(result.Stop, proof)
 				if err := j.put(r, r.Result); err != nil {

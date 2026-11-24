@@ -389,7 +389,7 @@ func TestTerminalCheckpointRetryPreservesStopAndLeavesLaterWorkspaceInstanceAlon
 	case <-time.After(3 * time.Second):
 		t.Fatal("native result was not held until after independent stop proof")
 	}
-	waitCommand(t, r, stop.CommandID, func(rec record) bool { return rec.Receipt.Stop != nil && rec.Receipt.Stop.ConfirmsStop() })
+	waitCommand(t, r, stop.CommandID, func(rec record) bool { return rec.Receipt.Stop.ConfirmsRelease(true) })
 	capture := terminalFault(t, r, true)
 	if _, err := r.journal.db.Exec(`drop trigger terminal_fault;
 create trigger terminal_fault before update on command

@@ -126,7 +126,7 @@ func projectStoppedWork(ctx context.Context, tx *sql.Tx, run *Run, work *Work) e
 		return nil
 	}
 	work.PendingFeedbackFor = ""
-	if run.Cleanup != nil && run.Cleanup.ConfirmsStop() {
+	if run.cleanupConfirmsRelease() {
 		run.NodeHeld = false
 	}
 	if run.NodeHeld {
@@ -179,9 +179,7 @@ func acceptStopReceiptTx(ctx context.Context, tx *sql.Tx, nodeID, messageID, key
 		stop.Receipt, stop.Failure = receipt, receipt.Failure
 		stop.State = string(receipt.Admission)
 	}
-	if receipt.Stop != nil && (run.Cleanup == nil || !run.Cleanup.ConfirmsStop()) {
-		run.Cleanup = receipt.Stop
-	}
+	run.recordCleanup(receipt.Stop, 0)
 	if err := saveWorkStop(ctx, tx, stop); err != nil {
 		return err
 	}
@@ -196,6 +194,34 @@ func acceptStopReceiptTx(ctx context.Context, tx *sql.Tx, nodeID, messageID, key
 		return err
 	}
 	return saveRunWork(ctx, tx, run, work)
+}
+
+func (run *Run) cleanupConfirmsRelease() bool {
+	return run.Cleanup.ConfirmsRelease(run.Dispatch.Workspace != nil)
+}
+
+// Stronger evidence can arrive in an unsequenced receipt. A weaker observation
+// must never erase an established activity stop or instance release.
+func (run *Run) recordCleanup(proof *p.StopEvidence, seq uint64) {
+	if proof == nil {
+		return
+	}
+	previous, incoming := cleanupStrength(run.Cleanup), cleanupStrength(proof)
+	if incoming < previous || incoming == previous && run.Cleanup != nil && (seq == 0 || seq < run.CleanupSeq) {
+		return
+	}
+	run.Cleanup, run.CleanupSeq = proof, max(run.CleanupSeq, seq)
+}
+
+func cleanupStrength(proof *p.StopEvidence) int {
+	switch {
+	case proof.ConfirmsRelease(true):
+		return 2
+	case proof.ConfirmsRelease(false):
+		return 1
+	default:
+		return 0
+	}
 }
 
 func acceptSessionNotCreated(ctx context.Context, tx *sql.Tx, run Run, session *Session) error {

@@ -29,6 +29,12 @@ type terminalProgress struct {
 }
 
 func strongerStop(previous, next *p.StopEvidence) *p.StopEvidence {
+	if previous.ConfirmsRelease(true) {
+		return previous
+	}
+	if next.ConfirmsRelease(true) {
+		return next
+	}
 	if previous != nil && previous.ConfirmsStop() && (next == nil || !next.ConfirmsStop() || !previous.SessionUsable) {
 		return previous
 	}
@@ -140,7 +146,7 @@ func (r *Runtime) collectTerminal(session *liveSession, result *p.Result) error 
 		r.terminals[result.CommandID] = progress
 		if current.ObservedResult == nil {
 			current.ObservedResult = result
-			if !(current.CancelRequested && current.Cleanup != nil && current.Cleanup.ConfirmsStop()) {
+			if !(current.CancelRequested && current.Cleanup.ConfirmsRelease(current.Workspace != nil)) {
 				current.Stage = "collecting_delivery"
 			}
 			if err := r.journal.put(current); err != nil {
@@ -158,7 +164,7 @@ func (r *Runtime) collectTerminal(session *liveSession, result *p.Result) error 
 	r.mu.Unlock()
 	proof := strongerStop(rec.Cleanup, result.Stop)
 	var closeErr error
-	if !keepSession && (proof == nil || !proof.ConfirmsStop() || proof.SessionUsable) {
+	if !keepSession && !proof.ConfirmsRelease(true) {
 		closeContext, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 		proof, closeErr = r.closeTerminal(closeContext, session, progress)
 		cancel()
@@ -172,7 +178,7 @@ func (r *Runtime) collectTerminal(session *liveSession, result *p.Result) error 
 				return err
 			}
 			current.Cleanup = strongerStop(current.Cleanup, proof)
-			if !(current.CancelRequested && current.Cleanup.ConfirmsStop()) {
+			if !(current.CancelRequested && current.Cleanup.ConfirmsRelease(current.Workspace != nil)) {
 				current.Stage = "snapshotting_delivery"
 			}
 			if err := r.journal.put(current); err != nil {
@@ -194,7 +200,7 @@ func (r *Runtime) collectTerminal(session *liveSession, result *p.Result) error 
 			if err != nil {
 				return err
 			}
-			stable = !(current.CancelRequested && current.Cleanup != nil && current.Cleanup.ConfirmsStop() && !r.active[current.CommandID])
+			stable = !(current.CancelRequested && current.Cleanup.ConfirmsRelease(true) && !r.active[current.CommandID])
 			return nil
 		}); err != nil {
 			return err
@@ -203,7 +209,7 @@ func (r *Runtime) collectTerminal(session *liveSession, result *p.Result) error 
 		switch {
 		case !stable:
 			copy.Delivery = &p.Delivery{WorkspaceID: resource.ID, Repository: resource.Repository, Cwd: resource.Cwd, BaseRevision: resource.BaseRevision, NonGit: resource.NonGit, Artifacts: []p.DeliveryArtifact{}, Diagnostic: "原工作停止后已释放工作区供后续工作使用；未采集可能变化中的交付快照"}
-		case copy.Stop != nil && copy.Stop.ConfirmsStop():
+		case copy.Stop.ConfirmsRelease(true):
 			snapshotContext, cancel := context.WithTimeout(r.factContext, 45*time.Second)
 			copy.Delivery = workspace.Git(r.config.GitBin).Snapshot(snapshotContext, resource, result.Execution.RunID)
 			cancel()
@@ -247,7 +253,7 @@ func (r *Runtime) collectTerminal(session *liveSession, result *p.Result) error 
 				return err
 			}
 		}
-		if current.Cleanup != nil && current.Cleanup.ConfirmsStop() {
+		if current.Cleanup.ConfirmsRelease(!keepSession) {
 			delete(r.active, result.CommandID)
 			if !keepSession {
 				if live := r.sessions[result.Execution.SessionID]; live != nil && live.Info().InstanceID == result.InstanceID {
