@@ -237,7 +237,6 @@ test(
     const agent = await request(a.base, '/api/agents', {
       name: 'dsh',
       engineId: 'dsh',
-      nodeId,
       model: 'preserved-model',
     });
 

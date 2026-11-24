@@ -231,7 +231,7 @@ export async function executionFixture(t: TestContext, label: string, maxConcurr
   const database = path.join(env.directory, 'projects.db');
   const startApp = () => env.startApp(port, database, { maxConcurrent });
   const app = await startApp();
-  const { base, nodeId } = app;
+  const { base } = app;
   const project = await json<{ id: string }>(base, '/api/projects', {
     name: '执行验收项目',
     path: repository,
@@ -247,7 +247,6 @@ export async function executionFixture(t: TestContext, label: string, maxConcurr
     const registration = await json<{ id: string; name: string }>(base, '/api/agents', {
       name,
       engineId,
-      nodeId,
       ...(model ? { model } : {}),
     });
     registrations.set(name, registration);
@@ -279,7 +278,6 @@ export async function executionFixture(t: TestContext, label: string, maxConcurr
     port,
     app,
     project,
-    nodeId,
     database,
     startApp,
     agent,

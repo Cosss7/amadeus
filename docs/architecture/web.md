@@ -24,14 +24,14 @@ Web 渲染正式 Post 的 Markdown 段落、列表和代码，并跳过原始 HT
 
 ## 工作区与工作反馈
 
-首 Post 下显示 Thread 工作区准备进展。项目目录准备失败时可前往项目设置处理，Thread 工作区失败时提交本机执行 ID 和失败 commandId 重试。重试成功后从详情快照读取新命令和准备状态。工作区就绪后隐藏准备反馈。[工作区重试](app/workspace.md#失败重试)
+首 Post 下显示 Thread 工作区准备进展。项目目录准备失败时可前往项目设置处理，Thread 工作区失败时提交失败的 commandId 重试。重试成功后从详情快照读取新命令和准备状态。工作区就绪后隐藏准备反馈。[工作区重试](app/workspace.md#失败重试)
 
 取消和停止动作按原 Work ID 提交。后续的详情读取更新其所在 Post 的状态。Web 对每份 Thread 快照汇总未就绪的工作区、尚未结束的 Work 和最早的排队 Work，为排队项显示等待原因。[工作停止](app/execution.md#单项取消与当前工作停止)
 
 ## 项目和 Agent 目录
 
-Web 通过 `GET /api/state` 一次读取项目及本机目录准备状态、本机执行 ID、引擎状态和注册 Agent。新增项目或 Agent 成功后会替换在途读取，并刷新目录快照。项目位置与授权见 [项目接口](app/project-node-binding.md#接口)，引擎可用性与注册配置见 [Agent 注册](agent-registration.md#注册如何进入执行)。[目录刷新](../../apps/web/src/App.tsx)
+Web 通过 `GET /api/state` 一次读取项目及本机目录准备状态、引擎状态和注册 Agent。新增项目或 Agent 成功后会替换在途读取，并刷新目录快照。项目位置与授权见 [项目接口](app/project-node-binding.md#接口)，引擎可用性与注册配置见 [Agent 注册](agent-registration.md#注册如何进入执行)。[目录刷新](../../apps/web/src/App.tsx)
 
-新增项目时提交名称和已有本机目录的绝对路径。项目列表用协作目录快照展示当前路径、准备状态和失败原因。打开项目工作目录设置时，编辑中的输入独立于读取快照。保存或重试后立即刷新协作目录，刷新成功后再使用最新的目录值。Agent 注册表单选择本机引擎，并显示探测状态。 [保存项目与目录准备](app/project-node-binding.md#保存项目) · [项目页面](../../apps/web/src/Projects.tsx)
+新增项目时提交名称和已有本机目录的绝对路径。项目列表用协作目录快照展示当前路径、准备状态和失败原因。打开项目工作目录设置时，编辑中的输入独立于读取快照。保存或重试后立即刷新协作目录，刷新成功后再使用最新的目录值。Agent 注册表单显示引擎探测状态，提交注册名、引擎和可选配置。 [保存项目与目录准备](app/project-node-binding.md#保存项目) · [项目页面](../../apps/web/src/Projects.tsx)
 
 修改迟到响应、跨 Thread 草稿或停止反馈时，用 [浏览器回归](../../README.md#测试与验收) 验证。现有用例会延迟发帖响应，等详情展示较新的 Work 状态，再释放旧响应并检查状态与草稿。[迟到发帖响应](../../scripts/browser/post-response.mjs) · [协作交互回归](../../scripts/browser/collaboration.mjs)

@@ -15,7 +15,6 @@ export interface ProjectDirectoryView {
 
 export interface StateView {
   projects: ProjectView[];
-  defaultNodeId: string;
   engines: EngineView[];
   agents: AgentView[];
 }
@@ -38,7 +37,6 @@ export interface AgentView {
 
 export interface AgentInput {
   name: string;
-  nodeId: string;
   engineId: string;
   model?: string;
   options?: Record<string, unknown>;
@@ -211,10 +209,10 @@ export const workspaceAPI = {
       method: 'POST',
       body: JSON.stringify({ clientId, body, mention }),
     }),
-  retryWorkspace: (threadId: string, nodeId: string, commandId: string) =>
+  retryWorkspace: (threadId: string, commandId: string) =>
     request<WorkspaceView>(`/api/threads/${encodeURIComponent(threadId)}/workspace/retry`, {
       method: 'POST',
-      body: JSON.stringify({ nodeId, commandId }),
+      body: JSON.stringify({ commandId }),
     }),
   cancelWork: (threadId: string, workId: string) =>
     request<WorkView>(`/api/threads/${encodeURIComponent(threadId)}/works/${encodeURIComponent(workId)}/cancel`, {

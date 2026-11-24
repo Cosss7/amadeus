@@ -19,7 +19,7 @@ Thread 首次通过首帖或回复发起 Work 时，发布事务登记工作区�
 
 ## 失败重试
 
-重试入口 `POST /api/threads/{id}/workspace/retry` 接收 `{nodeId,commandId}`。`amadeusd` 检查本机归属及命令是否属于该 Thread 的工作区。当前命令失败时生成新 commandId，沿用 workspaceId 并回到 queued。重放历史命令的重试请求时返回当前状态。
+重试入口 `POST /api/threads/{id}/workspace/retry` 接收 `{commandId}`。`amadeusd` 按本机执行身份查询该 Thread 的工作区，核对本机归属及准备命令是否属于该工作区。当前命令失败时生成新 commandId，沿用 workspaceId 并回到 queued。重放历史命令的重试请求时返回当前状态。
 
 明确失败后重试会创建新尝试。重放完全相同的旧失败结果及消息 ID 时，`amadeusd` 只移除对应待传记录，当前状态仍由新命令及其结果推进。
 

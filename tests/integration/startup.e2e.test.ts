@@ -84,14 +84,12 @@ execution:
     await json(base, '/api/agents', {
       name: 'dsh',
       engineId: 'dsh',
-      nodeId,
       model: 'first-model',
       options: { maxTokens: 4096 },
     });
     await json(base, '/api/agents', {
       name: 'helper',
       engineId: 'dsh',
-      nodeId,
       model: 'second-model',
       options: { maxTokens: 8192 },
     });
@@ -252,7 +250,6 @@ execution:
     return child;
   };
   const first = await start('dsh', { AMADEUS_DSH_PROFILE: 'env-profile' });
-  const { defaultNodeId: nodeId } = await json<State>(base, '/api/state');
   const project = await json<{ id: string }>(base, '/api/projects', {
     name: 'dsh fixture',
     path: repository,
@@ -261,7 +258,6 @@ execution:
     const registration = await json<{ id: string }>(base, '/api/agents', {
       name: agent,
       engineId: 'dsh',
-      nodeId,
       ...(model ? { model } : {}),
     });
     const thread = await json<{ thread: { id: string } }>(base, '/api/threads', {

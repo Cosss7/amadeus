@@ -58,11 +58,11 @@ func call(t *testing.T, server *httptest.Server, method, path, body string, stat
 func TestRegistryAPIRejectsInvalidWritesWithoutChangingRecords(t *testing.T) {
 	_, server, _ := testAPI(t)
 	var agent project.RegisteredAgent
-	call(t, server, "POST", "/api/agents", `{"name":"dsh","engineId":"dsh","model":"model-a","nodeId":"`+LocalNodeID+`"}`, 201, &agent)
+	call(t, server, "POST", "/api/agents", `{"name":"dsh","engineId":"dsh","model":"model-a"}`, 201, &agent)
 	for _, body := range []string{
-		`{"name":"helper","engineId":"dsh"}`,
+		`{"name":"helper","engineId":"dsh","nodeId":"` + LocalNodeID + `"}`,
 		`{"name":"helper","engineId":"dsh","ownerId":"other"}`,
-		`{"name":"helper","engineId":"dsh","options":{"maxTokens":-1},"nodeId":"` + LocalNodeID + `"}`,
+		`{"name":"helper","engineId":"dsh","options":{"maxTokens":-1}}`,
 		`{"name":"helper","engineId":"dsh"} {}`,
 		`{"name":"helper","engineId":"dsh","options":[]}`,
 	} {
@@ -71,7 +71,7 @@ func TestRegistryAPIRejectsInvalidWritesWithoutChangingRecords(t *testing.T) {
 	var errorBody struct {
 		Error struct{ Code, Message string }
 	}
-	call(t, server, "POST", "/api/agents", `{"name":"dsh","engineId":"fake","nodeId":"`+LocalNodeID+`"}`, 409, &errorBody)
+	call(t, server, "POST", "/api/agents", `{"name":"dsh","engineId":"fake"}`, 409, &errorBody)
 	if errorBody.Error.Message == "" || errorBody.Error.Code != "conflict" {
 		t.Fatal(errorBody)
 	}

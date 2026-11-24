@@ -27,14 +27,12 @@ test('同引擎多份注册配置独立保存，允许保存不可用的引擎�
   const primary = await json<RegisteredAgent>(control.base, '/api/agents', {
     name: 'dsh',
     engineId: 'dsh',
-    nodeId,
     model: 'primary-model',
     options: { reasoningEffort: 'off', maxTokens: 4096 },
   });
   const helper = await json<RegisteredAgent>(control.base, '/api/agents', {
     name: 'helper',
     engineId: 'dsh',
-    nodeId,
     model: 'review-model',
     options: { reasoningEffort: 'high', maxTokens: 8192 },
   });
@@ -66,24 +64,22 @@ test('同引擎多份注册配置独立保存，允许保存不可用的引擎�
   const prefixed = await json<RegisteredAgent>(control.base, '/api/agents', {
     name: 'dsh-custom',
     engineId: 'dsh',
-    nodeId,
   });
   assert.equal(prefixed.name, 'dsh-custom');
-  const unicode = await json<RegisteredAgent>(control.base, '/api/agents', { name: '助手', engineId: 'dsh', nodeId });
+  const unicode = await json<RegisteredAgent>(control.base, '/api/agents', { name: '助手', engineId: 'dsh' });
   assert.equal(unicode.name, '助手');
 });
 
 test('注册重名和非法配置被拒绝，不覆盖已有注册或留下失败记录', async (t) => {
   const env = fixture(t, 'agent-validation');
   const control = await env.startApp(await freePort());
-  const { nodeId } = control;
-  assert.equal((await response(control.base, '/api/agents', { name: 'dsh', engineId: 'dsh' })).status, 400);
-  const original = await json<RegisteredAgent>(control.base, '/api/agents', { name: 'dsh', engineId: 'dsh', nodeId });
+  const otherNode = await response(control.base, '/api/agents', { name: 'dsh', engineId: 'dsh', nodeId: 'other-node' });
+  assert.equal(otherNode.status, 400);
+  const original = await json<RegisteredAgent>(control.base, '/api/agents', { name: 'dsh', engineId: 'dsh' });
   const duplicate = await response(control.base, '/api/agents', {
     name: 'dsh',
     engineId: 'dsh',
     model: 'replacement',
-    nodeId,
   });
   assert.equal(duplicate.status, 409);
   assert.ok((await duplicate.text()).trim());
@@ -99,7 +95,7 @@ test('注册重名和非法配置被拒绝，不覆盖已有注册或留下失�
     { name: 'helper', engineId: 'dsh', options: { reasoningEffort: '' } },
     { name: 'helper', engineId: 'fake', options: { maxTokens: 1 } },
   ]) {
-    const result = await response(control.base, '/api/agents', { ...body, nodeId });
+    const result = await response(control.base, '/api/agents', body);
     assert.equal(result.status, 400, JSON.stringify(body) + ': ' + (await result.text()));
   }
   assert.deepEqual(await json(control.base, '/api/agents'), [original]);

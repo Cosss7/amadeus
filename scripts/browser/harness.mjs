@@ -338,7 +338,7 @@ export async function runBrowserRegression(check) {
       ['failer', 'test/fail-once'],
       ['waiting', 'test/wait'],
     ]) {
-      agents[name] = await request('/api/agents', { name, engineId: 'fake', nodeId, model });
+      agents[name] = await request('/api/agents', { name, engineId: 'fake', model });
     }
     record('local-project-and-agent-without-sign-in');
     const browser = {
@@ -409,7 +409,6 @@ export async function runBrowserRegression(check) {
           await screenshot(name + '-' + width);
         }
       },
-      nodeId,
       restart: async () => {
         await stopApp();
         assert.equal(await startApp(), nodeId);

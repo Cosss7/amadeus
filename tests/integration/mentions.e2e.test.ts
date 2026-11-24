@@ -47,18 +47,16 @@ interface Detail {
   participants: Participant[];
 }
 
-async function setup({ base, nodeId }: { base: string; nodeId: string }, directory: string) {
+async function setup({ base }: { base: string }, directory: string) {
   const primary = await json<Agent>(base, '/api/agents', {
     name: 'dsh',
     engineId: 'dsh',
-    nodeId,
     model: 'primary-model',
     options: { maxTokens: 4096 },
   });
   const helper = await json<Agent>(base, '/api/agents', {
     name: 'helper',
     engineId: 'dsh',
-    nodeId,
     model: 'review-model',
     options: { maxTokens: 8192 },
   });
@@ -66,7 +64,7 @@ async function setup({ base, nodeId }: { base: string; nodeId: string }, directo
     name: '多参与者项目',
     path: directory,
   });
-  return { primary, helper, project, nodeId };
+  return { primary, helper, project };
 }
 
 function queuedWork(post: Post): Work {
@@ -187,7 +185,7 @@ test('注册名邀请独立参与者，临时名接续原会话，工作顺序�
 test('拒绝无效目标和跨 Thread 参与者，区分同名注册与已有参与者', async (t) => {
   const env = fixture(t, 'mention-rollback');
   const control = await env.startApp(await freePort());
-  const { project, primary, helper, nodeId } = await setup(control, env.directory);
+  const { project, primary, helper } = await setup(control, env.directory);
   const source = await json<Detail>(control.base, '/api/threads', {
     clientId: randomUUID(),
     projectId: project.id,
@@ -260,7 +258,7 @@ test('拒绝无效目标和跨 Thread 参与者，区分同名注册与已有参
     work: 3,
     registered_agent: 2,
   });
-  const collision = await json<Agent>(control.base, '/api/agents', { name: foreign.name, nodeId, engineId: 'dsh' });
+  const collision = await json<Agent>(control.base, '/api/agents', { name: foreign.name, engineId: 'dsh' });
   const sourceEndpoint = `/api/threads/${source.thread.id}/posts`;
   const sameBody = '选择同一个显示名称。';
   const [newInvitation, continuation] = await Promise.all([

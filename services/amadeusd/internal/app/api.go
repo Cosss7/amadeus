@@ -56,11 +56,18 @@ func (a *API) handler(static fs.FS) http.Handler {
 		a.reply(w, v, err, 200)
 	})
 	jsonUserRoute("POST /api/agents", func(w http.ResponseWriter, r *http.Request) {
-		var input project.AgentInput
-		if !decodeBody(w, r, &input, "name", "engineId", "nodeId") {
+		var input struct {
+			Name     string                     `json:"name"`
+			EngineID string                     `json:"engineId"`
+			Model    string                     `json:"model,omitempty"`
+			Options  map[string]json.RawMessage `json:"options,omitempty"`
+		}
+		if !decodeBody(w, r, &input, "name", "engineId") {
 			return
 		}
-		v, err := projects.CreateAgent(r.Context(), input)
+		v, err := projects.CreateAgent(r.Context(), project.AgentInput{
+			Name: input.Name, EngineID: input.EngineID, Model: input.Model, Options: input.Options, NodeID: LocalNodeID,
+		})
 		a.reply(w, v, err, 201)
 	})
 	userRoute("GET /api/projects", func(w http.ResponseWriter, r *http.Request) {
@@ -127,11 +134,15 @@ func (a *API) handler(static fs.FS) http.Handler {
 		a.reply(w, v, err, 201)
 	})
 	jsonUserRoute("POST /api/threads/{id}/workspace/retry", func(w http.ResponseWriter, r *http.Request) {
-		var input project.RetryWorkspaceInput
-		if !decodeBody(w, r, &input, "nodeId", "commandId") {
+		var input struct {
+			CommandID string `json:"commandId"`
+		}
+		if !decodeBody(w, r, &input, "commandId") {
 			return
 		}
-		v, err := projects.RetryWorkspace(r.Context(), r.PathValue("id"), input)
+		v, err := projects.RetryWorkspace(r.Context(), r.PathValue("id"), project.RetryWorkspaceInput{
+			NodeID: LocalNodeID, CommandID: input.CommandID,
+		})
 		a.reply(w, v, err, 200)
 	})
 	jsonUserRoute("POST /api/threads/{id}/works/{workId}/cancel", func(w http.ResponseWriter, r *http.Request) {

@@ -44,19 +44,17 @@ async function environment(t: TestContext, name: string, initialize = true) {
   const database = path.join(env.directory, 'projects.db');
   const startApp = () => env.startApp(port, database, { maxConcurrent: 2 });
   const app = await startApp();
-  const { nodeId } = app;
   const project = await json<{ id: string }>(app.base, '/api/projects', {
     name: '隔离工作区项目',
     path: repository,
   });
-  const dsh = await json<{ id: string }>(app.base, '/api/agents', { name: 'dsh', engineId: 'dsh', nodeId });
+  const dsh = await json<{ id: string }>(app.base, '/api/agents', { name: 'dsh', engineId: 'dsh' });
   return {
     ...env,
     repository,
     head,
     port,
     app,
-    nodeId,
     project,
     database,
     startApp,
@@ -180,7 +178,7 @@ test('准备失败保留 Post 与排队工作，修复仓库后重试及旧命�
   assert.equal(failed.posts[0]?.work?.state, 'queued');
   const head = initializeRepository(env.repository);
   const endpoint = `/api/threads/${created.thread.id}/workspace/retry`;
-  const request = { commandId: failed.workspace.commandId, nodeId: env.nodeId };
+  const request = { commandId: failed.workspace.commandId };
   const [retried, duplicate] = await Promise.all([
     json<Workspace>(env.app.base, endpoint, request),
     json<Workspace>(env.app.base, endpoint, request),

@@ -45,7 +45,7 @@ function WorkspaceFeedback({
   onRetry,
 }: {
   workspace: WorkspaceView;
-  onRetry: (nodeId: string, commandId: string) => Promise<void>;
+  onRetry: (commandId: string) => Promise<void>;
 }) {
   const [retrying, setRetrying] = useState(false);
   const [error, setError] = useState<{ commandId: string; message: string } | null>(null);
@@ -65,7 +65,7 @@ function WorkspaceFeedback({
     setRetrying(true);
     setError(null);
     try {
-      await onRetry(workspace.nodeId, workspace.commandId);
+      await onRetry(workspace.commandId);
     } catch (cause) {
       setError({ commandId: workspace.commandId, message: message(cause) });
     } finally {
@@ -405,8 +405,8 @@ function ThreadPage({
     }
   };
 
-  const retryWorkspace = async (nodeId: string, commandId: string) => {
-    await api.retryWorkspace(id, nodeId, commandId);
+  const retryWorkspace = async (commandId: string) => {
+    await api.retryWorkspace(id, commandId);
     await refresh();
   };
 

@@ -104,7 +104,6 @@ test('重启单机应用后，原参与者用本机历史和原工作区接续',
   const agent = await json<{ id: string }>(base, '/api/agents', {
     name: 'worker',
     engineId: 'dsh',
-    nodeId: initial.nodeId,
   });
   const created = await json<Detail>(base, '/api/threads', {
     clientId: randomUUID(),

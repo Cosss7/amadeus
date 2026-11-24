@@ -269,7 +269,7 @@ export class Harness {
     });
     this.agents = [];
     for (const agent of this.config.agents)
-      this.agents.push(await this.api('/api/agents', { ...agent, engineId: 'dsh', nodeId: this.nodeId }));
+      this.agents.push(await this.api('/api/agents', { ...agent, engineId: 'dsh' }));
   }
 
   async create(title, body, mention) {

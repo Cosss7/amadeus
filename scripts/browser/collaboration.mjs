@@ -11,7 +11,6 @@ export async function collaborationRegression(browser) {
     directory,
     project,
     agents,
-    nodeId,
     restart,
     request,
     command,
@@ -120,7 +119,7 @@ export async function collaborationRegression(browser) {
   const original = detail.participants[0];
   const originalRun = runs(thread.id).find((run) => run.workId === detail.posts[0].work.id);
   assert.equal(detail.posts[1].author.name, original.name);
-  const sameName = await request('/api/agents', { name: original.name, engineId: 'fake', nodeId });
+  const sameName = await request('/api/agents', { name: original.name, engineId: 'fake' });
   detail = await chooseAndFinish(thread, { kind: 'registered_agent', id: sameName.id }, '请选择同名注册以创建新会话。');
   const invited = detail.participants.find((participant) => participant.id !== original.id);
   assert.ok(invited);

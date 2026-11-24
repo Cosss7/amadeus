@@ -62,7 +62,7 @@ func TestWorkspaceConnectionCommitsResultsWithOutboxDeletion(t *testing.T) {
 		t.Fatal(err)
 	}
 	var agent project.RegisteredAgent
-	call(t, server, "POST", "/api/agents", `{"name":"helper","engineId":"fake","nodeId":"`+LocalNodeID+`"}`, 201, &agent)
+	call(t, server, "POST", "/api/agents", `{"name":"helper","engineId":"fake"}`, 201, &agent)
 	var detail project.ThreadDetail
 	call(t, server, "POST", "/api/threads", `{"clientId":"create","title":"标题","projectId":"`+created.ID+`","body":"准备执行","mention":{"kind":"registered_agent","id":"`+agent.ID+`"}}`, 201, &detail)
 	if len(detail.Workspaces) != 1 || detail.Workspaces[0].State != "queued" {
@@ -126,12 +126,13 @@ func TestWorkspaceConnectionCommitsResultsWithOutboxDeletion(t *testing.T) {
 	}
 	endpoint := "/api/threads/" + detail.Thread.ID + "/workspace/retry"
 	call(t, server, "POST", endpoint, `{}`, 400, nil)
-	call(t, server, "POST", endpoint, `{"commandId":"unknown","nodeId":"`+LocalNodeID+`"}`, 409, nil)
-	call(t, server, "POST", endpoint, `{"commandId":"`+request.CommandID+`","nodeId":"`+LocalNodeID+`","author":"forged"}`, 400, nil)
+	call(t, server, "POST", endpoint, `{"commandId":"unknown"}`, 409, nil)
+	call(t, server, "POST", endpoint, `{"commandId":"`+request.CommandID+`","nodeId":"`+LocalNodeID+`"}`, 400, nil)
+	call(t, server, "POST", endpoint, `{"commandId":"`+request.CommandID+`","author":"forged"}`, 400, nil)
 	var retried, duplicate project.Workspace
-	call(t, server, "POST", endpoint, `{"commandId":"`+request.CommandID+`","nodeId":"`+LocalNodeID+`"}`, 200, &retried)
-	call(t, server, "POST", endpoint, `{"commandId":"`+request.CommandID+`","nodeId":"`+LocalNodeID+`"}`, 200, &duplicate)
-	if retried.CommandID == request.CommandID || retried.CommandID != duplicate.CommandID || retried.ID != request.WorkspaceID {
+	call(t, server, "POST", endpoint, `{"commandId":"`+request.CommandID+`"}`, 200, &retried)
+	call(t, server, "POST", endpoint, `{"commandId":"`+request.CommandID+`"}`, 200, &duplicate)
+	if retried.CommandID == request.CommandID || retried.CommandID != duplicate.CommandID || retried.ID != request.WorkspaceID || retried.NodeID != LocalNodeID {
 		t.Fatal(retried, duplicate)
 	}
 	next := wire.readFrame().Message.(*p.PrepareWorkspace)

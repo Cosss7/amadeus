@@ -100,7 +100,7 @@ func TestMentionAPIKeepsParticipantBindingsAndCannotForgeAgentAuthors(t *testing
 		t.Fatal("replay duplicated an invitation", repeated)
 	}
 	var sameName project.RegisteredAgent
-	call(t, server, "POST", "/api/agents", jsonBody(project.AgentInput{Name: participant.Name, EngineID: "dsh", NodeID: LocalNodeID}), 201, &sameName)
+	call(t, server, "POST", "/api/agents", jsonBody(map[string]string{"name": participant.Name, "engineId": "dsh"}), 201, &sameName)
 	conflict := input
 	conflict.Mention = registeredAgentTarget(sameName.ID)
 	call(t, server, "POST", "/api/threads", jsonBody(conflict), 409, nil)

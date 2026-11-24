@@ -15,17 +15,7 @@ function EngineStatus({ engine }: { engine: EngineView | undefined }) {
   );
 }
 
-function AgentForm({
-  api,
-  engines,
-  nodeId,
-  onCreated,
-}: {
-  api: WorkspaceAPI;
-  engines: EngineView[];
-  nodeId: string;
-  onCreated: () => void;
-}) {
+function AgentForm({ api, engines, onCreated }: { api: WorkspaceAPI; engines: EngineView[]; onCreated: () => void }) {
   const initialEngine = engines.find((engine) => engine.id === 'dsh') ?? engines[0];
   const [engineId, setEngineId] = useState(initialEngine?.id ?? '');
   const [name, setName] = useState(initialEngine?.defaultName ?? '');
@@ -40,7 +30,7 @@ function AgentForm({
 
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (submitting.current || !nodeId) return;
+    if (submitting.current || !engine) return;
     submitting.current = true;
     setSaving(true);
     setError('');
@@ -58,7 +48,6 @@ function AgentForm({
       const agent = await api.createAgent({
         name: name.trim(),
         engineId,
-        nodeId,
         ...(model.trim() ? { model: model.trim() } : {}),
         ...(Object.keys(options).length ? { options } : {}),
       });
@@ -154,7 +143,7 @@ function AgentForm({
             </>
           )}
         </details>
-        <button className="primary" type="submit" disabled={!nodeId || !engine}>
+        <button className="primary" type="submit" disabled={!engine}>
           {saving ? '保存中…' : '注册 Agent'}
         </button>
       </fieldset>
@@ -254,7 +243,7 @@ export function App({ api }: { api: WorkspaceAPI }) {
         {settingsPage && (
           <>
             <h1>{settingsPage === 'projects' ? '项目' : 'Agent'}</h1>
-            {!directory || (settingsPage === 'agents' && !directory.defaultNodeId) ? (
+            {!directory ? (
               <p className="empty" role="status">
                 正在读取配置…
               </p>
@@ -270,12 +259,7 @@ export function App({ api }: { api: WorkspaceAPI }) {
                 {settingsPage === 'projects' ? (
                   <ProjectForm api={api} onCreated={directoryChanged} />
                 ) : (
-                  <AgentForm
-                    api={api}
-                    engines={directory.engines}
-                    nodeId={directory.defaultNodeId}
-                    onCreated={directoryChanged}
-                  />
+                  <AgentForm api={api} engines={directory.engines} onCreated={directoryChanged} />
                 )}
               </div>
             )}

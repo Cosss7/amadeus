@@ -122,7 +122,7 @@ try {
       ? (state.defaultNodeId as string)
       : undefined;
   });
-  const agent = await request('/api/agents', { name: 'fake', engineId: 'fake', nodeId });
+  const agent = await request('/api/agents', { name: 'fake', engineId: 'fake' });
   const project = await request('/api/projects', {
     name: 'Amadeus 演示项目',
     path: repository,

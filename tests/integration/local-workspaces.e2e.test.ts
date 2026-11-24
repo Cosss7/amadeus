@@ -10,12 +10,12 @@ test('本地普通目录按 Thread 隔离文件，接续时保留原工作区和
   const env = fixture(t, 'local-directories');
   const directory = path.join(env.directory, 'ordinary-project');
   mkdirSync(directory);
-  const { base, nodeId } = await env.startApp(await freePort());
+  const { base } = await env.startApp(await freePort());
   const project = await json<{ id: string }>(base, '/api/projects', {
     name: '普通目录',
     path: directory,
   });
-  const agent = await json<{ id: string }>(base, '/api/agents', { name: 'helper', engineId: 'fake', nodeId });
+  const agent = await json<{ id: string }>(base, '/api/agents', { name: 'helper', engineId: 'fake' });
   const create = (title: string) =>
     json<Detail>(base, '/api/threads', {
       clientId: randomUUID(),
