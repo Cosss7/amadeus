@@ -4,14 +4,13 @@ export type Route =
   | { kind: 'thread'; id: string }
   | { kind: 'projects' }
   | { kind: 'agents' }
-  | { kind: 'nodes' }
   | { kind: 'notFound' };
 
 export function parseRoute(hash: string): Route {
   const path = hash.replace(/^#/, '');
   if (!path || path === 'threads') return { kind: 'threads' };
   if (path === 'threads/new') return { kind: 'newThread' };
-  if (path === 'projects' || path === 'agents' || path === 'nodes') return { kind: path };
+  if (path === 'projects' || path === 'agents') return { kind: path };
   const match = /^threads\/([^/]+)$/.exec(path);
   if (match?.[1]) {
     try {

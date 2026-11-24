@@ -32,7 +32,7 @@
 
 控制面从有效会话取得用户 ID，作为后续业务操作的身份。客户端提交的用户 ID 或显示名不能改变该身份。匿名请求和会话失效的请求访问受保护的 HTTP 接口时收到 `401`，Web 提示用户登录。
 
-[项目访问隔离](2026-11-20-multi-user-project-access.md)使用控制面确定的用户 ID 核对项目成员关系。节点连接和实例管理仍使用各自的身份边界，用户登录会话只用于用户操作。[现行账号实现](../../architecture/control-plane/accounts.md)
+[项目访问隔离](2026-11-20-multi-user-project-access.md)使用控制面确定的用户 ID 核对项目成员关系。节点连接和实例管理仍使用各自的身份边界，用户登录会话只用于用户操作。旧版账号实现（`git show c63803a:docs/architecture/control-plane/accounts.md`）
 
 ## 验收条件
 

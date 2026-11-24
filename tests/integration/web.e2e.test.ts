@@ -2,9 +2,9 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { fixture, freePort, json, response } from './helpers.ts';
 
-test('控制面服务的是构建出来的前端，静态资源可取', async (t) => {
+test('单机服务提供构建出来的前端，静态资源可取', async (t) => {
   const env = fixture(t, 'web-assets');
-  const control = await env.startControl(await freePort());
+  const control = await env.startApp(await freePort());
   const index = await (await response(control.base, '/')).text();
   assert.match(index, /<div id="root">/);
   assert.match(index, /<script[^>]+src="\/assets\/[^"]+\.js"/);

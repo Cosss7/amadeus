@@ -6,7 +6,6 @@ import { createServer } from 'node:net';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { checkRuntimeNode, runtimeExecutables } from '../../apps/cli/src/runtime.ts';
-import { openSession, provisionAccount } from '../session-fixture.ts';
 import { resolveExecutable } from './config.mjs';
 import { readNativeHistory, verifyNativeInputs, verifyNativeRun } from './native.mjs';
 
@@ -112,8 +111,8 @@ export class Harness {
     Object.assign(this, { root, directory, config, scenario, git, signal });
     mkdirSync(directory, { recursive: true, mode: 0o700 });
     this.repository = path.join(directory, 'repository');
-    this.controlDatabase = path.join(directory, 'control.db');
-    this.nodeDatabase = path.join(directory, 'amadeusd.db');
+    this.projectDatabase = path.join(directory, 'projects.db');
+    this.executionDatabase = path.join(directory, 'execution.db');
     this.processes = [];
     this.threads = new Set();
     this.nativeInputs = undefined;
@@ -125,7 +124,7 @@ export class Harness {
         table,
       ),
     );
-    const database = new DatabaseSync(node ? this.nodeDatabase : this.controlDatabase, { readOnly: true });
+    const database = new DatabaseSync(node ? this.executionDatabase : this.projectDatabase, { readOnly: true });
     try {
       return database
         .prepare(`select body from ${table} order by rowid`)
@@ -147,18 +146,12 @@ export class Harness {
   }
 
   write(name, value) {
-    const text = JSON.stringify(
-      value,
-      (_key, item) => (typeof item === 'string' && this.token ? item.split(this.token).join('[redacted]') : item),
-      2,
-    );
-    writeFileSync(path.join(this.directory, name), text + '\n', { mode: 0o600 });
+    writeFileSync(path.join(this.directory, name), JSON.stringify(value, null, 2) + '\n', { mode: 0o600 });
   }
 
   assertLive() {
     this.signal?.throwIfAborted();
-    this.control?.assertLive();
-    this.node?.assertLive();
+    this.app?.assertLive();
     if (this.project) {
       const runs = this.runs();
       assert.ok(
@@ -187,7 +180,6 @@ export class Harness {
     this.signal?.throwIfAborted();
     const signals = [AbortSignal.timeout(10000), ...(this.signal ? [this.signal] : [])];
     const headers = new Headers();
-    if (this.cookie) headers.set('cookie', this.cookie);
     if (body !== undefined) headers.set('content-type', 'application/json');
     const response = await fetch(this.base + endpoint, {
       signal: AbortSignal.any(signals),
@@ -198,45 +190,20 @@ export class Harness {
     return response.json();
   }
 
-  async startControl() {
-    this.control = launchProcess(
-      `control-${this.processes.length}`,
-      this.executables[0],
-      ['-resolved', '-addr', `127.0.0.1:${this.port}`, '-db', this.controlDatabase],
-      this.root,
-      this.token ? [this.token] : [],
-    );
-    this.processes.push(this.control);
-    await this.wait(
+  async startApp() {
+    this.app = launchProcess(`amadeusd-${this.processes.length}`, this.executable, ['-managed'], this.root, [], true);
+    this.processes.push(this.app);
+    this.app.child.stdin.write(JSON.stringify({ type: 'start', config: this.localConfig }) + '\n');
+    return this.wait(
       async () => {
         try {
-          return (await this.api('/health')).ok;
+          const state = await this.api('/api/state');
+          return state.nodes?.find((node) => node.id === state.defaultNodeId && node.ready)?.id;
         } catch {
           return undefined;
         }
       },
-      'control-plane startup',
-      15000,
-    );
-  }
-
-  async startNode() {
-    this.node = launchProcess(
-      `amadeusd-${this.processes.length}`,
-      this.executables[1],
-      ['-managed'],
-      this.root,
-      [this.token],
-      true,
-    );
-    this.processes.push(this.node);
-    this.node.child.stdin.write(JSON.stringify({ type: 'start', node: this.localConfig }) + '\n');
-    await this.wait(
-      async () => {
-        const state = await this.api('/api/state');
-        return state.nodes.some((node) => node.id === this.nodeId && node.ready);
-      },
-      'amadeusd readiness',
+      'local amadeusd readiness',
       15000,
     );
   }
@@ -277,11 +244,8 @@ export class Harness {
     );
     this.baseRevision = git('rev-parse', 'HEAD');
     const extension = process.platform === 'win32' ? '.exe' : '';
-    this.executables = runtimeExecutables(
-      this.root,
-      ['control-plane', 'amadeusd'].map((name) => path.join(this.root, '.build', name + extension)),
-    );
-    checkRuntimeNode(this.executables[1]);
+    this.executable = runtimeExecutables(this.root, [path.join(this.root, '.build', 'amadeusd' + extension)])[0];
+    checkRuntimeNode(this.executable);
     const server = createServer();
     await new Promise((resolve, reject) => {
       server.once('error', reject);
@@ -290,18 +254,23 @@ export class Harness {
     this.port = server.address().port;
     await new Promise((resolve) => server.close(resolve));
     this.base = `http://127.0.0.1:${this.port}`;
-    await this.startControl();
-    const account = provisionAccount(
-      this.executables[0],
-      this.root,
-      this.controlDatabase,
-      'manual-acceptance',
-      '验收用户',
-    );
-    ({ cookie: this.cookie } = await openSession(this.base, account));
-    const { nodeId, name, token } = await this.api('/api/nodes', { name: 'Manual real dsh acceptance' });
-    this.nodeId = nodeId;
-    this.token = token;
+    this.localConfig = {
+      addr: `127.0.0.1:${this.port}`,
+      database: this.projectDatabase,
+      execution: {
+        database: this.executionDatabase,
+        maxConcurrent: 1,
+        roots: [this.directory],
+        engine: 'dsh',
+        gitBin: this.git,
+        dsh: {
+          ...this.config.dsh,
+          model: 'deepseek-flash',
+          command: [resolveExecutable(this.config.dsh.command[0]), ...this.config.dsh.command.slice(1)],
+        },
+      },
+    };
+    this.nodeId = await this.startApp();
     this.project = await this.api('/api/projects', {
       name: this.scenario.name,
       location: { nodeId: this.nodeId, path: this.repository, useExistingRepository: true },
@@ -309,23 +278,6 @@ export class Harness {
     this.agents = [];
     for (const agent of this.config.agents)
       this.agents.push(await this.api('/api/agents', { ...agent, engineId: 'dsh', nodeId: this.nodeId }));
-    this.localConfig = {
-      nodeId: this.nodeId,
-      name,
-      token: this.token,
-      url: this.base.replace('http:', 'ws:') + '/ws/amadeusd',
-      database: this.nodeDatabase,
-      maxConcurrent: 1,
-      roots: [this.directory],
-      engine: 'dsh',
-      gitBin: this.git,
-      dsh: {
-        ...this.config.dsh,
-        model: 'deepseek-flash',
-        command: [resolveExecutable(this.config.dsh.command[0]), ...this.config.dsh.command.slice(1)],
-      },
-    };
-    await this.startNode();
   }
 
   async create(title, body, mention) {
@@ -413,17 +365,15 @@ export class Harness {
     return spans;
   }
 
-  async stopNode() {
-    await stopProcess(this.node, async () => {
-      this.node.child.stdin.end('{"type":"stop"}\n');
+  async stopApp() {
+    await stopProcess(this.app, async () => {
+      this.app.child.stdin.end('{"type":"stop"}\n');
     });
   }
 
   async restart() {
-    await this.stopNode();
-    await stopProcess(this.control);
-    await this.startControl();
-    await this.startNode();
+    await this.stopApp();
+    assert.equal(await this.startApp(), this.nodeId);
   }
 
   counts() {
@@ -444,12 +394,7 @@ export class Harness {
   async cleanup() {
     const failures = [];
     try {
-      await this.stopNode();
-    } catch (error) {
-      failures.push(error);
-    }
-    try {
-      await stopProcess(this.control);
+      await this.stopApp();
     } catch (error) {
       failures.push(error);
     }

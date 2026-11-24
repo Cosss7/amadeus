@@ -49,30 +49,3 @@ func workForInitiator(ctx context.Context, tx *sql.Tx, threadID, workID string) 
 	}
 	return work, err
 }
-
-func revokeProjectMemberWork(ctx context.Context, tx *sql.Tx, projectID, userID string) error {
-	works, err := many[Work](ctx, tx, `select work.body from work join thread on thread.id=work.thread_id
- where thread.project_id=? and thread.owner_id=?`, projectID, userID)
-	if err != nil {
-		return err
-	}
-	for _, work := range works {
-		if work.AccessRevoked {
-			continue
-		}
-		work.AccessRevoked = true
-		if work.StopID == "" {
-			stopped, err := requestWorkStop(ctx, tx, &work, "项目成员权限已撤销")
-			if err != nil {
-				return err
-			}
-			if !stopped && work.State == "queued" {
-				work.State = "cancelled"
-			}
-		}
-		if err := saveWork(ctx, tx, work); err != nil {
-			return err
-		}
-	}
-	return nil
-}

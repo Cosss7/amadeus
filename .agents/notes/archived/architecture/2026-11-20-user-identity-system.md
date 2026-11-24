@@ -10,7 +10,7 @@ Amadeus 此前以固定的本地用户处理协作请求。为支持多人在同
 
 ## 决定
 
-Go 控制面维护本地账号和密码登录，使用 SCS 与其官方 SQLite 适配器管理应用会话，沿用控制面的 SQLite 驱动和数据库。退出时由服务端撤销当前会话。有效会话可在重启后继续使用。 [账号开通和会话实现](../../../../docs/architecture/control-plane/accounts.md) · [SCS](https://github.com/alexedwards/scs) · [SQLite 适配器](https://pkg.go.dev/github.com/alexedwards/scs/sqlite3store)
+Go 控制面维护本地账号和密码登录，使用 SCS 与其官方 SQLite 适配器管理应用会话，沿用控制面的 SQLite 驱动和数据库。退出时由服务端撤销当前会话。有效会话可在重启后继续使用。 账号开通和会话实现（`git show c63803a:docs/architecture/control-plane/accounts.md`） · [SCS](https://github.com/alexedwards/scs) · [SQLite 适配器](https://pkg.go.dev/github.com/alexedwards/scs/sqlite3store)
 
 Amadeus 为每个用户分配稳定的内部 `user_id`。登录模块处理登录名和凭据。业务入口接收经服务端验证的用户 ID，Thread 创建身份、Post 作者和 Agent 注册所有者使用该 ID。项目成员授权也以该 ID 为输入，按项目访问隔离需求落地。 [项目访问隔离](../../../../docs/prd/archived/2026-11-20-multi-user-project-access.md)
 

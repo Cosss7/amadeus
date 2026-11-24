@@ -1,36 +1,27 @@
-# 节点配置、授权与部署
+# 本机启动配置与目录授权
 
-修改执行机器的节点身份、仓库授权、启动配置或执行身份检查时读本文。
+修改 `amadeusd` 的启动设置、允许目录或执行身份检查时读本文。运行示例见 [本地运行](../../../README.md#本地运行)。
 
 ## 节点配置与授权
 
-用户在 Web 节点页注册后下载个人节点 YAML。配置中的 `nodeId`、`url` 和私有 `token` 用于执行连接，token 通过握手 Authorization 头发送。独立运行使用 `amadeusd -config FILE`，默认从工作目录加载 `.amadeus/config.yaml`。托管节点通过私有 stdin 控制通道接收生效配置。 [CLI 启动与实例归属](../cli.md#启动与实例归属) · [控制面节点身份登记](../control-plane/project-node-binding.md#节点身份登记)
-
-本机配置决定引擎启动方式，派发从 Agent 注册带入用户选择的引擎、模型和选项。[Agent 注册如何进入执行](../agent-registration.md#注册如何进入执行)
-
-节点按 `roots` 校验项目目录真实路径。首个允许目录用于分配默认项目目录。控制面发送项目目录准备命令，节点将已核实的绑定写入本机账本，后续为 Work 验证目录绑定、工作区和引擎能力。引擎和工具以当前操作系统用户身份运行。[项目目录准备](workspace.md#项目目录准备) · [执行接纳](execution.md#接纳与提交) · [授权检查](../../../services/amadeusd/internal/runtime/runtime.go)
-
-独立部署的 YAML 示例中，控制面读取 `controlPlane`，节点读取 `node`。两端可使用各自机器上的文件。用 `control-plane -config FILE` 启动控制面后，通过 Web 获取个人节点的配置。
+直接运行 `amadeusd -config FILE` 时，服务从指定配置文件读取设置，默认使用当前工作目录的 `.amadeus/config.yaml`。CLI 托管模式由启动器解析配置并经私有 stdin 传入。两种方式使用相同的配置解析器。配置文件在读取、热更新和退出时保持原样。[CLI 启动与实例归属](../cli.md#启动与实例归属) · [配置解析](../../../packages/startup/config.go)
 
 ```yaml
-controlPlane:
-  addr: '0.0.0.0:7801'
-  database: /var/lib/amadeus/control-plane.db
-node:
-  nodeId: REPLACE_WITH_REGISTERED_NODE_ID
-  name: Server
-  url: ws://CONTROL_HOST:7801/ws/amadeusd
-  token: REPLACE_WITH_REGISTERED_NODE_TOKEN
-  database: /var/lib/amadeus/amadeusd.db
+addr: '127.0.0.1:7801'
+database: ./projects.db
+execution:
+  database: ./execution.db
   maxConcurrent: 2
   roots:
-    - /srv/work
+    - /work
 ```
 
-允许目录的有效变更会热更新，已经接纳的活动继续执行。身份、连接、数据库路径、容量上限或引擎启动配置变化需要重启。独立节点从文件读取本机允许目录，托管节点通过私有控制通道热更新。个人项目目录可以在 Web 保存并重试准备。[CLI 同步本机授权](../cli.md#同步本机授权) · [本地运行](../../../README.md#本地运行)
+本机配置决定允许目录、容量上限和引擎启动方式。派发命令从 Agent 注册带入用户选择的引擎、模型和选项。引擎和工具以当前操作系统用户身份运行。[Agent 注册如何进入执行](../agent-registration.md#注册如何进入执行) · [引擎配置](engines.md)
 
-控制面按认证节点核对目录准备结果所关联的命令。修改节点登记或准备状态时读 [连接登记与就绪](../control-plane/project-node-binding.md#连接登记与就绪) 和 [目录准备](../control-plane/project-node-binding.md#离线项目与工作区准备)。修改启动配置或热更新时从 [节点入口](../../../services/amadeusd/main.go) 进入代码。
+执行管理按 `execution.roots` 校验真实路径。未配置时使用启动目录及可用的系统用户主目录。控制面发送目录准备命令，执行端核实用户指定的目录并将绑定写入账本。接纳 Work 时重新验证目录绑定、工作区与引擎的可用性。[控制面目录准备](../control-plane/project-node-binding.md#项目目录准备) · [项目目录核对](workspace.md#项目目录准备) · [执行接纳](execution.md#接纳与提交)
+
+允许目录的有效变更会热更新，已经接纳的活动继续执行。直接运行的服务从配置文件刷新目录，托管模式由 CLI 通过私有管道更新。其他启动设置在重启时生效。[CLI 同步本机授权](../cli.md#同步本机授权) · [服务启动与热更新入口](../../../services/amadeusd/launcher.go)
 
 ## 执行身份检查
 
-`amadeusd -check-environment` 在打开配置或启动引擎前只检查操作系统执行身份。Windows 低完整性返回明确错误。直接启动带 dsh.command 配置的 amadeusd 也会执行检查。Windows 启动器从实际运行镜像调用这一入口。[CLI 运行快照](../cli.md#windows-运行快照) · [节点执行身份检查代码](../../../services/amadeusd/internal/process/environment_windows.go)
+`amadeusd -check-environment` 在打开配置或启动引擎前检查操作系统执行身份。Windows 低完整性会返回明确错误。使用 dsh 启动 `amadeusd` 时也会执行检查，Windows 启动器从实际运行镜像调用此入口。[CLI 运行快照](../cli.md#windows-运行快照) · [执行身份检查代码](../../../services/amadeusd/internal/process/environment_windows.go)

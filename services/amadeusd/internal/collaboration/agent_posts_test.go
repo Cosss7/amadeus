@@ -2,25 +2,19 @@ package collaboration
 
 import (
 	"context"
-	"net/http"
-	"strings"
 	"testing"
 	"time"
 
 	p "github.com/Cosss7/amadeus/packages/protocol"
 	"github.com/Cosss7/amadeus/services/amadeusd/internal/collaboration/project"
-	"github.com/coder/websocket"
 )
 
 func TestAgentPostDecisionSurvivesLostResponseAndActivityEnd(t *testing.T) {
-	store, server, user := testAPI(t)
+	api, _ := testExecutionAPI(t)
+	store, user := api.projects, api.local
 	ctx, cancel := context.WithTimeout(project.WithUser(context.Background(), user), 12*time.Second)
 	defer cancel()
-	token := strings.Repeat("p", 32)
-	if err := store.EnrollNode(ctx, "node", "Local", token); err != nil {
-		t.Fatal(err)
-	}
-	helper, err := store.CreateAgent(ctx, project.AgentInput{Name: "helper", EngineID: "fake", NodeID: "node"})
+	helper, err := store.CreateAgent(ctx, project.AgentInput{Name: "helper", EngineID: "fake", NodeID: LocalNodeID})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -33,17 +27,9 @@ func TestAgentPostDecisionSurvivesLostResponseAndActivityEnd(t *testing.T) {
 		t.Fatal(err)
 	}
 	prepareThreadFixture(t, ctx, store, thread, "/repo/worktree")
-	registration := p.Register{NodeID: "node", Name: "Local", Version: "test", MaxConcurrent: 1, Engines: []p.EngineRegistration{{ID: "fake", Available: true, Capabilities: p.Capabilities{Resume: true, Interrupt: p.InterruptTurn}}}}
+	registration := p.Register{NodeID: LocalNodeID, Name: "Local", Version: "test", MaxConcurrent: 1, Engines: []p.EngineRegistration{{ID: "fake", Available: true, Capabilities: p.Capabilities{Resume: true, Interrupt: p.InterruptTurn}}}}
 	connect := func() *recoveryWire {
-		t.Helper()
-		conn, _, err := websocket.Dial(ctx, strings.Replace(server.URL, "http", "ws", 1)+"/ws/amadeusd", &websocket.DialOptions{HTTPHeader: http.Header{"Authorization": {"Bearer " + token}, "X-Amadeus-Node": {"node"}}})
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() { conn.CloseNow() })
-		wire := &recoveryWire{t: t, ctx: ctx, conn: conn}
-		wire.send("register", registration)
-		return wire
+		return connectExecution(t, ctx, api, registration)
 	}
 	wire := connect()
 	dispatch, ok := wire.read().(*p.Dispatch)
@@ -70,7 +56,7 @@ func TestAgentPostDecisionSurvivesLostResponseAndActivityEnd(t *testing.T) {
 		case <-time.After(time.Millisecond):
 		}
 	}
-	wire.conn.CloseNow()
+	wire.close()
 	wire = connect()
 	decision := func() p.AgentPostResult {
 		t.Helper()
@@ -101,7 +87,7 @@ func TestAgentPostDecisionSurvivesLostResponseAndActivityEnd(t *testing.T) {
 	if rejected.Failure == nil || rejected.PostID != "" {
 		t.Fatal(rejected)
 	}
-	if _, err := store.CreateAgent(ctx, project.AgentInput{Name: "missing", EngineID: "fake", NodeID: "node"}); err != nil {
+	if _, err := store.CreateAgent(ctx, project.AgentInput{Name: "missing", EngineID: "fake", NodeID: LocalNodeID}); err != nil {
 		t.Fatal(err)
 	}
 	wire.send("replayed-rejection", bad)
@@ -137,13 +123,5 @@ func TestAgentPostDecisionSurvivesLostResponseAndActivityEnd(t *testing.T) {
 	}
 	postRequest.Body = "改变同一操作正文"
 	wire.send("conflicting-operation", postRequest)
-	for {
-		_, _, err := wire.conn.Read(ctx)
-		if err != nil {
-			if websocket.CloseStatus(err) != websocket.StatusPolicyViolation {
-				t.Fatal("conflicting operation did not close with a policy violation", err)
-			}
-			break
-		}
-	}
+	wire.expectRejection()
 }

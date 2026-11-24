@@ -81,10 +81,9 @@ async function collaboration(h) {
   }
   const before = await h.detail(created.thread.id);
   assert.equal(readFileSync(path.join(before.workspaces[0].cwd, 'shared-marker.txt'), 'utf8'), marker);
-  const oldPids = [h.control.child.pid, h.node.child.pid];
+  const pid = h.app.child.pid;
   await h.restart();
-  assert.notEqual(h.control.child.pid, oldPids[0]);
-  assert.notEqual(h.node.child.pid, oldPids[1]);
+  assert.notEqual(h.app.child.pid, pid);
   const after = await h.detail(created.thread.id);
   assert.deepEqual(after.participants, before.participants);
   assert.equal(after.workspaces[0].cwd, before.workspaces[0].cwd);

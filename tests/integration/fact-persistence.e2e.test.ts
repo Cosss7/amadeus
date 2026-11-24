@@ -11,7 +11,7 @@ for (const fault of ['checkpoint-and-result', 'result-outbox'] as const) {
     const env = await executionFixture(t, 'fact-persistence-' + fault);
     await env.agent('runner', 'test/slow');
     await env.agent('helper');
-    const node = await env.startNode();
+    const node = env.app;
     const database = new DatabaseSync(env.nodeDatabase);
     database.exec('pragma busy_timeout=5000');
     let injected = true;
@@ -128,7 +128,7 @@ test('终态持续无法保存时有界关闭并报错，不将未保存事实�
   const env = await executionFixture(t, 'fact-persistence-shutdown');
   await env.agent('runner', 'test/slow');
   await env.agent('helper');
-  const node = await env.startNode();
+  const node = env.app;
   const database = new DatabaseSync(env.nodeDatabase);
   database.exec('pragma busy_timeout=5000');
   try {
@@ -166,6 +166,7 @@ test('终态持续无法保存时有界关闭并报错，不将未保存事实�
       `unsaved native facts must make shutdown fail; exitCode=${node.child.exitCode}: ${node.log()}`,
     );
     assert.match(node.log(), /execution facts remain unpersisted/);
+    await env.startApp();
     const afterClose = await env.detail(created.thread.id);
     assert.ok(afterClose.posts.every((post) => post.author.kind === 'user'));
     assert.equal(work(afterClose.posts.find((post) => post.id === queued.id)!).state, 'queued');

@@ -1,12 +1,12 @@
 # 节点工作区与交付
 
-修改项目目录、Thread 工作区的准备、复用或交付时读本文。控制面保存准备进度，节点保存真实路径、实际资源及每次准备命令的决定。[控制面个人项目目录](../control-plane/project-node-binding.md#离线项目与工作区准备) · [控制面 Thread 工作区](../control-plane/workspace.md)
+修改项目目录、Thread 工作区的准备、复用或交付时读本文。控制面保存准备进度，节点保存真实路径、实际资源及每次准备命令的决定。[控制面项目目录准备](../control-plane/project-node-binding.md#项目目录准备) · [控制面 Thread 工作区](../control-plane/workspace.md)
 
 ## 项目目录准备
 
-收到 `project.prepare` 时，节点持久登记 commandId，然后解析显式绝对路径或选择默认路径。在 `node.roots` 的第一个目录下按项目名分配默认路径，处理系统不可用字符及同名冲突，并记住已分配路径。显式和默认路径均要解析真实路径并核对允许范围。同一真实目录只可以绑定一个项目。[本机配置](configuration.md#节点配置与授权)
+收到 `project.prepare` 时，执行端持久登记 commandId，再解析用户选择的绝对路径，并核对目录是否存在且落在 `execution.roots` 的范围内。同一真实目录可绑定一个项目。目录含有 Git 元数据时，执行端核对该路径是否为已有仓库的根目录。[本机目录配置](configuration.md#节点配置与授权)
 
-节点验证已有 Git 仓库，或准备普通目录。指定远程仓库且选用克隆时，节点用本机 Git 和凭据克隆到目标旁的临时目录，再发布到原先不存在或为空的目标。已占用目标的文件保留。克隆目录内标记和节点账本共同记录发布进度，支持恢复中断的准备。成功时在账本保存规范路径与 Git 类型，持久写入 `project.prepared` 待传消息。[项目目录命令](../../../services/amadeusd/internal/runtime/project_directories.go) · [本地路径与克隆](../../../services/amadeusd/internal/workspace/project.go) · [项目目录准备协议](../execution-protocol.md#项目目录准备)
+准备成功时，执行端在账本中记录规范路径和 Git 类型，持久保存 `project.prepared` 待传消息。准备失败时保留原因，以便用户修改目录或重试。[项目目录命令](../../../services/amadeusd/internal/runtime/project_directories.go) · [本机路径检查](../../../services/amadeusd/internal/workspace/project.go) · [项目目录准备协议](../execution-protocol.md#项目目录准备)
 
 ## 资源与准备命令
 

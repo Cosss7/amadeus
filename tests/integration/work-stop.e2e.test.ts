@@ -23,7 +23,7 @@ function confirmsStop(proof: StopEvidence | undefined): boolean {
   );
 }
 function stopWork(env: Environment, threadId: string, workId: string) {
-  return json<Work>(env.control.base, `/api/threads/${threadId}/works/${workId}/stop`, {});
+  return json<Work>(env.app.base, `/api/threads/${threadId}/works/${workId}/stop`, {});
 }
 function assertTarget(env: Environment, stopped: Work, run: Run): void {
   const record = env.stops().find((record) => record.id === stopped.stopId);
@@ -52,7 +52,7 @@ test('停止当前工作保留主动 Post、文件和其他队列，重复意图
   await env.agent('helper');
   const created = await env.createThread('停止正在发布进展的工作', '@runner 开始本轮。', env.invite('runner'));
   const original = work(created.posts[0]!);
-  const node = await env.startNode();
+  const node = env.app;
   const started = await env.waitRun(original.id, (run) => run.started && !run.result, node);
   const native = env.sessions().find((session) => session.id === original.sessionId)!.handle;
   assert.ok(native);
@@ -137,7 +137,7 @@ test('停止实际执行中的回复修正，目标绑定当前反馈 Run，不�
   const created = await env.createThread('停止自动修正中的工作', '@editor 给出合法回复。', env.invite('editor'));
   const original = work(created.posts[0]!);
   const queued = await env.post(created.thread.id, '@helper 等前项结算。', env.invite('helper'));
-  const node = await env.startNode();
+  const node = env.app;
   const rejected = await env.waitRun(original.id, (run) => Boolean(run.publicationFailure), node);
   const feedback = await env.waitRun(
     original.id,
@@ -168,69 +168,24 @@ test('停止实际执行中的回复修正，目标绑定当前反馈 Run，不�
   assert.equal(env.commands().filter((command) => command.kind === 'cancel').length, 1);
 });
 
-test('控制面与节点离线期间保留停止意图，恢复原停止证据后才推进其他工作', async (t) => {
-  const env = await executionFixture(t, 'work-stop-offline-proof');
-  await env.agent('runner', 'test/wait');
-  await env.agent('helper');
-  const created = await env.createThread('离线停止意图和原事实补传', '@runner 保持原活动。', env.invite('runner'));
-  const original = work(created.posts[0]!);
-  const node = await env.startNode();
-  const started = await env.waitRun(original.id, (run) => run.started && !run.result, node);
-  const queued = await env.post(created.thread.id, '@helper 证实原活动已停后再执行。', env.invite('helper'));
-  const native = env.sessions().find((session) => session.id === original.sessionId)!.handle;
-  await crash(env.control);
-  await gracefulNodeStop(node);
-  assert.equal(
-    env.commands().find((command) => command.commandId === started.dispatch.commandId)?.result?.state,
-    'cancelled',
-  );
-  await env.startControl(env.port, env.controlDatabase);
-  const requested = await stopWork(env, created.thread.id, original.id);
-  assert.equal(requested.state, 'stopping');
-  assertTarget(env, requested, started);
-  const waiting = await env.detail(created.thread.id);
-  assert.equal(work(waiting.posts.find((post) => post.id === queued.id)!).state, 'queued');
-  assert.equal(env.runs().length, 1);
-  const restarted = await env.startNode();
-  const ended = await env.waitRun(original.id, (run) => !run.nodeHeld && !run.threadHeld, restarted);
-  await env.waitRun(work(queued).id, (run) => run.state === 'completed' && !run.nodeHeld && !run.threadHeld, restarted);
-  const final = await env.detail(created.thread.id);
-  assert.equal(ended.id, started.id);
-  assert.equal(ended.dispatch.input, started.dispatch.input);
-  assert.equal(ended.result?.state, 'cancelled');
-  assert.equal(ended.result?.handle?.nativeId, native?.nativeId);
-  assert.ok(confirmsStop(ended.cleanup));
-  assert.equal(work(final.posts[0]!).state, 'cancelled');
-  assert.equal(work(final.posts[0]!).stopId, requested.stopId);
-  assert.equal(env.stops().length, 1);
-  assert.equal(env.stops()[0]!.state, 'confirmed');
-  assert.equal((await stopWork(env, created.thread.id, original.id)).stopId, requested.stopId);
-  assert.equal(env.commands().filter((command) => command.kind === 'dispatch').length, 2);
-  assert.equal(env.commands().filter((command) => command.kind === 'cancel').length <= 1, true);
-  assert.equal(final.posts.filter((post) => post.author.kind === 'agent').length, 1);
-});
-
-test('已发送执行重启后无法证明停止，原停止 ID 跨两端重启保留且不重跑或放行队列', async (t) => {
+test('已发送执行重启后无法证明停止，原停止 ID 跨应用重启保留且不重跑或放行队列', async (t) => {
   const env = await executionFixture(t, 'work-stop-unproven');
   await env.agent('runner', 'test/wait');
   await env.agent('helper');
   const created = await env.createThread('无法证明已停的活动', '@runner 保持本轮工作。', env.invite('runner'));
   const original = work(created.posts[0]!);
-  const node = await env.startNode();
+  const node = env.app;
   const started = await env.waitRun(original.id, (run) => run.started && !run.result, node);
   const native = env.sessions().find((session) => session.id === original.sessionId)!.handle;
   const queued = await env.post(created.thread.id, '@helper 等待确切停止证明。', env.invite('helper'));
   await crash(node);
-  await waitFor(
-    async () => env.runs().find((run) => run.id === started.id && run.state === 'unknown'),
-    'disconnected activity is unknown before requesting stop',
-  );
+  const initialRestart = await env.startApp();
+  await env.waitRun(original.id, (run) => run.id === started.id && run.state === 'unknown', initialRestart);
   const requested = await stopWork(env, created.thread.id, original.id);
   assert.equal(requested.state, 'stopping');
   assertTarget(env, requested, started);
-  await crash(env.control);
-  await env.startControl(env.port, env.controlDatabase);
-  const restarted = await env.startNode();
+  await crash(initialRestart);
+  const restarted = await env.startApp();
   const unresolvedStop = await waitFor(
     async () => {
       assertRunning(restarted);

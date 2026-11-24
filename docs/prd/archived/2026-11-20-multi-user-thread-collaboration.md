@@ -33,4 +33,4 @@ US-007 的工作交接和 US-008 的项目协作都需要成员打开同一个 T
 4. 在验收数据中移除 Bob 的项目成员关系，保留其仍有效的会话。Bob 重放先前在该项目成功的创建或回复请求时被拒绝，无法取得原结果，也无新增记录。
 5. 在测试中让首条 Post 写入失败，核对没有留下该次创建的 Thread。解除故障后，同一账号原样重试，Thread 和首条 Post 各保存一份。
 
-使用[两浏览器会话](../../../scripts/browser/harness.mjs)核对共享 Thread 及作者，使用[项目访问集成验收](../../../tests/integration/project-access.e2e.test.ts)验证不同用户的提交身份和撤权后的重放。控制面[工作区测试](../../../services/amadeusd/internal/collaboration/project/workspace_test.go)覆盖首次准备请求与发帖的事务边界。
+使用两浏览器会话（`git show c63803a:scripts/browser/harness.mjs`）核对共享 Thread 及作者，使用项目访问集成验收（`git show c63803a:tests/integration/project-access.e2e.test.ts`）验证不同用户的提交身份和撤权后的重放。控制面工作区测试（`git show c63803a:services/control-plane/internal/project/workspace_test.go`）覆盖首次准备请求与发帖的事务边界。

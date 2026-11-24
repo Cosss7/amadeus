@@ -16,7 +16,7 @@
 
 ### 创建项目与管理成员
 
-已登录用户在 Web 输入项目名称创建项目，可选填共享的远程仓库地址。控制面在同一事务中保存项目和创建者的成员关系。项目记录保存共享身份、名称和远程仓库地址，执行位置另行保存。[个人项目目录与工作区](2026-11-23-personal-project-workspaces.md)定义了按个人节点选择本地目录和准备仓库的流程。 [现行项目存储](../../architecture/control-plane/project-node-binding.md#状态归属)
+已登录用户在 Web 输入项目名称创建项目，可选填共享的远程仓库地址。控制面在同一事务中保存项目和创建者的成员关系。项目记录保存共享身份、名称和远程仓库地址，执行位置另行保存。[个人项目目录与工作区](2026-11-23-personal-project-workspaces.md)定义了按个人节点选择本地目录和准备仓库的流程。 旧版项目存储（`git show c63803a:docs/architecture/control-plane/project-node-binding.md`）
 
 US-008 中，创建项目的用户可以把 Bob 加入该项目。提案为仍在项目中的创建者提供添加成员的权限，普通成员具有相同的协作权限，实例管理员仍可通过目标实例的本机命令添加或移除任何成员。创建者被移除后失去添加成员的权限。成员必须是已开通的账号，重复添加只保留一条成员关系。管理员可以移除最后一位成员，随后也可以为项目重新添加成员。
 
@@ -37,4 +37,4 @@ US-008 中，创建项目的用户可以把 Bob 加入该项目。提案为仍�
 3. Alice、Bob 分别发起自己的 Work。Bob 能重试自己工作区失败的准备请求，并能取消或停止由他发起且状态符合的 Work。Bob 加入 Alice 的项目后，对 Alice 的工作区重试以及对 Alice 的 Work 取消和停止请求仍被拒绝，相关状态和请求记录无变化。两名成员在同一项目使用独立执行位置的场景由[各自发起 Agent 工作](2026-11-20-multi-user-agent-work.md#验收条件)覆盖。
 4. 管理员从共享项目中移除创建者 Alice。保留 Alice 的会话，验证此后 Alice 无法列出、直接访问、添加成员、发帖或重放原提交。Bob 仍可协作并读到 Alice 的历史 Post。Alice 发起的 Work 按状态取消或登记停止请求，迟到的 Agent 输出不会新增正式 Post。继续移除 Bob 后，该项目从所有 Web 目录消失，管理员重新添加成员后可恢复访问。
 
-覆盖见[两账号项目访问验收](../../../tests/integration/project-access.e2e.test.ts)、[成员移除与 Work 回传](../../../services/amadeusd/internal/collaboration/project/project_revocation_test.go)和[浏览器成员管理验收](../../../scripts/browser/harness.mjs)。
+覆盖见两账号项目访问验收（`git show c63803a:tests/integration/project-access.e2e.test.ts`）、成员移除与 Work 回传（`git show c63803a:services/control-plane/internal/project/project_revocation_test.go`）和浏览器成员管理验收（`git show c63803a:scripts/browser/harness.mjs`）。

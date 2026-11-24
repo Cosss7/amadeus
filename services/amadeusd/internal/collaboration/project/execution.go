@@ -92,9 +92,6 @@ func (s *Service) ClaimNextRun(ctx context.Context, registration p.Register, onl
 			return err
 		}
 		for _, work := range works {
-			if work.AccessRevoked {
-				continue
-			}
 			thread, err := one[Thread](ctx, tx, "select body from thread where id=?", work.ThreadID)
 			if err != nil {
 				return err
@@ -237,7 +234,7 @@ func (s *Service) MarkRunDispatched(ctx context.Context, runID string) (bool, er
 		if err != nil {
 			return err
 		}
-		if work.StopID != "" || work.AccessRevoked {
+		if work.StopID != "" {
 			return nil
 		}
 		if !run.Sent {

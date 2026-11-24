@@ -3,20 +3,17 @@ package runtime
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
-	"net/http"
-	"net/http/httptest"
+	"io"
 	"os"
 	"path/filepath"
-	"strings"
-	"sync/atomic"
 	"testing"
 	"time"
 
 	p "github.com/Cosss7/amadeus/packages/protocol"
 	"github.com/Cosss7/amadeus/services/amadeusd/internal/engine"
 	"github.com/Cosss7/amadeus/services/amadeusd/internal/engine/fake"
-	"github.com/coder/websocket"
 )
 
 func testConfig(t *testing.T) Config {
@@ -335,83 +332,74 @@ func TestProjectAuthorizationAllowsIndependentRegisteredAgents(t *testing.T) {
 		}
 	}
 }
-func TestUnacknowledgedResultIsReplayedAfterDisconnect(t *testing.T) {
+func TestUnacknowledgedResultIsReplayedAfterRestart(t *testing.T) {
 	config := testConfig(t)
-	var connections atomic.Int32
-	resultIDs := make(chan string, 4)
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
-		if request.Header.Get("Authorization") != "Bearer secret" {
-			http.Error(w, "unauthorized", 401)
-			return
-		}
-		conn, err := websocket.Accept(w, request, nil)
-		if err != nil {
-			return
-		}
-		defer conn.CloseNow()
-		generation := connections.Add(1)
-		_, data, err := conn.Read(request.Context())
-		if err != nil {
-			return
-		}
-		frame, err := p.Decode(data)
-		if err != nil {
-			return
-		}
-		if _, ok := frame.Message.(*p.Register); !ok {
-			return
-		}
-		if generation == 1 {
-			dispatch := testDispatch(config)
-			data, _ = p.Encode("dispatch", dispatch)
-			if conn.Write(request.Context(), websocket.MessageText, data) != nil {
-				return
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+
+	receiveResult := func(initial bool) p.Frame {
+		t.Helper()
+		r := testRuntime(t, config)
+		scheduler, executor := p.NewLocalLink()
+		done := make(chan error, 1)
+		go func() { done <- r.RunLocal(ctx, executor) }()
+		defer func() {
+			scheduler.Close()
+			if err := <-done; !errors.Is(err, io.EOF) && !errors.Is(err, io.ErrClosedPipe) {
+				t.Error("runtime link did not close", err)
 			}
+			if err := r.Close(); err != nil {
+				t.Error("close runtime", err)
+			}
+		}()
+
+		read := func() p.Frame {
+			t.Helper()
+			data, err := scheduler.Read(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			frame, err := p.Decode(data)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return frame
+		}
+		write := func(id string, message p.Message) {
+			t.Helper()
+			data, err := p.Encode(id, message)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := scheduler.Write(ctx, data); err != nil {
+				t.Fatal(err)
+			}
+		}
+
+		if registration, ok := read().Message.(*p.Register); !ok || registration.NodeID != config.NodeID {
+			t.Fatal("missing local runtime registration", registration)
+		}
+		if initial {
+			write("dispatch", testDispatch(config))
 		}
 		for {
-			_, data, err = conn.Read(request.Context())
-			if err != nil {
-				return
-			}
-			frame, err = p.Decode(data)
-			if err != nil {
-				return
-			}
-			if _, ok := frame.Message.(*p.Result); ok {
-				resultIDs <- frame.ID
-				if generation == 1 {
-					return
-				}
-			}
-			if _, ok := frame.Message.(*p.Heartbeat); ok {
+			frame := read()
+			switch frame.Message.(type) {
+			case *p.Heartbeat:
 				continue
-			}
-			ack, _ := p.Encode("ack", p.Ack{NodeID: config.NodeID, MessageID: frame.ID})
-			if conn.Write(request.Context(), websocket.MessageText, ack) != nil {
-				return
+			case *p.Result:
+				if !initial {
+					write("ack-result", p.Ack{NodeID: config.NodeID, MessageID: frame.ID})
+				}
+				return frame
+			default:
+				write("ack", p.Ack{NodeID: config.NodeID, MessageID: frame.ID})
 			}
 		}
-	}))
-	defer server.Close()
-	config.URL = "ws" + strings.TrimPrefix(server.URL, "http")
-	config.Token = "secret"
-	r := testRuntime(t, config)
-	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan error, 1)
-	go func() { done <- r.Run(ctx) }()
-	defer func() { cancel(); <-done; r.Close() }()
-	var first, second string
-	select {
-	case first = <-resultIDs:
-	case <-time.After(5 * time.Second):
-		t.Fatal("missing first result")
 	}
-	select {
-	case second = <-resultIDs:
-	case <-time.After(5 * time.Second):
-		t.Fatal("missing replay")
-	}
-	if first != second || connections.Load() < 2 {
-		t.Fatal("result identity changed on reconnect", first, second)
+
+	first, second := receiveResult(true), receiveResult(false)
+	if first.ID != second.ID {
+		t.Fatal("result identity changed on restart", first, second)
 	}
 }

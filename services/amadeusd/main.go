@@ -14,11 +14,8 @@ import (
 	p "github.com/Cosss7/amadeus/packages/protocol"
 	"github.com/Cosss7/amadeus/packages/startup"
 	"github.com/Cosss7/amadeus/services/amadeusd/internal/engine"
-	"github.com/Cosss7/amadeus/services/amadeusd/internal/engine/dsh"
-	"github.com/Cosss7/amadeus/services/amadeusd/internal/engine/fake"
 	"github.com/Cosss7/amadeus/services/amadeusd/internal/posttool"
 	"github.com/Cosss7/amadeus/services/amadeusd/internal/process"
-	"github.com/Cosss7/amadeus/services/amadeusd/internal/runtime"
 )
 
 func main() {
@@ -28,119 +25,73 @@ func main() {
 		os.Exit(posttool.Run(ctx, os.Args[2:], os.Getenv, os.Stdin, os.Stdout, os.Stderr))
 	}
 	var options startup.Options
-	flag.StringVar(&options.File, "config", "", "YAML deployment configuration (default .amadeus/config.yaml)")
-	flag.StringVar(&options.NodeDatabase, "db", "", "Override the node journal path")
-	flag.StringVar(&options.WorkDir, "work-dir", "", "Override the node's local root")
+	flag.StringVar(&options.File, "config", "", "Amadeus configuration (default .amadeus/config.yaml)")
+	flag.StringVar(&options.Addr, "addr", "", "Local Web address")
+	flag.StringVar(&options.DB, "db", "", "Project database path")
+	flag.StringVar(&options.NodeDatabase, "node-db", "", "Execution database path")
+	flag.StringVar(&options.WorkDir, "work-dir", "", "Override the local work directory root")
 	flag.StringVar(&options.Engine, "engine", "", "Override the startup engine (fake or dsh)")
-	managed := flag.Bool("managed", false, "Read startup configuration and runtime commands from the launcher pipe")
-	checkEnvironment := flag.Bool("check-environment", false, "Check operating-system execution identity without opening configuration or starting an engine")
+	flag.StringVar(&options.NodeExecutable, "node-executable", "", "Node.js executable for the dsh entry point")
+	managed := flag.Bool("managed", false, "Read configuration and runtime commands from the launcher pipe")
+	resolve := flag.Bool("resolve-config", false, "Write the resolved configuration as JSON and exit")
+	resolveAuthorization := flag.Bool("resolve-authorization", false, "Write the resolved execution roots as JSON and exit")
+	checkEnvironment := flag.Bool("check-environment", false, "Check operating-system execution identity and exit")
 	flag.Parse()
+	if flag.NArg() != 0 {
+		log.Fatal("Unexpected positional arguments")
+	}
 	if *checkEnvironment {
+		if flag.NFlag() != 1 {
+			log.Fatal("-check-environment cannot be combined with other options")
+		}
 		if err := process.CheckExecutionIdentity(); err != nil {
 			log.Fatal(err)
 		}
 		return
 	}
-	var config startup.Node
-	var control *json.Decoder
+
+	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer cancel()
+	var config startup.Config
+	var control chan error
+	roots := make(chan []string, 1)
 	if *managed {
-		if options.File != "" || options.NodeDatabase != "" || options.WorkDir != "" || options.Engine != "" {
-			log.Fatal("managed startup receives configuration only from the launcher")
+		if flag.NFlag() != 1 {
+			log.Fatal("Managed startup receives configuration only from the launcher")
 		}
-		control = json.NewDecoder(os.Stdin)
-		control.DisallowUnknownFields()
+		decoder := json.NewDecoder(os.Stdin)
+		decoder.DisallowUnknownFields()
 		var err error
-		config, err = receiveStartup(control)
+		config, err = receiveStartup(decoder)
 		if err != nil {
 			log.Fatal(err)
 		}
+		control = make(chan error, 1)
+		go func() { control <- receiveControl(ctx, decoder, roots) }()
 	} else {
-		loaded, err := startup.Load(options)
+		options.AuthorizationOnly = *resolveAuthorization
+		var err error
+		config, err = startup.Load(options)
 		if err != nil {
-			log.Fatalf("Read amadeusd configuration: %v", err)
-		}
-		config = loaded.Node
-	}
-	if err := config.Validate(false); err != nil {
-		log.Fatalf("Read amadeusd configuration: %v", err)
-	}
-	var dshOptions dsh.Options
-	if config.Engine == "dsh" {
-		if err := process.CheckExecutionIdentity(); err != nil {
 			log.Fatal(err)
 		}
-		dshOptions = dsh.Options(config.Dsh)
 	}
-	registry := &engine.Registry{}
-	var engines []p.EngineRegistration
-	for _, driver := range []engine.Driver{fake.NewScripted(), &dsh.Driver{Options: dshOptions}} {
-		if err := registry.Register(driver); err != nil {
+	if !*resolveAuthorization {
+		if err := config.Validate(); err != nil {
 			log.Fatal(err)
 		}
-		engines = append(engines, probeEngine(context.Background(), driver))
 	}
-	node, err := runtime.New(runtime.Config{
-		NodeID: config.NodeID, Name: config.Name, URL: config.URL, Token: config.Token,
-		Database: config.Database, MaxConcurrent: config.MaxConcurrent, GitBin: config.GitBin,
-		Roots: config.Roots, Projects: projectAuthorizations(config.Projects),
-	}, registry, engines)
-	if err != nil {
-		log.Fatalf("Initialize amadeusd: %v", err)
-	}
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
-	var controlDone chan error
-	if control != nil {
-		controlDone = make(chan error, 1)
-		go func() { controlDone <- receiveControl(control, node.UpdateAuthorization) }()
-	} else {
-		go watchAuthorization(ctx, options, config, node.UpdateAuthorization)
-	}
-	log.Printf("amadeusd %s connecting to control plane", config.NodeID)
-	linkCtx, cancelLink := context.WithCancel(context.Background())
-	linkDone := make(chan error, 1)
-	go func() { linkDone <- node.Run(linkCtx) }()
-	var runErr error
-	var controlErr error
-	linkStopped := false
-	select {
-	case <-ctx.Done():
-	case controlErr = <-controlDone:
-		stop()
-	case runErr = <-linkDone:
-		linkStopped = true
-		stop()
-	}
-	unpersistedFacts := false
-	if err := node.Quiesce(); err != nil {
-		log.Printf("Stop local execution: %v", err)
-		unpersistedFacts = errors.Is(err, runtime.ErrUnpersistedFacts)
-	}
-	if !linkStopped {
-		flushCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-		if err := node.Flush(flushCtx); err != nil {
-			log.Printf("Unacknowledged facts retained for reconnect: %v", err)
+	if *resolve || *resolveAuthorization {
+		if err := json.NewEncoder(os.Stdout).Encode(config); err != nil {
+			log.Fatal(err)
 		}
-		cancel()
+		return
 	}
-	cancelLink()
-	if !linkStopped {
-		runErr = <-linkDone
+	if !*managed {
+		go watchAuthorization(ctx, options, config.Execution.Roots, roots)
 	}
-	if err := node.Close(); err != nil {
-		log.Printf("amadeusd cleanup: %v", err)
-		unpersistedFacts = unpersistedFacts || errors.Is(err, runtime.ErrUnpersistedFacts)
-	}
-	if runErr != nil && !errors.Is(runErr, context.Canceled) {
-		log.Printf("amadeusd stopped: %v", runErr)
-		os.Exit(1)
-	}
-	if controlErr != nil {
-		log.Printf("amadeusd launcher control: %v", controlErr)
-		os.Exit(1)
-	}
-	if unpersistedFacts {
-		os.Exit(1)
+	if err := runLocal(ctx, config, control, roots); err != nil && !errors.Is(err, context.Canceled) {
+		log.Fatalf("amadeusd: %v", err)
 	}
 }
 

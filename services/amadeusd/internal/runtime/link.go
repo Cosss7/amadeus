@@ -10,7 +10,9 @@ import (
 	"github.com/Cosss7/amadeus/services/amadeusd/internal/engine"
 )
 
-func (r *Runtime) runExecutionLink(lifetime context.Context, link p.Link, reconnect <-chan struct{}) (linkErr error) {
+// RunLocal transfers commands and facts until the service closes the link.
+// Quiesce can run while the link continues to drain persisted facts.
+func (r *Runtime) RunLocal(lifetime context.Context, link p.Link) (linkErr error) {
 	ctx, cancel := context.WithCancel(lifetime)
 	defer cancel()
 	write := func(frame []byte) error {
@@ -57,8 +59,6 @@ func (r *Runtime) runExecutionLink(lifetime context.Context, link p.Link, reconn
 		case <-ctx.Done():
 			return ctx.Err()
 		case <-r.wake:
-		case <-reconnect:
-			return nil
 		case <-ticker.C:
 			heartbeat, err := p.Encode(newID(), p.Heartbeat{NodeID: r.config.NodeID})
 			if err != nil {

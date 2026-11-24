@@ -69,11 +69,6 @@ func TestLocalAuthorizationUpdatesDoNotRefreshNodeRegistration(t *testing.T) {
 	if err := r.UpdateAuthorization(config.Roots, nil); err != nil {
 		t.Fatal(err)
 	}
-	select {
-	case <-r.reconnect:
-		t.Fatal("local-only authorization requested a reconnect")
-	default:
-	}
 	updated, err := p.Encode("registration", r.registration)
 	if err != nil || string(initial) != string(updated) {
 		t.Fatal("local authorization update changed registration", string(updated), err)

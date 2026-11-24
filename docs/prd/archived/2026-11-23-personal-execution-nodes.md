@@ -14,7 +14,7 @@
 
 ## 需求描述
 
-已登录用户可以注册多个个人节点并下载各自的启动配置。控制面从已认证会话确定所属用户，生成稳定节点 ID 和私有连接凭据。节点进程持本节点的凭据连接和重连，控制面核对连接凭据及首帧声明的节点身份。 [节点登记与连接](../../architecture/control-plane/project-node-binding.md#节点身份登记)
+已登录用户可以注册多个个人节点并下载各自的启动配置。控制面从已认证会话确定所属用户，生成稳定节点 ID 和私有连接凭据。节点进程持本节点的凭据连接和重连，控制面核对连接凭据及首帧声明的节点身份。 节点登记与连接（`git show c63803a:docs/architecture/control-plane/project-node-binding.md`）
 
 用户只可列出和读取自己的节点及其执行能力，配置执行位置时也只能选择本人节点。控制面为后续[个人 Agent 注册](2026-11-20-multi-user-agent-work.md#个人注册目录)提供节点归属校验。项目成员分别管理自己的节点与本机配置。
 
@@ -23,4 +23,4 @@
 1. Alice 和 Bob 各自登录并注册独立节点。两人只能在节点目录中读到自己的节点及其能力。控制面重启、节点使用同一凭据重连后，原归属仍然有效。只有账号会话或只有另一个节点的凭据均无法充当目标节点连接。
 2. Bob 使用 Alice 的节点 ID 直接读取节点信息时被拒绝，两人加入同一项目后仍被拒绝。Bob 提交 Alice 的用户 ID 试图为她注册节点时被拒绝。Alice 节点的凭据只可用于该节点连接，认证后的连接只能上报自身的登记和就绪状态。
 
-覆盖见[个人节点离线验收](../../../tests/integration/personal-node.e2e.test.ts)和[双账号浏览器验收](../../../scripts/browser/harness.mjs)。
+覆盖见个人节点离线验收（`git show c63803a:tests/integration/personal-node.e2e.test.ts`）和双账号浏览器验收（`git show c63803a:scripts/browser/harness.mjs`）。

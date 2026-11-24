@@ -3,7 +3,7 @@ import path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 
 export const scenarios = [
-  { name: 'collaboration', expectedEngineInputs: 5, description: '独立注册、重复邀请、共享文件与两端重启后的原生历史' },
+  { name: 'collaboration', expectedEngineInputs: 5, description: '独立注册、重复邀请、共享文件与应用重启后的原生历史' },
   { name: 'posting', expectedEngineInputs: 2, description: '真实发帖 CLI、工具结果错误反馈与提问接续' },
   { name: 'stop-resume', expectedEngineInputs: 2, description: '受管工具退出、文件保留与停止后的原生恢复' },
 ];
@@ -141,12 +141,10 @@ export function preflight(config, root) {
     issues.push('dsh.home directory does not exist');
   }
   const extension = process.platform === 'win32' ? '.exe' : '';
-  for (const name of ['control-plane', 'amadeusd']) {
-    try {
-      if (!statSync(path.join(root, '.build', name + extension)).isFile()) issues.push(`Build ${name} first`);
-    } catch {
-      issues.push(`Build ${name} first`);
-    }
+  try {
+    if (!statSync(path.join(root, '.build', 'amadeusd' + extension)).isFile()) issues.push('Build amadeusd first');
+  } catch {
+    issues.push('Build amadeusd first');
   }
   const windowsGit = path.join(process.env.ProgramFiles || 'C:/Program Files', 'Git', 'cmd', 'git.exe');
   const git = resolveExecutable(process.env.AMADEUS_GIT_BIN || (process.platform === 'win32' ? windowsGit : 'git'));

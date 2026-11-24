@@ -24,8 +24,6 @@ func newID() string { return rand.Text() }
 type Config struct {
 	NodeID        string                   `json:"nodeId"`
 	Name          string                   `json:"name"`
-	URL           string                   `json:"url"`
-	Token         string                   `json:"token"`
 	Database      string                   `json:"database"`
 	MaxConcurrent int                      `json:"maxConcurrent"`
 	GitBin        string                   `json:"gitBin"`
@@ -53,7 +51,6 @@ type Runtime struct {
 	closed             bool
 	cancelTasks        map[string]bool
 	sessionConfigs     map[string]sessionConfiguration
-	reconnect          chan struct{}
 	shutdownOnce       sync.Once
 	shutdownErr        error
 	workspaceTasks     map[string]bool
@@ -142,7 +139,7 @@ func New(config Config, registry *engine.Registry, engines []p.EngineRegistratio
 			active[rec.CommandID] = true
 		}
 	}
-	r := &Runtime{config: config, registry: registry, registration: registration, journal: j, sessions: map[string]engine.Session{}, active: active, wake: make(chan struct{}, 1), reconnect: make(chan struct{}, 1), ctx: lifetime, cancel: cancel, cancelTasks: map[string]bool{}, sessionConfigs: map[string]sessionConfiguration{}, workspaceTasks: map[string]bool{}, workspaceLocks: map[string]*sync.Mutex{}}
+	r := &Runtime{config: config, registry: registry, registration: registration, journal: j, sessions: map[string]engine.Session{}, active: active, wake: make(chan struct{}, 1), ctx: lifetime, cancel: cancel, cancelTasks: map[string]bool{}, sessionConfigs: map[string]sessionConfiguration{}, workspaceTasks: map[string]bool{}, workspaceLocks: map[string]*sync.Mutex{}}
 	r.factContext, r.stopFacts, r.factDrain, r.terminals = factContext, stopFacts, factDrainTimeout, map[string]*terminalProgress{}
 	if err := r.startPostGateway(); err != nil {
 		cancel()
@@ -743,10 +740,6 @@ func (r *Runtime) quiesce() error {
 	drain := time.AfterFunc(r.factDrain, r.stopFacts)
 	defer drain.Stop()
 	r.closed = true
-	select {
-	case r.reconnect <- struct{}{}:
-	default:
-	}
 	r.cancel()
 	sessions := []engine.Session{}
 	terminals := map[string]*terminalProgress{}

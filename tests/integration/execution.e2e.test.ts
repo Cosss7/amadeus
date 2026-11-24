@@ -17,7 +17,7 @@ test('开工时冻结排队背景，结果自动发布后依次执行并接续�
     id: firstWork.participantId,
   });
   assert.equal(env.runs().length, 0, '执行节点离线期间不应冻结输入或提前派发');
-  const node = await env.startNode();
+  const node = env.app;
   const started = await env.waitRun(firstWork.id, (run) => run.started && !run.result, node);
   const atStart = snapshot(started);
   assert.equal(started.registeredAgentId, runner.id);
@@ -118,7 +118,7 @@ test('确认失败后按序运行其他参与者，并以原 nativeId 接续原�
   const registered = await env.agent('worker', 'test/fail-once');
   const created = await env.createThread('失败后原会话接续', '@worker 首次处理。', env.invite('worker'));
   const firstWork = work(created.posts[0]!);
-  const node = await env.startNode();
+  const node = env.app;
   const first = await env.waitRun(firstWork.id, (run) => run.started && !run.result, node);
   const prepared = await env.detail(created.thread.id);
   const workspace = prepared.workspaces[0];

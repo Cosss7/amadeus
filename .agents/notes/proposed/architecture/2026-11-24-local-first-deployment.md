@@ -2,7 +2,7 @@
 
 ## 问题
 
-当前本机启动器分别运行控制面和 `amadeusd`，两者通过 WebSocket 通信。个人使用也要开通账号、登记节点，并按分布式部署管理两个进程。下一阶段需要简化日常使用，同时让未来的云项目能沿用 Thread 协作和本机 Agent 执行。 [当前部署](../../../../docs/architecture/architecture.md)
+当前本机启动器分别运行控制面和 `amadeusd`，两者通过 WebSocket 通信。个人使用也要开通账号、登记节点，并按分布式部署管理两个进程。下一阶段需要简化日常使用，同时让未来的云项目能沿用 Thread 协作和本机 Agent 执行。 旧部署见 `git show c63803a:docs/architecture/architecture.md`。
 
 ## 拟议方案
 

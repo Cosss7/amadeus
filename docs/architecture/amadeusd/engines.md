@@ -4,11 +4,11 @@
 
 ## 探测与登记
 
-节点启动时对驱动执行 Probe，将 available、version、capabilities 和 diagnostic 放入登记。控制面使用当前连接的探测信息判断引擎基础可用性，供 Agent 注册界面和派发检查使用。[探测入口](../../../services/amadeusd/main.go) · [控制面连接登记](../control-plane/project-node-binding.md#连接登记与就绪) · [注册配置可用性](../agent-registration.md#注册如何进入执行)
+节点启动时对驱动执行 Probe，将 available、version、capabilities 和 diagnostic 放入登记。控制面使用当前连接的探测信息判断引擎基础可用性，供 Agent 注册界面和派发检查使用。[探测与注册入口](../../../services/amadeusd/local_daemon.go) · [控制面连接登记](../control-plane/project-node-binding.md#连接登记与就绪) · [注册配置可用性](../agent-registration.md#注册如何进入执行)
 
 ## fake
 
-fake 提供可人工控制的会话和 scripted 演示模式，默认返回普通 Thread 文本。离线验收通过 model=test/slow、test/fail-once、test/wait 选择慢结果、同一原生会话首轮失败和持续运行场景；test/correct-twice 连续两次输出非法提及后给出合法回复，test/handoff/目标名 与 test/handoff-author 分别邀请指定对象和交回触发 Post 的 Agent 作者。test/post-collaboration/目标名 和 test/post-retry 实际启动本机发帖 CLI，验证进展、错误回传、交接和离线重试，不增加调试 HTTP。
+fake 提供可人工控制的会话和 scripted 演示模式，默认返回普通 Thread 文本。离线验收通过 model=test/slow、test/fail-once、test/wait 选择慢结果、同一原生会话首轮失败和持续运行场景。test/correct-twice 连续两次输出非法提及后给出合法回复，test/handoff/目标名 与 test/handoff-author 分别邀请指定对象和交回触发 Post 的 Agent 作者。test/post-collaboration/目标名 和 test/post-retry 实际启动本机发帖 CLI，验证进展、错误回传、交接和待确认重试。
 
 每个会话独立，支持同一 Driver 内的句柄恢复；新 Driver 不持有旧历史。普通 fake 活动没有 OS 进程，停止证据为 not_applicable；发帖场景的真实 CLI helper 作为工作负载管理，Close/Interrupt 先取消并等待任务及 helper 退出，观察到退出时记录 workload=exited，无法证明时保持 unproven。
 
@@ -16,7 +16,7 @@ fake 提供可人工控制的会话和 scripted 演示模式，默认返回普�
 
 ## dsh
 
-dsh 适配模块直接驱动原生 stdio JSON-RPC，每个会话使用独立引擎进程。本机配置的 dsh.command 是可执行文件与独立参数数组，可设置 profile/provider/model/home；控制面请求不能替换可执行文件或凭据。
+dsh 适配模块直接驱动原生 stdio JSON-RPC，每个会话使用独立引擎进程。本机配置的 `execution.dsh.command` 是可执行文件与独立参数数组，可设置 profile/provider/model/home。控制面请求不能替换可执行文件或凭据。
 
 dsh 未配置命令或找不到启动程序时报告不可用。Probe 成功只证明启动程序等基本条件，认证与模型访问在实际执行时验证。
 
@@ -24,7 +24,7 @@ dsh 未配置命令或找不到启动程序时报告不可用。Probe 成功只�
 
 session/prompt 的 messageId 确认原生 Session 已创建并接纳输入，适配器把句柄放入回执，由节点持久回传。后台调用 session/wait 等待根会话及受管理子任务空闲。stdio 按顺序接收通知，读到该响应时冻结最后根会话终态和助手文本。结果仅取响应前最后一条根会话助手消息，消息为空时保存空文本。等待失败或缺少可核实终态时，适配器把实例标为不确定并结束事件流，由节点保留待核实状态。[节点执行账本](execution.md#持久执行与连接恢复)
 
-3D 使用官方发布 `dsh-v0.2.2-rc.1` 验证真实模型、三名参与者及两份独立注册配置，正常释放实例和节点重启后均沿用原生历史。结束边界对照该版本的 [session/wait 实现](https://github.com/deepseek-ai/deepseek-harness/blob/66491b05e3f05ad35bcdd4f6cd7ed26041d9e3db/packages/sdk/server/src/server.ts#L367)，不以首个 turn/end 代替整个工作结束。
+dsh 的工作结束边界使用 `session/wait`。相关实现可参考 `dsh-v0.2.2-rc.1` 的 [session/wait 实现](https://github.com/deepseek-ai/deepseek-harness/blob/66491b05e3f05ad35bcdd4f6cd7ed26041d9e3db/packages/sdk/server/src/server.ts#L367)，不以首个 turn/end 代替整个工作结束。
 
 dsh 适配器发布 process 取消能力。它先尝试原生 shutdown，再用公共进程监管确认引擎及工具退出。运行实例释放后保留历史，续跑通过原生恢复。当前声明的交互回复能力为 false。
 

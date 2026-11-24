@@ -1,15 +1,15 @@
 # Agent 注册
 
-修改用户可复用的 Agent 配置、注册名或可用性展示时读本文。公共存储与 HTTP 约定见 [控制面](control-plane.md)。
+修改可复用的 Agent 配置、注册名或可用性展示时读本文。公共存储与 HTTP 约定见 [控制面](control-plane.md)。
 
 ## 归属与状态
 
-控制面在 `registered_agent` 保存注册 ID、所有者、节点 ID、注册名、引擎、可选模型、引擎选项和创建时间。HTTP 提供 `POST /api/agents` 新增、`GET /api/agents` 列表和 `GET /api/agents/{id}` 查询。查询仅返回本人的注册记录。注册记录创建后保持原配置，同一配置可跨项目使用。
+控制面在 `registered_agent` 保存注册 ID、本机用户与执行身份、注册名、引擎、可选模型、引擎选项和创建时间。HTTP 提供 `POST /api/agents` 新增、`GET /api/agents` 列表和 `GET /api/agents/{id}` 查询。注册记录创建后保留原配置，同一配置可跨本机项目使用。
 
-创建时修剪名称、引擎和模型两端空白。注册的所有者来自用户会话，`nodeId` 为必填，须属于该用户，离线节点也可选择。同一节点可绑定多个注册。注册名允许 1 至 64 个字母、数字、下划线或连字符，按所有者唯一。注册可以与已有参与者同名。引擎支持 dsh 和开发用 fake，模型可省略。dsh 选项支持非空字符串 `reasoningEffort` 与正整数 `maxTokens`，fake 的选项须为空。[控制面请求身份](control-plane/accounts.md#会话与请求身份) · [注册服务](../../services/amadeusd/internal/collaboration/project/service.go)
+创建时修剪名称、引擎和模型两端空白。请求使用本机执行 `nodeId`。注册名允许 1 至 64 个字母、数字、下划线或连字符，在本机唯一，可以与已有参与者同名。引擎支持 dsh 和开发用 fake，模型可省略。dsh 选项支持非空字符串 `reasoningEffort` 与正整数 `maxTokens`，fake 的选项须为空。[本机身份与就绪](control-plane/project-node-binding.md#连接登记与就绪) · [注册服务](../../services/amadeusd/internal/collaboration/project/service.go)
 
 ## 注册如何进入执行
 
-Thread 创建者选择本人注册的 ID 时，新建参与者和逻辑 Session，所选注册决定执行节点。选择已有参与者的 ID会沿用原会话和节点。派发从注册读取引擎、模型和选项，使用该 Thread 在该节点准备的工作区。注册 ID 留在控制面的业务记录中，`execution.agentId` 传参与者 ID。[Thread 参与者与会话](control-plane/thread-posts.md#thread-参与者与会话) · [领取与派发](control-plane/execution.md#领取与派发) · [节点状态归属](amadeusd/README.md#状态归属)
+选择注册 Agent 时，新建参与者和逻辑 Session。选择已有参与者 ID 时接续原会话。派发从注册读取引擎、模型和选项，使用该 Thread 的工作区。控制面的业务记录保存注册 ID，`execution.agentId` 保存参与者 ID。[Thread 参与者与会话](control-plane/thread-posts.md#thread-参与者与会话) · [领取与派发](control-plane/execution.md#领取与派发) · [执行端状态归属](amadeusd/README.md#状态归属)
 
-`GET /api/engines` 返回支持的引擎、默认注册名和当前用户的节点提供的基础可用性。Web 在个人注册设置中显示所选节点的 Probe 状态。认证、模型访问及实际执行在使用时验证。[节点连接登记](control-plane/project-node-binding.md#连接登记与就绪) · [节点引擎接入](amadeusd/engines.md) · [Web 项目和 Agent 目录](web.md#项目和-agent-目录)
+`GET /api/engines` 返回引擎、默认注册名和本机探测结果。注册界面显示所选引擎的基础可用性，当前不可用也可保存合法的注册配置。认证、模型访问及实际执行在使用时验证。[执行端探测与登记](amadeusd/engines.md#探测与登记) · [Web 项目和 Agent 目录](web.md#项目和-agent-目录)

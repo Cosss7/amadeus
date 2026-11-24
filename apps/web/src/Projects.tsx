@@ -1,113 +1,55 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import {
-  APIError,
-  type NodeView,
-  type ProjectLocation,
-  type ProjectLocationInput,
-  type ProjectMember,
-  type ProjectView,
-  type StateView,
-  type WorkspaceAPI,
-} from './api.ts';
-import { NodeOptions } from './Nodes.tsx';
+import { APIError, type ProjectLocation, type ProjectView, type StateView, type WorkspaceAPI } from './api.ts';
 
 const errorMessage = (error: unknown) => (error instanceof Error ? error.message : String(error));
+const localLocation = (path: string) => ({ path: path.trim(), useExistingRepository: true });
 
-interface LocationDraft {
-  path: string;
-  useExistingRepository: boolean;
-}
-
-const emptyLocation: LocationDraft = { path: '', useExistingRepository: false };
-
-function locationInput(draft: LocationDraft, hasRemote: boolean): ProjectLocationInput {
-  const path = draft.path.trim();
-  return {
-    ...(path ? { path } : {}),
-    ...(hasRemote && path && draft.useExistingRepository ? { useExistingRepository: true } : {}),
-  };
-}
-
-function LocationFields({
-  id,
-  draft,
-  hasRemote,
-  onChange,
-}: {
-  id: string;
-  draft: LocationDraft;
-  hasRemote: boolean;
-  onChange: (draft: LocationDraft) => void;
-}) {
+function DirectoryField({ id, path, onChange }: { id: string; path: string; onChange: (path: string) => void }) {
   return (
     <>
-      <label htmlFor={id}>工作目录</label>
+      <label htmlFor={id}>本地目录</label>
       <input
         id={id}
         name="path"
-        value={draft.path}
-        placeholder="使用节点默认目录"
+        value={path}
+        placeholder="目录的绝对路径"
+        required
         autoComplete="off"
         spellCheck={false}
-        onChange={(event) => {
-          const path = event.target.value;
-          onChange({ path, useExistingRepository: Boolean(path.trim()) && draft.useExistingRepository });
-        }}
+        onChange={(event) => onChange(event.target.value)}
       />
-      {hasRemote && draft.path.trim() && (
-        <label className="location-option">
-          <input
-            type="checkbox"
-            name="useExistingRepository"
-            checked={draft.useExistingRepository}
-            onChange={(event) => onChange({ ...draft, useExistingRepository: event.target.checked })}
-          />
-          复用此目录中的 Git 仓库
-        </label>
-      )}
     </>
   );
 }
 
 export function ProjectForm({
   api,
-  state,
+  nodeId,
   onCreated,
 }: {
   api: WorkspaceAPI;
-  state: StateView;
+  nodeId: string;
   onCreated: (project: ProjectView) => void;
 }) {
   const [name, setName] = useState('');
-  const [remoteRepository, setRemoteRepository] = useState('');
-  const [nodeId, setNodeId] = useState('');
-  const [location, setLocation] = useState(emptyLocation);
+  const [path, setPath] = useState('');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const submitting = useRef(false);
-  const hasRemote = Boolean(remoteRepository.trim());
-  const automaticNodeId = hasRemote && state.nodes.length === 1 ? (state.nodes[0]?.id ?? '') : '';
-  const selectedNodeId = nodeId || automaticNodeId;
 
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (submitting.current) return;
+    if (submitting.current || !name.trim() || !path.trim()) return;
     submitting.current = true;
     setSaving(true);
     setError('');
     setNotice('');
     try {
-      const project = await api.createProject({
-        name: name.trim(),
-        ...(hasRemote ? { remoteRepository: remoteRepository.trim() } : {}),
-        ...(selectedNodeId ? { location: { nodeId: selectedNodeId, ...locationInput(location, hasRemote) } } : {}),
-      });
+      const project = await api.createProject({ name: name.trim(), location: { nodeId, ...localLocation(path) } });
       onCreated(project);
       setName('');
-      setRemoteRepository('');
-      setNodeId('');
-      setLocation(emptyLocation);
+      setPath('');
       setNotice(`已创建 ${project.name}`);
     } catch (cause) {
       setError(errorMessage(cause));
@@ -130,35 +72,8 @@ export function ProjectForm({
           autoComplete="off"
           onChange={(event) => setName(event.target.value)}
         />
-        <label htmlFor="project-remote">远程仓库地址</label>
-        <input
-          id="project-remote"
-          name="remoteRepository"
-          value={remoteRepository}
-          placeholder="选填"
-          autoComplete="off"
-          spellCheck={false}
-          onChange={(event) => setRemoteRepository(event.target.value)}
-        />
-        {state.nodes.length > 0 && (
-          <details>
-            <summary>本地工作目录</summary>
-            <label htmlFor="project-node">节点</label>
-            <select
-              id="project-node"
-              name="nodeId"
-              value={selectedNodeId}
-              onChange={(event) => setNodeId(event.target.value)}
-            >
-              {!automaticNodeId && <option value="">稍后设置</option>}
-              <NodeOptions nodes={state.nodes} />
-            </select>
-            {selectedNodeId && (
-              <LocationFields id="project-path" draft={location} hasRemote={hasRemote} onChange={setLocation} />
-            )}
-          </details>
-        )}
-        <button className="primary" type="submit">
+        <DirectoryField id="project-path" path={path} onChange={setPath} />
+        <button className="primary" type="submit" disabled={!name.trim() || !path.trim()}>
           {saving ? '保存中…' : '新增项目'}
         </button>
       </fieldset>
@@ -176,132 +91,36 @@ export function ProjectForm({
   );
 }
 
-function ProjectMembers({ api, project, userId }: { api: WorkspaceAPI; project: ProjectView; userId: string }) {
-  const [members, setMembers] = useState<ProjectMember[] | null>(null);
-  const [login, setLogin] = useState('');
-  const [error, setError] = useState('');
-  const [saving, setSaving] = useState(false);
-  const submitting = useRef(false);
-  const projectId = project.id;
-  useEffect(() => {
-    const controller = new AbortController();
-    void api.projectMembers(projectId, AbortSignal.any([controller.signal, AbortSignal.timeout(10_000)])).then(
-      (result) => {
-        if (!controller.signal.aborted) setMembers(result);
-      },
-      (cause: unknown) => {
-        if (!controller.signal.aborted) setError(errorMessage(cause));
-      },
-    );
-    return () => controller.abort();
-  }, [api, projectId]);
-
-  const addMember = async (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    if (submitting.current || !login.trim()) return;
-    submitting.current = true;
-    setSaving(true);
-    setError('');
-    try {
-      const member = await api.addProjectMember(projectId, login.trim());
-      setMembers((current) =>
-        current?.some((item) => item.userId === member.userId) ? current : [...(current ?? []), member],
-      );
-      setLogin('');
-    } catch (cause) {
-      setError(errorMessage(cause));
-    } finally {
-      submitting.current = false;
-      setSaving(false);
-    }
-  };
-
-  return (
-    <section className="project-members" id="project-members" aria-labelledby="project-members-heading">
-      <h2 id="project-members-heading">{project.name}的成员</h2>
-      {members ? (
-        <>
-          <ul>
-            {members.map((member) => (
-              <li key={member.userId}>
-                {member.displayName} <span className="status">({member.login})</span>
-              </li>
-            ))}
-          </ul>
-          {userId === project.creatorId && (
-            <form onSubmit={(event) => void addMember(event)}>
-              <label htmlFor="project-member-login">成员登录名</label>
-              <div className="project-member-fields">
-                <input
-                  id="project-member-login"
-                  name="login"
-                  value={login}
-                  required
-                  disabled={saving}
-                  autoComplete="off"
-                  autoCapitalize="none"
-                  spellCheck={false}
-                  onChange={(event) => setLogin(event.target.value)}
-                />
-                <button type="submit" disabled={saving}>
-                  {saving ? '正在添加…' : '添加成员'}
-                </button>
-              </div>
-            </form>
-          )}
-        </>
-      ) : (
-        !error && <p role="status">正在读取成员…</p>
-      )}
-      {error && (
-        <p className="error" role="alert">
-          {error}
-        </p>
-      )}
-    </section>
-  );
-}
-
 function ProjectLocationForm({
   api,
-  project,
-  node,
+  projectId,
+  nodeId,
   location,
   onChanged,
 }: {
   api: WorkspaceAPI;
-  project: ProjectView;
-  node: NodeView;
+  projectId: string;
+  nodeId: string;
   location: ProjectLocation | undefined;
   onChanged: (location: ProjectLocation) => void;
 }) {
-  const [edited, setEdited] = useState<LocationDraft | null>(null);
+  const [edited, setEdited] = useState<string | null>(null);
   const [pending, setPending] = useState<'save' | 'retry' | null>(null);
   const [error, setError] = useState('');
   const submitting = useRef(false);
-  const hasRemote = Boolean(project.remoteRepository);
-  const draft = edited ?? {
-    path: location?.path ?? '',
-    useExistingRepository: location?.useExistingRepository ?? false,
-  };
-  const input = locationInput(draft, hasRemote);
-  const unchanged =
-    Boolean(location) &&
-    (input.path ?? '') === (location?.path ?? '') &&
-    Boolean(input.useExistingRepository) === Boolean(location?.useExistingRepository);
-  const saving = pending === 'save';
-  const retrying = pending === 'retry';
+  const path = edited ?? location?.path ?? '';
+  const canSave = Boolean(path.trim()) && path.trim() !== location?.path;
 
   const change = async (action: 'save' | 'retry') => {
-    if (submitting.current || (action === 'retry' && location?.state !== 'failed')) return;
+    if (submitting.current) return;
     submitting.current = true;
     setPending(action);
     setError('');
     try {
       const updated =
         action === 'retry' && location
-          ? await api.retryProjectLocation(project.id, node.id, location.commandId)
-          : await api.saveProjectLocation(project.id, node.id, input);
+          ? await api.retryProjectLocation(projectId, nodeId, location.commandId)
+          : await api.saveProjectLocation(projectId, nodeId, localLocation(path));
       onChanged(updated);
       setEdited(null);
     } catch (cause) {
@@ -313,7 +132,7 @@ function ProjectLocationForm({
   };
 
   const labels = {
-    queued: node.online ? '等待准备' : '等待节点连接',
+    queued: '等待准备',
     preparing: '正在准备目录',
     ready: '目录已就绪',
     failed: location?.failure?.message || '目录准备失败',
@@ -323,26 +142,25 @@ function ProjectLocationForm({
     <form
       onSubmit={(event) => {
         event.preventDefault();
-        if (!unchanged) void change('save');
+        if (canSave) void change('save');
       }}
     >
       <fieldset disabled={pending !== null}>
-        <LocationFields
+        <DirectoryField
           id="location-path"
-          draft={draft}
-          hasRemote={hasRemote}
+          path={path}
           onChange={(value) => {
             setEdited(value);
             setError('');
           }}
         />
         <div className="location-actions">
-          <button className="primary" disabled={unchanged}>
-            {saving ? '保存中…' : '保存目录'}
+          <button className="primary" disabled={!canSave}>
+            {pending === 'save' ? '保存中…' : '保存目录'}
           </button>
-          {location?.state === 'failed' && (
+          {location?.state === 'failed' && !canSave && (
             <button type="button" onClick={() => void change('retry')}>
-              {retrying ? '重试中…' : '重试准备'}
+              {pending === 'retry' ? '重试中…' : '重试准备'}
             </button>
           )}
         </div>
@@ -353,7 +171,9 @@ function ProjectLocationForm({
           role={location.state === 'failed' ? 'alert' : 'status'}
         >
           {labels[location.state]}
-          {location.state === 'ready' && location.resolvedPath && <code>{location.resolvedPath}</code>}
+          {location.state === 'ready' && location.resolvedPath && location.resolvedPath !== path && (
+            <code>{location.resolvedPath}</code>
+          )}
         </p>
       )}
       {error && (
@@ -365,17 +185,13 @@ function ProjectLocationForm({
   );
 }
 
-function ProjectLocations({ api, project, nodes }: { api: WorkspaceAPI; project: ProjectView; nodes: NodeView[] }) {
-  const [nodeId, setNodeId] = useState(nodes[0]?.id ?? '');
-  const [locations, setLocations] = useState<ProjectLocation[] | null>(null);
+function ProjectDirectory({ api, project, nodeId }: { api: WorkspaceAPI; project: ProjectView; nodeId: string }) {
+  const [location, setLocation] = useState<ProjectLocation | null | undefined>(undefined);
   const [error, setError] = useState('');
   const revision = useRef(0);
   const projectId = project.id;
-  const node = nodes.find((item) => item.id === nodeId) ?? nodes[0];
-  const hasNodes = nodes.length > 0;
 
   useEffect(() => {
-    if (!hasNodes) return;
     let active = true;
     let controller: AbortController | null = null;
     const load = async () => {
@@ -388,12 +204,12 @@ function ProjectLocations({ api, project, nodes }: { api: WorkspaceAPI; project:
           AbortSignal.any([controller.signal, AbortSignal.timeout(10_000)]),
         );
         if (active && startedAt === revision.current) {
-          setLocations(next);
+          setLocation(next.find((item) => item.nodeId === nodeId) ?? null);
           setError('');
         }
       } catch (cause) {
         if (active && startedAt === revision.current) {
-          if (cause instanceof APIError && (cause.status === 403 || cause.status === 404)) setLocations(null);
+          if (cause instanceof APIError && cause.status === 404) setLocation(undefined);
           setError(errorMessage(cause));
         }
       } finally {
@@ -407,43 +223,31 @@ function ProjectLocations({ api, project, nodes }: { api: WorkspaceAPI; project:
       clearInterval(timer);
       controller?.abort();
     };
-  }, [api, hasNodes, projectId]);
+  }, [api, nodeId, projectId]);
 
   const locationChanged = (updated: ProjectLocation) => {
     revision.current++;
-    setLocations((current) => {
-      const existing = current?.find((item) => item.nodeId === updated.nodeId);
-      // A poll may already have observed preparation progress while the write was in flight.
+    setLocation((current) => {
       const stage = { queued: 0, preparing: 1, ready: 2, failed: 2 };
-      if (existing?.commandId === updated.commandId && stage[existing.state] >= stage[updated.state]) return current;
-      return [...(current ?? []).filter((item) => item.nodeId !== updated.nodeId), updated];
+      // A poll may observe later preparation progress before the write response arrives.
+      if (current?.commandId === updated.commandId && stage[current.state] >= stage[updated.state]) return current;
+      return updated;
     });
   };
 
   return (
     <section className="project-settings" id="project-locations" aria-labelledby="project-locations-heading">
       <h2 id="project-locations-heading">{project.name}的工作目录</h2>
-      {node ? (
-        <>
-          <label htmlFor="location-node">节点</label>
-          <select id="location-node" value={node.id} onChange={(event) => setNodeId(event.target.value)}>
-            <NodeOptions nodes={nodes} />
-          </select>
-          {locations ? (
-            <ProjectLocationForm
-              key={node.id}
-              api={api}
-              project={project}
-              node={node}
-              location={locations.find((item) => item.nodeId === node.id)}
-              onChanged={locationChanged}
-            />
-          ) : (
-            !error && <p role="status">正在读取工作目录…</p>
-          )}
-        </>
+      {location === undefined ? (
+        !error && <p role="status">正在读取工作目录…</p>
       ) : (
-        <a href="#nodes">先注册节点</a>
+        <ProjectLocationForm
+          api={api}
+          projectId={projectId}
+          nodeId={nodeId}
+          location={location ?? undefined}
+          onChanged={locationChanged}
+        />
       )}
       {error && (
         <p className="error" role="alert">
@@ -454,12 +258,9 @@ function ProjectLocations({ api, project, nodes }: { api: WorkspaceAPI; project:
   );
 }
 
-export function Projects({ api, state, userId }: { api: WorkspaceAPI; state: StateView; userId: string }) {
-  const [panel, setPanel] = useState<{ projectId: string; kind: 'members' | 'locations' } | null>(null);
-  const selected = state.projects.find((project) => project.id === panel?.projectId);
-  const toggle = (projectId: string, kind: 'members' | 'locations') => {
-    setPanel((current) => (current?.projectId === projectId && current.kind === kind ? null : { projectId, kind }));
-  };
+export function Projects({ api, state }: { api: WorkspaceAPI; state: StateView }) {
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const selected = state.projects.find((project) => project.id === selectedId);
   if (!state.projects.length) return <p className="empty">还没有项目</p>;
   return (
     <>
@@ -468,37 +269,23 @@ export function Projects({ api, state, userId }: { api: WorkspaceAPI; state: Sta
           <thead>
             <tr>
               <th>项目</th>
-              <th>远程仓库</th>
               <th>工作目录</th>
             </tr>
           </thead>
           <tbody>
             {state.projects.map((project) => {
-              const current = selected?.id === project.id ? panel?.kind : null;
+              const open = selected?.id === project.id;
               return (
                 <tr key={project.id}>
-                  <td className="name-cell">
-                    {project.name}
-                    <button
-                      type="button"
-                      className="project-members-toggle"
-                      aria-label={`${project.name}的成员`}
-                      aria-expanded={current === 'members'}
-                      aria-controls={current === 'members' ? 'project-members' : undefined}
-                      onClick={() => toggle(project.id, 'members')}
-                    >
-                      成员
-                    </button>
-                  </td>
-                  <td className="repository">{project.remoteRepository}</td>
+                  <td className="name-cell">{project.name}</td>
                   <td>
                     <button
                       type="button"
                       className="project-locations-toggle"
                       aria-label={`${project.name}的工作目录`}
-                      aria-expanded={current === 'locations'}
-                      aria-controls={current === 'locations' ? 'project-locations' : undefined}
-                      onClick={() => toggle(project.id, 'locations')}
+                      aria-expanded={open}
+                      aria-controls={open ? 'project-locations' : undefined}
+                      onClick={() => setSelectedId(open ? null : project.id)}
                     >
                       工作目录
                     </button>
@@ -509,12 +296,7 @@ export function Projects({ api, state, userId }: { api: WorkspaceAPI; state: Sta
           </tbody>
         </table>
       </div>
-      {selected && panel?.kind === 'members' && (
-        <ProjectMembers key={selected.id} api={api} project={selected} userId={userId} />
-      )}
-      {selected && panel?.kind === 'locations' && (
-        <ProjectLocations key={selected.id} api={api} project={selected} nodes={state.nodes} />
-      )}
+      {selected && <ProjectDirectory key={selected.id} api={api} project={selected} nodeId={state.defaultNodeId} />}
     </>
   );
 }

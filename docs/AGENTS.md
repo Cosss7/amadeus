@@ -80,7 +80,7 @@
 ## 按需阅读
 
 - 评估产品方向和用户故事时，读 [产品愿景](vision.md)。
-- 修改控制面、amadeusd、共享协议、引擎接入、Web 状态或 CLI 生命周期时，从 [架构入口的任务索引](architecture/architecture.md#按任务阅读) 进入本次涉及的状态所有者和契约。
+- 修改协作调度、amadeusd 执行、共享协议、引擎接入、Web 状态或 CLI 生命周期时，从 [架构入口的任务索引](architecture/architecture.md#按任务阅读) 进入本次涉及的状态所有者和契约。
 - 本地启动或配置时，读 [README](../README.md)。
 - 修改版本号或发布规则时，读 [版本与发布](versioning.md)。
 

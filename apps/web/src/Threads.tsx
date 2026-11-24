@@ -3,7 +3,6 @@ import Markdown from 'react-markdown';
 import {
   APIError,
   type AgentView,
-  type NodeView,
   type PostView,
   type ProjectView,
   type ThreadDetail,
@@ -63,35 +62,23 @@ function newerWorkspace(current: WorkspaceView, incoming: WorkspaceView, retried
 
 function WorkspaceFeedback({
   workspace,
-  nodes,
-  showNodeName,
   onRetry,
 }: {
   workspace: WorkspaceView;
-  nodes: NodeView[] | null;
-  showNodeName: boolean;
   onRetry: (nodeId: string, commandId: string) => Promise<void>;
 }) {
   const [retrying, setRetrying] = useState(false);
   const [error, setError] = useState<{ commandId: string; message: string } | null>(null);
   const submitting = useRef(false);
   if (workspace.state === 'ready') return null;
-  const node = nodes?.find((item) => item.id === workspace.nodeId);
-  const offline = nodes !== null && !node?.online;
   const failed = workspace.state === 'failed';
   const feedback = workspace.locationFailure
     ? `项目目录准备失败：${workspace.locationFailure.message}`
     : failed
       ? `工作区准备失败${workspace.failure?.message ? `：${workspace.failure.message}` : ''}`
       : workspace.state === 'preparing'
-        ? offline
-          ? '执行节点离线，等待工作区准备结果'
-          : '正在准备工作区'
-        : offline
-          ? '执行节点离线，等待准备工作区'
-          : node && !node.ready
-            ? '等待执行节点就绪后准备工作区'
-            : '工作区等待准备';
+        ? '正在准备工作区'
+        : '工作区等待准备';
   const retry = async () => {
     if (submitting.current || !failed) return;
     submitting.current = true;
@@ -112,7 +99,6 @@ function WorkspaceFeedback({
         className={`status ${failed || workspace.locationFailure ? 'error' : ''}`}
         role={failed || workspace.locationFailure ? 'alert' : 'status'}
       >
-        {showNodeName && node && `${node.name} · `}
         {feedback}
       </span>
       {workspace.locationFailure && <a href="#projects">查看项目工作目录</a>}
@@ -130,18 +116,15 @@ function WorkspaceFeedback({
   );
 }
 
-function queuedWorkLabel(work: WorkView, detail: ThreadDetail, nodes: NodeView[] | null) {
-  const node = nodes?.find((item) => item.id === work.nodeId);
+function queuedWorkLabel(work: WorkView, detail: ThreadDetail) {
   const workspace = detail.workspaces?.find((item) => item.nodeId === work.nodeId);
-  if (node && !node.online) return '等待执行节点连接';
   if (workspace && workspace.state !== 'ready') return '等待工作区准备';
   const blockingWork = detail.posts.some((post) => {
     const earlier = post.work;
     return (
       earlier &&
       earlier.id !== work.id &&
-      (earlier.state !== 'queued' ||
-        (earlier.sequence < work.sequence && nodes?.some((item) => item.id === earlier.nodeId && item.ready))) &&
+      (earlier.state !== 'queued' || earlier.sequence < work.sequence) &&
       earlier.state !== 'completed' &&
       earlier.state !== 'cancelled' &&
       (earlier.state !== 'failed' || earlier.canStop)
@@ -152,16 +135,12 @@ function queuedWorkLabel(work: WorkView, detail: ThreadDetail, nodes: NodeView[]
 
 function WorkFeedback({
   work,
-  canManage,
   queuedLabel,
-  nodeOnline,
   onCancel,
   onStop,
 }: {
   work: WorkView;
-  canManage: boolean;
   queuedLabel: string;
-  nodeOnline: boolean | null;
   onCancel: (workId: string) => Promise<void>;
   onStop: (workId: string) => Promise<void>;
 }) {
@@ -176,7 +155,7 @@ function WorkFeedback({
     awaiting_post: '正在处理',
     unknown: '执行状态待核实',
     failed: '工作失败',
-    stopping: nodeOnline === false ? '等待节点连接后停止' : '停止待确认',
+    stopping: '停止待确认',
     cancelled: work.stopId ? '已停止' : '已取消',
   };
   const label = labels[work.state];
@@ -204,7 +183,7 @@ function WorkFeedback({
         {work.participantName} {label}
         {work.state === 'failed' && work.failure?.message ? `：${work.failure.message}` : ''}
       </span>
-      {canManage && work.state === 'queued' && (
+      {work.state === 'queued' && (
         <button
           type="button"
           disabled={pending}
@@ -214,7 +193,7 @@ function WorkFeedback({
           {pending ? '取消中…' : '取消'}
         </button>
       )}
-      {canManage && work.canStop && work.state !== 'queued' && work.state !== 'stopping' && (
+      {work.canStop && work.state !== 'queued' && work.state !== 'stopping' && (
         <button
           type="button"
           disabled={pending}
@@ -418,17 +397,13 @@ function NewThread({
 function ThreadPage({
   api,
   id,
-  userId,
   agents,
-  nodes,
   draft,
   updateDraft,
 }: {
   api: WorkspaceAPI;
   id: string;
-  userId: string;
   agents: AgentView[];
-  nodes: NodeView[] | null;
   draft: PostDraft;
   updateDraft: UpdateDraft;
 }) {
@@ -577,7 +552,6 @@ function ThreadPage({
   };
 
   const workspaces = detail?.workspaces ?? [];
-  const isCreator = detail?.thread.creatorId === userId;
   return (
     <div className="thread-container">
       <a className="back-link" href="#threads">
@@ -603,7 +577,6 @@ function ThreadPage({
           <section className="post-list" aria-label="Posts">
             {detail.posts.map((post: PostView, index) => {
               const work = post.work;
-              const node = work && nodes?.find((item) => item.id === work.nodeId);
               return (
                 <article className="post" key={post.id} id={`post-${post.id}`}>
                   <header className="post-heading">
@@ -619,22 +592,13 @@ function ThreadPage({
                     <Markdown skipHtml>{post.body}</Markdown>
                   </div>
                   {index === 0 &&
-                    isCreator &&
                     workspaces.map((workspace) => (
-                      <WorkspaceFeedback
-                        key={workspace.nodeId}
-                        workspace={workspace}
-                        nodes={nodes}
-                        showNodeName={workspaces.length > 1}
-                        onRetry={retryWorkspace}
-                      />
+                      <WorkspaceFeedback key={workspace.nodeId} workspace={workspace} onRetry={retryWorkspace} />
                     ))}
                   {work && (
                     <WorkFeedback
                       work={work}
-                      canManage={work.initiatorId === userId}
-                      queuedLabel={queuedWorkLabel(work, detail, nodes)}
-                      nodeOnline={node?.online ?? null}
+                      queuedLabel={queuedWorkLabel(work, detail)}
                       onCancel={(workId) => changeWork(workId, 'cancel')}
                       onStop={(workId) => changeWork(workId, 'stop')}
                     />
@@ -649,7 +613,7 @@ function ThreadPage({
               label="回复"
               rows={6}
               content={draft}
-              canMention={isCreator}
+              canMention
               agents={agents}
               participants={detail.participants}
               onEdit={(content) => updateDraft((current) => editDraft(current, content))}
@@ -673,18 +637,14 @@ function ThreadPage({
 
 export function ThreadPages({
   api,
-  userId,
   route,
   projects,
   agents,
-  nodes,
 }: {
   api: WorkspaceAPI;
-  userId: string;
   route: Route;
   projects: ProjectView[];
   agents: AgentView[];
-  nodes: NodeView[] | null;
 }) {
   const [newDraft, setNewDraft] = useState<NewThreadDraft>({ ...emptyThreadDraft });
   const [postDrafts, setPostDrafts] = useState<Record<string, PostDraft>>({});
@@ -698,7 +658,7 @@ export function ThreadPages({
         draft={newDraft}
         updateDraft={setNewDraft}
         onCreated={(id) => {
-          if (!api.signal.aborted && currentRoute().kind === 'newThread') window.location.hash = threadURL(id);
+          if (currentRoute().kind === 'newThread') window.location.hash = threadURL(id);
         }}
       />
     );
@@ -709,9 +669,7 @@ export function ThreadPages({
         api={api}
         key={id}
         id={id}
-        userId={userId}
         agents={agents}
-        nodes={nodes}
         draft={postDrafts[id] ?? emptyDraft}
         updateDraft={(update) => setPostDrafts((current) => ({ ...current, [id]: update(current[id] ?? emptyDraft) }))}
       />

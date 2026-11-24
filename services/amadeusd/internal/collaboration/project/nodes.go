@@ -2,59 +2,12 @@ package project
 
 import (
 	"context"
-	"crypto/rand"
-	"crypto/sha256"
-	"crypto/subtle"
 	"database/sql"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"strings"
 
 	p "github.com/Cosss7/amadeus/packages/protocol"
 )
-
-func (s *Service) CreateNode(ctx context.Context, name string) (NodeCredentials, error) {
-	var secret [32]byte
-	if _, err := rand.Read(secret[:]); err != nil {
-		return NodeCredentials{}, err
-	}
-	credentials := NodeCredentials{NodeID: id("node"), Name: strings.TrimSpace(name), Token: hex.EncodeToString(secret[:])}
-	if err := s.EnrollNode(ctx, credentials.NodeID, credentials.Name, credentials.Token); err != nil {
-		return NodeCredentials{}, err
-	}
-	return credentials, nil
-}
-
-func (s *Service) EnrollNode(ctx context.Context, nodeID, name, token string) error {
-	user, err := requestUser(ctx)
-	if err != nil {
-		return err
-	}
-	if name == "" {
-		return problem("invalid_argument", "节点名称不能为空")
-	}
-	digest := sha256.Sum256([]byte(token))
-	result, err := s.db.ExecContext(ctx, `insert into node_identity(id,name,owner_id,token_hash)
- values(?,?,?,?) on conflict(id) do nothing`, nodeID, name, user.ID, digest[:])
-	if err != nil {
-		return err
-	}
-	inserted, err := result.RowsAffected()
-	if err == nil && inserted == 0 {
-		return problem("conflict", "节点 ID 已登记")
-	}
-	return err
-}
-
-func (s *Service) AuthenticateNode(ctx context.Context, nodeID, token string) bool {
-	var expected []byte
-	if err := s.db.QueryRowContext(ctx, "select token_hash from node_identity where id=?", nodeID).Scan(&expected); err != nil {
-		return false
-	}
-	digest := sha256.Sum256([]byte(token))
-	return subtle.ConstantTimeCompare(expected, digest[:]) == 1
-}
 
 func (s *Service) RegisterNode(ctx context.Context, registration p.Register) error {
 	if err := registration.Validate(); err != nil {

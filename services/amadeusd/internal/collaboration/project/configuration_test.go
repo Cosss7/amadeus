@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"path/filepath"
 	"reflect"
-	"strings"
 	"testing"
 
 	p "github.com/Cosss7/amadeus/packages/protocol"
@@ -19,8 +18,8 @@ func testStore(t *testing.T, filename string) *Service {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { s.Close() })
-	if _, err := s.db.Exec(`insert into user_account(id,login,display_name,password_salt,password_hash,password_memory,password_iterations,password_parallelism)
- values(?,?,?,zeroblob(16),zeroblob(32),1,1,1) on conflict(id) do nothing`, testUser.ID, testUser.ID, testUser.DisplayName); err != nil {
+	if _, err := s.db.Exec(`insert into local_identity(id,display_name)
+ values(?,?) on conflict(id) do nothing`, testUser.ID, testUser.DisplayName); err != nil {
 		t.Fatal(err)
 	}
 	return s
@@ -30,10 +29,7 @@ func TestRegistrationsRemainIndependentAcrossProjectsNodesAndRestart(t *testing.
 	ctx := testUserContext()
 	filename := filepath.Join(t.TempDir(), "config.db")
 	s := testStore(t, filename)
-	token := strings.Repeat("t", 32)
-	if err := s.EnrollNode(ctx, "node", "Local", token); err != nil {
-		t.Fatal(err)
-	}
+	ensureTestNode(t, s, "node")
 	first, err := s.CreateAgent(ctx, AgentInput{NodeID: "node", Name: "dsh", EngineID: "dsh", Model: "first-model", Options: map[string]json.RawMessage{"maxTokens": json.RawMessage(`1024`)}})
 	if err != nil {
 		t.Fatal(err)
@@ -74,9 +70,6 @@ func TestRegistrationsRemainIndependentAcrossProjectsNodesAndRestart(t *testing.
 	if nodes, err := s.OwnedNodeIdentities(ctx); err != nil || len(nodes) != 1 || nodes[0].ID != "node" {
 		t.Fatal(nodes, err)
 	}
-	if !s.AuthenticateNode(ctx, "node", token) || s.AuthenticateNode(ctx, "node", "incorrect") {
-		t.Fatal("node credentials changed")
-	}
 }
 
 func TestInvalidRegistrationLeavesNoRecords(t *testing.T) {
@@ -112,13 +105,8 @@ func TestInvalidRegistrationLeavesNoRecords(t *testing.T) {
 func TestProjectDirectoryCannotBePreparedByAnotherNode(t *testing.T) {
 	ctx := testUserContext()
 	s := testStore(t, ":memory:")
-	token := strings.Repeat("a", 32)
-	if err := s.EnrollNode(ctx, "node", "Local", token); err != nil {
-		t.Fatal(err)
-	}
-	if err := s.EnrollNode(ctx, "other", "Remote", token); err != nil {
-		t.Fatal(err)
-	}
+	ensureTestNode(t, s, "node")
+	ensureTestNode(t, s, "other")
 	project, err := s.CreateProject(ctx, ProjectInput{Name: "A", Location: &CreateProjectLocation{NodeID: "node", ProjectLocationInput: ProjectLocationInput{Path: "C:/code/repo"}}})
 	if err != nil {
 		t.Fatal(err)
@@ -139,9 +127,6 @@ func TestProjectDirectoryCannotBePreparedByAnotherNode(t *testing.T) {
 	result.NodeID = "node"
 	if err := s.AcceptProjectLocationResult(ctx, "node", "prepared", result); err != nil {
 		t.Fatal(err)
-	}
-	if err := s.EnrollNode(ctx, "node", "Overwrite", strings.Repeat("b", 32)); err == nil {
-		t.Fatal("replaced enrolled credentials")
 	}
 	locations, err := s.ProjectLocations(ctx, project.ID)
 	if err != nil || len(locations) != 1 || locations[0].ResolvedPath != request.Directory {

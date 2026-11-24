@@ -3,9 +3,8 @@ import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
-import type { FixtureNode } from '../../scripts/session-fixture.ts';
 import { registeredMention } from './execution-fixture.ts';
-import { fixture, freePort, json, response, ROOT, stop } from './helpers.ts';
+import { fixture, freePort, json, response, stop } from './helpers.ts';
 
 interface Agent {
   id: string;
@@ -48,8 +47,7 @@ interface Detail {
   participants: Participant[];
 }
 
-async function setup(base: string) {
-  const { nodeId } = await json<FixtureNode>(base, '/api/nodes', { name: '提及验收节点' });
+async function setup({ base, nodeId }: { base: string; nodeId: string }, directory: string) {
   const primary = await json<Agent>(base, '/api/agents', {
     name: 'dsh',
     engineId: 'dsh',
@@ -66,7 +64,7 @@ async function setup(base: string) {
   });
   const project = await json<{ id: string }>(base, '/api/projects', {
     name: '多参与者项目',
-    location: { nodeId, path: ROOT, useExistingRepository: true },
+    location: { nodeId, path: directory, useExistingRepository: true },
   });
   return { primary, helper, project, nodeId };
 }
@@ -90,7 +88,7 @@ function participantFor(detail: Detail, post: Post): Participant {
 }
 
 function recordCounts(directory: string): Record<string, number> {
-  const database = new DatabaseSync(path.join(directory, 'control.db'), { readOnly: true });
+  const database = new DatabaseSync(path.join(directory, 'projects.db'), { readOnly: true });
   try {
     return Object.fromEntries(
       ['thread', 'post', 'participant', 'session', 'work', 'registered_agent'].map((table) => [
@@ -105,8 +103,8 @@ function recordCounts(directory: string): Record<string, number> {
 
 test('注册名邀请独立参与者，临时名接续原会话，工作顺序不受普通 Post 影响', async (t) => {
   const env = fixture(t, 'mention-invitations');
-  const control = await env.startControl(await freePort());
-  const { primary, helper, project } = await setup(control.base);
+  const control = await env.startApp(await freePort());
+  const { primary, helper, project } = await setup(control, env.directory);
   const registered = await json(control.base, '/api/agents');
   const first = await json<Detail>(control.base, '/api/threads', {
     clientId: randomUUID(),
@@ -188,8 +186,8 @@ test('注册名邀请独立参与者，临时名接续原会话，工作顺序�
 
 test('拒绝无效目标和跨 Thread 参与者，区分同名注册与已有参与者', async (t) => {
   const env = fixture(t, 'mention-rollback');
-  const control = await env.startControl(await freePort());
-  const { project, primary, helper, nodeId } = await setup(control.base);
+  const control = await env.startApp(await freePort());
+  const { project, primary, helper, nodeId } = await setup(control, env.directory);
   const source = await json<Detail>(control.base, '/api/threads', {
     clientId: randomUUID(),
     projectId: project.id,
@@ -285,8 +283,8 @@ test('拒绝无效目标和跨 Thread 参与者，区分同名注册与已有参
 test('并发重放不重复邀请，重启后名字、会话及排队记录保持绑定', async (t) => {
   const env = fixture(t, 'mention-replay');
   const port = await freePort();
-  const control = await env.startControl(port);
-  const { project, primary, helper } = await setup(control.base);
+  const control = await env.startApp(port);
+  const { project, primary, helper } = await setup(control, env.directory);
   const registered = await json(control.base, '/api/agents');
   const target = registeredMention(primary);
   const create = {
@@ -340,7 +338,7 @@ test('并发重放不重复邀请，重启后名字、会话及排队记录保�
   );
   assert.deepEqual(recordCounts(env.directory), counts);
   await stop(control);
-  const restored = await env.startControl(port);
+  const restored = await env.startApp(port);
   assert.deepEqual(await json(restored.base, `/api/threads/${first.thread.id}`), before);
   const restoredCreate = await json<Detail>(restored.base, '/api/threads', create);
   assert.equal(restoredCreate.thread.id, first.thread.id);

@@ -1,6 +1,6 @@
 # 执行协议 v8
 
-修改控制面与 amadeusd 之间的消息、身份关联、确认或重放时读本文。发出请求和处理事实的业务规则见 [控制面工作派发与结算](control-plane/execution.md)，本机账本、接纳和清理见 [节点执行生命周期](amadeusd/execution.md)，进程内调用见 [引擎适配契约](engine-adapter-contract.md)。组件入口见 [控制面](control-plane.md) 与 [amadeusd](amadeusd/README.md)。
+修改 `amadeusd` 内控制面与执行管理之间的消息、身份关联、确认或重放时读本文。发出请求和处理事实的业务规则见 [控制面工作派发与结算](control-plane/execution.md)，本机账本、接纳和清理见 [节点执行生命周期](amadeusd/execution.md)，对引擎的调用见 [引擎适配契约](engine-adapter-contract.md)。组件入口见 [控制面](control-plane.md) 与 [amadeusd](amadeusd/README.md)。
 
 ## 1. 数据边界
 
@@ -12,7 +12,7 @@
 
 ## 2. 消息封装
 
-共享实现位于 `packages/protocol`，线格式不含 Go 类型信息。每条消息是一个 UTF-8 JSON 对象，通过经过认证的 WebSocket 文本帧传递；编解码器与连接管理分别负责序列化和传输。
+共享实现位于 `packages/protocol`。两端经进程内通道收发 UTF-8 JSON 消息，沿用账本所保存的封装和校验。链路关闭时释放两端正在等待的收发。[进程内链路](../../packages/protocol/local_link.go) · [执行端收发](../../services/amadeusd/internal/runtime/link.go)
 
 ```json
 {
@@ -34,18 +34,18 @@
 
 `id` 标识传输封装，重发同一待传帧时保留原 ID。`commandId` 标识操作，同一命令的回执、进度和结果都关联它。重投重复命令时，已存事实可能重新封装为新消息，仍按事实身份去重。取消使用自己的命令 ID，并指向已有活动。
 
-接收端限制单条 WebSocket 消息为 4 MiB。对账响应可以按观察项分帧，每个内嵌 Result 保持完整，各帧沿用同一 requestId。
+派发冻结输入按 4 MiB 校验编码大小。对账响应按观察项分帧以控制编码尺寸，每个内嵌 Result 保持完整，各帧沿用同一 requestId。
 
 仅接收和发送 v8，拒绝其他版本、未知消息、未知字段、空身份、空/null payload 及尾随第二个 JSON 值；字段采用下述大小写。新增字段或消息时升级协议版本，控制面与 amadeusd 同步更新，不保留历史协议读取或指纹升级逻辑。`options` 和交互 `answer` 是显式开放的 JSON；普通字符串、整数、布尔值不携带引擎 SDK 对象。
 
 ## 3. 消息目录
 
-方向中的 CP 指控制面，N 指 amadeusd。每条均包含第 2 节的封装，Go 字段的 JSON 名称和校验以 `packages/protocol/messages.go`、`types.go` 为准。
+方向中的 CP 指控制面，N 指执行管理。每条均包含第 2 节的封装，Go 字段的 JSON 名称和校验以 `packages/protocol/messages.go`、`types.go` 为准。
 
 | type | 方向 | payload |
 |---|---|---|
 | `register` | N → CP | `nodeId/name/version/maxConcurrent`，`engines[]` 的 `id/version?/capabilities/available/diagnostic?` |
-| `heartbeat` | N → CP | `nodeId`；连接时效由接收端记录，只改变可用性 |
+| `heartbeat` | N → CP | `nodeId`，更新当前执行端的最近活动时间 |
 | `project.prepare` | CP → N | `commandId/nodeId/projectId/projectName/directory?/remoteUrl?/useLocal?`，准备或核实项目目录 |
 | `project.prepared` | N → CP | `commandId/nodeId/projectId/state`，ready 携带 `directory` 及可选 `git`，failed 携带 `failure` |
 | `workspace.prepare` | CP → N | `commandId/nodeId/projectId/workspaceId/repository/threadId?`，在已准备的项目目录准备 Thread 工作区 |
@@ -92,7 +92,7 @@
 
 `StopEvidence` 分别表达 `mode`（none/turn/process）、`requested`、`activityStopped`、`sessionUsable`、`root` 和 `workload`，可带诊断 `detail`。root/workload 为 `live/unproven/exited/not_applicable`。`requested` 表示已向目标发出请求，不证明停止。`not_applicable` 只用于确实没有对应受管进程的情况，不能用于掩盖观测缺失。
 
-取消终态必须证明活动已停止，且其工具工作负载已退出或确实不适用；process 降级还要求父进程退出或不适用，且不能宣称会话仍可用。turn 取消允许父进程继续存活。仅发信号、收到回执、等待超时或 WebSocket 断开，都不足以产生 cancelled。
+取消终态必须证明活动已停止，且其工具工作负载已退出或确实不适用。process 降级还要求父进程退出或不适用，且不能宣称会话仍可用。turn 取消允许父进程继续存活。只有取得并保存可靠停止证据，才能产生 cancelled。
 
 原生活动完成先赢得终态时，迟到取消不改写 completed；随后清理错误用独立 `stop` 事件记录。completed 可同时携带未证实清理的信息，这不抹掉已经观测到的模型结果，也不允许未经核查直接复用仍占用的执行资源。
 
@@ -110,7 +110,7 @@
 | 同一 commandId、不同请求 | 拒绝身份冲突，不覆盖先前执行；重试业务尝试使用新的 Run 和命令 |
 | 引擎可能已接受但回执丢失 | 保留 unknown/待确认并对账；恢复传输不等于允许重新执行命令 |
 | 旧 activity/instance 的取消迟到 | 只查询或处理原目标，不能取消新活动或新实例 |
-| 执行连接断开或执行服务重启 | 补传未确认的持久事实，原执行结果未知时等待核实 |
+| 进程内链路中断或服务重启 | 补传未确认的持久事实，原执行结果未知时等待核实 |
 | 取消回执或确认丢失 | 沿用原取消命令身份，补传原目标的证据 |
 | 对账没有相关记录 | 返回 unknown，不能把“没有本地记录”当作未执行证明 |
 | 对账返回终态 | 必须附可校验的原 result，关联、状态和序号与快照一致，再按正常结果路径去重落库 |
@@ -124,13 +124,13 @@ requestId 关联当前连接发出的查询轮次。接收端仅用当前连接�
 
 ### 项目目录准备
 
-`project.prepare` 在指定节点准备项目目录。没有 directory 时节点选择默认路径。带 remoteUrl 时节点可克隆，`useLocal: true` 时须有显式目录并核实已有本地仓库。结果回显命令、节点和项目身份，ready 提供规范路径及 Git 类型。两种准备消息均独立于引擎执行。连接恢复后沿用原 commandId，结果保留原消息 ID，等控制面持久确认后移除待传消息。[控制面目录准备](control-plane/project-node-binding.md#离线项目与工作区准备) · [节点目录准备](amadeusd/workspace.md#项目目录准备)
+单机控制面发送 `project.prepare` 核对已有本地目录时提供明确的 directory 和 `useLocal: true`。结果回显命令、执行端和项目身份，ready 提供规范路径及 Git 类型。准备消息独立于引擎执行。重启恢复时沿用原 commandId 和结果消息 ID，控制面持久确认后移除待传消息。[控制面目录准备](control-plane/project-node-binding.md#项目目录准备) · [节点目录准备](amadeusd/workspace.md#项目目录准备)
 
 ### 工作区准备
 
 `workspace.prepare` 在已准备的项目目录创建或核实 Thread 工作区。workspaceId 关联资源，commandId 关联单次尝试。在控制面的 Thread 入口，threadId 随命令提供，普通目录以它命名。准备命令和结果各自独立于模型执行，结果没有实例或事件序号。ready 表示节点已创建或核实相应 Git worktree 或普通目录，failed 提供失败原因。
 
-连接恢复后沿用原准备命令，已有结果保持原消息 ID 和内容。控制面持久接受结果后发送 ack，节点可据此移除待传消息。明确失败后可用新 commandId 重试，沿用原 workspaceId。
+服务重启后沿用原准备命令，已有结果保持原消息 ID 和内容。控制面持久接受结果后发送 ack，节点可据此移除待传消息。明确失败后可用新 commandId 重试，沿用原 workspaceId。
 
 路径、资源状态和恢复见 [节点工作区准备](amadeusd/workspace.md#资源与准备命令)，命令派发、结果核对和重试见 [控制面工作区准备](control-plane/workspace.md#请求与结果)。
 

@@ -55,22 +55,15 @@ async function removeOutput(name) {
 
 async function buildWeb() {
   await run(process.execPath, ['apps/web/build.mjs']);
-  await removeOutput('services/amadeusd/cmd/control-plane/web');
-  await cp(path.join(root, 'apps/web/dist'), path.join(root, 'services/amadeusd/cmd/control-plane/web'), {
-    recursive: true,
-  });
+  await removeOutput('services/amadeusd/web');
+  await cp(path.join(root, 'apps/web/dist'), path.join(root, 'services/amadeusd/web'), { recursive: true });
 }
 
 async function build() {
   await buildWeb();
   await mkdir(path.join(root, '.build'), { recursive: true });
   const extension = (await run('go', ['env', 'GOEXE'], { capture: true })).trim();
-  for (const [name, target] of [
-    ['control-plane', './cmd/control-plane'],
-    ['amadeusd', '.'],
-  ]) {
-    await run('go', ['-C', 'services/amadeusd', 'build', '-o', path.join(root, '.build', name + extension), target]);
-  }
+  await run('go', ['-C', 'services/amadeusd', 'build', '-o', path.join(root, '.build', 'amadeusd' + extension), '.']);
 }
 
 async function testGo(quiet = false) {
@@ -98,7 +91,7 @@ async function testNode(_quiet, args = []) {
 }
 
 async function clean() {
-  for (const name of ['.build', 'services/amadeusd/cmd/control-plane/web', 'apps/web/dist']) await removeOutput(name);
+  for (const name of ['.build', 'services/amadeusd/web', 'apps/web/dist']) await removeOutput(name);
 }
 
 const tasks = new Map([

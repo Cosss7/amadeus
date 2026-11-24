@@ -15,7 +15,7 @@ import (
 func TestJSONBodyHTTPValidation(t *testing.T) {
 	_, server, _ := testAPI(t)
 	const bodyLimit = 1 << 20
-	const valid = `{"name":"Accepted"}`
+	const valid = `{"name":"Accepted","location":{"nodeId":"` + LocalNodeID + `","path":"/project","useExistingRepository":true}}`
 	const mediaType = "application/json"
 	largeObject := `{"name":"` + strings.Repeat("a", bodyLimit-len(`{"name":""}`)+1) + `"}`
 	largeTail := io.MultiReader(strings.NewReader(valid), strings.NewReader(strings.Repeat(" ", bodyLimit-len(valid)+1)))
@@ -103,11 +103,9 @@ func TestJSONBodyReadTimeoutRejectsWrite(t *testing.T) {
 
 func TestJSONBodyStrictFields(t *testing.T) {
 	_, server, _ := testAPI(t)
-	var node project.NodeCredentials
-	call(t, server, http.MethodPost, "/api/nodes", `{"name":"Personal"}`, http.StatusCreated, &node)
 	var accepted project.Project
-	call(t, server, http.MethodPost, "/api/projects", `{"name":"验收"}`, http.StatusCreated, &accepted)
-	agent := `{"name":"Assistant","engineId":"dsh","nodeId":"` + node.NodeID + `"`
+	call(t, server, http.MethodPost, "/api/projects", `{"name":"验收","location":{"nodeId":"`+LocalNodeID+`","path":"/project","useExistingRepository":true}}`, http.StatusCreated, &accepted)
+	agent := `{"name":"Assistant","engineId":"dsh","nodeId":"` + LocalNodeID + `"`
 	thread := `{"clientId":"first","title":"Discussion","projectId":"` + accepted.ID + `","body":"Hello"`
 	tests := []struct {
 		name string
@@ -121,7 +119,7 @@ func TestJSONBodyStrictFields(t *testing.T) {
 		{"null required field", "/api/projects", `{"name":null}`},
 		{"missing required field", "/api/projects", `{}`},
 		{"null optional location", "/api/projects", `{"name":"Project","location":null}`},
-		{"wrong nested field case", "/api/projects", `{"name":"Project","location":{"nodeId":"` + node.NodeID + `","Path":"/project"}}`},
+		{"wrong nested field case", "/api/projects", `{"name":"Project","location":{"nodeId":"` + LocalNodeID + `","Path":"/project"}}`},
 		{"duplicate option keys", "/api/agents", agent + `,"options":{"maxTokens":1,"max\u0054okens":2}}`},
 		{"null optional options", "/api/agents", agent + `,"options":null}`},
 		{"null optional mention", "/api/threads", thread + `,"mention":null}`},
@@ -149,7 +147,7 @@ func TestJSONBodyStrictFields(t *testing.T) {
 		t.Fatalf("rejected requests left %d Thread records", len(threads))
 	}
 
-	call(t, server, http.MethodPost, "/api/projects", `{"name":"Nested location","location":{"nodeId":"`+node.NodeID+`","path":"/project"}}`, http.StatusCreated, nil)
+	call(t, server, http.MethodPost, "/api/projects", `{"name":"Nested location","location":{"nodeId":"`+LocalNodeID+`","path":"/project","useExistingRepository":true}}`, http.StatusCreated, nil)
 	call(t, server, http.MethodPost, "/api/agents", agent+`,"options":{"maxTokens":1}}`, http.StatusCreated, nil)
 }
 

@@ -1,32 +1,6 @@
-export interface EngineRegistration {
-  id: string;
-  version?: string;
-  capabilities: { resume: boolean; interrupt: string; respond: boolean };
-  available: boolean;
-  diagnostic?: string;
-}
-
-export interface NodeView {
-  id: string;
-  name: string;
-  version: string;
-  online: boolean;
-  ready: boolean;
-  lastSeenAt: string;
-  engines: EngineRegistration[];
-}
-
-export interface NodeRegistration {
-  nodeId: string;
-  name: string;
-  token: string;
-}
-
 export interface ProjectView {
   id: string;
   name: string;
-  creatorId: string;
-  remoteRepository?: string;
   createdAt: string;
 }
 
@@ -44,16 +18,7 @@ export interface ProjectLocation extends ProjectLocationInput {
   failure?: { code: string; message: string };
 }
 
-export interface ProjectMember {
-  userId: string;
-  login: string;
-  displayName: string;
-}
-
 export interface StateView {
-  version: string;
-  now: string;
-  nodes: NodeView[];
   projects: ProjectView[];
   defaultNodeId: string;
 }
@@ -67,9 +32,7 @@ export interface EngineView {
 
 export interface AgentView {
   id: string;
-  ownerId: string;
   name: string;
-  nodeId: string;
   engineId: string;
   model?: string;
   options?: Record<string, unknown>;
@@ -86,14 +49,12 @@ export interface AgentInput {
 
 export interface ProjectInput {
   name: string;
-  remoteRepository?: string;
-  location?: ProjectLocationInput & { nodeId: string };
+  location: ProjectLocationInput & { nodeId: string };
 }
 
 export interface ThreadView {
   id: string;
   projectId: string;
-  creatorId: string;
   title: string;
   createdAt: string;
 }
@@ -126,7 +87,6 @@ export interface WorkView {
   id: string;
   threadId: string;
   postId: string;
-  initiatorId: string;
   participantId: string;
   participantName: string;
   sessionId: string;
@@ -196,11 +156,6 @@ export interface ThreadInput {
   mention?: MentionInput;
 }
 
-export interface SessionView {
-  userId: string;
-  displayName: string;
-}
-
 export class APIError extends Error {
   readonly status: number;
 
@@ -210,7 +165,7 @@ export class APIError extends Error {
   }
 }
 
-async function requestJSON<T>(path: string, init?: RequestInit): Promise<T> {
+async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const signal = init?.signal ?? AbortSignal.timeout(10_000);
   signal.throwIfAborted();
   const response = await fetch(path, {
@@ -231,83 +186,53 @@ async function requestJSON<T>(path: string, init?: RequestInit): Promise<T> {
   return body;
 }
 
-export const sessionAPI = {
-  current: (signal: AbortSignal) =>
-    requestJSON<SessionView>('/api/session', { signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]) }),
-  login: (login: string, password: string) =>
-    requestJSON<SessionView>('/api/session', { method: 'POST', body: JSON.stringify({ login, password }) }),
-  logout: () => requestJSON<{ ok: boolean }>('/api/session', { method: 'DELETE' }),
-};
-
 const projectLocationsPath = (projectId: string) => `/api/projects/${encodeURIComponent(projectId)}/locations`;
 
-export function createWorkspaceAPI(lifetime: AbortSignal, onUnauthorized: () => void) {
-  async function request<T>(path: string, init?: RequestInit): Promise<T> {
-    const signal = AbortSignal.any([lifetime, init?.signal ?? AbortSignal.timeout(10_000)]);
-    try {
-      return await requestJSON<T>(path, { ...init, signal });
-    } catch (cause) {
-      if (!signal.aborted && cause instanceof APIError && cause.status === 401) onUnauthorized();
-      throw cause;
-    }
-  }
+export const workspaceAPI = {
+  state: (signal?: AbortSignal) => request<StateView>('/api/state', signal ? { signal } : undefined),
+  engines: (signal?: AbortSignal) => request<EngineView[]>('/api/engines', signal ? { signal } : undefined),
+  agents: (signal?: AbortSignal) => request<AgentView[]>('/api/agents', signal ? { signal } : undefined),
+  createAgent: (input: AgentInput) =>
+    request<AgentView>('/api/agents', { method: 'POST', body: JSON.stringify(input) }),
+  createProject: (input: ProjectInput) =>
+    request<ProjectView>('/api/projects', { method: 'POST', body: JSON.stringify(input) }),
+  projectLocations: (projectId: string, signal: AbortSignal) =>
+    request<ProjectLocation[]>(projectLocationsPath(projectId), { signal }),
+  saveProjectLocation: (projectId: string, nodeId: string, input: ProjectLocationInput) =>
+    request<ProjectLocation>(`${projectLocationsPath(projectId)}/${encodeURIComponent(nodeId)}`, {
+      method: 'PUT',
+      body: JSON.stringify(input),
+    }),
+  retryProjectLocation: (projectId: string, nodeId: string, commandId: string) =>
+    request<ProjectLocation>(`${projectLocationsPath(projectId)}/${encodeURIComponent(nodeId)}/retry`, {
+      method: 'POST',
+      body: JSON.stringify({ commandId }),
+    }),
+  threads: (signal?: AbortSignal) => request<ThreadSummary[]>('/api/threads', signal ? { signal } : undefined),
+  createThread: (input: ThreadInput) =>
+    request<ThreadDetail>('/api/threads', { method: 'POST', body: JSON.stringify(input) }),
+  thread: (id: string, signal?: AbortSignal) =>
+    request<ThreadDetail>(`/api/threads/${encodeURIComponent(id)}`, signal ? { signal } : undefined),
+  createPost: (threadId: string, clientId: string, body: string, mention?: MentionInput) =>
+    request<PostView>(`/api/threads/${encodeURIComponent(threadId)}/posts`, {
+      method: 'POST',
+      body: JSON.stringify({ clientId, body, mention }),
+    }),
+  retryWorkspace: (threadId: string, nodeId: string, commandId: string) =>
+    request<WorkspaceView>(`/api/threads/${encodeURIComponent(threadId)}/workspace/retry`, {
+      method: 'POST',
+      body: JSON.stringify({ nodeId, commandId }),
+    }),
+  cancelWork: (threadId: string, workId: string) =>
+    request<WorkView>(`/api/threads/${encodeURIComponent(threadId)}/works/${encodeURIComponent(workId)}/cancel`, {
+      method: 'POST',
+      body: '{}',
+    }),
+  stopWork: (threadId: string, workId: string) =>
+    request<WorkView>(`/api/threads/${encodeURIComponent(threadId)}/works/${encodeURIComponent(workId)}/stop`, {
+      method: 'POST',
+      body: '{}',
+    }),
+};
 
-  return {
-    signal: lifetime,
-    state: (signal?: AbortSignal) => request<StateView>('/api/state', signal ? { signal } : undefined),
-    registerNode: (name: string) =>
-      request<NodeRegistration>('/api/nodes', { method: 'POST', body: JSON.stringify({ name }) }),
-    engines: (signal?: AbortSignal) => request<EngineView[]>('/api/engines', signal ? { signal } : undefined),
-    agents: (signal?: AbortSignal) => request<AgentView[]>('/api/agents', signal ? { signal } : undefined),
-    createAgent: (input: AgentInput) =>
-      request<AgentView>('/api/agents', { method: 'POST', body: JSON.stringify(input) }),
-    createProject: (input: ProjectInput) =>
-      request<ProjectView>('/api/projects', { method: 'POST', body: JSON.stringify(input) }),
-    projectLocations: (projectId: string, signal: AbortSignal) =>
-      request<ProjectLocation[]>(projectLocationsPath(projectId), { signal }),
-    saveProjectLocation: (projectId: string, nodeId: string, input: ProjectLocationInput) =>
-      request<ProjectLocation>(`${projectLocationsPath(projectId)}/${encodeURIComponent(nodeId)}`, {
-        method: 'PUT',
-        body: JSON.stringify(input),
-      }),
-    retryProjectLocation: (projectId: string, nodeId: string, commandId: string) =>
-      request<ProjectLocation>(`${projectLocationsPath(projectId)}/${encodeURIComponent(nodeId)}/retry`, {
-        method: 'POST',
-        body: JSON.stringify({ commandId }),
-      }),
-    projectMembers: (projectId: string, signal: AbortSignal) =>
-      request<ProjectMember[]>(`/api/projects/${encodeURIComponent(projectId)}/members`, { signal }),
-    addProjectMember: (projectId: string, login: string) =>
-      request<ProjectMember>(`/api/projects/${encodeURIComponent(projectId)}/members`, {
-        method: 'POST',
-        body: JSON.stringify({ login }),
-      }),
-    threads: (signal?: AbortSignal) => request<ThreadSummary[]>('/api/threads', signal ? { signal } : undefined),
-    createThread: (input: ThreadInput) =>
-      request<ThreadDetail>('/api/threads', { method: 'POST', body: JSON.stringify(input) }),
-    thread: (id: string, signal?: AbortSignal) =>
-      request<ThreadDetail>(`/api/threads/${encodeURIComponent(id)}`, signal ? { signal } : undefined),
-    createPost: (threadId: string, clientId: string, body: string, mention?: MentionInput) =>
-      request<PostView>(`/api/threads/${encodeURIComponent(threadId)}/posts`, {
-        method: 'POST',
-        body: JSON.stringify({ clientId, body, mention }),
-      }),
-    retryWorkspace: (threadId: string, nodeId: string, commandId: string) =>
-      request<WorkspaceView>(`/api/threads/${encodeURIComponent(threadId)}/workspace/retry`, {
-        method: 'POST',
-        body: JSON.stringify({ nodeId, commandId }),
-      }),
-    cancelWork: (threadId: string, workId: string) =>
-      request<WorkView>(`/api/threads/${encodeURIComponent(threadId)}/works/${encodeURIComponent(workId)}/cancel`, {
-        method: 'POST',
-        body: '{}',
-      }),
-    stopWork: (threadId: string, workId: string) =>
-      request<WorkView>(`/api/threads/${encodeURIComponent(threadId)}/works/${encodeURIComponent(workId)}/stop`, {
-        method: 'POST',
-        body: '{}',
-      }),
-  };
-}
-
-export type WorkspaceAPI = ReturnType<typeof createWorkspaceAPI>;
+export type WorkspaceAPI = typeof workspaceAPI;

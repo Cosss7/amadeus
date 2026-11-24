@@ -158,8 +158,7 @@ test('preflight checks files without launching the configured program or reading
   mkdirSync(path.join(env.home, '.credentials.yaml'));
   mkdirSync(path.join(env.directory, '.build'));
   const extension = process.platform === 'win32' ? '.exe' : '';
-  for (const name of ['control-plane', 'amadeusd'])
-    writeFileSync(path.join(env.directory, '.build', name + extension), 'not executed');
+  writeFileSync(path.join(env.directory, '.build', 'amadeusd' + extension), 'not executed');
   const result = preflight(validateConfiguration(env.config), env.directory);
   assert.equal(result.status, 'ready', JSON.stringify(result));
   const checked = spawnSync(process.execPath, [entry, '--config', env.filename, '--check'], {
@@ -425,8 +424,8 @@ test('native tool command keeps executable and program quoted for either shell',
 
 test('each real scenario first Post passes actual publication rules with its engine disabled', async (t) => {
   const extension = process.platform === 'win32' ? '.exe' : '';
-  if (!existsSync(path.join(root, '.build', 'control-plane' + extension))) {
-    t.skip('build the control plane to check real API publication without an engine');
+  if (!existsSync(path.join(root, '.build', 'amadeusd' + extension))) {
+    t.skip('build amadeusd to check real API publication without the configured engine');
     return;
   }
   const env = fixture(t);
@@ -434,7 +433,12 @@ test('each real scenario first Post passes actual publication rules with its eng
   const checked = preflight(config, root);
   assert.equal(checked.status, 'ready', JSON.stringify(checked));
   const harness = new Harness(root, path.join(env.directory, 'harness'), config, scenarios[0], checked.git);
-  harness.startNode = async () => {}; // Never start the fixture program or a model.
+  const startApp = harness.startApp.bind(harness);
+  harness.startApp = () => {
+    // dsh registrations stay valid but unavailable, so their work cannot leave the queue.
+    harness.localConfig.execution.engine = 'fake';
+    return startApp();
+  };
   await withHarness(harness, async () => {
     const create = harness.create.bind(harness);
     for (const scenario of scenarios) {

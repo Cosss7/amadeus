@@ -14,11 +14,11 @@
 
 ## 持久执行与连接恢复
 
-执行数据库与控制面库独立，以 AMAJ application_id 和 user_version=6 标识当前格式，保存 command、outbox、workspace、workspace_command 和 agent_post 记录，不提供旧库升级。独占文件锁防止多个 amadeusd 同时拥有同一份日志。
+执行账本与协作数据库独立，默认位于 `.amadeus/execution.db`，以 `application_id=AMAJ` 和 `user_version=6` 标识当前格式。账本保存 command、outbox、workspace、workspace_command 和 agent_post 等记录。独占文件锁防止多个 amadeusd 同时持有同一份账本。
 
-执行回执、事件和结果与账本同事务写入 outbox，收到控制面的持久确认后移除，命令账本继续用于去重。构造失败时也保存已知句柄和停止证明。重连补传保留原帧，重复命令可以用新的消息封装原回执。活动发帖请求由匹配的发布决定结束重传，规则见 [活动发帖工具](agent-post.md#发布与重放)。[消息封装](../execution-protocol.md#2-消息封装) · [节点账本](../../../services/amadeusd/internal/runtime/journal.go)
+执行回执、事件和结果与账本同事务写入 outbox，收到控制面的持久确认后移除，命令账本继续用于去重。构造失败时也保存已知句柄和停止证明。重启补传保留原帧，重复命令可以用新的消息封装原回执。活动发帖请求由匹配的发布决定结束重传，规则见 [活动发帖工具](agent-post.md#发布与重放)。[消息封装](../execution-protocol.md#2-消息封装) · [节点账本](../../../services/amadeusd/internal/runtime/journal.go)
 
-断连时继续保存执行事实，重连后补传。对账响应保留 requestId，分帧时保留原结果身份。running 需要本进程仍持有已开始、状态明确的实例，queued 需要本进程已接纳且尚处在打开会话前。服务重启后，仍无可靠结果或停止证据的未决命令保持占用并报告 unknown。查无记录也返回 unknown；对账不会再次提交输入。跨机器确认和重放规则见 [执行协议](../execution-protocol.md#5-重复断连与恢复规则)，快照如何应用见 [控制面断连与对账](../control-plane/execution.md#断连与对账)。
+进程内链接中止时，已保存的待确认事实保留到重启。对账响应保留 requestId，分帧时保留原结果身份。running 需要本进程仍持有已开始、状态明确的实例，queued 需要本进程已接纳且尚处在打开会话前。服务重启后，仍无可靠结果或停止证据的未决命令保持占用并报告 unknown。查无记录也返回 unknown。对账不会再次提交输入。进程内消息确认和重放规则见 [执行协议](../execution-protocol.md#5-重复断连与恢复规则)，快照如何应用见 [控制面断连与对账](../control-plane/execution.md#断连与对账)。
 
 ## 终态、停止与容量释放
 
@@ -40,6 +40,6 @@
 
 ## 服务退出
 
-退出时先停止本机活动并持久保存结果，在控制面连接仍可用时最多补传 3 秒，未确认的数据保留到重连。CLI 通过本次实例的私有控制管道请求关闭，管道关闭也触发托管节点退出。[CLI 停止与确认](../cli.md#停止与确认)
+退出时先停止派发并关闭 Web 服务，再结束本机活动及持久保存结果。执行链路可用时最多补传 3 秒，未确认的数据保留到重启。CLI 通过本次实例的私有控制管道请求关闭，管道关闭也触发托管服务退出。[CLI 停止与确认](../cli.md#停止与确认)
 
 待存终态和关闭时新取得的清理证据使用独立于活动取消的排空预算。保存超过预算仍失败时返回 ErrUnpersistedFacts，amadeusd 以非零状态退出；退出通知仍有界消费，避免引擎关闭因事件通道背压卡住。在途数据库操作仍受既有超时约束。已保存检查点继续通过日志恢复；任何终态记录尚未落盘前被强杀时保持 Unknown，不推定结果或重交原输入。

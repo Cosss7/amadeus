@@ -3,9 +3,8 @@ import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import type { TestContext } from 'node:test';
-import type { FixtureNode } from '../../scripts/session-fixture.ts';
-import { gitExecutable, initializeRepository } from './git.ts';
-import { fixture, freePort, json, sendNodeControl, waitFor, type RunningProcess } from './helpers.ts';
+import { initializeRepository } from './git.ts';
+import { fixture, freePort, json, waitFor, type RunningProcess } from './helpers.ts';
 
 export interface NativeHandle {
   engineId: string;
@@ -189,10 +188,6 @@ export interface NodeCommand {
   workspace?: { cwd: string; id: string };
   started: boolean;
 }
-interface State {
-  nodes: Array<{ id: string; ready: boolean }>;
-}
-
 export function readBodies<T>(
   filename: string,
   table: 'execution_run' | 'session' | 'command' | 'agent_post_operation' | 'agent_post' | 'work_stop',
@@ -233,49 +228,24 @@ export async function executionFixture(t: TestContext, label: string, maxConcurr
   const repository = path.join(env.directory, 'repository');
   const head = initializeRepository(repository);
   const port = await freePort();
-  const controlDatabase = path.join(env.directory, 'control.db');
-  const control = await env.startControl(port, controlDatabase);
-  const { nodeId, name, token } = await json<FixtureNode>(control.base, '/api/nodes', { name: 'Execution fixture' });
-  const project = await json<{ id: string }>(control.base, '/api/projects', {
+  const controlDatabase = path.join(env.directory, 'projects.db');
+  const nodeDatabase = path.join(env.directory, 'amadeusd.db');
+  const startApp = () => env.startApp(port, controlDatabase, { nodeDatabase, maxConcurrent });
+  const app = await startApp();
+  const { base, nodeId } = app;
+  const project = await json<{ id: string }>(base, '/api/projects', {
     name: '执行验收项目',
     location: { nodeId, path: repository, useExistingRepository: true },
   });
-  const nodeDatabase = path.join(env.directory, 'amadeusd.db');
   const runs = () => readBodies<Run>(controlDatabase, 'execution_run');
   const sessions = () => readBodies<Session>(controlDatabase, 'session');
   const commands = () => readBodies<NodeCommand>(nodeDatabase, 'command');
   const postOperations = () => readBodies<AgentPostOperation>(controlDatabase, 'agent_post_operation');
   const nodePosts = () => readBodies<NodeAgentPost>(nodeDatabase, 'agent_post');
   const stops = () => readBodies<WorkStop>(controlDatabase, 'work_stop');
-  const startNode = async () => {
-    const node = env.launch(env.binary('amadeusd'), ['-managed'], { controlPipe: true });
-    await sendNodeControl(node, {
-      type: 'start',
-      node: {
-        nodeId,
-        name,
-        token,
-        url: `ws://127.0.0.1:${port}/ws/amadeusd`,
-        database: nodeDatabase,
-        maxConcurrent,
-        roots: [env.directory],
-        engine: 'fake',
-        gitBin: gitExecutable(),
-      },
-    });
-    await waitFor(
-      async () => {
-        assertRunning(node);
-        const state = await json<State>(control.base, '/api/state');
-        return state.nodes.some((item) => item.id === nodeId && item.ready) ? true : undefined;
-      },
-      () => 'Execution node did not register: ' + node.log(),
-    );
-    return node;
-  };
   const registrations = new Map<string, { id: string; name: string }>();
   const agent = async (name: string, model?: string, engineId = 'fake') => {
-    const registration = await json<{ id: string; name: string }>(control.base, '/api/agents', {
+    const registration = await json<{ id: string; name: string }>(base, '/api/agents', {
       name,
       engineId,
       nodeId,
@@ -290,10 +260,10 @@ export async function executionFixture(t: TestContext, label: string, maxConcurr
     return registeredMention(registration);
   };
   const createThread = (title: string, body: string, mention?: Mention) =>
-    json<Detail>(control.base, '/api/threads', { clientId: randomUUID(), title, projectId: project.id, body, mention });
+    json<Detail>(base, '/api/threads', { clientId: randomUUID(), title, projectId: project.id, body, mention });
   const post = (threadId: string, body: string, mention?: Mention) =>
-    json<Post>(control.base, `/api/threads/${threadId}/posts`, { clientId: randomUUID(), body, mention });
-  const detail = (threadId: string) => json<Detail>(control.base, `/api/threads/${threadId}`);
+    json<Post>(base, `/api/threads/${threadId}/posts`, { clientId: randomUUID(), body, mention });
+  const detail = (threadId: string) => json<Detail>(base, `/api/threads/${threadId}`);
   const waitRun = (workId: string, predicate: (run: Run) => boolean, node: RunningProcess) =>
     waitFor(
       async () => {
@@ -308,12 +278,12 @@ export async function executionFixture(t: TestContext, label: string, maxConcurr
     repository,
     head,
     port,
-    control,
+    app,
     project,
     nodeId,
     controlDatabase,
     nodeDatabase,
-    startNode,
+    startApp,
     agent,
     invite,
     createThread,

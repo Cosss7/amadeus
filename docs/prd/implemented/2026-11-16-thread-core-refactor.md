@@ -10,9 +10,9 @@
 
 各阶段围绕以下边界推进：
 
-- [存储结构](../../../services/amadeusd/internal/collaboration/project/store.go) 已保存用户注册、项目、Thread/Post、参与者、逻辑 Session、Work 及内部 Run/Activity、输入快照、事实事务和原生句柄关联；已接通实际派发、故障核实、最终回复发布、同会话修正和工作结算。
-- [配置入口](../../../services/amadeusd/internal/collaboration/project/service.go) 维护不可修改的用户注册及独立项目执行配置，旧 Task、计划、审批与项目 Agent 业务入口随之移除。
-- [节点连接](../../../services/amadeusd/internal/collaboration/execution.go) 已接通认证、项目仓库授权登记、心跳、独立工作区准备、Agent 派发、执行事实持久确认和断线重启核实。
+- 存储结构（`git show c63803a:services/control-plane/internal/project/store.go`） 已保存用户注册、项目、Thread/Post、参与者、逻辑 Session、Work 及内部 Run/Activity、输入快照、事实事务和原生句柄关联；已接通实际派发、故障核实、最终回复发布、同会话修正和工作结算。
+- 配置入口（`git show c63803a:services/control-plane/internal/project/service.go`） 维护不可修改的用户注册及独立项目执行配置，旧 Task、计划、审批与项目 Agent 业务入口随之移除。
+- 节点连接（`git show c63803a:services/control-plane/execution.go`） 已接通认证、项目仓库授权登记、心跳、独立工作区准备、Agent 派发、执行事实持久确认和断线重启核实。
 - [amadeusd 执行管理](../../../services/amadeusd/internal/runtime/runtime.go) 在结果回传后关闭会话运行实例，工作区快照采集也会关闭实例；后续接续必须处理真实原生会话恢复，不能更换会话冒充接续。
 - 首版 CLI 仅同步允许的 roots 内、绑定本机的项目仓库授权。现行职责见 [本机 CLI 与实例管理](../../architecture/cli.md#同步本机授权)。
 

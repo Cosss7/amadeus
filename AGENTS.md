@@ -2,14 +2,14 @@
 
 Amadeus 是一个以 Thread 为核心的人机协作平台：人与 Agent 围绕共同的项目背景，跨任务和工作会话持续协作。
 
-评估、编写或实现任何新增或变更需求前，以及进行文档工作时，先读 [文档与需求规则](docs/AGENTS.md)，按其中要求读取产品愿景，并核对产品需求对应的用户故事。修改控制面、amadeusd、共享协议或引擎接入前读 [架构入口](docs/architecture/architecture.md)。
+评估、编写或实现任何新增或变更需求前，以及进行文档工作时，先读 [文档与需求规则](docs/AGENTS.md)，按其中要求读取产品愿景，并核对产品需求对应的用户故事。修改 amadeusd 的协作、执行、共享协议或引擎接入前，从 [架构入口](docs/architecture/architecture.md) 查找相关契约。
 
 评估或修改具有长期影响的设计决策，或准备记录决策时，先读 [决策记录规则](.agents/notes/AGENTS.md) 并查阅相关记录。
 
 ## Commands
 
 ```sh
-pnpm start      # 构建并启动持久化控制面 + 本机 Go amadeusd（默认 fake）
+pnpm start      # 构建并启动本机 amadeusd（默认 fake）
 pnpm stop       # 停止当前代码目录启动的本机实例
 pnpm demo       # 完整的离线演示，数据隔离在 .build
 pnpm format     # Go 用 gofmt，前端、脚本与配置用 Prettier

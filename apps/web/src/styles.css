@@ -455,35 +455,11 @@ nav a[aria-current='page'] {
   border-bottom-color: var(--accent);
   color: var(--ink);
 }
-.account-controls {
-  display: flex;
-  align-items: center;
-  gap: 14px;
-  min-width: 0;
-  margin-left: auto;
-}
-.account-name {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.account-controls button {
-  flex-shrink: 0;
-  padding: 6px 11px;
-}
-.connection {
-  color: var(--muted);
-  font-size: 12px;
-  white-space: nowrap;
-}
 
 main {
   max-width: 1440px;
   margin: 0 auto;
   padding: 42px 36px 64px;
-}
-.session-panel {
-  max-width: 440px;
 }
 h1 {
   margin: 0 0 28px;
@@ -543,22 +519,11 @@ td:last-child {
   font-weight: 600;
   overflow-wrap: anywhere;
 }
-.repository {
-  font-family: ui-monospace, 'Cascadia Code', Consolas, monospace;
-  font-size: 12px;
-  overflow-wrap: anywhere;
-}
-.project-members-toggle,
 .project-locations-toggle {
   padding: 3px 8px;
   font-size: 12px;
   font-weight: 400;
 }
-.project-members-toggle {
-  display: block;
-  margin-top: 5px;
-}
-.project-members,
 .project-settings {
   margin-top: 16px;
   padding: 16px;
@@ -566,20 +531,8 @@ td:last-child {
   border-radius: 6px;
   overflow-wrap: anywhere;
 }
-.project-settings select,
 .project-settings form {
   max-width: 430px;
-}
-.location-option {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-top: 10px;
-}
-.location-option input {
-  width: auto;
-  min-height: 0;
-  margin: 0;
 }
 .location-actions {
   display: flex;
@@ -593,17 +546,6 @@ td:last-child {
 .location-feedback code {
   display: block;
   margin-top: 4px;
-}
-.project-members ul {
-  margin: 0;
-  padding-left: 20px;
-}
-.project-member-fields {
-  display: flex;
-  gap: 8px;
-}
-.project-member-fields button {
-  flex-shrink: 0;
 }
 .option-value {
   display: block;
@@ -676,13 +618,6 @@ details[open] summary {
   margin: 14px 0 0;
   overflow-wrap: anywhere;
 }
-.node-configuration {
-  margin-top: 14px;
-  overflow-wrap: anywhere;
-}
-.node-configuration p {
-  margin-bottom: 0;
-}
 .connection-error {
   padding: 10px 0;
   margin: -12px 0 20px;
@@ -718,9 +653,6 @@ details[open] summary {
   nav {
     gap: 14px;
   }
-  .connection {
-    font-size: 11px;
-  }
   main {
     padding: 28px 18px 40px;
   }
@@ -754,21 +686,15 @@ details[open] summary {
     border: 0;
     overflow-wrap: anywhere;
   }
-  .projects-table .repository {
-    grid-column: 1 / -1;
-    grid-row: 2;
-  }
   .projects-table td:last-child,
-  .agents-table td:nth-child(2),
-  .nodes-table td:nth-child(2) {
+  .agents-table td:nth-child(2) {
     text-align: right;
   }
   .agents-table td:nth-child(2) {
     color: var(--muted);
   }
   .agents-table td:nth-child(3),
-  .agents-table td:nth-child(4),
-  .nodes-table td:nth-child(3) {
+  .agents-table td:nth-child(4) {
     grid-column: 1 / -1;
   }
   .page-heading {

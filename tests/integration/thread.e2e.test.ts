@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
+import { mkdirSync } from 'node:fs';
+import path from 'node:path';
 import { test } from 'node:test';
-import type { FixtureNode } from '../../scripts/session-fixture.ts';
-import { fixture, freePort, json, response, ROOT, stop } from './helpers.ts';
+import { fixture, freePort, json, response, stop } from './helpers.ts';
 
 interface Project {
   id: string;
@@ -38,17 +39,20 @@ interface Summary extends Thread {
   lastPost: { id: string; excerpt: string; author: Author; createdAt: string };
 }
 
-const createProject = (base: string, name = 'Thread 项目') => json<Project>(base, '/api/projects', { name });
+function createProject(app: { base: string; nodeId: string }, directory: string, name = 'Thread 项目') {
+  const repository = path.join(directory, randomUUID());
+  mkdirSync(repository);
+  return json<Project>(app.base, '/api/projects', {
+    name,
+    location: { nodeId: app.nodeId, path: repository, useExistingRepository: true },
+  });
+}
 
 test('Thread 与首条 Post 同时创建，失败不残留记录，普通正文保留段落和代码', async (t) => {
   const env = fixture(t, 'thread-validation');
-  const control = await env.startControl(await freePort());
+  const control = await env.startApp(await freePort());
   const user = { kind: 'user', id: control.user.userId, name: control.user.displayName };
-  const { nodeId } = await json<FixtureNode>(control.base, '/api/nodes', { name: 'Thread 发帖验收节点' });
-  const project = await json<Project>(control.base, '/api/projects', {
-    name: 'Thread 项目',
-    location: { nodeId, path: ROOT, useExistingRepository: true },
-  });
+  const project = await createProject(control, env.directory);
   const clientId = randomUUID();
   const input = { clientId, projectId: project.id, title: '项目背景', body: '普通交流' };
   const invalid = [
@@ -105,8 +109,8 @@ test('Thread 与首条 Post 同时创建，失败不残留记录，普通正文�
 
 test('创建与发帖以 clientId 去重，内容冲突被拒绝，新操作的相同正文仍形成新 Post', async (t) => {
   const env = fixture(t, 'thread-idempotency');
-  const control = await env.startControl(await freePort());
-  const project = await createProject(control.base);
+  const control = await env.startApp(await freePort());
+  const project = await createProject(control, env.directory);
   const create = { clientId: randomUUID(), title: '重复提交', projectId: project.id, body: '背景' };
   const [first, repeated] = await Promise.all([
     json<Detail>(control.base, '/api/threads', create),
@@ -146,10 +150,10 @@ test('创建与发帖以 clientId 去重，内容冲突被拒绝，新操作的�
 test('列表按最近正式 Post 排序，进程重启后可直接读取 Thread 并继续发帖', async (t) => {
   const env = fixture(t, 'thread-persistence');
   const port = await freePort();
-  const control = await env.startControl(port);
+  const control = await env.startApp(port);
   const user = { kind: 'user', id: control.user.userId, name: control.user.displayName };
-  const firstProject = await createProject(control.base, '甲项目');
-  const secondProject = await createProject(control.base, '乙项目');
+  const firstProject = await createProject(control, env.directory, '甲项目');
+  const secondProject = await createProject(control, env.directory, '乙项目');
   const first = await json<Detail>(control.base, '/api/threads', {
     clientId: randomUUID(),
     projectId: firstProject.id,
@@ -185,7 +189,7 @@ test('列表按最近正式 Post 排序，进程重启后可直接读取 Thread 
   assert.deepEqual(ordered[0]?.lastPost.author, user);
   assert.equal(ordered[0]?.lastPost.excerpt, reply.body);
   await stop(control);
-  const restored = await env.startControl(port);
+  const restored = await env.startApp(port);
   assert.deepEqual(await json(restored.base, '/api/threads'), ordered);
   const reopened = await json<Detail>(restored.base, `/api/threads/${first.thread.id}`);
   assert.deepEqual(reopened.thread, first.thread);

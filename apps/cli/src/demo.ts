@@ -5,9 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
-import { openSession, provisionAccount, registerNode, withFixtureControl } from '../../../scripts/session-fixture.ts';
 import { stopInstance } from './instance-control.ts';
-import { runtimeExecutables } from './runtime.ts';
 
 const root = fileURLToPath(new URL('../../..', import.meta.url));
 mkdirSync(path.join(root, '.build'), { recursive: true });
@@ -57,18 +55,10 @@ git(
 );
 const baseRevision = git(repository, 'rev-parse', 'HEAD');
 const configPath = path.join(directory, 'config.yaml');
-const db = process.env.AMADEUS_CONTROL_DB || path.join(directory, 'control-plane.db');
+const db = path.join(directory, 'projects.db');
 const port = process.env.AMADEUS_PORT || '7801';
 const base = `http://127.0.0.1:${port}`;
-const extension = process.platform === 'win32' ? '.exe' : '';
-const [controlBinary] = runtimeExecutables(root, [path.join(root, '.build', 'control-plane' + extension)]);
-const account = provisionAccount(controlBinary!, root, db, 'demo-' + randomUUID(), '演示用户');
-const node = await withFixtureControl(controlBinary!, root, db, async (temporaryBase) => {
-  const { cookie } = await openSession(temporaryBase, account);
-  return registerNode(temporaryBase, cookie, '演示执行节点');
-});
-writeFileSync(configPath, JSON.stringify({ node }), { mode: 0o600 });
-let cookie: string;
+writeFileSync(configPath, '{}\n', { mode: 0o600 });
 let log = '';
 let failure: Error | undefined;
 const child = spawn(
@@ -101,7 +91,7 @@ child.stderr.on('data', (data: Buffer) => {
   log += data.toString();
 });
 async function request(endpoint: string, body?: unknown): Promise<any> {
-  const headers = new Headers({ cookie });
+  const headers = new Headers();
   if (body !== undefined) headers.set('content-type', 'application/json');
   const response = await fetch(base + endpoint, {
     headers,
@@ -131,17 +121,17 @@ try {
       return undefined;
     }
   });
-  ({ cookie } = await openSession(base, account));
-  await wait(async () => {
+  const nodeId = await wait(async () => {
     try {
-      return (await request('/api/state')).nodes.some((item: any) => item.id === node.nodeId && item.ready)
-        ? true
+      const state = await request('/api/state');
+      return state.nodes.some((item: any) => item.id === state.defaultNodeId && item.ready)
+        ? (state.defaultNodeId as string)
         : undefined;
     } catch {
       return undefined;
     }
   });
-  const registerAgent = (config: Record<string, unknown>) => request('/api/agents', { ...config, nodeId: node.nodeId });
+  const registerAgent = (config: Record<string, unknown>) => request('/api/agents', { ...config, nodeId });
   const dsh = await registerAgent({
     name: 'dsh',
     engineId: 'dsh',
@@ -172,11 +162,11 @@ try {
   const registeredBeforeInvitations = await request('/api/agents');
   const project = await request('/api/projects', {
     name: 'Amadeus 演示项目',
-    location: { nodeId: node.nodeId, path: repository, useExistingRepository: true },
+    location: { nodeId, path: repository, useExistingRepository: true },
   });
   await wait(async () => {
     const locations = await request(`/api/projects/${project.id}/locations`);
-    const location = locations.find((item: any) => item.nodeId === node.nodeId);
+    const location = locations.find((item: any) => item.nodeId === nodeId);
     if (location?.state === 'failed') throw new Error(location.failure.message);
     return location?.state === 'ready' ? true : undefined;
   });
@@ -200,7 +190,7 @@ try {
   await post('从另一个角度检查这些背景。', invite(helper.id));
   const { thread, workspace } = await wait(async () => {
     const detail = await request(`/api/threads/${created.thread.id}`);
-    const workspace = detail.workspaces.find((item: any) => item.nodeId === node.nodeId);
+    const workspace = detail.workspaces.find((item: any) => item.nodeId === nodeId);
     if (workspace?.state === 'failed') throw new Error(workspace.failure.message);
     return workspace?.state === 'ready' ? { thread: detail, workspace } : undefined;
   });

@@ -26,13 +26,13 @@ const version = "0.1.0"
 type API struct {
 	projects *project.Service
 	hub      *Hub
+	local    project.User
 }
 
 const jsonBodyReadTimeout = 5 * time.Second
 const maxJSONBodyBytes = 1 << 20
 
-func NewHandler(projects *project.Service, hub *Hub, static fs.FS) http.Handler {
-	a := &API{projects: projects, hub: hub}
+func newAPI(projects *project.Service, hub *Hub) *API {
 	if nodes, err := projects.NodeIdentities(context.Background()); err == nil {
 		for _, node := range nodes {
 			hub.nodes[node.ID] = &Node{ID: node.ID, Name: node.Name}
@@ -48,31 +48,31 @@ func NewHandler(projects *project.Service, hub *Hub, static fs.FS) http.Handler 
 	} else {
 		log.Printf("Restore node registrations: %v", err)
 	}
+	return &API{projects: projects, hub: hub}
+}
+
+func (a *API) handler(static fs.FS) http.Handler {
+	projects := a.projects
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /health", func(w http.ResponseWriter, r *http.Request) {
-		writeJSON(w, map[string]any{"ok": true, "version": version})
+		writeJSON(w, map[string]any{"ok": true, "version": version, "pid": os.Getpid()})
 	})
-	accounts := newAccountSessions(projects)
-	mux.HandleFunc("POST /api/session", withJSONBodyReadDeadline(accounts.login))
-	mux.HandleFunc("GET /api/session", accounts.current)
-	mux.HandleFunc("DELETE /api/session", accounts.logout)
+	requestIdentity := func(next http.HandlerFunc) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			next(w, r.WithContext(project.WithUser(r.Context(), a.local)))
+		}
+	}
 	userRoute := func(pattern string, handler http.HandlerFunc) {
-		mux.HandleFunc(pattern, accounts.requireUser(handler))
+		mux.HandleFunc(pattern, requestIdentity(handler))
 	}
 	jsonUserRoute := func(pattern string, handler http.HandlerFunc) {
-		mux.HandleFunc(pattern, withJSONBodyReadDeadline(accounts.requireUser(handler)))
+		mux.HandleFunc(pattern, withJSONBodyReadDeadline(requestIdentity(handler)))
 	}
 	userRoute("GET /api/state", a.state)
 	userRoute("GET /api/engines", func(w http.ResponseWriter, r *http.Request) {
 		snapshot, err := a.ownedNodeSnapshot(r.Context())
 		a.reply(w, engineViews(snapshot.Nodes), err, 200)
 	})
-	userRoute("GET /api/nodes", func(w http.ResponseWriter, r *http.Request) {
-		snapshot, err := a.ownedNodeSnapshot(r.Context())
-		a.reply(w, snapshot.Nodes, err, 200)
-	})
-	userRoute("GET /api/nodes/{id}", a.ownedNode)
-	jsonUserRoute("POST /api/nodes", a.createNode)
 	userRoute("GET /api/agents", func(w http.ResponseWriter, r *http.Request) {
 		v, err := projects.Agents(r.Context())
 		a.reply(w, v, err, 200)
@@ -98,6 +98,10 @@ func NewHandler(projects *project.Service, hub *Hub, static fs.FS) http.Handler 
 		if !decodeBody(w, r, &input, "name") {
 			return
 		}
+		if input.RemoteRepository != "" || input.Location == nil || !input.Location.UseExistingRepository || strings.TrimSpace(input.Location.Path) == "" {
+			writeError(w, 400, "invalid_argument", "请选择已有的本地项目目录")
+			return
+		}
 		v, err := projects.CreateProject(r.Context(), input)
 		a.reply(w, v, err, 201)
 	})
@@ -108,6 +112,10 @@ func NewHandler(projects *project.Service, hub *Hub, static fs.FS) http.Handler 
 	jsonUserRoute("PUT /api/projects/{id}/locations/{nodeId}", func(w http.ResponseWriter, r *http.Request) {
 		var input project.ProjectLocationInput
 		if !decodeBody(w, r, &input) {
+			return
+		}
+		if !input.UseExistingRepository || strings.TrimSpace(input.Path) == "" {
+			writeError(w, 400, "invalid_argument", "请选择已有的本地项目目录")
 			return
 		}
 		v, err := projects.SetProjectLocation(r.Context(), r.PathValue("id"), r.PathValue("nodeId"), input)
@@ -121,20 +129,6 @@ func NewHandler(projects *project.Service, hub *Hub, static fs.FS) http.Handler 
 			return
 		}
 		v, err := projects.RetryProjectLocation(r.Context(), r.PathValue("id"), r.PathValue("nodeId"), input.CommandID)
-		a.reply(w, v, err, 200)
-	})
-	userRoute("GET /api/projects/{id}/members", func(w http.ResponseWriter, r *http.Request) {
-		v, err := projects.ProjectMembers(r.Context(), r.PathValue("id"))
-		a.reply(w, v, err, 200)
-	})
-	jsonUserRoute("POST /api/projects/{id}/members", func(w http.ResponseWriter, r *http.Request) {
-		var input struct {
-			Login string `json:"login"`
-		}
-		if !decodeBody(w, r, &input, "login") {
-			return
-		}
-		v, err := projects.AddProjectMember(r.Context(), r.PathValue("id"), input.Login)
 		a.reply(w, v, err, 200)
 	})
 	userRoute("GET /api/threads", func(w http.ResponseWriter, r *http.Request) {
@@ -185,7 +179,6 @@ func NewHandler(projects *project.Service, hub *Hub, static fs.FS) http.Handler 
 		work, err := projects.StopWork(r.Context(), r.PathValue("id"), r.PathValue("workId"))
 		a.reply(w, work, err, 200)
 	})
-	mux.HandleFunc("GET /ws/amadeusd", a.serveExecution)
 	mux.HandleFunc("GET /api/", func(w http.ResponseWriter, r *http.Request) { writeError(w, 404, "not_found", "API 不存在") })
 	mux.Handle("GET /", http.FileServerFS(static))
 	return mux
@@ -234,21 +227,6 @@ func (a *API) ownedNodeSnapshot(ctx context.Context) (Snapshot, error) {
 	return snapshot, nil
 }
 
-func (a *API) ownedNode(w http.ResponseWriter, r *http.Request) {
-	snapshot, err := a.ownedNodeSnapshot(r.Context())
-	if err != nil {
-		a.reply(w, nil, err, 200)
-		return
-	}
-	for _, node := range snapshot.Nodes {
-		if node.ID == r.PathValue("id") {
-			a.reply(w, node, nil, 200)
-			return
-		}
-	}
-	writeError(w, 404, "not_found", "执行节点不存在")
-}
-
 type engineView struct {
 	ID          string `json:"id"`
 	DefaultName string `json:"defaultName"`
@@ -288,30 +266,6 @@ func engineViews(nodes []NodeView) []engineView {
 		views = append(views, view)
 	}
 	return views
-}
-
-func (a *API) authenticateNode(r *http.Request) (string, bool) {
-	nodeID := r.Header.Get("X-Amadeus-Node")
-	token, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
-	return nodeID, ok && a.projects.AuthenticateNode(r.Context(), nodeID, token)
-}
-
-func (a *API) createNode(w http.ResponseWriter, r *http.Request) {
-	var input struct {
-		Name string `json:"name"`
-	}
-	if !decodeBody(w, r, &input, "name") {
-		return
-	}
-	credentials, err := a.projects.CreateNode(r.Context(), input.Name)
-	if err == nil {
-		a.hub.mu.Lock()
-		if a.hub.nodes[credentials.NodeID] == nil {
-			a.hub.nodes[credentials.NodeID] = &Node{ID: credentials.NodeID, Name: credentials.Name}
-		}
-		a.hub.mu.Unlock()
-	}
-	a.reply(w, credentials, err, 201)
 }
 
 func (a *API) reply(w http.ResponseWriter, value any, err error, status int) {

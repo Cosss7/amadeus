@@ -7,32 +7,30 @@ import (
 	"fmt"
 	"io"
 	"log"
-	"reflect"
+	"slices"
 	"time"
 
-	p "github.com/Cosss7/amadeus/packages/protocol"
 	"github.com/Cosss7/amadeus/packages/startup"
 )
 
 type launcherMessage struct {
-	Type     string            `json:"type"`
-	Node     *startup.Node     `json:"node,omitempty"`
-	Roots    []string          `json:"roots,omitempty"`
-	Projects []startup.Project `json:"projects,omitempty"`
+	Type   string          `json:"type"`
+	Config *startup.Config `json:"config,omitempty"`
+	Roots  []string        `json:"roots,omitempty"`
 }
 
-func receiveStartup(reader *json.Decoder) (startup.Node, error) {
+func receiveStartup(reader *json.Decoder) (startup.Config, error) {
 	var first launcherMessage
 	if err := reader.Decode(&first); err != nil {
-		return startup.Node{}, fmt.Errorf("read launcher startup configuration: %w", err)
+		return startup.Config{}, fmt.Errorf("read launcher startup configuration: %w", err)
 	}
-	if first.Type != "start" || first.Node == nil || first.Roots != nil || first.Projects != nil {
-		return startup.Node{}, errors.New("launcher startup requires a start message with node configuration")
+	if first.Type != "start" || first.Config == nil || first.Roots != nil {
+		return startup.Config{}, errors.New("launcher startup requires a start message with local configuration")
 	}
-	return *first.Node, nil
+	return *first.Config, nil
 }
 
-func receiveControl(reader *json.Decoder, update func([]string, []p.ProjectAuthorization) error) error {
+func receiveControl(ctx context.Context, reader *json.Decoder, roots chan<- []string) error {
 	for {
 		var message launcherMessage
 		if err := reader.Decode(&message); err != nil {
@@ -42,11 +40,13 @@ func receiveControl(reader *json.Decoder, update func([]string, []p.ProjectAutho
 			return fmt.Errorf("read runtime command: %w", err)
 		}
 		switch {
-		case message.Type == "stop" && message.Node == nil && message.Roots == nil && message.Projects == nil:
+		case message.Type == "stop" && message.Config == nil && message.Roots == nil:
 			return nil
-		case message.Type == "authorize" && message.Node == nil:
-			if err := update(message.Roots, projectAuthorizations(message.Projects)); err != nil {
-				log.Printf("Update local authorization: %v", err)
+		case message.Type == "authorize" && message.Config == nil && len(message.Roots) > 0:
+			select {
+			case roots <- message.Roots:
+			case <-ctx.Done():
+				return ctx.Err()
 			}
 		default:
 			return errors.New("unexpected launcher runtime command")
@@ -54,15 +54,8 @@ func receiveControl(reader *json.Decoder, update func([]string, []p.ProjectAutho
 	}
 }
 
-func projectAuthorizations(projects []startup.Project) []p.ProjectAuthorization {
-	authorizations := make([]p.ProjectAuthorization, len(projects))
-	for i, project := range projects {
-		authorizations[i] = p.ProjectAuthorization{ID: project.ID, Repository: project.Repository}
-	}
-	return authorizations
-}
-
-func watchAuthorization(ctx context.Context, options startup.Options, initial startup.Node, update func([]string, []p.ProjectAuthorization) error) {
+func watchAuthorization(ctx context.Context, options startup.Options, initial []string, roots chan<- []string) {
+	options.AuthorizationOnly = true
 	ticker := time.NewTicker(500 * time.Millisecond)
 	defer ticker.Stop()
 	seen := initial
@@ -82,21 +75,15 @@ func watchAuthorization(ctx context.Context, options startup.Options, initial st
 			continue
 		}
 		lastError = ""
-		next := loaded.Node
-		if reflect.DeepEqual(seen, next) {
+		next := loaded.Execution.Roots
+		if slices.Equal(seen, next) {
 			continue
 		}
-		seen = next
-		startupFields := next
-		startupFields.Roots, startupFields.Projects = initial.Roots, initial.Projects
-		if !reflect.DeepEqual(initial, startupFields) {
-			log.Print("Node startup configuration changes require a restart")
-		}
-		if ctx.Err() != nil {
+		select {
+		case roots <- next:
+			seen = next
+		case <-ctx.Done():
 			return
-		}
-		if err := update(next.Roots, projectAuthorizations(next.Projects)); err != nil {
-			log.Printf("Update local authorization: %v", err)
 		}
 	}
 }

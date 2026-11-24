@@ -6,12 +6,11 @@ import path from 'node:path';
 import type { TestContext } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { checkRuntimeNode, runtimeExecutables } from '../../apps/cli/src/runtime.ts';
-import { openSession, provisionAccount, type FixtureAccount } from '../../scripts/session-fixture.ts';
+import { gitExecutable } from './git.ts';
 
 export const ROOT = fileURLToPath(new URL('../..', import.meta.url));
 const EXE = process.platform === 'win32' ? '.exe' : '';
 const runtimeBinaries = new Map<string, string>();
-const cookies = new Map<string, string>();
 
 function binary(name: string): string {
   let executable = runtimeBinaries.get(name);
@@ -39,7 +38,10 @@ export async function sendNodeControl(process: RunningProcess, message: object):
 }
 
 export async function stop(process: RunningProcess): Promise<void> {
-  if (process.child.exitCode === null && process.child.signalCode === null && !process.failure()) process.child.kill();
+  if (process.child.exitCode === null && process.child.signalCode === null && !process.failure()) {
+    if (process.child.stdin && !process.child.stdin.destroyed) process.child.stdin.end('{"type":"stop"}\n');
+    else process.child.kill();
+  }
   let timeout: ReturnType<typeof setTimeout> | undefined;
   try {
     await Promise.race([
@@ -80,7 +82,7 @@ export async function waitFor<T>(
   }
 }
 
-export async function waitForControl(base: string, process: RunningProcess): Promise<void> {
+export async function waitForApp(base: string, process: RunningProcess): Promise<void> {
   await waitFor(
     async () => {
       if (process.failure()) throw process.failure();
@@ -93,14 +95,12 @@ export async function waitForControl(base: string, process: RunningProcess): Pro
         return undefined;
       }
     },
-    () => 'Control plane did not start: ' + process.log(),
+    () => 'Amadeus did not start: ' + process.log(),
   );
 }
 
 export async function response(base: string, endpoint: string, body?: unknown, method = 'POST'): Promise<Response> {
   const headers = new Headers();
-  const cookie = cookies.get(base);
-  if (cookie) headers.set('cookie', cookie);
   if (body !== undefined) headers.set('content-type', 'application/json');
   return fetch(base + endpoint, {
     headers,
@@ -115,31 +115,11 @@ export async function json<T>(base: string, endpoint: string, body?: unknown, me
   return result.json() as Promise<T>;
 }
 
-export function fixtureAccess(t: TestContext) {
-  const accounts = new Map<string, FixtureAccount>();
-  const bases = new Set<string>();
-  t.after(() => {
-    for (const base of bases) cookies.delete(base);
-  });
-  return async (base: string, database: string) => {
-    let account = accounts.get(database);
-    if (!account) {
-      account = provisionAccount(binary('control-plane'), ROOT, database, 'fixture', '验收用户');
-      accounts.set(database, account);
-    }
-    const { cookie, user } = await openSession(base, account);
-    cookies.set(base, cookie);
-    bases.add(base);
-    return user;
-  };
-}
-
 export function fixture(t: TestContext, label: string) {
   const parent = path.resolve(ROOT, '.build');
   mkdirSync(parent, { recursive: true });
   const directory = mkdtempSync(path.join(parent, label + '-'));
   const processes: RunningProcess[] = [];
-  const signIn = fixtureAccess(t);
   t.after(async () => {
     await Promise.all(processes.map(stop));
     assert.equal(path.dirname(path.resolve(directory)), parent);
@@ -148,7 +128,7 @@ export function fixture(t: TestContext, label: string) {
   const launch = (
     executable: string,
     args: string[],
-    options: { controlPipe?: boolean; env?: NodeJS.ProcessEnv } = {},
+    options: { controlPipe?: boolean; env?: NodeJS.ProcessEnv | undefined } = {},
   ): RunningProcess => {
     const child = spawn(executable, args, {
       cwd: ROOT,
@@ -179,22 +159,42 @@ export function fixture(t: TestContext, label: string) {
     processes.push(process);
     return process;
   };
-  const startAnonymousControl = async (port: number, filename = path.join(directory, 'control.db')) => {
-    const base = `http://127.0.0.1:${port}`;
-    const process = launch(binary('control-plane'), ['-resolved', '-addr', `127.0.0.1:${port}`, '-db', filename]);
-    await waitForControl(base, process);
-    return { ...process, base };
+  const startApp = async (
+    port: number,
+    filename = path.join(directory, 'projects.db'),
+    options: {
+      nodeDatabase?: string;
+      maxConcurrent?: number;
+      roots?: string[];
+      env?: NodeJS.ProcessEnv | undefined;
+    } = {},
+  ) => {
+    const addr = `127.0.0.1:${port}`;
+    const base = `http://${addr}`;
+    const process = launch(binary('amadeusd'), ['-managed'], { controlPipe: true, env: options.env });
+    await sendNodeControl(process, {
+      type: 'start',
+      config: {
+        addr,
+        database: filename,
+        execution: {
+          database: options.nodeDatabase ?? path.join(directory, 'execution.db'),
+          maxConcurrent: options.maxConcurrent ?? 1,
+          roots: options.roots ?? [directory],
+          engine: 'fake',
+          gitBin: gitExecutable(),
+        },
+      },
+    });
+    await waitForApp(base, process);
+    const { defaultNodeId: nodeId } = await waitFor(
+      async () => {
+        const state = await json<{ defaultNodeId: string; nodes: Array<{ ready: boolean }> }>(base, '/api/state');
+        return state.nodes.some((node) => node.ready) ? state : undefined;
+      },
+      () => process.log(),
+    );
+    return { ...process, base, nodeId, user: { userId: 'local-user', displayName: '你' } };
   };
-  return {
-    directory,
-    launch,
-    binary,
-    signIn,
-    startAnonymousControl,
-    async startControl(port: number, filename = path.join(directory, 'control.db')) {
-      const control = await startAnonymousControl(port, filename);
-      const user = await signIn(control.base, filename);
-      return { ...control, user };
-    },
-  };
+  return { directory, launch, binary, startApp };
 }

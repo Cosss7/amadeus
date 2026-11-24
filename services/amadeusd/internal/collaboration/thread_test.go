@@ -67,11 +67,7 @@ func TestThreadAPITransactionsAndReadOnlyAuthors(t *testing.T) {
 func TestMentionAPIKeepsParticipantBindingsAndCannotForgeAgentAuthors(t *testing.T) {
 	store, server, user := testAPI(t)
 	ctx := project.WithUser(context.Background(), user)
-	node, err := store.CreateNode(ctx, "Offline")
-	if err != nil {
-		t.Fatal(err)
-	}
-	registered, err := store.CreateAgent(ctx, project.AgentInput{Name: "dsh", EngineID: "dsh", NodeID: node.NodeID})
+	registered, err := store.CreateAgent(ctx, project.AgentInput{Name: "dsh", EngineID: "dsh", NodeID: LocalNodeID})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -104,7 +100,7 @@ func TestMentionAPIKeepsParticipantBindingsAndCannotForgeAgentAuthors(t *testing
 		t.Fatal("replay duplicated an invitation", repeated)
 	}
 	var sameName project.RegisteredAgent
-	call(t, server, "POST", "/api/agents", jsonBody(project.AgentInput{Name: participant.Name, EngineID: "dsh", NodeID: node.NodeID}), 201, &sameName)
+	call(t, server, "POST", "/api/agents", jsonBody(project.AgentInput{Name: participant.Name, EngineID: "dsh", NodeID: LocalNodeID}), 201, &sameName)
 	conflict := input
 	conflict.Mention = registeredAgentTarget(sameName.ID)
 	call(t, server, "POST", "/api/threads", jsonBody(conflict), 409, nil)

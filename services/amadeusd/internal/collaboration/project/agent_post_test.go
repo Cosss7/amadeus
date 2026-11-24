@@ -284,7 +284,6 @@ func TestReplayedAgentPublicationsUseOnlyUniqueTargetsFromOriginalRun(t *testing
 		name, target, failure string
 	}{
 		{"own registration", "helper", ""},
-		{"another member's registration", "bob-helper", "invalid_argument"},
 		{"matching registration and participant", "helper-anna", "conflict"},
 		{"registered after claim", "late-helper", "invalid_argument"},
 	} {
@@ -300,27 +299,8 @@ func TestReplayedAgentPublicationsUseOnlyUniqueTargetsFromOriginalRun(t *testing
 				}
 				registerThreadAgent(t, s, test.target, "")
 			}
-			bob, err := s.CreateAccount(ctx, "bob", "Bob")
-			if err != nil {
-				t.Fatal(err)
-			}
-			if _, err := s.AdminAddProjectMember(ctx, project.ID, bob.Login); err != nil {
-				t.Fatal(err)
-			}
-			bobCtx := WithUser(ctx, bob.User)
-			if err := s.EnrollNode(bobCtx, "bob-node", "Bob", strings.Repeat("b", 32)); err != nil {
-				t.Fatal(err)
-			}
-			if _, err := s.CreateAgent(bobCtx, AgentInput{NodeID: "bob-node", Name: "bob-helper", EngineID: "fake"}); err != nil {
-				t.Fatal(err)
-			}
 			run := claim(t, s, registration)
 			sent(t, s, run)
-			for _, target := range run.MentionTargets {
-				if target.Name == "bob-helper" {
-					t.Fatal("another member's registration was sent to the node", target)
-				}
-			}
 			if test.target == "late-helper" {
 				registerThreadAgent(t, s, test.target, "")
 			}

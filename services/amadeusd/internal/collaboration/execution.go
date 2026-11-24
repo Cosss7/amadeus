@@ -2,6 +2,7 @@ package collaboration
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sync"
 	"time"
@@ -57,8 +58,9 @@ func (h *Hub) dropExecution(peer *executionPeer) bool {
 	return true
 }
 
-// runExecutionLink preserves dispatch, acknowledgments and recovery across transports.
-func (a *API) runExecutionLink(lifetime, dispatchLifetime context.Context, nodeID string, link p.Link) (linkErr error) {
+// RunLocal dispatches work and accepts durable execution facts. Dispatch can
+// stop independently while the executor flushes its pending facts.
+func (a *API) RunLocal(lifetime, dispatchLifetime context.Context, nodeID string, link p.Link) (linkErr error) {
 	ctx, cancel := context.WithCancel(lifetime)
 	defer cancel()
 	firstCtx, firstCancel := context.WithTimeout(ctx, 5*time.Second)
@@ -99,7 +101,7 @@ func (a *API) runExecutionLink(lifetime, dispatchLifetime context.Context, nodeI
 	}()
 	defer func() {
 		cancelDispatch()
-		if err := <-writerDone; err != nil {
+		if err := <-writerDone; err != nil && errors.Is(linkErr, context.Canceled) {
 			linkErr = err
 		}
 	}()

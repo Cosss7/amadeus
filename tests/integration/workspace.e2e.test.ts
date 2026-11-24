@@ -4,7 +4,6 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { test, type TestContext } from 'node:test';
-import type { FixtureNode } from '../../scripts/session-fixture.ts';
 import { registeredMention } from './execution-fixture.ts';
 import { git, initializeRepository } from './git.ts';
 import { fixture, freePort, json, stop, waitFor, type RunningProcess } from './helpers.ts';
@@ -30,10 +29,6 @@ interface Detail {
   workspaces: Workspace[];
 }
 type PreparedDetail = Detail & { workspace: Workspace };
-interface State {
-  nodes: Array<{ id: string; ready: boolean; online: boolean }>;
-}
-
 function assertRunning(process: RunningProcess): void {
   if (process.failure()) throw process.failure();
   if (process.child.exitCode !== null || process.child.signalCode !== null) throw new Error(process.log());
@@ -46,63 +41,25 @@ async function environment(t: TestContext, name: string, initialize = true) {
   if (!initialize) git(repository, 'init', '-q', '--template=');
   const head = initialize ? initializeRepository(repository) : undefined;
   const port = await freePort();
-  const control = await env.startControl(port);
-  const {
-    nodeId,
-    name: nodeName,
-    token,
-  } = await json<FixtureNode>(control.base, '/api/nodes', {
-    name: 'Workspace fixture',
-  });
-  const project = await json<{ id: string }>(control.base, '/api/projects', {
+  const journal = path.join(env.directory, 'amadeusd.db');
+  const startApp = () => env.startApp(port, undefined, { nodeDatabase: journal, maxConcurrent: 2 });
+  const app = await startApp();
+  const { nodeId } = app;
+  const project = await json<{ id: string }>(app.base, '/api/projects', {
     name: '隔离工作区项目',
     location: { nodeId, path: repository, useExistingRepository: true },
   });
-  const dsh = await json<{ id: string }>(control.base, '/api/agents', { name: 'dsh', engineId: 'dsh', nodeId });
-  const config = path.join(env.directory, 'config.yaml');
-  const journal = path.join(env.directory, 'amadeusd.db');
-  writeFileSync(
-    config,
-    JSON.stringify({
-      node: {
-        nodeId,
-        name: nodeName,
-        token,
-        url: `ws://127.0.0.1:${port}/ws/amadeusd`,
-        database: journal,
-        maxConcurrent: 2,
-        roots: [env.directory],
-      },
-    }),
-  );
-  const waitReady = () =>
-    waitFor(async () => {
-      const state = await json<State>(control.base, '/api/state');
-      return state.nodes.some((node) => node.id === nodeId && node.ready) ? true : undefined;
-    }, 'node workspace authorization');
-  const startNode = async () => {
-    const node = env.launch(env.binary('amadeusd'), ['-config', config]);
-    await waitFor(
-      async () => {
-        assertRunning(node);
-        const state = await json<State>(control.base, '/api/state');
-        return state.nodes.some((item) => item.id === nodeId && item.ready) ? true : undefined;
-      },
-      () => 'amadeusd startup: ' + node.log(),
-    );
-    return node;
-  };
+  const dsh = await json<{ id: string }>(app.base, '/api/agents', { name: 'dsh', engineId: 'dsh', nodeId });
   return {
     ...env,
     repository,
     head,
     port,
-    control,
+    app,
     nodeId,
     project,
     journal,
-    startNode,
-    waitReady,
+    startApp,
     mention: registeredMention(dsh),
   };
 }
@@ -155,48 +112,48 @@ function worktreeCount(repository: string): number {
 test('普通 Thread 延迟准备，首帖或回复首次邀请各准备一个 worktree', async (t) => {
   const env = await environment(t, 'workspace-automatic');
   writeFileSync(path.join(env.repository, 'tracked.txt'), 'uncommitted repository change\n');
-  const node = await env.startNode();
+  const node = env.app;
   const input = {
     clientId: randomUUID(),
     title: '普通交流后再准备工作区',
     projectId: env.project.id,
     body: '先记录普通背景。',
   };
-  const ordinary = await json<Detail>(env.control.base, '/api/threads', input);
+  const ordinary = await json<Detail>(env.app.base, '/api/threads', input);
   const ordinaryPosts = `/api/threads/${ordinary.thread.id}/posts`;
-  const reply = await json<Detail['posts'][number]>(env.control.base, ordinaryPosts, {
+  const reply = await json<Detail['posts'][number]>(env.app.base, ordinaryPosts, {
     clientId: randomUUID(),
     body: '补充普通背景。',
   });
-  const beforeInvitation = await json<Detail>(env.control.base, `/api/threads/${ordinary.thread.id}`);
+  const beforeInvitation = await json<Detail>(env.app.base, `/api/threads/${ordinary.thread.id}`);
   assert.deepEqual(ordinary.workspaces ?? [], []);
   assert.deepEqual(beforeInvitation.workspaces ?? [], []);
   assert.equal(beforeInvitation.participants.length, 0);
   assert.deepEqual(beforeInvitation.posts, [...ordinary.posts, reply]);
   assert.equal(worktreeCount(env.repository), 1);
   const invitation = { clientId: randomUUID(), body: '现在开始工作。', mention: env.mention };
-  const firstWork = await json<Detail['posts'][number]>(env.control.base, ordinaryPosts, invitation);
+  const firstWork = await json<Detail['posts'][number]>(env.app.base, ordinaryPosts, invitation);
   assert.equal(firstWork.work?.state, 'queued');
-  const prepared = await settled(env.control.base, ordinary.thread.id, 'ready', node);
+  const prepared = await settled(env.app.base, ordinary.thread.id, 'ready', node);
   const cwd = assertPrepared(prepared, env.repository, env.head!);
   assert.equal(readFileSync(path.join(cwd, 'tracked.txt'), 'utf8'), 'committed baseline\n');
   assert.equal(prepared.participants.length, 1);
   assert.equal(prepared.posts[0]?.work, undefined);
-  assert.equal((await json<Detail['posts'][number]>(env.control.base, ordinaryPosts, invitation)).id, firstWork.id);
-  const mentioned = await json<Detail>(env.control.base, '/api/threads', {
+  assert.equal((await json<Detail['posts'][number]>(env.app.base, ordinaryPosts, invitation)).id, firstWork.id);
+  const mentioned = await json<Detail>(env.app.base, '/api/threads', {
     clientId: randomUUID(),
     title: '先邀请再等待执行',
     projectId: env.project.id,
     body: '保留这项待执行工作。',
     mention: env.mention,
   });
-  const invited = await settled(env.control.base, mentioned.thread.id, 'ready', node);
+  const invited = await settled(env.app.base, mentioned.thread.id, 'ready', node);
   assert.notEqual(assertPrepared(invited, env.repository, env.head!), cwd);
   assert.equal(invited.posts.length, 1);
   assert.equal(invited.posts[0]?.work?.state, 'queued');
   assert.equal(invited.posts[0]?.author.kind, 'user');
   assert.equal(invited.participants.length, 1);
-  const repeated = await json<Detail>(env.control.base, '/api/threads', input);
+  const repeated = await json<Detail>(env.app.base, '/api/threads', input);
   assert.equal(repeated.thread.id, prepared.thread.id);
   assert.equal(repeated.workspaces[0]?.commandId, prepared.workspace.commandId);
   assert.equal(repeated.workspaces[0]?.cwd, cwd);
@@ -207,15 +164,15 @@ test('普通 Thread 延迟准备，首帖或回复首次邀请各准备一个 wo
 
 test('准备失败保留 Post 与排队工作，修复仓库后重试及旧命令重放复用同一工作区', async (t) => {
   const env = await environment(t, 'workspace-retry', false);
-  const node = await env.startNode();
-  const created = await json<Detail>(env.control.base, '/api/threads', {
+  const node = env.app;
+  const created = await json<Detail>(env.app.base, '/api/threads', {
     clientId: randomUUID(),
     title: '仓库尚未就绪',
     projectId: env.project.id,
     body: '环境修复后处理。',
     mention: env.mention,
   });
-  const failed = await settled(env.control.base, created.thread.id, 'failed', node);
+  const failed = await settled(env.app.base, created.thread.id, 'failed', node);
   assert.ok(failed.workspace.failure?.code);
   assert.ok(failed.workspace.failure?.message);
   assert.deepEqual(failed.posts, created.posts);
@@ -225,15 +182,15 @@ test('准备失败保留 Post 与排队工作，修复仓库后重试及旧命�
   const endpoint = `/api/threads/${created.thread.id}/workspace/retry`;
   const request = { commandId: failed.workspace.commandId, nodeId: env.nodeId };
   const [retried, duplicate] = await Promise.all([
-    json<Workspace>(env.control.base, endpoint, request),
-    json<Workspace>(env.control.base, endpoint, request),
+    json<Workspace>(env.app.base, endpoint, request),
+    json<Workspace>(env.app.base, endpoint, request),
   ]);
   assert.notEqual(retried.commandId, failed.workspace.commandId);
   assert.equal(duplicate.commandId, retried.commandId);
   assert.equal(retried.id, failed.workspace.id);
-  const prepared = await settled(env.control.base, created.thread.id, 'ready', node);
+  const prepared = await settled(env.app.base, created.thread.id, 'ready', node);
   const cwd = assertPrepared(prepared, env.repository, head);
-  const replay = await json<Workspace>(env.control.base, endpoint, request);
+  const replay = await json<Workspace>(env.app.base, endpoint, request);
   assert.equal(replay.commandId, retried.commandId);
   assert.equal(replay.cwd, cwd);
   assert.deepEqual(prepared.posts, created.posts);
@@ -242,7 +199,7 @@ test('准备失败保留 Post 与排队工作，修复仓库后重试及旧命�
   assert.equal(engineCommandCount(env.journal), 0);
 });
 
-test('离线 Thread 等待上线，控制面及节点重启后保留工作区基线和未提交改动', async (t) => {
+test('应用重启后保留 Thread 工作区基线和未提交改动', async (t) => {
   const env = await environment(t, 'workspace-restart');
   const input = {
     clientId: randomUUID(),
@@ -251,13 +208,13 @@ test('离线 Thread 等待上线，控制面及节点重启后保留工作区基
     body: '等环境上线后处理。',
     mention: env.mention,
   };
-  const queued = await json<Detail>(env.control.base, '/api/threads', input);
+  const queued = await json<Detail>(env.app.base, '/api/threads', input);
   const pending = queued.workspaces[0];
   assert.equal(pending?.state, 'queued');
   assert.ok(pending);
   assert.equal(queued.posts[0]?.work?.state, 'queued');
-  const node = await env.startNode();
-  const prepared = await settled(env.control.base, queued.thread.id, 'ready', node);
+  const node = env.app;
+  const prepared = await settled(env.app.base, queued.thread.id, 'ready', node);
   const cwd = assertPrepared(prepared, env.repository, env.head!);
   assert.equal(prepared.workspace.commandId, pending.commandId);
   writeFileSync(path.join(cwd, 'uncommitted.txt'), 'preserve worktree edits\n');
@@ -272,25 +229,15 @@ test('离线 Thread 等待上线，控制面及节点重启后保留工作区基
     'Advance repository to verify the existing Thread baseline stays fixed',
   );
   assert.notEqual(git(env.repository, 'rev-parse', 'HEAD'), env.head);
-  await stop(env.control);
-  const restartedControl = await env.startControl(env.port);
-  await env.waitReady();
-  const afterControlRestart = await settled(restartedControl.base, queued.thread.id, 'ready', node);
-  assert.equal(assertPrepared(afterControlRestart, env.repository, env.head!), cwd);
-  assert.equal(afterControlRestart.workspace.commandId, prepared.workspace.commandId);
-  await stop(node);
-  await waitFor(async () => {
-    const state = await json<State>(restartedControl.base, '/api/state');
-    return state.nodes.every((item) => item.id !== env.nodeId || !item.online) ? true : undefined;
-  }, 'node disconnect before restart');
-  const restartedNode = await env.startNode();
-  const restored = await settled(restartedControl.base, queued.thread.id, 'ready', restartedNode);
+  await stop(env.app);
+  const restarted = await env.startApp();
+  const restored = await settled(restarted.base, queued.thread.id, 'ready', restarted);
   assert.equal(assertPrepared(restored, env.repository, env.head!), cwd);
   assert.equal(restored.workspace.commandId, prepared.workspace.commandId);
   assert.equal(readFileSync(path.join(cwd, 'uncommitted.txt'), 'utf8'), 'preserve worktree edits\n');
   assert.deepEqual(restored.posts, queued.posts);
   assert.deepEqual(restored.participants, queued.participants);
-  const repeated = await json<Detail>(restartedControl.base, '/api/threads', input);
+  const repeated = await json<Detail>(restarted.base, '/api/threads', input);
   assert.equal(repeated.workspaces[0]?.cwd, cwd);
   assert.equal(repeated.workspaces[0]?.commandId, prepared.workspace.commandId);
   assert.equal(worktreeCount(env.repository), 2);

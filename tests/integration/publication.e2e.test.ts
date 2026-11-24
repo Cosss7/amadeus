@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { crash, executionFixture, snapshot, work, type Run } from './execution-fixture.ts';
+import { executionFixture, snapshot, work, type Run } from './execution-fixture.ts';
 import { waitFor, type RunningProcess } from './helpers.ts';
 
 type Environment = Awaited<ReturnType<typeof executionFixture>>;
@@ -57,7 +57,7 @@ test('合法 Agent Post 交接会邀请新参与者，并通过临时名回交�
   const runner = await env.agent('runner', 'test/handoff/helper');
   const helper = await env.agent('helper', 'test/handoff-author');
   const created = await env.createThread('Agent 之间持续交接', '@runner 开始协作。', env.invite('runner'));
-  const node = await env.startNode();
+  const node = env.app;
   const final = await complete(env, created.thread.id, 3, node);
   assert.equal(final.participants.length, 2);
   assert.equal(final.posts.length, 4);
@@ -99,7 +99,7 @@ test('两次非法最终回复反馈原会话，修正期间不发布正文或�
   await env.agent('helper');
   const created = await env.createThread('原会话修正最终回复', '@editor 按协作规则回复。', env.invite('editor'));
   const original = work(created.posts[0]!);
-  const node = await env.startNode();
+  const node = env.app;
   await env.waitRun(original.id, (run) => run.started && !run.result, node);
   const ordinary = await env.post(created.thread.id, '第一轮期间补充：保留这条普通背景。');
   const queued = await env.post(created.thread.id, '@helper 等前一项真正完成后继续。', env.invite('helper'));
@@ -140,45 +140,4 @@ test('两次非法最终回复反馈原会话，修正期间不发布正文或�
   assert.equal(env.sessions().length, 2);
   assert.equal(env.commands().length, 4);
   assert.ok(snapshot(env.runs().at(-1)!).posts.some((post) => post.id === replies[0]!.id));
-});
-
-test('修正执行期间控制面重启后只补传一次拒绝和反馈，原工作最终只发布一条回复', async (t) => {
-  const env = await executionFixture(t, 'publication-restart');
-  await env.agent('editor', 'test/correct-twice');
-  await env.agent('helper');
-  const created = await env.createThread('发布修正期间恢复控制面', '@editor 修正最终回复。', env.invite('editor'));
-  const original = work(created.posts[0]!);
-  const queued = await env.post(created.thread.id, '@helper 保持顺序。', env.invite('helper'));
-  const node = await env.startNode();
-  const firstRejected = await env.waitRun(original.id, (run) => Boolean(run.publicationFailure), node);
-  const second = await env.waitRun(
-    original.id,
-    (run) => run.feedbackFor === firstRejected.id && run.started && !run.result,
-    node,
-  );
-  await crash(env.control);
-  await waitFor(
-    async () => env.commands().find((command) => command.commandId === second.dispatch.commandId && command.result),
-    'second invalid reply persisted while control plane was unavailable',
-  );
-  await env.startControl(env.port, env.controlDatabase);
-  const final = await complete(env, created.thread.id, 4, node);
-  const attempts = corrections(env.runs(), original.id);
-  assert.equal(attempts[0]!.id, firstRejected.id);
-  assert.equal(attempts[1]!.id, second.id);
-  assert.equal(attempts[1]!.dispatch.commandId, second.dispatch.commandId);
-  assert.equal(attempts[1]!.dispatch.input, second.dispatch.input);
-  assert.deepEqual(
-    env.runs().map((run) => run.workId),
-    [original.id, original.id, original.id, work(queued).id],
-  );
-  assert.equal(env.commands().length, 4);
-  assert.equal(
-    final.posts.filter((post) => post.author.kind === 'agent' && post.author.id === original.participantId).length,
-    1,
-  );
-  assert.equal(final.posts.filter((post) => post.author.kind === 'agent').length, 2);
-  assert.ok(
-    !final.posts.some((post) => post.body === attempts[0]!.result!.output || post.body === attempts[1]!.result!.output),
-  );
 });

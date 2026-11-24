@@ -11,7 +11,8 @@ export async function collaborationRegression(browser) {
     directory,
     project,
     agents,
-    node,
+    nodeId,
+    restart,
     request,
     command,
     evaluate,
@@ -108,14 +109,18 @@ export async function collaborationRegression(browser) {
   assert.equal(detail.posts[0].body, initialBody);
   assert.equal(detail.posts[0].mention.id, agents.helper.id);
   assert.equal(await evaluate(`document.querySelector('.post-mention').textContent`), '@helper');
-  assert.equal(await evaluate(`document.querySelector('.post-heading strong').textContent`), browser.user.displayName);
+  assert.equal(detail.posts[0].author.id, detail.thread.creatorId);
+  assert.equal(
+    await evaluate(`document.querySelector('.post-heading strong').textContent`),
+    detail.posts[0].author.name,
+  );
   assert.ok(await evaluate(`Boolean(document.querySelector('.post-heading time').dateTime)`));
   assert.equal(await evaluate(`document.querySelectorAll('.post-body ul li').length`), 2);
   assert.ok(await evaluate(`document.querySelector('.post-body pre code').textContent.includes('@waiting')`));
   const original = detail.participants[0];
   const originalRun = runs(thread.id).find((run) => run.workId === detail.posts[0].work.id);
   assert.equal(detail.posts[1].author.name, original.name);
-  const sameName = await request('/api/agents', { name: original.name, engineId: 'fake', nodeId: node.id });
+  const sameName = await request('/api/agents', { name: original.name, engineId: 'fake', nodeId });
   detail = await chooseAndFinish(thread, { kind: 'registered_agent', id: sameName.id }, '请选择同名注册以创建新会话。');
   const invited = detail.participants.find((participant) => participant.id !== original.id);
   assert.ok(invited);
@@ -261,7 +266,7 @@ export async function collaborationRegression(browser) {
   git(awaitingRepository, 'init', '-q', '--template=');
   const awaitingProject = await request('/api/projects', {
     name: '浏览器等待原因回归',
-    location: { nodeId: node.id, path: awaitingRepository, useExistingRepository: true },
+    location: { nodeId, path: awaitingRepository, useExistingRepository: true },
   });
   const waitingDetail = await request('/api/threads', {
     clientId: randomUUID(),
@@ -273,10 +278,7 @@ export async function collaborationRegression(browser) {
   const waitingThread = waitingDetail.thread;
   const current = waitingDetail.posts[0];
   await open(waitingThread);
-  await wait(
-    () => articleContains(current, '等待工作区准备'),
-    'online node with an unprepared workspace explains queued Work',
-  );
+  await wait(() => articleContains(current, '等待工作区准备'), 'an unprepared workspace explains queued Work');
   await wait(
     async () => (await read(waitingThread)).workspaces[0]?.state === 'failed',
     'empty Git repository cannot provide a Thread base revision',
@@ -343,24 +345,45 @@ export async function collaborationRegression(browser) {
   assert.equal(settled.posts.filter((item) => item.author.id === failed.work.participantId).length, 0);
   assert.equal(await value('#post-body'), workDraft);
   await layout('stopped-completed-and-failed');
-  await node.stop();
-  const offline = await post(waitingThread, '已有 ready 工作区，等待节点重新连接。', target('helper'));
-  assert.equal((await read(waitingThread)).workspaces[0]?.state, 'ready');
-  await wait(() => articleContains(offline, '等待执行节点连接'), 'ready workspace still explains offline queued Work');
-  await layout('ready-workspace-offline');
-  await evaluate(
-    `Array.from(document.querySelectorAll(${JSON.stringify(article(offline) + ' button')})).find(button => button.textContent === '取消').click()`,
-  );
-  await wait(() => articleContains(offline, '已取消'), 'offline queued Work canceled');
-  assert.equal(await value('#post-body'), workDraft);
-  await node.start();
   record('waiting-reasons-success-failure-cancel-and-stop', {
     workspaceWait: true,
     priorWorkWait: true,
-    offlineReadyWorkspaceWait: true,
     singleCancel: true,
     confirmedStop: true,
     failedReasonRetained: true,
     draftPreserved: true,
   });
+
+  const beforeRestart = await read(thread);
+  const [workspace] = beforeRestart.workspaces;
+  await restart();
+  await command('Page.navigate', { url: base + '/#threads/' + thread.id });
+  await command('Page.reload');
+  await wait(async () => (await heading()) === thread.title, 'persisted Thread opens directly after restart');
+  await rendered(beforeRestart);
+  assert.deepEqual(await read(thread), beforeRestart);
+
+  await choose({ kind: 'participant', id: original.id }, '继续重启前的工作。');
+  const afterRestart = await wait(async () => {
+    const value = await read(thread);
+    return value.posts.length === beforeRestart.posts.length + 1 && value.posts.at(-1).work?.state === 'failed'
+      ? value
+      : undefined;
+  }, 'restarting an in-memory engine reports that its original session cannot be resumed');
+  const attempt = afterRestart.posts.at(-1).work;
+  const restartRun = runs(thread.id).find((run) => run.workId === attempt.id);
+  assert.equal(attempt.sessionId, original.sessionId);
+  assert.equal(restartRun.dispatch.resume.nativeId, originalRun.result.handle.nativeId);
+  assert.deepEqual(afterRestart.participants, beforeRestart.participants);
+  assert.deepEqual(afterRestart.workspaces, [workspace]);
+  await wait(() => articleContains(afterRestart.posts.at(-1), '工作失败'), 'unavailable session is visible');
+
+  // A fresh invitation can use the persisted worktree after the app restarts.
+  await choose(target('helper'), '在保留的工作区中开始新会话。');
+  await wait(async () => {
+    const value = await read(thread);
+    return value.posts.length === afterRestart.posts.length + 2 && value.posts.at(-2).work?.state === 'completed';
+  }, 'new Agent work finishes after restart');
+  assert.deepEqual((await read(thread)).workspaces, [workspace]);
+  record('local-thread-and-workspace-persist-after-restart', { originalSessionIdentityRetained: true });
 }

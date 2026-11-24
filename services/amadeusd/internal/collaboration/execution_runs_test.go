@@ -3,25 +3,20 @@ package collaboration
 import (
 	"context"
 	"encoding/json"
-	"net/http"
 	"strings"
 	"testing"
 	"time"
 
 	p "github.com/Cosss7/amadeus/packages/protocol"
 	"github.com/Cosss7/amadeus/services/amadeusd/internal/collaboration/project"
-	"github.com/coder/websocket"
 )
 
 func TestExecutionConnectionPublishesOnceAndAdvancesFIFOAfterStop(t *testing.T) {
-	store, server, user := testAPI(t)
+	api, server := testExecutionAPI(t)
+	store, user := api.projects, api.local
 	ctx, cancel := context.WithTimeout(project.WithUser(context.Background(), user), 8*time.Second)
 	defer cancel()
-	token := strings.Repeat("t", 32)
-	if err := store.EnrollNode(ctx, "node", "Local", token); err != nil {
-		t.Fatal(err)
-	}
-	configuration, err := store.CreateAgent(ctx, project.AgentInput{Name: "helper", EngineID: "fake", Model: "test/slow", NodeID: "node"})
+	configuration, err := store.CreateAgent(ctx, project.AgentInput{Name: "helper", EngineID: "fake", Model: "test/slow", NodeID: LocalNodeID})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -42,38 +37,18 @@ func TestExecutionConnectionPublishesOnceAndAdvancesFIFOAfterStop(t *testing.T) 
 	if _, err := store.CreatePost(ctx, thread.Thread.ID, project.CreatePostInput{ClientID: "background", Body: "排队期间补充背景"}); err != nil {
 		t.Fatal(err)
 	}
-	conn, _, err := websocket.Dial(ctx, strings.Replace(server.URL, "http", "ws", 1)+"/ws/amadeusd", &websocket.DialOptions{HTTPHeader: http.Header{"Authorization": {"Bearer " + token}, "X-Amadeus-Node": {"node"}}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { conn.CloseNow() })
-	write := func(id string, message p.Message) {
-		t.Helper()
-		data, err := p.Encode(id, message)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := conn.Write(ctx, websocket.MessageText, data); err != nil {
-			t.Fatal(err)
-		}
-	}
+	registration := p.Register{NodeID: LocalNodeID, Name: "Local", Version: "test", MaxConcurrent: 1, Engines: []p.EngineRegistration{{ID: "fake", Available: true, Capabilities: p.Capabilities{Resume: true, Interrupt: p.InterruptTurn}}}}
+	wire := connectExecution(t, ctx, api, registration)
+	write := wire.send
 	read := func() p.Message {
 		t.Helper()
 		for {
-			_, data, err := conn.Read(ctx)
-			if err != nil {
-				t.Fatal(err)
-			}
-			frame, err := p.Decode(data)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if _, query := frame.Message.(*p.ReconcileRequest); !query {
-				return frame.Message
+			message := wire.read()
+			if _, query := message.(*p.ReconcileRequest); !query {
+				return message
 			}
 		}
 	}
-	write("register", p.Register{NodeID: "node", Name: "Local", Version: "test", MaxConcurrent: 1, Engines: []p.EngineRegistration{{ID: "fake", Available: true, Capabilities: p.Capabilities{Resume: true, Interrupt: p.InterruptTurn}}}})
 	dispatch, ok := read().(*p.Dispatch)
 	if !ok || dispatch.Execution.AgentID != thread.Participants[0].ID || dispatch.Execution.SessionID != thread.Participants[0].SessionID || dispatch.Config.Model != configuration.Model || dispatch.Workspace == nil || dispatch.Workspace.ID != thread.Workspaces[0].ID || !strings.Contains(dispatch.Input, "排队期间补充背景") {
 		t.Fatal("incorrect dispatch", dispatch)

@@ -28,7 +28,7 @@ func ensureTestNode(t *testing.T, s *Service, id string) {
 	if err := requireOwnedNode(ctx, s.db, testUser.ID, id); err == nil {
 		return
 	}
-	if err := s.EnrollNode(ctx, id, id, strings.Repeat("x", 32)); err != nil {
+	if _, err := s.db.ExecContext(ctx, "insert into node_identity(id,name,owner_id) values(?,?,?)", id, id, testUser.ID); err != nil {
 		t.Fatal(err)
 	}
 }

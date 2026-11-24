@@ -60,20 +60,9 @@ type ProjectLocation struct {
 	Failure      *p.Failure `json:"failure,omitempty"`
 }
 
-type ProjectMember struct {
-	User
-	Login string `json:"login"`
-}
-
 type NodeIdentity struct {
 	ID   string
 	Name string
-}
-
-type NodeCredentials struct {
-	NodeID string `json:"nodeId"`
-	Name   string `json:"name"`
-	Token  string `json:"token"`
 }
 
 type Author struct {
@@ -141,7 +130,6 @@ type Work struct {
 	PendingFeedbackFor string     `json:"pendingFeedbackFor,omitempty"`
 	StopID             string     `json:"stopId,omitempty"`
 	CanStop            bool       `json:"canStop,omitempty"`
-	AccessRevoked      bool       `json:"accessRevoked,omitempty"`
 }
 
 type Run struct {

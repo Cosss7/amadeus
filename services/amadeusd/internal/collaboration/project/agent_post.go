@@ -157,12 +157,7 @@ func (s *Service) AcceptPostRequest(ctx context.Context, nodeID, messageID strin
 			return err
 		}
 		clientID := fmt.Sprintf("active:%x", sha256.Sum256(identity))
-		var post Post
-		if work.AccessRevoked {
-			err = problem("forbidden", "项目成员权限已撤销")
-		} else {
-			post, err = publishRunPost(ctx, tx, run, Author{Kind: "agent", ID: participant.ID, Name: participant.Name}, work.InitiatorID, clientID, request.Body)
-		}
+		post, err := publishRunPost(ctx, tx, run, Author{Kind: "agent", ID: participant.ID, Name: participant.Name}, work.InitiatorID, clientID, request.Body)
 		if err != nil {
 			var business *Error
 			if !errors.As(err, &business) || business.Code != "invalid_argument" && business.Code != "conflict" && business.Code != "forbidden" {

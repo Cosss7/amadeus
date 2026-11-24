@@ -3,9 +3,8 @@ import { randomUUID } from 'node:crypto';
 import { existsSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
-import type { FixtureNode } from '../../scripts/session-fixture.ts';
 import { initializeRepository } from './git.ts';
-import { fixture, freePort, json, stop, waitFor, waitForControl, type RunningProcess } from './helpers.ts';
+import { fixture, freePort, json, waitFor, waitForApp, type RunningProcess } from './helpers.ts';
 
 interface State {
   defaultNodeId: string;
@@ -26,7 +25,7 @@ async function stopLauncher(env: ReturnType<typeof fixture>, owner: RunningProce
   }
 }
 
-test('统一启动后由节点校验项目目录，不改部署配置和 Agent 注册，重启后保持绑定', async (t) => {
+test('直接启动本地项目，保持配置只读并在重启后恢复项目和 Agent 注册', async (t) => {
   const env = fixture(t, 'startup');
   const port = await freePort();
   const base = `http://127.0.0.1:${port}`;
@@ -35,26 +34,23 @@ test('统一启动后由节点校验项目目录，不改部署配置和 Agent �
   const root = path.join(env.directory, 'allowed');
   const repository = path.join(root, 'repository');
   initializeRepository(repository);
-  const config = (root: string, node?: FixtureNode) => `# Deployment settings remain under operator control.
-controlPlane:
-  addr: 127.0.0.1:${port}
-  database: "control data.db"
-node:
+  const config = (roots: string[]) => `# Local settings remain under operator control.
+addr: 127.0.0.1:${port}
+database: "project data.db"
+execution:
   database: "node data.db"
-  roots:
-    - ${JSON.stringify(root)}
-${node ? `  nodeId: ${JSON.stringify(node.nodeId)}\n  name: ${JSON.stringify(node.name)}\n  token: ${JSON.stringify(node.token)}\n` : ''}`;
-  const unconfigured = config(root);
-  writeFileSync(configPath, unconfigured, { mode: 0o600 });
+  roots: ${JSON.stringify(roots)}
+`;
+  const originalConfig = config([root]);
+  writeFileSync(configPath, originalConfig, { mode: 0o600 });
   const start = () =>
     env.launch(process.execPath, ['apps/cli/src/main.ts', 'up', '--config', configPath, '--engine', 'fake'], {
-      env: { ...process.env, AMADEUS_CONTROL_DB: undefined },
+      env: { ...process.env, AMADEUS_ADDR: undefined, AMADEUS_DB: undefined, AMADEUS_EXECUTION_DB: undefined },
     });
   let child = start();
   const stopCli = () => stopLauncher(env, child, port);
   const ready = async () => {
-    await waitForControl(base, child);
-    await env.signIn(base, path.join(env.directory, 'control data.db'));
+    await waitForApp(base, child);
     return waitFor(async () => {
       if (child.failure()) throw child.failure();
       if (child.child.exitCode !== null) throw new Error(child.log());
@@ -67,23 +63,12 @@ ${node ? `  nodeId: ${JSON.stringify(node.nodeId)}\n  name: ${JSON.stringify(nod
     }, 'CLI readiness');
   };
   try {
-    await waitForControl(base, child);
-    await env.signIn(base, path.join(env.directory, 'control data.db'));
-    const unconfiguredState = await json<State>(base, '/api/state');
-    assert.deepEqual(unconfiguredState.nodes, []);
-    assert.equal(unconfiguredState.defaultNodeId, '');
-    assert.equal(existsSync(nodeDatabase), false);
-    assert.equal(readFileSync(configPath, 'utf8'), unconfigured);
-    const credentials = await json<FixtureNode>(base, '/api/nodes', { name: '本机执行节点' });
-    const { nodeId } = credentials;
-    await stopCli();
-    const originalConfig = config(root, credentials);
-    writeFileSync(configPath, originalConfig);
-    child = start();
     const initial = await ready();
+    const nodeId = initial.defaultNodeId;
+    assert.ok(nodeId);
+    assert.ok(existsSync(nodeDatabase));
     assert.deepEqual(initial.projects, []);
     assert.deepEqual(await json(base, '/api/agents'), []);
-    assert.equal(initial.defaultNodeId, nodeId);
     assert.equal(readFileSync(configPath, 'utf8'), originalConfig);
     await json(base, '/api/agents', {
       name: 'dsh',
@@ -101,7 +86,7 @@ ${node ? `  nodeId: ${JSON.stringify(node.nodeId)}\n  name: ${JSON.stringify(nod
     });
     const registered = await json(base, '/api/agents');
     const stateOf = (project: { id: string }) =>
-      json<Array<{ nodeId: string; state: string; resolvedPath?: string }>>(
+      json<Array<{ nodeId: string; state: string; commandId: string; resolvedPath?: string }>>(
         base,
         `/api/projects/${project.id}/locations`,
       );
@@ -117,43 +102,52 @@ ${node ? `  nodeId: ${JSON.stringify(node.nodeId)}\n  name: ${JSON.stringify(nod
     const prepared = await settled(created, 'ready');
     assert.equal(prepared.nodeId, nodeId);
     assert.equal(prepared.resolvedPath, repository);
+    const outsideDirectory = path.join(env.directory, 'later authorized');
+    initializeRepository(outsideDirectory);
     const outside = await json<{ id: string }>(base, '/api/projects', {
       name: 'roots 外的项目',
-      location: { nodeId, path: env.directory },
-    });
-    const remoteNode = await json<FixtureNode>(base, '/api/nodes', { name: '离线执行节点' });
-    const remote = await json<{ id: string }>(base, '/api/projects', {
-      name: '其他节点的项目',
-      location: { nodeId: remoteNode.nodeId, path: repository, useExistingRepository: true },
+      location: { nodeId, path: outsideDirectory, useExistingRepository: true },
     });
     const redirectedPath = path.join(root, 'outside-link');
     symlinkSync(env.directory, redirectedPath, 'junction');
     const redirected = await json<{ id: string }>(base, '/api/projects', {
       name: '链接指向 roots 外的项目',
-      location: { nodeId, path: redirectedPath },
+      location: { nodeId, path: redirectedPath, useExistingRepository: true },
     });
     const second = await json<{ id: string }>(base, '/api/projects', {
       name: '第二个本机项目',
-      location: { nodeId },
+      location: { nodeId, path: root, useExistingRepository: true },
     });
     await Promise.all([settled(outside, 'failed'), settled(redirected, 'failed'), settled(second, 'ready')]);
-    assert.equal((await stateOf(remote))[0]?.state, 'queued');
     assert.equal(readFileSync(configPath, 'utf8'), originalConfig);
     assert.deepEqual(await json(base, '/api/agents'), registered);
+
+    const updatedConfig = config([root, outsideDirectory]);
+    writeFileSync(configPath, updatedConfig);
+    let retried = '';
+    await waitFor(async () => {
+      const [location] = await stateOf(outside);
+      if (location?.state === 'ready') return true;
+      if (location?.state === 'failed' && location.commandId !== retried) {
+        retried = location.commandId;
+        await json(base, `/api/projects/${outside.id}/locations/${nodeId}/retry`, { commandId: retried });
+      }
+      return undefined;
+    }, 'restart-free authorization of an existing project directory');
     await stopCli();
     assert.equal(child.child.exitCode, 0, child.log());
-    assert.equal(readFileSync(configPath, 'utf8'), originalConfig);
+    assert.equal(readFileSync(configPath, 'utf8'), updatedConfig);
     child = start();
     const restored = await ready();
-    assert.equal(restored.defaultNodeId, '');
+    assert.equal(restored.defaultNodeId, nodeId);
     assert.ok(restored.nodes.some((node) => node.id === nodeId && node.ready));
     assert.deepEqual(await json(base, '/api/agents'), registered);
     assert.deepEqual(await settled(created, 'ready'), prepared);
     assert.deepEqual(
       restored.projects.map((project) => project.id).sort(),
-      [created.id, outside.id, remote.id, redirected.id, second.id].sort(),
+      [created.id, outside.id, redirected.id, second.id].sort(),
     );
-    assert.equal(readFileSync(configPath, 'utf8'), originalConfig);
+    assert.equal(readFileSync(configPath, 'utf8'), updatedConfig);
   } finally {
     await stopCli();
   }
@@ -195,21 +189,10 @@ for await (const line of createInterface({ input: process.stdin })) {
 `;
   writeFileSync(firstBin, stub);
   writeFileSync(overrideBin, stub);
-  const registration = await env.startControl(await freePort());
-  let node: FixtureNode;
-  try {
-    node = await json<FixtureNode>(registration.base, '/api/nodes', { name: 'dsh fixture' });
-  } finally {
-    await stop(registration);
-  }
   const configuration = `# dsh command arguments stay separate.
-controlPlane:
-  addr: 127.0.0.1:${port}
-  database: control.db
-node:
-  nodeId: ${JSON.stringify(node.nodeId)}
-  name: ${JSON.stringify(node.name)}
-  token: ${JSON.stringify(node.token)}
+addr: 127.0.0.1:${port}
+database: projects.db
+execution:
   database: node.db
   roots: [${JSON.stringify(repository)}]
   dsh:
@@ -225,14 +208,19 @@ node:
       process.execPath,
       ['apps/cli/src/main.ts', 'up', '--config', configPath, '--engine', engine],
       {
-        env: { ...process.env, AMADEUS_CONTROL_DB: undefined, ...overlay },
+        env: {
+          ...process.env,
+          AMADEUS_ADDR: undefined,
+          AMADEUS_DB: undefined,
+          AMADEUS_EXECUTION_DB: undefined,
+          ...overlay,
+        },
       },
     );
     t.after(async () => {
       await stopLauncher(env, child, port);
     });
-    await waitForControl(base, child);
-    await env.signIn(base, path.join(env.directory, 'control.db'));
+    await waitForApp(base, child);
     await waitFor(
       async () => {
         if (child.failure()) throw child.failure();
@@ -249,15 +237,16 @@ node:
     return child;
   };
   const first = await start('dsh', { AMADEUS_DSH_PROFILE: 'env-profile' });
+  const { defaultNodeId: nodeId } = await json<State>(base, '/api/state');
   const project = await json<{ id: string }>(base, '/api/projects', {
     name: 'dsh fixture',
-    location: { nodeId: node.nodeId, path: repository, useExistingRepository: true },
+    location: { nodeId, path: repository, useExistingRepository: true },
   });
   const run = async (agent: string, model?: string) => {
     const registration = await json<{ id: string }>(base, '/api/agents', {
       name: agent,
       engineId: 'dsh',
-      nodeId: node.nodeId,
+      nodeId,
       ...(model ? { model } : {}),
     });
     const thread = await json<{ thread: { id: string } }>(base, '/api/threads', {

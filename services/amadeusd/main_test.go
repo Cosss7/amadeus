@@ -9,7 +9,6 @@ import (
 	"testing"
 	"time"
 
-	p "github.com/Cosss7/amadeus/packages/protocol"
 	"github.com/Cosss7/amadeus/packages/startup"
 	"github.com/Cosss7/amadeus/services/amadeusd/internal/engine"
 	"github.com/Cosss7/amadeus/services/amadeusd/internal/engine/dsh"
@@ -23,7 +22,7 @@ func TestStandaloneAuthorizationReloadAppliesRootsAlongsideStartupChanges(t *tes
 	settings := filepath.Join(directory, "config.yaml")
 	write := func(root, name string) {
 		t.Helper()
-		data := fmt.Sprintf("node:\n  name: %q\n  roots: [%q]\n", name, filepath.ToSlash(root))
+		data := fmt.Sprintf("database: %q\nexecution:\n  roots: [%q]\n", name, filepath.ToSlash(root))
 		if err := os.WriteFile(settings, []byte(data), 0600); err != nil {
 			t.Fatal(err)
 		}
@@ -42,10 +41,7 @@ func TestStandaloneAuthorizationReloadAppliesRootsAlongsideStartupChanges(t *tes
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 	updates := make(chan []string, 1)
-	go watchAuthorization(ctx, options, initial.Node, func(roots []string, _ []p.ProjectAuthorization) error {
-		updates <- roots
-		return nil
-	})
+	go watchAuthorization(ctx, options, initial.Execution.Roots, updates)
 	select {
 	case roots := <-updates:
 		if len(roots) != 1 || filepath.Clean(roots[0]) != narrowed {

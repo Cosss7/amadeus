@@ -3,10 +3,9 @@ import { spawnSync } from 'node:child_process';
 import path from 'node:path';
 import { test } from 'node:test';
 import { stopInstance } from '../../apps/cli/src/instance-control.ts';
-import { fixture, freePort, ROOT } from './helpers.ts';
+import { freePort, ROOT } from './helpers.ts';
 
-test('一条命令演示同注册独立邀请、接续、交接、主动发帖提问与单项取消停止', async (t) => {
-  const env = fixture(t, 'demo');
+test('一条命令演示同注册独立邀请、接续、交接、主动发帖提问与单项取消停止', async () => {
   const port = await freePort();
   const started = Date.now();
   const result = spawnSync(process.execPath, ['apps/cli/src/demo.ts'], {
@@ -15,7 +14,6 @@ test('一条命令演示同注册独立邀请、接续、交接、主动发帖�
     env: {
       ...process.env,
       AMADEUS_PORT: String(port),
-      AMADEUS_CONTROL_DB: path.join(env.directory, 'control.db'),
     },
     encoding: 'utf8',
     timeout: 35000,
@@ -79,8 +77,7 @@ test('一条命令演示同注册独立邀请、接续、交接、主动发帖�
   );
   assert.ok(
     output.thread.posts.every(
-      (post: { author: { kind: string; name: string } }) =>
-        post.author.kind === 'user' && post.author.name === '演示用户',
+      (post: { author: { kind: string; name: string } }) => post.author.kind === 'user' && post.author.name === '你',
     ),
   );
   assert.equal(output.thread.posts[0].work, undefined);

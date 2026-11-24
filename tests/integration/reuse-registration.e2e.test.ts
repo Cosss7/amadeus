@@ -10,16 +10,16 @@ import { json } from './helpers.ts';
 test('同一注册配置跨两个项目执行，同项目再次邀请仍共享工作区但保持独立原生会话', async (t) => {
   const env = await executionFixture(t, 'reuse-registration');
   const registered = await env.agent('shared', 'shared-registration-model');
-  const registrations = await json<unknown[]>(env.control.base, '/api/agents');
+  const registrations = await json<unknown[]>(env.app.base, '/api/agents');
   const otherRepository = path.join(env.directory, 'other-repository');
   const otherHead = initializeRepository(otherRepository);
-  const otherProject = await json<{ id: string }>(env.control.base, '/api/projects', {
+  const otherProject = await json<{ id: string }>(env.app.base, '/api/projects', {
     name: '第二个执行项目',
     location: { nodeId: env.nodeId, path: otherRepository, useExistingRepository: true },
   });
   const first = await env.createThread('第一项目使用共享注册', '@shared 在第一个项目工作。', env.invite('shared'));
   const firstWork = work(first.posts[0]!);
-  const node = await env.startNode();
+  const node = env.app;
   const firstRun = await env.waitRun(
     firstWork.id,
     (run) => run.state === 'completed' && !run.nodeHeld && !run.threadHeld,
@@ -29,7 +29,7 @@ test('同一注册配置跨两个项目执行，同项目再次邀请仍共享�
   const retained = path.join(firstDirectory, 'first-project-work.txt');
   writeFileSync(retained, 'keep changes in the first project Thread\n');
 
-  const other = await json<Detail>(env.control.base, '/api/threads', {
+  const other = await json<Detail>(env.app.base, '/api/threads', {
     clientId: randomUUID(),
     title: '第二项目复用同一注册',
     projectId: otherProject.id,
@@ -99,5 +99,5 @@ test('同一注册配置跨两个项目执行，同项目再次邀请仍共享�
   }
   assert.equal(env.commands().length, 3);
   assert.ok(env.sessions().every((session) => session.registeredAgentId === registered.id));
-  assert.deepEqual(await json(env.control.base, '/api/agents'), registrations);
+  assert.deepEqual(await json(env.app.base, '/api/agents'), registrations);
 });

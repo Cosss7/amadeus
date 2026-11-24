@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import type { AgentView, EngineView, NodeView, ProjectView, SessionView, StateView, WorkspaceAPI } from './api.ts';
-import { NodeOptions, NodeSettings, type NodeConfiguration } from './Nodes.tsx';
+import type { AgentView, EngineView, ProjectView, StateView, WorkspaceAPI } from './api.ts';
 import { ProjectForm, Projects } from './Projects.tsx';
 import { ThreadPages } from './Threads.tsx';
 import { currentRoute, type Route } from './thread-route.ts';
@@ -13,12 +12,10 @@ interface Directory {
 
 const errorMessage = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
-function Environment({ node, engineId }: { node: NodeView | undefined; engineId: string }) {
-  const engine = node?.engines.find((item) => item.id === engineId);
-  const available = node?.ready && engine?.available;
+function EngineStatus({ engine }: { engine: EngineView | undefined }) {
   return (
-    <span className={`status ${available ? 'available' : ''}`}>
-      {available ? '可用' : !node?.online ? '节点离线' : engine?.diagnostic || '引擎不可用'}
+    <span className={`status ${engine?.available ? 'available' : ''}`}>
+      {engine?.available ? '可用' : engine?.reason || '引擎不可用'}
     </span>
   );
 }
@@ -26,17 +23,16 @@ function Environment({ node, engineId }: { node: NodeView | undefined; engineId:
 function AgentForm({
   api,
   engines,
-  nodes,
+  nodeId,
   onCreated,
 }: {
   api: WorkspaceAPI;
   engines: EngineView[];
-  nodes: NodeView[];
+  nodeId: string;
   onCreated: (agent: AgentView) => void;
 }) {
   const initialEngine = engines.find((engine) => engine.id === 'dsh') ?? engines[0];
   const [engineId, setEngineId] = useState(initialEngine?.id ?? '');
-  const [nodeId, setNodeId] = useState('');
   const [name, setName] = useState(initialEngine?.defaultName ?? '');
   const [model, setModel] = useState('');
   const [reasoningEffort, setReasoningEffort] = useState('');
@@ -46,11 +42,10 @@ function AgentForm({
   const [notice, setNotice] = useState('');
   const submitting = useRef(false);
   const engine = engines.find((item) => item.id === engineId);
-  const selectedNode = nodes.find((item) => item.id === nodeId) ?? (nodes.length === 1 ? nodes[0] : undefined);
 
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (submitting.current || !selectedNode) return;
+    if (submitting.current || !nodeId) return;
     submitting.current = true;
     setSaving(true);
     setError('');
@@ -68,7 +63,7 @@ function AgentForm({
       const agent = await api.createAgent({
         name: name.trim(),
         engineId,
-        nodeId: selectedNode.id,
+        nodeId,
         ...(model.trim() ? { model: model.trim() } : {}),
         ...(Object.keys(options).length ? { options } : {}),
       });
@@ -90,23 +85,6 @@ function AgentForm({
     <form className="create-form" onSubmit={(event) => void submit(event)}>
       <h2>注册 Agent</h2>
       <fieldset disabled={saving}>
-        <label htmlFor="agent-node">节点</label>
-        <select
-          id="agent-node"
-          name="nodeId"
-          value={selectedNode?.id ?? ''}
-          required
-          disabled={nodes.length === 0}
-          onChange={(event) => setNodeId(event.target.value)}
-        >
-          {nodes.length !== 1 && <option value="">选择节点</option>}
-          <NodeOptions nodes={nodes} />
-        </select>
-        {nodes.length === 0 && (
-          <a className="field-status" href="#nodes">
-            先注册节点
-          </a>
-        )}
         <label htmlFor="agent-engine">引擎</label>
         <select
           id="agent-engine"
@@ -130,9 +108,9 @@ function AgentForm({
             </option>
           ))}
         </select>
-        {selectedNode && (
+        {engine && (
           <div className="field-status">
-            <Environment node={selectedNode} engineId={engineId} />
+            <EngineStatus engine={engine} />
           </div>
         )}
         <label htmlFor="agent-name">注册名</label>
@@ -181,7 +159,7 @@ function AgentForm({
             </>
           )}
         </details>
-        <button className="primary" type="submit" disabled={nodes.length === 0}>
+        <button className="primary" type="submit" disabled={!nodeId || !engine}>
           {saving ? '保存中…' : '注册 Agent'}
         </button>
       </fieldset>
@@ -199,7 +177,7 @@ function AgentForm({
   );
 }
 
-function Agents({ agents, nodes }: { agents: AgentView[]; nodes: NodeView[] }) {
+function Agents({ agents, engines }: { agents: AgentView[]; engines: EngineView[] }) {
   if (!agents.length) return <p className="empty">还没有注册 Agent</p>;
   return (
     <div className="table-scroll">
@@ -209,12 +187,12 @@ function Agents({ agents, nodes }: { agents: AgentView[]; nodes: NodeView[] }) {
             <th>注册名</th>
             <th>引擎</th>
             <th>配置</th>
-            <th>执行环境</th>
+            <th>状态</th>
           </tr>
         </thead>
         <tbody>
           {agents.map((agent) => {
-            const node = nodes.find((item) => item.id === agent.nodeId);
+            const engine = engines.find((item) => item.id === agent.engineId);
             return (
               <tr key={agent.id}>
                 <td className="name-cell">{agent.name}</td>
@@ -228,10 +206,7 @@ function Agents({ agents, nodes }: { agents: AgentView[]; nodes: NodeView[] }) {
                   ))}
                 </td>
                 <td>
-                  <span>{node?.name ?? agent.nodeId}</span>
-                  <div>
-                    <Environment node={node} engineId={agent.engineId} />
-                  </div>
+                  <EngineStatus engine={engine} />
                 </td>
               </tr>
             );
@@ -242,22 +217,9 @@ function Agents({ agents, nodes }: { agents: AgentView[]; nodes: NodeView[] }) {
   );
 }
 
-export function App({
-  api,
-  account,
-  logout,
-  signingOut,
-  logoutError,
-}: {
-  api: WorkspaceAPI;
-  account: SessionView;
-  logout: () => void;
-  signingOut: boolean;
-  logoutError: string;
-}) {
+export function App({ api }: { api: WorkspaceAPI }) {
   const [route, setRoute] = useState<Route>(currentRoute);
   const [directory, setDirectory] = useState<Directory | null>(null);
-  const [nodeConfiguration, setNodeConfiguration] = useState<NodeConfiguration | null>(null);
   const [connectionError, setConnectionError] = useState('');
   const revision = useRef(0);
 
@@ -266,10 +228,6 @@ export function App({
     window.addEventListener('hashchange', changePage);
     return () => window.removeEventListener('hashchange', changePage);
   }, []);
-
-  useEffect(() => {
-    if (nodeConfiguration) return () => URL.revokeObjectURL(nodeConfiguration.href);
-  }, [nodeConfiguration]);
 
   useEffect(() => {
     let active = true;
@@ -328,18 +286,6 @@ export function App({
         },
     );
   };
-  const nodeRegistered = (node: NodeView, configuration: NodeConfiguration) => {
-    revision.current++;
-    setNodeConfiguration(configuration);
-    setDirectory(
-      (current) =>
-        current && {
-          ...current,
-          state: { ...current.state, nodes: [...current.state.nodes.filter((item) => item.id !== node.id), node] },
-        },
-    );
-  };
-
   const settingsPage = route.kind === 'projects' || route.kind === 'agents' ? route.kind : null;
   const threadSection = route.kind === 'threads' || route.kind === 'newThread' || route.kind === 'thread';
 
@@ -359,28 +305,9 @@ export function App({
           <a href="#agents" aria-current={settingsPage === 'agents' ? 'page' : undefined}>
             Agent
           </a>
-          <a href="#nodes" aria-current={route.kind === 'nodes' ? 'page' : undefined}>
-            节点
-          </a>
         </nav>
-        <div className="account-controls">
-          <span className={`connection ${connectionError ? 'error' : ''}`}>
-            {connectionError ? '连接中断' : directory ? '已连接' : '连接中…'}
-          </span>
-          <span id="account-display-name" className="account-name">
-            {account.displayName}
-          </span>
-          <button id="logout-button" type="button" disabled={signingOut} onClick={logout}>
-            {signingOut ? '退出中…' : '退出'}
-          </button>
-        </div>
       </header>
       <main>
-        {logoutError && (
-          <p className="error connection-error" role="alert">
-            {logoutError}
-          </p>
-        )}
         {connectionError && (
           <p className="error connection-error" role="alert">
             {connectionError}
@@ -388,33 +315,14 @@ export function App({
         )}
         <ThreadPages
           api={api}
-          userId={account.userId}
           route={route}
           projects={directory?.state.projects ?? []}
           agents={directory?.agents ?? []}
-          nodes={directory?.state.nodes ?? null}
         />
-        {route.kind === 'nodes' && (
-          <>
-            <h1>节点</h1>
-            {directory ? (
-              <NodeSettings
-                api={api}
-                nodes={directory.state.nodes}
-                download={nodeConfiguration}
-                onRegistered={nodeRegistered}
-              />
-            ) : (
-              <p className="empty" role="status">
-                正在读取节点…
-              </p>
-            )}
-          </>
-        )}
         {settingsPage && (
           <>
             <h1>{settingsPage === 'projects' ? '项目' : 'Agent'}</h1>
-            {!directory ? (
+            {!directory?.state.defaultNodeId ? (
               <p className="empty" role="status">
                 正在读取配置…
               </p>
@@ -422,18 +330,18 @@ export function App({
               <div className="workspace">
                 <section className="collection" aria-label={settingsPage === 'projects' ? '项目列表' : '已注册 Agent'}>
                   {settingsPage === 'projects' ? (
-                    <Projects api={api} state={directory.state} userId={account.userId} />
+                    <Projects api={api} state={directory.state} />
                   ) : (
-                    <Agents agents={directory.agents} nodes={directory.state.nodes} />
+                    <Agents agents={directory.agents} engines={directory.engines} />
                   )}
                 </section>
                 {settingsPage === 'projects' ? (
-                  <ProjectForm api={api} state={directory.state} onCreated={projectCreated} />
+                  <ProjectForm api={api} nodeId={directory.state.defaultNodeId} onCreated={projectCreated} />
                 ) : (
                   <AgentForm
                     api={api}
                     engines={directory.engines}
-                    nodes={directory.state.nodes}
+                    nodeId={directory.state.defaultNodeId}
                     onCreated={agentCreated}
                   />
                 )}

@@ -157,7 +157,7 @@ vite.config.ts.timestamp-*
 # 构建产物
 .build/
 apps/web/dist/
-services/amadeusd/cmd/control-plane/web/
+services/amadeusd/web/
 .amadeus/
 
 # 本地临时文件

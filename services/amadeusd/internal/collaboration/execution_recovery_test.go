@@ -2,23 +2,24 @@ package collaboration
 
 import (
 	"context"
+	"errors"
 	"fmt"
-	"net/http"
-	"strings"
+	"io"
+	"net/http/httptest"
 	"testing"
+	"testing/fstest"
 	"time"
 
 	p "github.com/Cosss7/amadeus/packages/protocol"
 	"github.com/Cosss7/amadeus/services/amadeusd/internal/collaboration/project"
-	"github.com/coder/websocket"
 )
 
 func TestSlowReconciliationKeepsOutstandingRequestsUntilAnswered(t *testing.T) {
-	peer := &executionPeer{registration: p.Register{NodeID: "node"}, reconciliations: map[string]uint64{}, reconcileNext: 8}
+	peer := &executionPeer{registration: p.Register{NodeID: LocalNodeID}, reconciliations: map[string]uint64{}, reconcileNext: 8}
 	for index := uint64(1); index <= 8; index++ {
 		peer.reconciliations[fmt.Sprintf("request-%d", index)] = index
 	}
-	run := project.Run{Sent: true, NodeHeld: true, NeedsReconcile: true, Dispatch: p.Dispatch{Execution: p.Execution{NodeID: "node"}}}
+	run := project.Run{Sent: true, NodeHeld: true, NeedsReconcile: true, Dispatch: p.Dispatch{Execution: p.Execution{NodeID: LocalNodeID}}}
 	// The node has not answered any of these requests yet. No ninth request
 	// should be sent, and its oldest pending response must remain usable.
 	if err := (&API{}).reconcileRuns(context.Background(), peer, []project.Run{run}); err != nil {
@@ -32,8 +33,58 @@ func TestSlowReconciliationKeepsOutstandingRequestsUntilAnswered(t *testing.T) {
 type recoveryWire struct {
 	t       *testing.T
 	ctx     context.Context
-	conn    *websocket.Conn
+	link    *p.LocalLink
+	done    chan struct{}
+	err     error
 	queries []*p.ReconcileRequest
+}
+
+func testExecutionAPI(t *testing.T) (*API, *httptest.Server) {
+	t.Helper()
+	api, err := OpenLocal(t.Context(), ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { api.Close() })
+	server := httptest.NewServer(api.Handler(fstest.MapFS{"index.html": {Data: []byte("test")}}))
+	t.Cleanup(server.Close)
+	return api, server
+}
+
+func connectExecution(t *testing.T, ctx context.Context, api *API, registration p.Register) *recoveryWire {
+	t.Helper()
+	executor, scheduler := p.NewLocalLink()
+	wire := &recoveryWire{t: t, ctx: ctx, link: executor, done: make(chan struct{})}
+	go func() {
+		defer close(wire.done)
+		defer scheduler.Close()
+		wire.err = api.RunLocal(ctx, ctx, LocalNodeID, scheduler)
+	}()
+	t.Cleanup(wire.close)
+	wire.send("register", registration)
+	return wire
+}
+
+func (wire *recoveryWire) close() {
+	wire.link.Close()
+	<-wire.done
+}
+
+func (wire *recoveryWire) expectRejection() {
+	wire.t.Helper()
+	for {
+		if _, err := wire.link.Read(wire.ctx); err != nil {
+			if !errors.Is(err, io.EOF) {
+				wire.t.Fatal("execution link did not reject the frame", err)
+			}
+			break
+		}
+	}
+	<-wire.done
+	var rejection executionPolicyError
+	if !errors.As(wire.err, &rejection) {
+		wire.t.Fatal("execution link did not report a policy violation", wire.err)
+	}
 }
 
 func (wire *recoveryWire) send(id string, message p.Message) {
@@ -42,14 +93,19 @@ func (wire *recoveryWire) send(id string, message p.Message) {
 	if err != nil {
 		wire.t.Fatal(err)
 	}
-	if err := wire.conn.Write(wire.ctx, websocket.MessageText, data); err != nil {
+	if err := wire.link.Write(wire.ctx, data); err != nil {
 		wire.t.Fatal(err)
 	}
 }
 
 func (wire *recoveryWire) read() p.Message {
 	wire.t.Helper()
-	_, data, err := wire.conn.Read(wire.ctx)
+	return wire.readFrame().Message
+}
+
+func (wire *recoveryWire) readFrame() p.Frame {
+	wire.t.Helper()
+	data, err := wire.link.Read(wire.ctx)
 	if err != nil {
 		wire.t.Fatal(err)
 	}
@@ -57,7 +113,7 @@ func (wire *recoveryWire) read() p.Message {
 	if err != nil {
 		wire.t.Fatal(err)
 	}
-	return frame.Message
+	return frame
 }
 
 func (wire *recoveryWire) ack(id string) {
@@ -93,18 +149,15 @@ func (wire *recoveryWire) query() *p.ReconcileRequest {
 }
 
 func TestConnectionRecoveryRejectsStaleSnapshotsAndReplaysCommittedResults(t *testing.T) {
-	store, server, user := testAPI(t)
+	api, _ := testExecutionAPI(t)
+	store, user := api.projects, api.local
 	ctx, cancel := context.WithTimeout(project.WithUser(context.Background(), user), 12*time.Second)
 	defer cancel()
-	token := strings.Repeat("t", 32)
-	if err := store.EnrollNode(ctx, "node", "Local", token); err != nil {
-		t.Fatal(err)
-	}
 	created, err := store.CreateProject(ctx, project.ProjectInput{Name: "A"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	helper, err := store.CreateAgent(ctx, project.AgentInput{Name: "helper", EngineID: "fake", NodeID: "node"})
+	helper, err := store.CreateAgent(ctx, project.AgentInput{Name: "helper", EngineID: "fake", NodeID: LocalNodeID})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -113,17 +166,9 @@ func TestConnectionRecoveryRejectsStaleSnapshotsAndReplaysCommittedResults(t *te
 		t.Fatal(err)
 	}
 	prepareThreadFixture(t, ctx, store, thread, "/repo/.amadeus/worktree")
-	registration := p.Register{NodeID: "node", Name: "Local", Version: "test", MaxConcurrent: 1, Engines: []p.EngineRegistration{{ID: "fake", Available: true, Capabilities: p.Capabilities{Resume: true, Interrupt: p.InterruptTurn}}}}
+	registration := p.Register{NodeID: LocalNodeID, Name: "Local", Version: "test", MaxConcurrent: 1, Engines: []p.EngineRegistration{{ID: "fake", Available: true, Capabilities: p.Capabilities{Resume: true, Interrupt: p.InterruptTurn}}}}
 	connect := func() *recoveryWire {
-		t.Helper()
-		conn, _, err := websocket.Dial(ctx, strings.Replace(server.URL, "http", "ws", 1)+"/ws/amadeusd", &websocket.DialOptions{HTTPHeader: http.Header{"Authorization": {"Bearer " + token}, "X-Amadeus-Node": {"node"}}})
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() { conn.CloseNow() })
-		wire := &recoveryWire{t: t, ctx: ctx, conn: conn}
-		wire.send("register", registration)
-		return wire
+		return connectExecution(t, ctx, api, registration)
 	}
 	wire := connect()
 	dispatch, ok := wire.read().(*p.Dispatch)
@@ -139,11 +184,11 @@ func TestConnectionRecoveryRejectsStaleSnapshotsAndReplaysCommittedResults(t *te
 	wire.send("acceptance-unknown", p.Receipt{Execution: dispatch.Execution, CommandID: dispatch.CommandID, InstanceID: "instance", Admission: p.Unknown, Failure: &p.Failure{Code: "native_acceptance_unknown", Message: "acceptance reply was lost"}})
 	wire.ack("acceptance-unknown")
 	oldQuery := wire.query()
-	wire.conn.CloseNow()
+	wire.close()
 	wire = connect()
 	observation := p.Observation{Cursor: p.Cursor{Execution: dispatch.Execution, InstanceID: "instance", LastSeq: 1}, State: "running", Handle: handle}
 	response := func(requestID string, value p.Observation) p.ReconcileResponse {
-		return p.ReconcileResponse{NodeID: "node", RequestID: requestID, Observations: []p.Observation{value}}
+		return p.ReconcileResponse{NodeID: LocalNodeID, RequestID: requestID, Observations: []p.Observation{value}}
 	}
 	wire.send("old-connection", response(oldQuery.RequestID, observation))
 	wire.ack("old-connection")
@@ -188,7 +233,7 @@ func TestConnectionRecoveryRejectsStaleSnapshotsAndReplaysCommittedResults(t *te
 		case <-time.After(time.Millisecond):
 		}
 	}
-	wire.conn.CloseNow()
+	wire.close()
 	wire = connect()
 	wire.send("lost-ack", result)
 	wire.ack("lost-ack")

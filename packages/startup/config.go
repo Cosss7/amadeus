@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"net"
-	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -22,37 +21,18 @@ import (
 const DefaultFile = ".amadeus/config.yaml"
 
 type Config struct {
-	Launcher     Launcher     `json:"launcher" yaml:"launcher"`
-	ControlPlane ControlPlane `json:"controlPlane" yaml:"controlPlane"`
-	Node         Node         `json:"node" yaml:"node"`
+	Addr      string    `json:"addr" yaml:"addr"`
+	Database  string    `json:"database" yaml:"database"`
+	Execution Execution `json:"execution" yaml:"execution"`
 }
 
-type Launcher struct {
-	WithNode bool `json:"withNode" yaml:"withNode"`
-}
-
-type ControlPlane struct {
-	Addr     string `json:"addr" yaml:"addr"`
-	Database string `json:"database" yaml:"database"`
-}
-
-type Node struct {
-	NodeID        string    `json:"nodeId" yaml:"nodeId"`
-	Name          string    `json:"name" yaml:"name"`
-	URL           string    `json:"url" yaml:"url"`
-	Token         string    `json:"token" yaml:"token"`
-	Database      string    `json:"database" yaml:"database"`
-	MaxConcurrent int       `json:"maxConcurrent" yaml:"maxConcurrent"`
-	Roots         []string  `json:"roots" yaml:"roots"`
-	Projects      []Project `json:"projects" yaml:"projects"`
-	Engine        string    `json:"engine" yaml:"engine"`
-	GitBin        string    `json:"gitBin" yaml:"gitBin"`
-	Dsh           Dsh       `json:"dsh" yaml:"dsh"`
-}
-
-type Project struct {
-	ID         string `json:"id" yaml:"id"`
-	Repository string `json:"repository" yaml:"repository"`
+type Execution struct {
+	Database      string   `json:"database" yaml:"database"`
+	MaxConcurrent int      `json:"maxConcurrent" yaml:"maxConcurrent"`
+	Roots         []string `json:"roots" yaml:"roots"`
+	Engine        string   `json:"engine" yaml:"engine"`
+	GitBin        string   `json:"gitBin" yaml:"gitBin"`
+	Dsh           Dsh      `json:"dsh" yaml:"dsh"`
 }
 
 type Dsh struct {
@@ -67,15 +47,12 @@ type Dsh struct {
 // the optional configuration at DefaultFile in the invocation directory.
 type Options struct {
 	File              string
-	Managed           bool
-	ControlOnly       bool
 	AuthorizationOnly bool
 	Addr              string
 	DB                string
 	NodeDatabase      string
 	WorkDir           string
 	Engine            string
-	NoNode            bool
 	NodeExecutable    string
 }
 
@@ -100,70 +77,56 @@ func Load(options Options) (Config, error) {
 		return Config{}, fmt.Errorf("read deployment configuration: %w", err)
 	}
 	if options.AuthorizationOnly {
-		applyRootOverride(&config.Node, cwd, options.WorkDir)
-		return config, nil
+		applyRootOverride(&config.Execution, cwd, options.WorkDir)
+		return config, validateRoots(config.Execution.Roots)
 	}
-	if value := os.Getenv("AMADEUS_CONTROL_ADDR"); value != "" {
-		config.ControlPlane.Addr = value
+	if value := os.Getenv("AMADEUS_ADDR"); value != "" {
+		config.Addr = value
 	}
-	if value := os.Getenv("AMADEUS_CONTROL_DB"); value != "" {
-		config.ControlPlane.Database = resolveDatabase(cwd, value)
+	if value := os.Getenv("AMADEUS_DB"); value != "" {
+		config.Database = resolveDatabase(cwd, value)
 	}
 	if options.Addr != "" {
-		config.ControlPlane.Addr = options.Addr
+		config.Addr = options.Addr
 	}
 	if options.DB != "" {
-		config.ControlPlane.Database = resolveDatabase(cwd, options.DB)
+		config.Database = resolveDatabase(cwd, options.DB)
 	}
-	if options.NoNode {
-		config.Launcher.WithNode = false
-	} else if options.Managed && !options.ControlOnly {
-		if err := envBool("AMADEUS_WITH_NODE", &config.Launcher.WithNode); err != nil {
-			return Config{}, err
-		}
-		if config.Node.NodeID == "" && config.Node.Token == "" {
-			config.Launcher.WithNode = false
-		}
-	}
-	if options.ControlOnly || options.Managed && !config.Launcher.WithNode {
-		return config, nil
-	}
-	if err := applyNodeEnvironment(&config.Node, cwd, options.NodeExecutable, options.Managed); err != nil {
+	if err := applyExecutionEnvironment(&config.Execution, cwd, options.NodeExecutable); err != nil {
 		return Config{}, err
 	}
-	applyRootOverride(&config.Node, cwd, options.WorkDir)
+	applyRootOverride(&config.Execution, cwd, options.WorkDir)
 	if options.NodeDatabase != "" {
-		config.Node.Database = resolveDatabase(cwd, options.NodeDatabase)
+		config.Execution.Database = resolveDatabase(cwd, options.NodeDatabase)
 	}
 	if options.Engine != "" {
-		config.Node.Engine = options.Engine
+		config.Execution.Engine = options.Engine
 	}
-	if config.Node.GitBin == "" {
-		config.Node.GitBin = defaultGit()
+	if config.Execution.GitBin == "" {
+		config.Execution.GitBin = defaultGit()
 	}
-	return config, nil
+	return config, config.Validate()
 }
 
 func defaults(cwd string) Config {
-	name, _ := os.Hostname()
-	if name == "" {
-		name = "amadeusd"
-	}
 	home, _ := os.UserHomeDir()
+	roots := []string{cwd}
+	dshHome := ""
 	if home != "" {
-		home = filepath.Join(home, ".dsh")
+		dshHome = filepath.Join(home, ".dsh")
+		if home != cwd {
+			roots = append(roots, home)
+		}
 	}
 	return Config{
-		Launcher:     Launcher{WithNode: true},
-		ControlPlane: ControlPlane{Addr: "127.0.0.1:7801", Database: filepath.Join(cwd, ".amadeus", "control-plane.db")},
-		Node: Node{
-			Name:          name,
-			Database:      filepath.Join(cwd, ".amadeus", "amadeusd.db"),
+		Addr:     "127.0.0.1:7801",
+		Database: filepath.Join(cwd, ".amadeus", "projects.db"),
+		Execution: Execution{
+			Database:      filepath.Join(cwd, ".amadeus", "execution.db"),
 			MaxConcurrent: 4,
-			Roots:         []string{cwd},
-			Projects:      []Project{},
+			Roots:         roots,
 			Engine:        "fake",
-			Dsh:           Dsh{Profile: "sdk-minimal", Provider: "deepseek-official", Model: "deepseek-flash", Home: home},
+			Dsh:           Dsh{Profile: "sdk-minimal", Provider: "deepseek-official", Model: "deepseek-flash", Home: dshHome},
 		},
 	}
 }
@@ -209,60 +172,45 @@ func yamlDiagnostic(err error) error {
 }
 
 func (config *Config) resolveFilePaths(dir string) {
-	config.ControlPlane.Database = resolveDatabase(dir, config.ControlPlane.Database)
-	config.Node.Database = resolveDatabase(dir, config.Node.Database)
-	for i, root := range config.Node.Roots {
-		config.Node.Roots[i] = resolvePath(dir, root)
+	config.Database = resolveDatabase(dir, config.Database)
+	execution := &config.Execution
+	execution.Database = resolveDatabase(dir, execution.Database)
+	for i, root := range execution.Roots {
+		execution.Roots[i] = resolvePath(dir, root)
 	}
-	for i := range config.Node.Projects {
-		project := &config.Node.Projects[i]
-		project.Repository = resolvePath(dir, project.Repository)
+	execution.GitBin = resolveExecutable(dir, execution.GitBin)
+	if len(execution.Dsh.Command) != 0 {
+		execution.Dsh.Command[0] = resolveExecutable(dir, execution.Dsh.Command[0])
 	}
-	config.Node.GitBin = resolveExecutable(dir, config.Node.GitBin)
-	if len(config.Node.Dsh.Command) != 0 {
-		config.Node.Dsh.Command[0] = resolveExecutable(dir, config.Node.Dsh.Command[0])
-	}
-	config.Node.Dsh.Home = resolvePath(dir, config.Node.Dsh.Home)
+	execution.Dsh.Home = resolvePath(dir, execution.Dsh.Home)
 }
 
-func applyNodeEnvironment(node *Node, cwd, nodeExecutable string, managed bool) error {
-	if !managed {
-		if value := os.Getenv("AMADEUS_NODE_ID"); value != "" {
-			node.NodeID = value
-		}
-		if value := os.Getenv("AMADEUS_NODE_URL"); value != "" {
-			node.URL = value
-		}
-		if value := os.Getenv("AMADEUS_NODE_TOKEN"); value != "" {
-			node.Token = value
-		}
-	}
+func applyExecutionEnvironment(execution *Execution, cwd, nodeExecutable string) error {
 	for _, entry := range []struct {
 		name   string
 		target *string
 	}{
-		{"AMADEUS_NODE_NAME", &node.Name},
-		{"AMADEUS_ENGINE", &node.Engine},
-		{"AMADEUS_DSH_PROFILE", &node.Dsh.Profile},
-		{"AMADEUS_DSH_PROVIDER", &node.Dsh.Provider},
-		{"AMADEUS_DSH_MODEL", &node.Dsh.Model},
+		{"AMADEUS_ENGINE", &execution.Engine},
+		{"AMADEUS_DSH_PROFILE", &execution.Dsh.Profile},
+		{"AMADEUS_DSH_PROVIDER", &execution.Dsh.Provider},
+		{"AMADEUS_DSH_MODEL", &execution.Dsh.Model},
 	} {
 		if value := os.Getenv(entry.name); value != "" {
 			*entry.target = value
 		}
 	}
-	if value := os.Getenv("AMADEUS_NODE_DB"); value != "" {
-		node.Database = resolveDatabase(cwd, value)
+	if value := os.Getenv("AMADEUS_EXECUTION_DB"); value != "" {
+		execution.Database = resolveDatabase(cwd, value)
 	}
-	if value := os.Getenv("AMADEUS_NODE_MAX_CONCURRENT"); value != "" {
+	if value := os.Getenv("AMADEUS_MAX_CONCURRENT"); value != "" {
 		capacity, err := strconv.Atoi(value)
 		if err != nil {
-			return errors.New("AMADEUS_NODE_MAX_CONCURRENT requires an integer")
+			return errors.New("AMADEUS_MAX_CONCURRENT requires an integer")
 		}
-		node.MaxConcurrent = capacity
+		execution.MaxConcurrent = capacity
 	}
 	if value := os.Getenv("AMADEUS_GIT_BIN"); value != "" {
-		node.GitBin = resolveExecutable(cwd, value)
+		execution.GitBin = resolveExecutable(cwd, value)
 	}
 	if value := os.Getenv("AMADEUS_DSH_BIN"); value != "" {
 		if nodeExecutable == "" {
@@ -271,36 +219,25 @@ func applyNodeEnvironment(node *Node, cwd, nodeExecutable string, managed bool) 
 				nodeExecutable = binary
 			}
 		}
-		node.Dsh.Command = []string{resolveExecutable(cwd, nodeExecutable), resolvePath(cwd, value)}
+		execution.Dsh.Command = []string{resolveExecutable(cwd, nodeExecutable), resolvePath(cwd, value)}
 	}
 	home := os.Getenv("AMADEUS_DSH_HOME")
 	if home == "" {
 		home = os.Getenv("DSH_HOME")
 	}
 	if home != "" {
-		node.Dsh.Home = resolvePath(cwd, home)
+		execution.Dsh.Home = resolvePath(cwd, home)
 	}
 	return nil
 }
 
-func applyRootOverride(node *Node, cwd, workDir string) {
+func applyRootOverride(execution *Execution, cwd, workDir string) {
 	if workDir == "" {
 		workDir = os.Getenv("AMADEUS_WORK_DIR")
 	}
 	if workDir != "" {
-		node.Roots = []string{resolvePath(cwd, workDir)}
+		execution.Roots = []string{resolvePath(cwd, workDir)}
 	}
-}
-
-func envBool(name string, target *bool) error {
-	if value := os.Getenv(name); value != "" {
-		parsed, err := strconv.ParseBool(value)
-		if err != nil {
-			return fmt.Errorf("%s requires a boolean", name)
-		}
-		*target = parsed
-	}
-	return nil
 }
 
 func resolvePath(dir, value string) string {
@@ -341,65 +278,58 @@ func defaultGit() string {
 	return "git"
 }
 
-func (config ControlPlane) Validate() error {
-	_, port, err := net.SplitHostPort(config.Addr)
+func (config Config) Validate() error {
+	host, port, err := net.SplitHostPort(config.Addr)
 	number, portErr := strconv.Atoi(port)
 	if err != nil || portErr != nil || number < 1 || number > 65535 {
-		return errors.New("controlPlane.addr requires HOST:PORT with a port from 1 to 65535")
+		return errors.New("addr requires HOST:PORT with a port from 1 to 65535")
+	}
+	if !net.ParseIP(host).IsLoopback() {
+		return errors.New("addr must use a loopback IP address")
 	}
 	if config.Database == "" {
-		return errors.New("controlPlane.database is required")
+		return errors.New("database is required")
 	}
-	return nil
+	if config.Database != ":memory:" && sameDatabase(config.Database, config.Execution.Database) {
+		return errors.New("database and execution.database must use different files")
+	}
+	return config.Execution.validate()
 }
 
-func (node Node) Validate(managed bool) error {
+func sameDatabase(first, second string) bool {
+	first, second = filepath.Clean(first), filepath.Clean(second)
+	if first == second || runtime.GOOS == "windows" && strings.EqualFold(first, second) {
+		return true
+	}
+	firstFile, firstErr := os.Stat(first)
+	secondFile, secondErr := os.Stat(second)
+	return firstErr == nil && secondErr == nil && os.SameFile(firstFile, secondFile)
+}
+
+func (execution Execution) validate() error {
 	switch {
-	case strings.TrimSpace(node.Name) == "":
-		return errors.New("node.name is required")
-	case node.Database == "":
-		return errors.New("node.database is required")
-	case node.MaxConcurrent < 1:
-		return errors.New("node.maxConcurrent requires a positive integer")
-	case len(node.Roots) == 0:
-		return errors.New("node.roots requires at least one directory")
-	case node.Engine != "fake" && node.Engine != "dsh":
-		return errors.New("node.engine must be fake or dsh")
-	case node.Engine == "dsh" && (len(node.Dsh.Command) == 0 || strings.TrimSpace(node.Dsh.Command[0]) == ""):
-		return errors.New("node.dsh.command requires a launch command when node.engine is dsh")
-	case node.Engine == "dsh" && node.Dsh.Home == "":
-		return errors.New("node.dsh.home requires a directory when the system user home cannot be determined")
+	case execution.Database == "":
+		return errors.New("execution.database is required")
+	case execution.MaxConcurrent < 1:
+		return errors.New("execution.maxConcurrent requires a positive integer")
+	case execution.Engine != "fake" && execution.Engine != "dsh":
+		return errors.New("execution.engine must be fake or dsh")
+	case execution.Engine == "dsh" && (len(execution.Dsh.Command) == 0 || strings.TrimSpace(execution.Dsh.Command[0]) == ""):
+		return errors.New("execution.dsh.command requires a launch command when execution.engine is dsh")
+	case execution.Engine == "dsh" && execution.Dsh.Home == "":
+		return errors.New("execution.dsh.home requires a directory when the system user home cannot be determined")
 	}
-	for _, root := range node.Roots {
+	return validateRoots(execution.Roots)
+}
+
+func validateRoots(roots []string) error {
+	if len(roots) == 0 {
+		return errors.New("execution.roots requires at least one directory")
+	}
+	for _, root := range roots {
 		if root == "" {
-			return errors.New("node.roots entries must be directory paths")
+			return errors.New("execution.roots entries must be directory paths")
 		}
-	}
-	if managed {
-		return node.validateCredentials()
-	}
-	return node.ValidateIdentity()
-}
-
-func (node Node) validateCredentials() error {
-	if strings.TrimSpace(node.NodeID) == "" {
-		return errors.New("node.nodeId is required")
-	}
-	if len(node.Token) < 32 || strings.TrimSpace(node.Token) != node.Token || strings.ContainsAny(node.Token, "\r\n") {
-		return errors.New("node.token requires at least 32 characters and cannot contain surrounding whitespace or newlines")
-	}
-	return nil
-}
-
-// ValidateIdentity checks the credentials and address required by a running node.
-// The managed launcher supplies the address after configuration resolution.
-func (node Node) ValidateIdentity() error {
-	if err := node.validateCredentials(); err != nil {
-		return err
-	}
-	u, err := url.Parse(node.URL)
-	if err != nil || (u.Scheme != "ws" && u.Scheme != "wss") || u.Hostname() == "" || u.User != nil || u.Fragment != "" {
-		return errors.New("node.url requires a ws or wss control-plane URL without user information or a fragment")
 	}
 	return nil
 }

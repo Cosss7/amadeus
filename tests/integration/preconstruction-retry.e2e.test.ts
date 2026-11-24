@@ -11,8 +11,8 @@ for (const failure of ['local_policy', 'workspace_unavailable'] as const) {
     const agent = await env.agent('runner');
     await env.agent('helper');
     await env.agent('setup', undefined, 'dsh');
-    const registrations = await json(env.control.base, '/api/agents');
-    const node = await env.startNode();
+    const registrations = await json(env.app.base, '/api/agents');
+    const node = env.app;
     const created = await env.createThread('首次开工前环境故障', '@setup 先准备工作区。', env.invite('setup'));
     const ready = await waitFor(async () => {
       const detail = await env.detail(created.thread.id);
@@ -22,7 +22,7 @@ for (const failure of ['local_policy', 'workspace_unavailable'] as const) {
     assert.equal(env.runs().length, 0, 'fake 节点只为 dsh 工作准备工作区');
     const setupWork = work(created.posts[0]!);
     const cancelled = await json<{ state: string }>(
-      env.control.base,
+      env.app.base,
       `/api/threads/${created.thread.id}/works/${setupWork.id}/cancel`,
       {},
     );
@@ -102,7 +102,7 @@ for (const failure of ['local_policy', 'workspace_unavailable'] as const) {
       assert.equal(reply.author.id, original.participantId);
       assert.equal(reply.author.name, original.participantName);
       assert.equal(reply.body, resumed.result.output);
-      assert.deepEqual(await json(env.control.base, '/api/agents'), registrations);
+      assert.deepEqual(await json(env.app.base, '/api/agents'), registrations);
     } finally {
       if (moved) renameSync(displaced, source);
     }

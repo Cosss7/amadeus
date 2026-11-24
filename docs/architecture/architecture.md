@@ -1,40 +1,42 @@
 # Amadeus 架构
 
-Amadeus 围绕 Thread 保存协作背景。Web 提供项目配置和 Thread/Post 入口，控制面决定谁参与、何时派发及哪些结果成为正式 Post，amadeusd 在执行机器上管理项目目录、工作区和引擎活动。CLI 负责本机启动和配置重载，控制面和 amadeusd 可以分开部署。
+Amadeus 围绕 Thread 保存协作背景。`amadeusd` 为本机 Web 提供协作接口，并在同一服务进程内运行控制面和执行管理。CLI 启动服务、重载允许目录并协调退出。
 
 ## 系统边界
 
 ```mermaid
 flowchart LR
-  Web["Web"] <--> CP["控制面"]
+  Web["本机 Web"]
+  CLI["本机 CLI"]
+  subgraph Daemon["amadeusd"]
+    CP["控制面"] <-->|"进程内执行消息"| RT["执行管理"]
+  end
+  Web <--> CP
+  CLI --> Daemon
   CP <--> DB[("协作数据库")]
-  CP <-->|"执行协议"| Node["amadeusd"]
-  Node <--> Journal[("节点执行账本")]
-  Node --> Files["项目目录与 Thread 工作区"]
-  Node <--> Engine["引擎及其原生历史"]
-  CLI["本机 CLI"] --> CP
-  CLI --> Node
+  RT <--> Journal[("执行账本")]
+  RT --> Files["项目目录与 Thread 工作区"]
+  RT <--> Engine["引擎及其原生历史"]
 ```
 
-控制面持有注册 Agent、项目、Thread/Post、参与者、逻辑 Session 和 Work。发帖事务解析提及并排队，首次在一个节点发起 Work 时登记该 Thread 在该节点的工作区准备。节点先准备项目目录，再为 Thread 准备工作区。Work 开工时，控制面冻结本轮背景，发送带稳定命令、Run 和 Activity 的请求。节点核实本机配置及已准备的工作区，以 Git worktree 或独立的 Thread 目录作为执行目录，并创建或恢复引擎会话。
+控制面持有注册 Agent、项目、Thread/Post、参与者、逻辑 Session 和 Work。用户从已有本机目录建立项目。发帖事务解析提及并排队，首次发起 Work 时登记 Thread 工作区。Work 开工时，控制面冻结本轮背景，发送含稳定命令、Run 和 Activity 身份的请求。执行管理核对本机允许目录和工作区，用 Git worktree 或独立的 Thread 目录启动或恢复引擎会话。[控制面](control-plane.md) · [执行管理](amadeusd/README.md)
 
-引擎提供原生句柄和执行观察，节点持久记录并回传。控制面核实这些事实，再发布最终回复或在原会话中请求修正。节点容量随本机停止证据释放，Thread 的工作结算由控制面根据发布结果和停止证据推进。
+引擎提供原生句柄和执行观察，执行管理持久记录后回传。控制面核实事实后发布正式回复，或在原会话中要求修正。控制面与执行管理分别持久核对停止证据后再释放其管理的占用。[执行协议](execution-protocol.md) · [派发与结算](control-plane/execution.md)
 
 ## 按任务阅读
 
 | 维护任务 | 阅读入口 |
 |---|---|
-| 修改账号开通、登录会话或请求用户身份 | [账号与登录会话](control-plane/accounts.md) |
 | 修改注册 Agent 的配置、名称或可用性 | [Agent 注册](agent-registration.md) |
 | 修改 Thread 创建、Post 发布、提及或参与者绑定 | [Thread、Post 与参与者](control-plane/thread-posts.md) |
-| 修改个人项目目录、节点登记或连接就绪 | [项目与执行节点绑定](control-plane/project-node-binding.md) |
+| 修改本机项目目录、执行身份或连接就绪 | [本机项目目录与执行端](control-plane/project-node-binding.md) |
 | 修改工作区准备请求、结果或重试 | [控制面工作区准备](control-plane/workspace.md) |
 | 修改控制面公共存储或 HTTP 约定 | [控制面](control-plane.md) |
 | 修改控制面的工作领取、派发、最终回复、停止或对账 | [控制面工作派发与结算](control-plane/execution.md) |
 | 修改 Web 草稿、迟到响应、详情刷新或界面工作反馈 | [Web 协作状态](web.md) |
 | 修改本机启动、实例记录、CLI 配置重载或停止确认 | [本机 CLI 与实例管理](cli.md) |
-| 修改执行机器上的授权、工作区、运行实例、发帖工具或执行恢复 | [amadeusd 执行服务](amadeusd/README.md) |
-| 修改跨机器消息、身份关联、确认或断线对账 | [执行协议](execution-protocol.md) |
+| 修改本机授权、工作区、运行实例、发帖工具或执行恢复 | [amadeusd 执行管理](amadeusd/README.md) |
+| 修改进程内消息、身份关联、确认或重启对账 | [执行协议](execution-protocol.md) |
 | 修改节点与引擎之间的能力、会话操作或停止语义 | [引擎适配契约](engine-adapter-contract.md) |
 
 从任务涉及的状态所有者开始阅读。跨越组件时沿相关的契约链接继续，例如修改 Git 工作区准备读节点的工作区文档，只有准备消息或结果含义变化时才继续读执行协议。
