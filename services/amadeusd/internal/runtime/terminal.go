@@ -99,16 +99,24 @@ func (r *Runtime) closeTerminal(ctx context.Context, session engine.Session, pro
 	return &proof, err
 }
 
-func (r *Runtime) collectTerminal(session engine.Session, result *p.Result) error {
+func (r *Runtime) collectTerminal(session *liveSession, result *p.Result) error {
 	if err := result.Validate(); err != nil {
 		log.Printf("invalid engine terminal: %v", err)
 		return nil
 	}
 	progress := &terminalProgress{result: result}
+	var retryCleanup bool
 	defer func() {
 		r.mu.Lock()
 		if r.terminals[result.CommandID] == progress {
 			delete(r.terminals, result.CommandID)
+			if retryCleanup && !r.closed && r.active[result.CommandID] && r.sessions[result.Execution.SessionID] == session {
+				r.wg.Add(1)
+				go func() {
+					defer r.wg.Done()
+					r.retrySessionCleanup(result, session)
+				}()
+			}
 		}
 		r.mu.Unlock()
 	}()
@@ -247,6 +255,8 @@ func (r *Runtime) collectTerminal(session engine.Session, result *p.Result) erro
 					delete(r.sessionConfigs, result.Execution.SessionID)
 				}
 			}
+		} else {
+			retryCleanup = true
 		}
 		r.notify()
 		return nil

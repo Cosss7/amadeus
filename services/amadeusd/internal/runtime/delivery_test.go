@@ -171,7 +171,7 @@ func TestUnprovenCleanupKeepsTerminalFactAndBlocksWorkspaceReuse(t *testing.T) {
 			}
 			waitRecord(t, r, func(rec record) bool { return rec.Started })
 			r.mu.Lock()
-			session := r.sessions[d.Execution.SessionID].(*cleanupUnknownSession)
+			session := r.sessions[d.Execution.SessionID].Session.(*cleanupUnknownSession)
 			r.mu.Unlock()
 			if cancelled {
 				_, err = session.Interrupt(context.Background(), d.Execution.ActivityID)
@@ -246,7 +246,7 @@ func TestDeliveryWorktreeAndSnapshotsSurviveRestartAndRework(t *testing.T) {
 		t.Fatal(err)
 	}
 	r.mu.Lock()
-	session := r.sessions[d.Execution.SessionID].(*fake.Session)
+	session := r.sessions[d.Execution.SessionID].Session.(*fake.Session)
 	r.mu.Unlock()
 	if err := session.Complete(d.Execution.ActivityID, `{"state":"done","summary":"first attempt"}`); err != nil {
 		t.Fatal(err)
@@ -289,7 +289,7 @@ func TestDeliveryWorktreeAndSnapshotsSurviveRestartAndRework(t *testing.T) {
 		t.Fatal(err)
 	}
 	r.mu.Lock()
-	session = r.sessions[next.Execution.SessionID].(*fake.Session)
+	session = r.sessions[next.Execution.SessionID].Session.(*fake.Session)
 	r.mu.Unlock()
 	if err := session.Complete(next.Execution.ActivityID, "second result"); err != nil {
 		t.Fatal(err)

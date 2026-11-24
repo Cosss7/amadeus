@@ -164,7 +164,7 @@ func TestEndedScopeOnlyReplaysItsExistingOperations(t *testing.T) {
 	r.mu.Lock()
 	session := r.sessions["session"]
 	r.mu.Unlock()
-	if err := session.(interface{ Complete(string, string) error }).Complete("activity", "final"); err != nil {
+	if err := session.Session.(interface{ Complete(string, string) error }).Complete("activity", "final"); err != nil {
 		t.Fatal(err)
 	}
 	waitRecord(t, r, func(rec record) bool { return rec.Result != nil })

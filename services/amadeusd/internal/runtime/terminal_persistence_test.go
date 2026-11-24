@@ -117,7 +117,7 @@ func terminalRuntime(t *testing.T, withWorkspace bool) (*runtimeFixture, *termin
 	}
 	waitRecord(t, r, func(rec record) bool { return rec.Started })
 	r.mu.Lock()
-	session := r.sessions[dispatch.Execution.SessionID].(*terminalFactSession)
+	session := r.sessions[dispatch.Execution.SessionID].Session.(*terminalFactSession)
 	r.mu.Unlock()
 	return r, driver, dispatch, session
 }
@@ -433,7 +433,7 @@ begin select raise(abort,'terminal storage unavailable'); end`); err != nil {
 	if err != nil || newRecord.Result != nil || newSession == nil || newSession.Info().InstanceID != current.Receipt.InstanceID {
 		t.Fatal("the old terminal closed or settled the later instance", newRecord, err)
 	}
-	if err := newSession.(interface{ Complete(string, string) error }).Complete(next.Execution.ActivityID, "later complete"); err != nil {
+	if err := newSession.Session.(interface{ Complete(string, string) error }).Complete(next.Execution.ActivityID, "later complete"); err != nil {
 		t.Fatal(err)
 	}
 	waitCommand(t, r, next.CommandID, func(rec record) bool { return rec.Result != nil })

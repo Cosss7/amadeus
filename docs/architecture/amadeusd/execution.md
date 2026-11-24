@@ -20,17 +20,17 @@ Runtime 将明确未构造的 BeforeOpen 工厂错误回传为 engine_not_opened
 
 Runtime 将最终结果和引用原命令的待处理记录同事务保存，随后发送 `LocalResultReady`。应用侧读取原结果后，在发布事务中移除该记录。活动发帖请求由匹配的发布决定结束重传。 [最终结果通知](../execution-protocol.md#最终结果通知) · [应用侧发布](../app/execution.md#最终回复与工作结算) · [活动发帖的确认条件](agent-post.md#发布与重放)
 
-进程内链路在服务启动时建立，任一端异常退出都会触发服务关闭。下次启动时，Runtime 补传待传消息和待处理的结果通知，并回答新链路上的对账查询。对账响应保留 `requestId`，分条发送时保留原结果身份。`running` 需要本进程仍持有已开始、状态明确的实例，`queued` 需要本进程已接纳且尚处在打开会话前。重启后，持久的最终结果仍按原终态报告，其余无法核实的请求报告 `unknown`。 [重放与对账协议](../execution-protocol.md#5-重复断连与恢复规则) · [应用对账结果](../app/execution.md#断连与对账) · [Runtime 对账](../../../services/amadeusd/internal/runtime/runtime.go)
+进程内链路在服务启动时建立，任一端异常退出都会触发服务关闭。下次启动时，Runtime 补传待传消息和待处理的结果通知，并回答新链路上的对账查询。对账查询读取执行账本和当前实例状态。对账响应保留 `requestId`，分条发送时保留原结果身份。`running` 需要本进程仍持有已开始、状态明确的实例，`queued` 需要本进程已接纳且尚处在打开会话前。重启后，持久的最终结果仍按原终态报告，其余无法核实的请求报告 `unknown`。 [重放与对账协议](../execution-protocol.md#5-重复断连与恢复规则) · [应用对账结果](../app/execution.md#断连与对账) · [Runtime 对账](../../../services/amadeusd/internal/runtime/runtime.go)
 
 ## 终态、停止与容量释放
 
 Runtime 先保存原生终态的 `ObservedResult` 检查点，再核实清理并保存取得的停止证据。在满足快照条件时采集工作区交付，随后在同一事务中提交最终 `Result`、待处理记录并清除原生终态检查点。保存重试时释放全局锁，重读账本并保留并发写入的可靠停止证明，复用已经完成的 `Close` 和快照。尚在采集的终态在本进程对账中保持待核实。重启时复用已提交的 `Result`。只有检查点时，Runtime 保留原终态和输出，有已就绪的工作区则同时标明交付未确认。 [终态采集](../../../services/amadeusd/internal/runtime/terminal.go) · [账本恢复](../../../services/amadeusd/internal/runtime/journal.go) · [工作区快照条件](workspace.md#执行与快照) · [工作结算](../app/execution.md#最终回复与工作结算)
 
-有终态但清理尚无可靠证明时，Runtime 仍保留本机容量占用。对账时如果仍持有匹配实例，Runtime 会重试 `Close` 并保存新的清理观察。 [Runtime 对账](../../../services/amadeusd/internal/runtime/runtime.go)
+有终态但清理尚无可靠证明时，Runtime 继续保留本机容量和原会话的占用。终态提交后，Runtime 对仍持有的原实例在后台重试 `Close`，逐步延长重试间隔。证明实例已关闭后，Runtime 复核原命令和实例，用原 Run 的下一序号保存停止事实，提交成功后才释放占用。重启后没有可核实的原实例时，保留账本中的待确认状态。 [后台清理与停止事实](../../../services/amadeusd/internal/runtime/cleanup.go)
 
 ### 执行停止
 
-Runtime 独立持久保存 Cancel 命令和目标命令的取消意图，以原 Execution 和已知实例定位目标。构造会话期间收到取消会阻止后续提交输入。对已有实例，Runtime 可收集正在进行的清理证据，或按实际能力发起活动中断。实例缺少中断入口时调用 Close。旧取消只处理原活动和实例。
+Runtime 独立持久保存 Cancel 命令和目标命令的取消意图，以原 Execution 和已知实例定位目标。构造会话期间收到取消会阻止后续提交输入。对已有实例，Runtime 可收集正在进行的清理证据，或按实际能力发起活动中断。实例缺少中断入口时调用 Close。同一实例上的关闭和中断串行处理，并发的同类请求共享结果。已证明实例关闭时复用该证明。旧取消只处理原活动和实例。
 
 取消早于原 Dispatch 到达时，Runtime 保存意图，后续收到该 Dispatch 时跳过原生会话构造和输入。若取消带有 Runtime 未观察到的实例 ID，原命令记为 unknown 并保留占用。只有明确处于构造前且无已有恢复绑定或实例时，才可报告 SessionNotCreated。
 
@@ -44,6 +44,6 @@ Runtime 独立持久保存 Cancel 命令和目标命令的取消意图，以原 
 
 ## 服务退出
 
-进程退出信号触发关闭。托管运行还接收私有控制管道中的 `stop`，管道关闭也触发退出。服务开始关闭时暂停工作派发，已经开始的派发数据库操作可以完成。Web 优雅关闭的等待窗口为 5 秒，超时后主动关闭。随后 Runtime 停止本机活动并保存事实。 [CLI 停止与确认](../cli.md#停止与确认) · [暂停派发与处理事实](../app/execution.md#服务退出) · [服务退出实现](../../../services/amadeusd/local_daemon.go)
+进程退出信号触发关闭。托管运行还接收私有控制管道中的 `stop`，管道关闭也触发退出。服务开始关闭时暂停工作派发，已经开始的派发数据库操作可以完成。Web 优雅关闭的等待窗口为 5 秒，超时后主动关闭。随后 Runtime 停止启动后台清理重试，协调仍在进行的关闭操作，停止本机活动并保存事实。 [CLI 停止与确认](../cli.md#停止与确认) · [暂停派发与处理事实](../app/execution.md#服务退出) · [服务退出实现](../../../services/amadeusd/local_daemon.go)
 
 待存终态和关闭时新取得的清理证据使用独立于活动取消的保存预算。超出预算仍无法保存时，Runtime 返回 `ErrUnpersistedFacts`，服务以非零状态退出。进入关闭流程时若两端尚在运行，服务在本机活动收尾后最多等待 3 秒处理待传记录。随后取消链路，等待两端退出，再关闭共享数据库。仍待处理的记录留到下次启动。强制结束时，只有已经保存的检查点和可靠证据可用于恢复。 [链路生命周期与重放](../execution-protocol.md#5-重复断连与恢复规则) · [本机退出与补传](../../../services/amadeusd/internal/runtime/runtime.go) · [事实保存预算](../../../services/amadeusd/internal/runtime/terminal.go)

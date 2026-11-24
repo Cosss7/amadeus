@@ -34,7 +34,7 @@ type Runtime struct {
 	registration       p.Register
 	journal            *journal
 	mu                 sync.Mutex
-	sessions           map[string]engine.Session
+	sessions           map[string]*liveSession
 	active             map[string]bool
 	wake               chan struct{}
 	wg                 sync.WaitGroup
@@ -113,7 +113,7 @@ func NewWithDatabase(config Config, registry *engine.Registry, engines []p.Engin
 			active[rec.CommandID] = true
 		}
 	}
-	r := &Runtime{config: config, registry: registry, registration: registration, journal: j, sessions: map[string]engine.Session{}, active: active, wake: make(chan struct{}, 1), ctx: lifetime, cancel: cancel, cancelTasks: map[string]bool{}, sessionConfigs: map[string]p.SessionConfig{}, workspaceTasks: map[string]bool{}, workspaceLocks: map[string]*sync.Mutex{}}
+	r := &Runtime{config: config, registry: registry, registration: registration, journal: j, sessions: map[string]*liveSession{}, active: active, wake: make(chan struct{}, 1), ctx: lifetime, cancel: cancel, cancelTasks: map[string]bool{}, sessionConfigs: map[string]p.SessionConfig{}, workspaceTasks: map[string]bool{}, workspaceLocks: map[string]*sync.Mutex{}}
 	r.factContext, r.stopFacts, r.factDrain, r.terminals = factContext, stopFacts, factDrainTimeout, map[string]*terminalProgress{}
 	if err := r.startPostGateway(); err != nil {
 		cancel()
@@ -243,9 +243,10 @@ func (r *Runtime) dispatch(ctx context.Context, d p.Dispatch) error {
 				receipt.Failure = &p.Failure{Code: "session_exists", Message: "existing logical session requires an explicit native resume handle"}
 				break
 			}
-			if prior.Execution.SessionID == d.Execution.SessionID && prior.Result == nil && prior.Receipt.Admission != p.Rejected && !(prior.CancelRequested && prior.Cleanup != nil && prior.Cleanup.ConfirmsStop()) {
+			busy := prior.Result == nil && prior.Receipt.Admission != p.Rejected && !(prior.CancelRequested && prior.Cleanup != nil && prior.Cleanup.ConfirmsStop())
+			if prior.Execution.SessionID == d.Execution.SessionID && (busy || prior.Result != nil && r.active[prior.CommandID]) {
 				receipt.Admission = p.Rejected
-				receipt.Failure = &p.Failure{Code: "session_busy", Message: "session has an unresolved activity"}
+				receipt.Failure = &p.Failure{Code: "session_busy", Message: "session has an unresolved activity or cleanup"}
 				break
 			}
 		}
@@ -327,10 +328,10 @@ func (r *Runtime) execute(ctx context.Context, d p.Dispatch) {
 		return
 	}
 	options.ToolEnvironment = environment
-	var session engine.Session
+	var session *liveSession
 	reused := false
 	if d.Workspace == nil && d.Resume != nil && cached != nil && cached.Info().Handle != nil && cached.Info().Handle.NativeID == d.Resume.NativeID && reflect.DeepEqual(cachedConfig, d.Config) {
-		if updater, ok := cached.(engine.ToolEnvironmentUpdater); ok {
+		if updater, ok := cached.Session.(engine.ToolEnvironmentUpdater); ok {
 			if err := updater.SetToolEnvironment(environment); err != nil {
 				r.refuse(d.CommandID, "tool_environment", engine.BeforeOpen(err))
 				return
@@ -358,10 +359,14 @@ func (r *Runtime) execute(ctx context.Context, d p.Dispatch) {
 			delete(r.sessionConfigs, d.Execution.SessionID)
 			r.mu.Unlock()
 		}
+		var opened engine.Session
 		if d.Resume != nil {
-			session, err = r.registry.Resume(ctx, *d.Resume, options)
+			opened, err = r.registry.Resume(ctx, *d.Resume, options)
 		} else {
-			session, err = r.registry.Open(ctx, options)
+			opened, err = r.registry.Open(ctx, options)
+		}
+		if err == nil {
+			session = &liveSession{Session: opened}
 		}
 	}
 	if err != nil {
@@ -508,7 +513,7 @@ func (r *Runtime) refuse(commandID, code string, cause error) {
 	}
 	r.notify()
 }
-func (r *Runtime) collect(session engine.Session) {
+func (r *Runtime) collect(session *liveSession) {
 	for update := range session.Updates() {
 		if update.Result != nil {
 			if err := r.collectTerminal(session, update.Result); err != nil {
@@ -599,32 +604,6 @@ func (r *Runtime) reconcile(request p.ReconcileRequest) error {
 	for _, rec := range records {
 		if rec.Kind == "cancel" {
 			continue
-		}
-		if rec.Result != nil && (rec.Cleanup == nil || !rec.Cleanup.ConfirmsStop()) && (rec.Result.Stop == nil || !rec.Result.Stop.ConfirmsStop()) {
-			if session := r.sessions[rec.Execution.SessionID]; session != nil && session.Info().InstanceID == rec.Receipt.InstanceID {
-				cleanup, cancel := context.WithTimeout(context.Background(), time.Second)
-				proof, closeErr := session.Close(cleanup)
-				cancel()
-				if closeErr != nil {
-					proof.Detail = closeErr.Error()
-				}
-				if proof.Mode == "" {
-					proof.Mode = p.InterruptProcess
-					proof.Root = p.ExitUnproven
-					proof.Workload = p.ExitUnproven
-				}
-				rec.LastSeq++
-				rec.Cleanup = &proof
-				event := p.Event{Execution: rec.Execution, InstanceID: rec.Receipt.InstanceID, CommandID: rec.CommandID, Seq: rec.LastSeq, OccurredAt: time.Now().UTC(), Kind: p.StopReported, Stop: &proof}
-				if err := r.journal.put(rec, event); err != nil {
-					return err
-				}
-				if proof.ConfirmsStop() {
-					delete(r.sessions, rec.Execution.SessionID)
-					delete(r.sessionConfigs, rec.Execution.SessionID)
-					delete(r.active, rec.CommandID)
-				}
-			}
 		}
 		if !requested[rec.Execution] && (rec.Result != nil || rec.Receipt.Admission == p.Rejected) {
 			continue
@@ -804,12 +783,5 @@ func (r *Runtime) publishReleaseLocked(session engine.Session, proof p.StopEvide
 	if latest == nil || (latest.Cleanup != nil && latest.Cleanup.ConfirmsStop() && !latest.Cleanup.SessionUsable) {
 		return nil
 	}
-	latest.LastSeq = maxSeq + 1
-	latest.Cleanup = &proof
-	event := p.Event{Execution: latest.Execution, CommandID: latest.CommandID, InstanceID: session.Info().InstanceID, Seq: latest.LastSeq, OccurredAt: time.Now().UTC(), Kind: p.StopReported, Stop: &proof}
-	if err := r.journal.put(*latest, event); err != nil {
-		return err
-	}
-	r.notify()
-	return nil
+	return r.saveStopObservationLocked(*latest, proof)
 }

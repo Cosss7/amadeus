@@ -136,7 +136,7 @@ func TestTurnCancellationKeepsSessionAndLateCancelCannotStopNextActivity(t *test
 	if session.Info().InstanceID != started.Receipt.InstanceID {
 		t.Fatal("turn cancellation replaced the runtime")
 	}
-	if err := session.(interface{ Complete(string, string) error }).Complete(next.Execution.ActivityID, "next result"); err != nil {
+	if err := session.Session.(interface{ Complete(string, string) error }).Complete(next.Execution.ActivityID, "next result"); err != nil {
 		t.Fatal(err)
 	}
 	completed := waitCommand(t, r, "next", func(rec record) bool { return rec.Result != nil })

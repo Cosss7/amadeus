@@ -202,8 +202,11 @@ func (r *Runtime) performCancel(command p.Cancel) {
 			}
 			confirmed := provenStop(*target, proof)
 			if target.Workspace != nil && target.ObservedResult != nil && target.Result == nil {
-				// The collector is already closing/sampling this workspace. Let its
-				// original result finish before a stop receipt can release the slot.
+				// The collector owns the workspace until it has saved the result.
+				confirmed = nil
+			}
+			if target.Result != nil && r.active[target.CommandID] && confirmed != nil && confirmed.SessionUsable {
+				// An ended turn may still need its instance closed before reuse.
 				confirmed = nil
 			}
 			terminal := target.Result != nil || target.ObservedResult != nil || target.Receipt.Admission == p.Rejected
@@ -216,7 +219,7 @@ func (r *Runtime) performCancel(command p.Cancel) {
 				return
 			}
 		}
-		var session engine.Session
+		var session *liveSession
 		var pending *terminalProgress
 		if target != nil {
 			session = r.sessions[target.Execution.SessionID]
@@ -238,10 +241,8 @@ func (r *Runtime) performCancel(command p.Cancel) {
 				if observed != nil {
 					result = *observed
 				}
-			} else if interrupter, ok := session.(engine.Interrupter); ok && session.Info().Capabilities.Interrupt != p.InterruptNone {
-				result, interruptErr = interrupter.Interrupt(ctx, command.Execution.ActivityID)
 			} else {
-				result, interruptErr = session.Close(ctx)
+				result, interruptErr = session.stopActivity(ctx, command.Execution.ActivityID)
 			}
 			if interruptErr == nil || result.ConfirmsStop() {
 				proof = &result

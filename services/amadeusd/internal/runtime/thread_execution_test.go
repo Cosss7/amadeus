@@ -77,7 +77,7 @@ func TestFrozenInputAndNativeIdentitySurviveAReleasedInstance(t *testing.T) {
 	r.mu.Lock()
 	session := r.sessions[d.Execution.SessionID]
 	r.mu.Unlock()
-	if err := session.(interface{ Fail(string, p.Failure) error }).Fail(d.Execution.ActivityID, p.Failure{Code: "controlled_failure", Message: "controlled failure"}); err != nil {
+	if err := session.Session.(interface{ Fail(string, p.Failure) error }).Fail(d.Execution.ActivityID, p.Failure{Code: "controlled_failure", Message: "controlled failure"}); err != nil {
 		t.Fatal(err)
 	}
 	ended := waitRecord(t, r, func(rec record) bool { return rec.Result != nil && rec.Cleanup != nil && rec.Cleanup.ConfirmsStop() })
@@ -167,7 +167,7 @@ func TestCleanupPersistenceFailureKeepsCapacityUntilStorageRecovers(t *testing.T
 	r.mu.Lock()
 	session := r.sessions[d.Execution.SessionID]
 	r.mu.Unlock()
-	if err := session.(interface{ Complete(string, string) error }).Complete(d.Execution.ActivityID, "known terminal output"); err != nil {
+	if err := session.Session.(interface{ Complete(string, string) error }).Complete(d.Execution.ActivityID, "known terminal output"); err != nil {
 		t.Fatal(err)
 	}
 	rec := waitRecord(t, r, func(rec record) bool { return rec.ObservedResult != nil })

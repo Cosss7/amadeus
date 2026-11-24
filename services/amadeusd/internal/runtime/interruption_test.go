@@ -335,7 +335,7 @@ func TestWorkspaceLateCancelledResultCannotCloseNextNativeInstance(t *testing.T)
 	if active.Result != nil || session == nil || session.Info().InstanceID != current.Receipt.InstanceID {
 		t.Fatal("late cleanup closed the next instance", active)
 	}
-	if err := session.(interface{ Complete(string, string) error }).Complete(next.Execution.ActivityID, "next completed"); err != nil {
+	if err := session.Session.(interface{ Complete(string, string) error }).Complete(next.Execution.ActivityID, "next completed"); err != nil {
 		t.Fatal(err)
 	}
 	waitCommand(t, r, next.CommandID, func(rec record) bool { return rec.Result != nil })
