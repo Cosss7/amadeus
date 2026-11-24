@@ -12,7 +12,6 @@ Agent 也能在工作中通过发帖工具发布进展、问题或交接，校�
 
 ```sh
 pnpm install
-go -C services/control-plane mod download
 go -C services/amadeusd mod download
 pnpm start
 ```

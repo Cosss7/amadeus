@@ -1,4 +1,4 @@
-package main
+package collaboration
 
 import (
 	"context"
@@ -13,7 +13,7 @@ import (
 	"time"
 
 	p "github.com/Cosss7/amadeus/packages/protocol"
-	"github.com/Cosss7/amadeus/services/control-plane/internal/project"
+	"github.com/Cosss7/amadeus/services/amadeusd/internal/collaboration/project"
 	"github.com/coder/websocket"
 )
 
@@ -28,7 +28,7 @@ func testAPI(t *testing.T) (*project.Service, *httptest.Server, project.User) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	server := httptest.NewServer(newHandler(store, NewHub(), fstest.MapFS{"index.html": {Data: []byte("test")}}))
+	server := httptest.NewServer(NewHandler(store, NewHub(), fstest.MapFS{"index.html": {Data: []byte("test")}}))
 	t.Cleanup(server.Close)
 	server.Client().Jar, err = cookiejar.New(nil)
 	if err != nil {

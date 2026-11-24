@@ -15,7 +15,7 @@ Thread 首次通过首帖或回复在某节点发起 Work 时，发布事务登�
 
 相应项目目录 ready、Thread 创建者仍是项目成员且节点连接就绪时，控制面选取该节点的 queued 或 preparing 请求。发送前保存含已解析项目目录的请求，将首次准备改为 preparing。连接断开后可在原节点回归时重投同一命令。
 
-首个结果须来自原节点，关联原项目、仓库、workspaceId 和 commandId，并属于已派发且仍为 preparing 的当前尝试。控制面在同一事务保存结果及其消息 ID，将工作区更新为 ready 或 failed，提交后才回 ack。已保存结果的内容和消息 ID 均相同时可再次确认，内容或身份冲突时拒绝。[工作区准备协议](../execution-protocol.md#工作区准备) · [控制面工作区事务](../../../services/control-plane/internal/project/workspace.go)
+首个结果须来自原节点，关联原项目、仓库、workspaceId 和 commandId，并属于已派发且仍为 preparing 的当前尝试。控制面在同一事务保存结果及其消息 ID，将工作区更新为 ready 或 failed，提交后才回 ack。已保存结果的内容和消息 ID 均相同时可再次确认，内容或身份冲突时拒绝。[工作区准备协议](../execution-protocol.md#工作区准备) · [控制面工作区事务](../../../services/amadeusd/internal/collaboration/project/workspace.go)
 
 ## 失败重试
 

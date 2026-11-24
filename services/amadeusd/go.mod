@@ -1,12 +1,16 @@
 module github.com/Cosss7/amadeus/services/amadeusd
 
-go 1.24.0
+go 1.27.0
 
 require (
 	github.com/Cosss7/amadeus/packages/protocol v0.0.0
 	github.com/Cosss7/amadeus/packages/startup v0.0.0
+	github.com/alexedwards/scs/sqlite3store v0.0.0-20261119174900-ed2e92329119
+	github.com/alexedwards/scs/v2 v2.9.0
 	github.com/coder/websocket v1.8.15
-	golang.org/x/sys v0.36.0
+	github.com/yuin/goldmark v1.8.7
+	golang.org/x/crypto v0.48.0
+	golang.org/x/sys v0.41.0
 	modernc.org/sqlite v1.39.1
 )
 

@@ -12,7 +12,7 @@
 | WorkStop | 对原 Run 的持久停止意图、独立 Cancel 命令及其确认进展 |
 | 执行事实与消息记录 | 分别按事实身份和传输消息身份记录，用于核验重放及避免重复应用 |
 
-Run 上的 `NodeHeld` 计入该节点的控制面派发配额。数据库保证同一 Thread 最多有一个持有 `ThreadHeld` 的 Run，该占用阻止其他 Work 开工。原生执行或清理尚未确定时可同时保留两者。执行资源已释放而回复仍需修正时，可以释放节点配额并保留 Thread 占用。[记录定义](../../../services/control-plane/internal/project/model.go) · [占用约束](../../../services/control-plane/internal/project/store.go)
+Run 上的 `NodeHeld` 计入该节点的控制面派发配额。数据库保证同一 Thread 最多有一个持有 `ThreadHeld` 的 Run，该占用阻止其他 Work 开工。原生执行或清理尚未确定时可同时保留两者。执行资源已释放而回复仍需修正时，可以释放节点配额并保留 Thread 占用。[记录定义](../../../services/amadeusd/internal/collaboration/project/model.go) · [占用约束](../../../services/amadeusd/internal/collaboration/project/store.go)
 
 ## 领取与派发
 
@@ -20,7 +20,7 @@ Run 上的 `NodeHeld` 计入该节点的控制面派发配额。数据库保证�
 
 `ClaimNextRun` 同事务保存 Run、稳定 Dispatch、节点和 Thread 占用，并将 Work 标为 dispatching。冻结输入包含触发 Post、领取时自 Session 游标之后的正式 Post、实际工作目录、活动发帖说明和可调用目标的类型、ID 与名字。被跳过的 Work 后续开工时可读取已发布的较晚 Work 回复。修正时还包含原发布错误。编码超过 4 MiB 时以 `input_too_large` 记录失败，该次尝试不占用节点或 Thread 配额，完整背景留在控制面。[活动发帖投影](thread-posts.md#agent-发帖)
 
-发送前，`MarkRunDispatched` 核对仍持有节点配额且 Work 无停止意图，再持久标记已发送和 Session 可能已存在。进程在标记后的任意时刻中断，控制面均按原命令可能已抵达节点处理。节点用稳定命令身份和关联执行，独立核对本机授权、工作区和容量。[控制面派发事务](../../../services/control-plane/internal/project/execution.go) · [节点接纳与提交](../amadeusd/execution.md#接纳与提交) · [执行消息目录](../execution-protocol.md#3-消息目录)
+发送前，`MarkRunDispatched` 核对仍持有节点配额且 Work 无停止意图，再持久标记已发送和 Session 可能已存在。进程在标记后的任意时刻中断，控制面均按原命令可能已抵达节点处理。节点用稳定命令身份和关联执行，独立核对本机授权、工作区和容量。[控制面派发事务](../../../services/amadeusd/internal/collaboration/project/execution.go) · [节点接纳与提交](../amadeusd/execution.md#接纳与提交) · [执行消息目录](../execution-protocol.md#3-消息目录)
 
 ## 接收执行事实
 
@@ -28,7 +28,7 @@ Run 上的 `NodeHeld` 计入该节点的控制面派发配额。数据库保证�
 
 Session 在收到真实句柄后绑定执行位置。输入的 accepted 回执、activity.started、completed 结果或有效的 running 对账可以确认输入，把 Post 游标推进到该 Run 冻结的范围。只观察到原生会话存在，例如收到可信的活动发帖请求，不代表原输入已获确认。可能已有原生会话但缺少可恢复句柄时，继续用原名字派发会以 `session_unavailable` 失败。
 
-明确未构造且无实例的拒绝可以释放本次占用，例如容量不足、本机授权拒绝、工作区或工具环境失败及 `engine_not_opened`。只有无实例的 `capacity` 或 `node_shutdown` 自动回到 queued，原工作正在修正时继续等同一错误的修正。释放占用与撤销 Session 的可能存在标记分别核对。只有本次无原生证据、无 Resume、发送前无可能存在标记、当前无句柄、其他尝试没有存在证据且本次仍是最新尝试时，才可撤销标记。[事实与会话检查](../../../services/control-plane/internal/project/execution.go) · [接受与终态的协议语义](../execution-protocol.md#4-接受终态与取消)
+明确未构造且无实例的拒绝可以释放本次占用，例如容量不足、本机授权拒绝、工作区或工具环境失败及 `engine_not_opened`。只有无实例的 `capacity` 或 `node_shutdown` 自动回到 queued，原工作正在修正时继续等同一错误的修正。释放占用与撤销 Session 的可能存在标记分别核对。只有本次无原生证据、无 Resume、发送前无可能存在标记、当前无句柄、其他尝试没有存在证据且本次仍是最新尝试时，才可撤销标记。[事实与会话检查](../../../services/amadeusd/internal/collaboration/project/execution.go) · [接受与终态的协议语义](../execution-protocol.md#4-接受终态与取消)
 
 ## 最终回复与工作结算
 
@@ -36,7 +36,7 @@ completed 的原始 output 经原 Run 的[Agent 发帖规则](thread-posts.md#ag
 
 发布成功且仍缺少可靠停止证据时，Work 为 awaiting_post 并继续占用。证据落库后释放配额和 Thread 占用，Work 进入 completed，队首下一项可参与领取。引擎失败或取消会投影到 Work，资源清理待证实时继续保留占用。
 
-正文校验拒绝时，发布操作回滚，Run 保存 `PublicationFailure`，Work 保存 `PendingFeedbackFor` 并进入 correcting。可靠停止证据释放节点占用后，下一次领取在原 Work、参与者和 Session 下建立新 Run、Activity 和命令，将 Thread 占用转交给新 Run，并带上当时的增量背景及原发布错误。修正沿用原 Work 的排队顺序。[最终发布与状态更新](../../../services/control-plane/internal/project/publication.go)
+正文校验拒绝时，发布操作回滚，Run 保存 `PublicationFailure`，Work 保存 `PendingFeedbackFor` 并进入 correcting。可靠停止证据释放节点占用后，下一次领取在原 Work、参与者和 Session 下建立新 Run、Activity 和命令，将 Thread 占用转交给新 Run，并带上当时的增量背景及原发布错误。修正沿用原 Work 的排队顺序。[最终发布与状态更新](../../../services/amadeusd/internal/collaboration/project/publication.go)
 
 ## 单项取消与当前工作停止
 
@@ -50,7 +50,7 @@ completed 的原始 output 经原 Run 的[Agent 发帖规则](thread-posts.md#ag
 
 节点连接优先发送持久的停止请求，重连沿用原命令。控制面根据停止命令核对回执的原 Execution 和实例，事务内保存停止进展。可靠停止证据可先于原 Result 解除该 Run 的节点与 Thread 占用。取消回执不推进原输入的 Post 游标。迟到的真实 completed 仍按原 Run 发布最终 Post，发布成功时可将已停止的 Work 结算为 completed。后续 Run 的占用及投影使用各自的事实。
 
-通过 `SessionNotCreated` 撤销本次派发的可能存在标记前，还要核对句柄、接纳、构造及历史存在证据。详情根据实际占用和停止记录提供 canStop，已发布 Post 和其他排队项保留。[控制面停止事务](../../../services/control-plane/internal/project/stop.go) · [Web 工作反馈](../web.md#工作区与工作反馈) · [执行停止协议](../execution-protocol.md#执行停止) · [节点停止与本机占用](../amadeusd/execution.md#执行停止)
+通过 `SessionNotCreated` 撤销本次派发的可能存在标记前，还要核对句柄、接纳、构造及历史存在证据。详情根据实际占用和停止记录提供 canStop，已发布 Post 和其他排队项保留。[控制面停止事务](../../../services/amadeusd/internal/collaboration/project/stop.go) · [Web 工作反馈](../web.md#工作区与工作反馈) · [执行停止协议](../execution-protocol.md#执行停止) · [节点停止与本机占用](../amadeusd/execution.md#执行停止)
 
 ## 断连与对账
 
@@ -58,4 +58,4 @@ completed 的原始 output 经原 Run 的[Agent 发帖规则](thread-posts.md#ag
 
 需要核实的已发送 Run 保留原命令、输入及未确认的占用，重连时向原节点查询。只有当前连接发出的有效轮次和未落后的序号可更新非终态。旧轮次仍可带回可校验的原 Result 或补齐真实句柄。缺失观察或 unknown 继续等待核实。每条连接最多保留八个查询身份，最近已应用的轮次保留以接收同轮分帧，窗口满时暂停发起新查询。
 
-对账包装与内嵌事实在同一事务核验并保存，成功后才发送 ack。旧 Run 的迟到事实按原身份处理，Work 当前状态仍以它的最新 Run 为准。[控制面对账事务](../../../services/control-plane/internal/project/reconcile.go) · [连接查询与派发](../../../services/control-plane/execution_runs.go) · [协议的重复与对账规则](../execution-protocol.md#5-重复断连与恢复规则) · [节点日志与连接恢复](../amadeusd/execution.md#持久执行与连接恢复)
+对账包装与内嵌事实在同一事务核验并保存，成功后才发送 ack。旧 Run 的迟到事实按原身份处理，Work 当前状态仍以它的最新 Run 为准。[控制面对账事务](../../../services/amadeusd/internal/collaboration/project/reconcile.go) · [连接查询与派发](../../../services/amadeusd/internal/collaboration/execution_runs.go) · [协议的重复与对账规则](../execution-protocol.md#5-重复断连与恢复规则) · [节点日志与连接恢复](../amadeusd/execution.md#持久执行与连接恢复)

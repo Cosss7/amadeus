@@ -6,7 +6,7 @@
 
 ## 决定
 
-控制面数据库的 SQLite `user_version` 固定为 `1`，直到维护者确认发版。开发期间直接修改建表定义，结构变化后使用新开发库。 [控制面存储](../../../../services/control-plane/internal/project/store.go) · [数据与事务](../../../../docs/architecture/control-plane.md#数据与事务)
+控制面数据库的 SQLite `user_version` 固定为 `1`，直到维护者确认发版。开发期间直接修改建表定义，结构变化后使用新开发库。 [控制面存储](../../../../services/amadeusd/internal/collaboration/project/store.go) · [数据与事务](../../../../docs/architecture/control-plane.md#数据与事务)
 
 ## 考虑过的方案
 

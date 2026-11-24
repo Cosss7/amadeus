@@ -40,7 +40,7 @@ function fixture(t) {
 
 test('web build replaces stale embedded assets and preserves the last build on failure', (t) => {
   const { root, write, run } = fixture(t);
-  write('services/control-plane/web/assets/stale.js', 'old asset');
+  write('services/amadeusd/cmd/control-plane/web/assets/stale.js', 'old asset');
   write(
     'apps/web/build.mjs',
     `import { mkdir, writeFile } from 'node:fs/promises';
@@ -51,15 +51,27 @@ await writeFile(new URL('./dist/assets/app.js', import.meta.url), 'new asset');
   );
   const built = run('build:web');
   assert.equal(built.status, 0, built.stderr);
-  assert.equal(existsSync(path.join(root, 'services/control-plane/web/assets/stale.js')), false);
-  assert.equal(readFileSync(path.join(root, 'services/control-plane/web/index.html'), 'utf8'), 'new index');
-  assert.equal(readFileSync(path.join(root, 'services/control-plane/web/assets/app.js'), 'utf8'), 'new asset');
+  assert.equal(existsSync(path.join(root, 'services/amadeusd/cmd/control-plane/web/assets/stale.js')), false);
+  assert.equal(
+    readFileSync(path.join(root, 'services/amadeusd/cmd/control-plane/web/index.html'), 'utf8'),
+    'new index',
+  );
+  assert.equal(
+    readFileSync(path.join(root, 'services/amadeusd/cmd/control-plane/web/assets/app.js'), 'utf8'),
+    'new asset',
+  );
 
   write('apps/web/build.mjs', 'process.exit(7);\n');
   const failed = run('build:web');
   assert.equal(failed.status, 7, failed.stderr);
-  assert.equal(readFileSync(path.join(root, 'services/control-plane/web/index.html'), 'utf8'), 'new index');
-  assert.equal(readFileSync(path.join(root, 'services/control-plane/web/assets/app.js'), 'utf8'), 'new asset');
+  assert.equal(
+    readFileSync(path.join(root, 'services/amadeusd/cmd/control-plane/web/index.html'), 'utf8'),
+    'new index',
+  );
+  assert.equal(
+    readFileSync(path.join(root, 'services/amadeusd/cmd/control-plane/web/assets/app.js'), 'utf8'),
+    'new asset',
+  );
 });
 
 const realSentinels = {
@@ -73,7 +85,7 @@ const realSentinels = {
 
 test('Go test tasks pass only offline engine settings into each controlled module', (t) => {
   const { write, run } = fixture(t);
-  for (const directory of ['services/control-plane', 'packages/protocol', 'packages/startup', 'services/amadeusd']) {
+  for (const directory of ['packages/protocol', 'packages/startup', 'services/amadeusd']) {
     write(directory + '/go.mod', 'module example.test/offline\n\ngo 1.24.0\n');
     write(
       directory + '/offline_test.go',
@@ -94,7 +106,7 @@ func TestOfflineEnvironment(t *testing.T) {
     environment: { ...realSentinels, GOWORK: 'off', GOPROXY: 'off', GOSUMDB: 'off', GOTOOLCHAIN: 'local' },
   });
   assert.equal(result.status, 0, result.stdout + result.stderr);
-  for (const directory of ['services/control-plane', 'packages/protocol', 'packages/startup', 'services/amadeusd']) {
+  for (const directory of ['packages/protocol', 'packages/startup', 'services/amadeusd']) {
     assert.ok(result.stdout.includes('-C ' + directory + ' test'), result.stdout);
   }
 });
@@ -127,16 +139,24 @@ test('unselected case', () => assert.fail('test name filter was not forwarded'))
 
 test('clean removes only build outputs, preserves project data, and can run twice', (t) => {
   const { root, write, run } = fixture(t);
-  for (const name of ['.build/control-plane', 'services/control-plane/web/index.html', 'apps/web/dist/index.html']) {
+  for (const name of [
+    '.build/control-plane',
+    'services/amadeusd/cmd/control-plane/web/index.html',
+    'apps/web/dist/index.html',
+  ]) {
     write(name, 'build output');
   }
-  const preserved = ['.amadeus/control-plane.db', 'services/control-plane/main.go', 'apps/web/src/main.tsx'];
+  const preserved = [
+    '.amadeus/control-plane.db',
+    'services/amadeusd/cmd/control-plane/main.go',
+    'apps/web/src/main.tsx',
+  ];
   for (const name of preserved) write(name, 'preserve');
 
   for (let attempt = 0; attempt < 2; attempt++) {
     const result = run('clean');
     assert.equal(result.status, 0, result.stderr);
-    for (const name of ['.build', 'services/control-plane/web', 'apps/web/dist']) {
+    for (const name of ['.build', 'services/amadeusd/cmd/control-plane/web', 'apps/web/dist']) {
       assert.equal(existsSync(path.join(root, name)), false, name);
     }
     for (const name of preserved) assert.equal(readFileSync(path.join(root, name), 'utf8'), 'preserve', name);

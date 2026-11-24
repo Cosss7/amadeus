@@ -24,7 +24,7 @@ Post 保存发布时的提及目标。详情中的 `Post.work` 从 Work 权威�
 
 用户回复按 Thread、当前用户 ID 和 clientId 去重，比较原正文及提及目标的类型和 ID。原样重放返回原 Post 和当前 Work 状态。正文或提及目标变更会返回冲突。新的 clientId 表示新的发布操作。
 
-Post 要求有效的非空 UTF-8 正文，用户正文中的 @ 是普通文本。成功发布后保留原正文，分配 Thread 内 Post 序号和全局发布顺序。[Post 发布事务](../../../services/control-plane/internal/project/thread.go)
+Post 要求有效的非空 UTF-8 正文，用户正文中的 @ 是普通文本。成功发布后保留原正文，分配 Thread 内 Post 序号和全局发布顺序。[Post 发布事务](../../../services/amadeusd/internal/collaboration/project/thread.go)
 
 ## Thread 参与者与会话
 
@@ -33,15 +33,15 @@ Post 要求有效的非空 UTF-8 正文，用户正文中的 @ 是普通文本�
 - 选择 `registered_agent` 时，新建 Participant 和独立逻辑 Session。参与者名以注册名加 `-` 开头，在当前 Thread 内唯一。Post 的 Mention 标识注册目标，Work 关联实际参与者和 Session。
 - 选择 `participant` 时，沿用原 Participant、Session 和节点。Post 的 Mention 和 Work 都指向该参与者。参与者可以与注册 Agent 同名。
 
-每次成功的提及和 Post 同事务创建一项 queued Work，保存发起人和注册绑定的节点。首次向某节点发起工作时，同一事务登记 Thread 在该节点的工作区和准备请求。同一节点上的后续 Work 复用该工作区。首次实际执行时节点创建原生会话，后续使用已知句柄恢复。[参与者绑定](../../../services/control-plane/internal/project/participants.go) · [Agent 注册约束](../agent-registration.md#归属与状态) · [Work 领取条件](execution.md#领取与派发) · [节点状态归属](../amadeusd/README.md#状态归属)
+每次成功的提及和 Post 同事务创建一项 queued Work，保存发起人和注册绑定的节点。首次向某节点发起工作时，同一事务登记 Thread 在该节点的工作区和准备请求。同一节点上的后续 Work 复用该工作区。首次实际执行时节点创建原生会话，后续使用已知句柄恢复。[参与者绑定](../../../services/amadeusd/internal/collaboration/project/participants.go) · [Agent 注册约束](../agent-registration.md#归属与状态) · [Work 领取条件](execution.md#领取与派发) · [节点状态归属](../amadeusd/README.md#状态归属)
 
 ## Agent 发帖
 
 活动发帖和最终回复沿用用户发帖的发布事务。派发时冻结 `tools.post.instructions` 和可调用目标，目标包含类型、稳定 ID 和名字，来自注册所有者的注册目录和当前 Thread 的参与者。[节点活动发帖工具](../amadeusd/agent-post.md#活动作用域)
 
-`AcceptPostRequest` 核对认证节点、已发送的原 Run、命令、完整 Execution 和已知实例，从原 Run 确定作者。已接纳的请求可以晚于原活动终态或下一项 Work 开工。活动发帖和最终回复均复核原 Work 发起人的当前成员及调用资格，再按原 Run 解析正文中的一个实际 `@名字`。只有唯一匹配且仍具备调用资格的目标能创建新 Work，沿用原发起人。CommonMark 代码、邮箱和转义中的 @ 作为普通文本。已拒绝或未创建原生会话的执行不能登记新发布决定。[正文提及解析](../../../services/control-plane/internal/project/post_body.go)
+`AcceptPostRequest` 核对认证节点、已发送的原 Run、命令、完整 Execution 和已知实例，从原 Run 确定作者。已接纳的请求可以晚于原活动终态或下一项 Work 开工。活动发帖和最终回复均复核原 Work 发起人的当前成员及调用资格，再按原 Run 解析正文中的一个实际 `@名字`。只有唯一匹配且仍具备调用资格的目标能创建新 Work，沿用原发起人。CommonMark 代码、邮箱和转义中的 @ 作为普通文本。已拒绝或未创建原生会话的执行不能登记新发布决定。[正文提及解析](../../../services/amadeusd/internal/collaboration/project/post_body.go)
 
-控制面按节点和 requestId 保存发布决定，重放返回原决定，身份或内容冲突由共享事实存储拒绝。成功时，正式 Post、提及派生的 Work 和决定同事务保存。正文校验失败时，发布部分回滚并保存拒绝决定。两种决定都会保存原生会话存在的证据，必要时补齐原 Run 的实例身份。提交后回传决定，再由节点交给原工具调用。[发布事务](../../../services/control-plane/internal/project/agent_post.go) · [活动发帖协议](../execution-protocol.md#活动发帖)
+控制面按节点和 requestId 保存发布决定，重放返回原决定，身份或内容冲突由共享事实存储拒绝。成功时，正式 Post、提及派生的 Work 和决定同事务保存。正文校验失败时，发布部分回滚并保存拒绝决定。两种决定都会保存原生会话存在的证据，必要时补齐原 Run 的实例身份。提交后回传决定，再由节点交给原工具调用。[发布事务](../../../services/amadeusd/internal/collaboration/project/agent_post.go) · [活动发帖协议](../execution-protocol.md#活动发帖)
 
 活动发帖保留原 Work 和后续 Run 的执行状态与占用，也不推进原输入的背景游标。工具收到校验错误后可用新操作重发。最终回复及其修正随 [工作结算](execution.md#最终回复与工作结算) 推进。
 

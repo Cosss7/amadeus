@@ -6,7 +6,7 @@ import { formatGoFailures } from './go-test-failures.mjs';
 import { offlineEnvironment } from './offline-environment.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
-const goModules = ['services/control-plane', 'packages/protocol', 'packages/startup', 'services/amadeusd'];
+const goModules = ['packages/protocol', 'packages/startup', 'services/amadeusd'];
 
 function run(command, args, { capture = false, quiet = false, env = process.env } = {}) {
   if (!quiet) console.log(`[amadeus] ${command} ${args.join(' ')}`);
@@ -55,16 +55,21 @@ async function removeOutput(name) {
 
 async function buildWeb() {
   await run(process.execPath, ['apps/web/build.mjs']);
-  await removeOutput('services/control-plane/web');
-  await cp(path.join(root, 'apps/web/dist'), path.join(root, 'services/control-plane/web'), { recursive: true });
+  await removeOutput('services/amadeusd/cmd/control-plane/web');
+  await cp(path.join(root, 'apps/web/dist'), path.join(root, 'services/amadeusd/cmd/control-plane/web'), {
+    recursive: true,
+  });
 }
 
 async function build() {
   await buildWeb();
   await mkdir(path.join(root, '.build'), { recursive: true });
   const extension = (await run('go', ['env', 'GOEXE'], { capture: true })).trim();
-  for (const name of ['control-plane', 'amadeusd']) {
-    await run('go', ['-C', `services/${name}`, 'build', '-o', path.join(root, '.build', name + extension), '.']);
+  for (const [name, target] of [
+    ['control-plane', './cmd/control-plane'],
+    ['amadeusd', '.'],
+  ]) {
+    await run('go', ['-C', 'services/amadeusd', 'build', '-o', path.join(root, '.build', name + extension), target]);
   }
 }
 
@@ -93,7 +98,7 @@ async function testNode(_quiet, args = []) {
 }
 
 async function clean() {
-  for (const name of ['.build', 'services/control-plane/web', 'apps/web/dist']) await removeOutput(name);
+  for (const name of ['.build', 'services/amadeusd/cmd/control-plane/web', 'apps/web/dist']) await removeOutput(name);
 }
 
 const tasks = new Map([

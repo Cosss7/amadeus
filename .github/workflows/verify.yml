@@ -22,14 +22,12 @@ jobs:
         with:
           go-version: stable
           cache-dependency-path: |
-            services/control-plane/go.sum
             services/amadeusd/go.sum
 
       - run: pnpm install --frozen-lockfile
 
       - name: Download Go dependencies
         run: |
-          go -C services/control-plane mod download
           go -C services/amadeusd mod download
 
       # 安装后离线验证；真实模型验收必须显式开启，不进入 CI。
@@ -41,7 +39,6 @@ jobs:
 
       - name: Go race checks
         run: |
-          go -C services/control-plane test -race ./...
           go -C services/amadeusd test -race ./...
         env:
           GOPROXY: 'off'

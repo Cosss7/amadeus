@@ -1,4 +1,4 @@
-package main
+package collaboration
 
 import (
 	"context"
@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Cosss7/amadeus/services/control-plane/internal/project"
+	"github.com/Cosss7/amadeus/services/amadeusd/internal/collaboration/project"
 )
 
 func TestJSONBodyHTTPValidation(t *testing.T) {

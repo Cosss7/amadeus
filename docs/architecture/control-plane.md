@@ -15,10 +15,10 @@
 
 ## 数据与事务
 
-SQLite 启用 WAL、外键和 busy timeout，单连接顺序处理事务。控制面初始化空库时写入 `application_id=AMAD` 和 `user_version=1`，打开已有库时核对这两个标记。开发期间数据库结构变化后使用新库，发版时再决定是否提升版本。索引用的关联字段与完整 JSON body 同事务保存。 [控制面存储](../../services/control-plane/internal/project/store.go) · [开发期数据库版本](../../.agents/notes/implemented/architecture/2026-11-23-pre-release-database-version.md)
+SQLite 启用 WAL、外键和 busy timeout，单连接顺序处理事务。控制面初始化空库时写入 `application_id=AMAD` 和 `user_version=1`，打开已有库时核对这两个标记。开发期间数据库结构变化后使用新库，发版时再决定是否提升版本。索引用的关联字段与完整 JSON body 同事务保存。 [控制面存储](../../services/amadeusd/internal/collaboration/project/store.go) · [开发期数据库版本](../../.agents/notes/implemented/architecture/2026-11-23-pre-release-database-version.md)
 
 ## HTTP API
 
 Web 业务入口需要有效的[登录会话](control-plane/accounts.md#会话与请求身份)。接收 JSON 正文的接口要求 `Content-Type: application/json`，允许附带参数。正文读取时限为 5 秒，大小上限为 1 MiB，包含对象前后的空白。媒体类型无效、正文超限和正文读取超时分别对应 `415`、`413` 和 `408`。
 
-JSON 正文必须恰好包含一个对象。接口字段名区分大小写，未知字段、重复键、无效 UTF-8 和 `null` 均返回 `400`。必填字段由各路由声明，选填字段通过省略表达。提供 `location` 时需要指定 `nodeId`，提供 `mention` 时需要指定 `kind` 和 `id`。Agent 的 `options` 按对应引擎的规则检查。错误格式为 `{error:{code,message}}`，区分未认证、参数错误、名称或状态冲突、记录不存在及内部错误。[HTTP 路由与解码](../../services/control-plane/api.go) · [登录入口](../../services/control-plane/accounts.go)
+JSON 正文必须恰好包含一个对象。接口字段名区分大小写，未知字段、重复键、无效 UTF-8 和 `null` 均返回 `400`。必填字段由各路由声明，选填字段通过省略表达。提供 `location` 时需要指定 `nodeId`，提供 `mention` 时需要指定 `kind` 和 `id`。Agent 的 `options` 按对应引擎的规则检查。错误格式为 `{error:{code,message}}`，区分未认证、参数错误、名称或状态冲突、记录不存在及内部错误。[HTTP 路由与解码](../../services/amadeusd/internal/collaboration/api.go) · [登录入口](../../services/amadeusd/internal/collaboration/accounts.go)

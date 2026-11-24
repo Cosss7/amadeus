@@ -14,10 +14,9 @@ import (
 	"time"
 
 	"github.com/Cosss7/amadeus/packages/startup"
-	"github.com/Cosss7/amadeus/services/control-plane/internal/project"
+	"github.com/Cosss7/amadeus/services/amadeusd/internal/collaboration"
+	"github.com/Cosss7/amadeus/services/amadeusd/internal/collaboration/project"
 )
-
-const version = "0.1.0"
 
 //go:embed web
 var webFS embed.FS
@@ -133,7 +132,7 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	hub := NewHub()
+	hub := collaboration.NewHub()
 	go func() {
 		ticker := time.NewTicker(250 * time.Millisecond)
 		defer ticker.Stop()
@@ -152,7 +151,7 @@ func main() {
 		log.Fatalf("Embedded web assets missing: %v", err)
 	}
 
-	server := &http.Server{Addr: config.ControlPlane.Addr, Handler: newHandler(projects, hub, static), ReadHeaderTimeout: 5 * time.Second}
+	server := &http.Server{Addr: config.ControlPlane.Addr, Handler: collaboration.NewHandler(projects, hub, static), ReadHeaderTimeout: 5 * time.Second}
 	shutdownDone := make(chan struct{})
 	go func() {
 		defer close(shutdownDone)
@@ -168,12 +167,4 @@ func main() {
 		log.Fatalf("Control plane stopped: %v", err)
 	}
 	<-shutdownDone
-}
-
-func writeJSON(w http.ResponseWriter, value any) {
-	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-	w.Header().Set("Cache-Control", "no-store")
-	if err := json.NewEncoder(w).Encode(value); err != nil {
-		log.Printf("Failed to write response: %v", err)
-	}
 }

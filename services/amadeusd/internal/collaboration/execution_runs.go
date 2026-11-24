@@ -1,4 +1,4 @@
-package main
+package collaboration
 
 import (
 	"context"
@@ -7,7 +7,7 @@ import (
 	"time"
 
 	p "github.com/Cosss7/amadeus/packages/protocol"
-	"github.com/Cosss7/amadeus/services/control-plane/internal/project"
+	"github.com/Cosss7/amadeus/services/amadeusd/internal/collaboration/project"
 )
 
 func (a *API) attachNodeExecution(ctx context.Context, peer *executionPeer) error {

@@ -6,7 +6,7 @@
 
 控制面在 `registered_agent` 保存注册 ID、所有者、节点 ID、注册名、引擎、可选模型、引擎选项和创建时间。HTTP 提供 `POST /api/agents` 新增、`GET /api/agents` 列表和 `GET /api/agents/{id}` 查询。查询仅返回本人的注册记录。注册记录创建后保持原配置，同一配置可跨项目使用。
 
-创建时修剪名称、引擎和模型两端空白。注册的所有者来自用户会话，`nodeId` 为必填，须属于该用户，离线节点也可选择。同一节点可绑定多个注册。注册名允许 1 至 64 个字母、数字、下划线或连字符，按所有者唯一。注册可以与已有参与者同名。引擎支持 dsh 和开发用 fake，模型可省略。dsh 选项支持非空字符串 `reasoningEffort` 与正整数 `maxTokens`，fake 的选项须为空。[控制面请求身份](control-plane/accounts.md#会话与请求身份) · [注册服务](../../services/control-plane/internal/project/service.go)
+创建时修剪名称、引擎和模型两端空白。注册的所有者来自用户会话，`nodeId` 为必填，须属于该用户，离线节点也可选择。同一节点可绑定多个注册。注册名允许 1 至 64 个字母、数字、下划线或连字符，按所有者唯一。注册可以与已有参与者同名。引擎支持 dsh 和开发用 fake，模型可省略。dsh 选项支持非空字符串 `reasoningEffort` 与正整数 `maxTokens`，fake 的选项须为空。[控制面请求身份](control-plane/accounts.md#会话与请求身份) · [注册服务](../../services/amadeusd/internal/collaboration/project/service.go)
 
 ## 注册如何进入执行
 

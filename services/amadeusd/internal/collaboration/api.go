@@ -1,8 +1,9 @@
-package main
+package collaboration
 
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"encoding/json/jsontext"
 	jsonv2 "encoding/json/v2"
 	"errors"
@@ -17,8 +18,10 @@ import (
 	"time"
 
 	p "github.com/Cosss7/amadeus/packages/protocol"
-	"github.com/Cosss7/amadeus/services/control-plane/internal/project"
+	"github.com/Cosss7/amadeus/services/amadeusd/internal/collaboration/project"
 )
+
+const version = "0.1.0"
 
 type API struct {
 	projects *project.Service
@@ -28,7 +31,7 @@ type API struct {
 const jsonBodyReadTimeout = 5 * time.Second
 const maxJSONBodyBytes = 1 << 20
 
-func newHandler(projects *project.Service, hub *Hub, static fs.FS) http.Handler {
+func NewHandler(projects *project.Service, hub *Hub, static fs.FS) http.Handler {
 	a := &API{projects: projects, hub: hub}
 	if nodes, err := projects.NodeIdentities(context.Background()); err == nil {
 		for _, node := range nodes {
@@ -440,4 +443,12 @@ func validateJSONObject(body []byte, required []string) error {
 		}
 	}
 	return nil
+}
+
+func writeJSON(w http.ResponseWriter, value any) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	if err := json.NewEncoder(w).Encode(value); err != nil {
+		log.Printf("Failed to write response: %v", err)
+	}
 }
