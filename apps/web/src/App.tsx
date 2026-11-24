@@ -4,12 +4,6 @@ import { ProjectForm, Projects } from './Projects.tsx';
 import { ThreadPages } from './Threads.tsx';
 import { currentRoute, type Route } from './thread-route.ts';
 
-interface Directory {
-  state: StateView;
-  engines: EngineView[];
-  agents: AgentView[];
-}
-
 const errorMessage = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 function EngineStatus({ engine }: { engine: EngineView | undefined }) {
@@ -219,7 +213,7 @@ function Agents({ agents, engines }: { agents: AgentView[]; engines: EngineView[
 
 export function App({ api }: { api: WorkspaceAPI }) {
   const [route, setRoute] = useState<Route>(currentRoute);
-  const [directory, setDirectory] = useState<Directory | null>(null);
+  const [directory, setDirectory] = useState<StateView | null>(null);
   const [connectionError, setConnectionError] = useState('');
   const revision = useRef(0);
 
@@ -241,13 +235,9 @@ export function App({ api }: { api: WorkspaceAPI }) {
       controller = requestController;
       const timeout = setTimeout(() => requestController.abort(), 10_000);
       try {
-        const [state, engines, agents] = await Promise.all([
-          api.state(requestController.signal),
-          api.engines(requestController.signal),
-          api.agents(requestController.signal),
-        ]);
+        const state = await api.state(requestController.signal);
         if (active && startedAtRevision === revision.current) {
-          setDirectory({ state, engines, agents });
+          setDirectory(state);
           setConnectionError('');
         }
       } catch (cause) {
@@ -279,10 +269,7 @@ export function App({ api }: { api: WorkspaceAPI }) {
       (current) =>
         current && {
           ...current,
-          state: {
-            ...current.state,
-            projects: [...current.state.projects.filter((item) => item.id !== project.id), project],
-          },
+          projects: [...current.projects.filter((item) => item.id !== project.id), project],
         },
     );
   };
@@ -313,16 +300,11 @@ export function App({ api }: { api: WorkspaceAPI }) {
             {connectionError}
           </p>
         )}
-        <ThreadPages
-          api={api}
-          route={route}
-          projects={directory?.state.projects ?? []}
-          agents={directory?.agents ?? []}
-        />
+        <ThreadPages api={api} route={route} projects={directory?.projects ?? []} agents={directory?.agents ?? []} />
         {settingsPage && (
           <>
             <h1>{settingsPage === 'projects' ? '项目' : 'Agent'}</h1>
-            {!directory?.state.defaultNodeId ? (
+            {!directory?.defaultNodeId ? (
               <p className="empty" role="status">
                 正在读取配置…
               </p>
@@ -330,18 +312,18 @@ export function App({ api }: { api: WorkspaceAPI }) {
               <div className="workspace">
                 <section className="collection" aria-label={settingsPage === 'projects' ? '项目列表' : '已注册 Agent'}>
                   {settingsPage === 'projects' ? (
-                    <Projects api={api} state={directory.state} />
+                    <Projects api={api} state={directory} />
                   ) : (
                     <Agents agents={directory.agents} engines={directory.engines} />
                   )}
                 </section>
                 {settingsPage === 'projects' ? (
-                  <ProjectForm api={api} nodeId={directory.state.defaultNodeId} onCreated={projectCreated} />
+                  <ProjectForm api={api} nodeId={directory.defaultNodeId} onCreated={projectCreated} />
                 ) : (
                   <AgentForm
                     api={api}
                     engines={directory.engines}
-                    nodeId={directory.state.defaultNodeId}
+                    nodeId={directory.defaultNodeId}
                     onCreated={agentCreated}
                   />
                 )}

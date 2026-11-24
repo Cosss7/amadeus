@@ -15,10 +15,9 @@ interface RegisteredAgent {
 test('同引擎多份注册配置独立保存，允许保存不可用的引擎配置且不能修改或删除', async (t) => {
   const env = fixture(t, 'agent-registration');
   const control = await env.startApp(await freePort());
-  const engines = await json<Array<{ id: string; defaultName: string; available: boolean; reason: string }>>(
-    control.base,
-    '/api/engines',
-  );
+  const { engines } = await json<{
+    engines: Array<{ id: string; defaultName: string; available: boolean; reason: string }>;
+  }>(control.base, '/api/state');
   const dsh = engines.find((engine) => engine.id === 'dsh');
   assert.ok(dsh);
   assert.equal(dsh.defaultName, 'dsh');
@@ -45,6 +44,13 @@ test('同引擎多份注册配置独立保存，允许保存不可用的引擎�
   assert.equal(primary.nodeId, nodeId);
   assert.deepEqual(await json(control.base, '/api/agents/' + primary.id), primary);
   const listed = await json<RegisteredAgent[]>(control.base, '/api/agents');
+  const directory = await json<{ agents: RegisteredAgent[]; defaultNodeId: string; engines: typeof engines }>(
+    control.base,
+    '/api/state',
+  );
+  assert.deepEqual(directory.agents, listed);
+  assert.equal(directory.defaultNodeId, nodeId);
+  assert.deepEqual(directory.engines, engines);
   assert.deepEqual(
     listed.find((agent) => agent.id === primary.id),
     primary,

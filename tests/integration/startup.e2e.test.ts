@@ -268,7 +268,7 @@ execution:
   });
   await stopLauncher(env, first, port);
   const fake = await start('fake');
-  const engines = await json<Array<{ id: string; available: boolean }>>(base, '/api/engines');
+  const { engines } = await json<{ engines: Array<{ id: string; available: boolean }> }>(base, '/api/state');
   assert.equal(engines.find((engine) => engine.id === 'dsh')?.available, false);
   await stopLauncher(env, fake, port);
   assert.equal(readFileSync(configPath, 'utf8'), configuration);

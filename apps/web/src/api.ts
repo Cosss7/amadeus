@@ -21,6 +21,8 @@ export interface ProjectLocation extends ProjectLocationInput {
 export interface StateView {
   projects: ProjectView[];
   defaultNodeId: string;
+  engines: EngineView[];
+  agents: AgentView[];
 }
 
 export interface EngineView {
@@ -190,8 +192,6 @@ const projectLocationsPath = (projectId: string) => `/api/projects/${encodeURICo
 
 export const workspaceAPI = {
   state: (signal?: AbortSignal) => request<StateView>('/api/state', signal ? { signal } : undefined),
-  engines: (signal?: AbortSignal) => request<EngineView[]>('/api/engines', signal ? { signal } : undefined),
-  agents: (signal?: AbortSignal) => request<AgentView[]>('/api/agents', signal ? { signal } : undefined),
   createAgent: (input: AgentInput) =>
     request<AgentView>('/api/agents', { method: 'POST', body: JSON.stringify(input) }),
   createProject: (input: ProjectInput) =>

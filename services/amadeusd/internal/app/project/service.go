@@ -68,7 +68,11 @@ func (s *Service) Agents(ctx context.Context) ([]RegisteredAgent, error) {
 	if err != nil {
 		return nil, err
 	}
-	return many[RegisteredAgent](ctx, s.db, "select body from registered_agent where owner_id=? order by rowid", user.ID)
+	return agents(ctx, s.db, user.ID)
+}
+
+func agents(ctx context.Context, q queryer, userID string) ([]RegisteredAgent, error) {
+	return many[RegisteredAgent](ctx, q, "select body from registered_agent where owner_id=? order by rowid", userID)
 }
 
 func (s *Service) Agent(ctx context.Context, agentID string) (RegisteredAgent, error) {
@@ -141,7 +145,11 @@ func (s *Service) Projects(ctx context.Context) ([]Project, error) {
 	if err != nil {
 		return nil, err
 	}
-	return many[Project](ctx, s.db, "select body from project where creator_id=? order by rowid", user.ID)
+	return projects(ctx, s.db, user.ID)
+}
+
+func projects(ctx context.Context, q queryer, userID string) ([]Project, error) {
+	return many[Project](ctx, q, "select body from project where creator_id=? order by rowid", userID)
 }
 
 func (s *Service) Project(ctx context.Context, projectID string) (Project, error) {

@@ -32,7 +32,7 @@ Web 渲染正式 Post 的 Markdown 段落、列表和代码，并跳过原始 HT
 
 ## 项目和 Agent 目录
 
-Web 并行读取 `/api/state`、`/api/engines` 和 `/api/agents`，获得项目、本机执行 ID、引擎状态和 Agent。新增项目或 Agent 成功时按 ID 合并并推进目录版本，早于该写入启动的轮询结果不能覆盖更新。项目位置与授权见 [项目接口](app/project-node-binding.md#接口)，引擎可用性与注册配置见 [Agent 注册](agent-registration.md#注册如何进入执行)。[目录刷新](../../apps/web/src/App.tsx)
+Web 通过 `GET /api/state` 一次读取项目、本机执行 ID、引擎状态和注册 Agent。新增项目或 Agent 成功时按 ID 合并并推进目录版本，早于该写入启动的轮询结果不能覆盖更新。项目位置与授权见 [项目接口](app/project-node-binding.md#接口)，引擎可用性与注册配置见 [Agent 注册](agent-registration.md#注册如何进入执行)。[目录刷新](../../apps/web/src/App.tsx)
 
 新增项目时提交已有本地目录的绝对路径。创建响应返回项目记录，目录准备进度通过项目的目录接口另行读取。打开工作目录设置时，页面轮询本机目录和准备状态。刷新状态不会覆盖已经编辑的目录输入。保存或重试后，同一命令已显示的同级或更后阶段会保留。Agent 注册表单选择本机引擎，并显示探测状态。 [保存项目与目录准备](app/project-node-binding.md#保存项目) · [项目页面](../../apps/web/src/Projects.tsx)
 

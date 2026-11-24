@@ -36,7 +36,7 @@ func (s *Service) Registrations(ctx context.Context) ([]p.Register, error) {
 }
 
 func (s *Service) NodeIdentities(ctx context.Context) ([]NodeIdentity, error) {
-	return s.nodeIdentities(ctx, "select id,name from node_identity order by rowid")
+	return nodeIdentities(ctx, s.db, "select id,name from node_identity order by rowid")
 }
 
 func (s *Service) OwnedNodeIdentities(ctx context.Context) ([]NodeIdentity, error) {
@@ -44,12 +44,16 @@ func (s *Service) OwnedNodeIdentities(ctx context.Context) ([]NodeIdentity, erro
 	if err != nil {
 		return nil, err
 	}
-	return s.nodeIdentities(ctx, "select id,name from node_identity where owner_id=? order by rowid", user.ID)
+	return ownedNodeIdentities(ctx, s.db, user.ID)
 }
 
-func (s *Service) nodeIdentities(ctx context.Context, query string, args ...any) ([]NodeIdentity, error) {
+func ownedNodeIdentities(ctx context.Context, q queryer, userID string) ([]NodeIdentity, error) {
+	return nodeIdentities(ctx, q, "select id,name from node_identity where owner_id=? order by rowid", userID)
+}
+
+func nodeIdentities(ctx context.Context, q queryer, query string, args ...any) ([]NodeIdentity, error) {
 	values := []NodeIdentity{}
-	rows, err := s.db.QueryContext(ctx, query, args...)
+	rows, err := q.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, err
 	}

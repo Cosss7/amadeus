@@ -69,10 +69,6 @@ func (a *API) handler(static fs.FS) http.Handler {
 		mux.HandleFunc(pattern, withJSONBodyReadDeadline(requestIdentity(handler)))
 	}
 	userRoute("GET /api/state", a.state)
-	userRoute("GET /api/engines", func(w http.ResponseWriter, r *http.Request) {
-		snapshot, err := a.ownedNodeSnapshot(r.Context())
-		a.reply(w, engineViews(snapshot.Nodes), err, 200)
-	})
 	userRoute("GET /api/agents", func(w http.ResponseWriter, r *http.Request) {
 		v, err := projects.Agents(r.Context())
 		a.reply(w, v, err, 200)
@@ -185,32 +181,26 @@ func (a *API) handler(static fs.FS) http.Handler {
 }
 
 func (a *API) state(w http.ResponseWriter, r *http.Request) {
-	projects, err := a.projects.Projects(r.Context())
+	directory, err := a.projects.Directory(r.Context())
 	if err != nil {
 		a.reply(w, nil, err, 200)
 		return
 	}
-	snapshot, err := a.ownedNodeSnapshot(r.Context())
-	if err != nil {
-		a.reply(w, nil, err, 200)
-		return
-	}
+	snapshot := a.nodeSnapshot(directory.Nodes)
 	defaultNodeID := ""
 	if len(snapshot.Nodes) == 1 {
 		defaultNodeID = snapshot.Nodes[0].ID
 	}
 	a.reply(w, struct {
 		Snapshot
-		Projects      []project.Project `json:"projects"`
-		DefaultNodeID string            `json:"defaultNodeId"`
-	}{snapshot, projects, defaultNodeID}, nil, 200)
+		Projects      []project.Project         `json:"projects"`
+		Agents        []project.RegisteredAgent `json:"agents"`
+		Engines       []engineView              `json:"engines"`
+		DefaultNodeID string                    `json:"defaultNodeId"`
+	}{snapshot, directory.Projects, directory.Agents, engineViews(snapshot.Nodes), defaultNodeID}, nil, 200)
 }
 
-func (a *API) ownedNodeSnapshot(ctx context.Context) (Snapshot, error) {
-	nodes, err := a.projects.OwnedNodeIdentities(ctx)
-	if err != nil {
-		return Snapshot{}, err
-	}
+func (a *API) nodeSnapshot(nodes []project.NodeIdentity) Snapshot {
 	snapshot := a.hub.Snapshot()
 	byID := make(map[string]NodeView, len(snapshot.Nodes))
 	for _, node := range snapshot.Nodes {
@@ -224,7 +214,7 @@ func (a *API) ownedNodeSnapshot(ctx context.Context) (Snapshot, error) {
 		}
 		snapshot.Nodes = append(snapshot.Nodes, view)
 	}
-	return snapshot, nil
+	return snapshot
 }
 
 type engineView struct {
