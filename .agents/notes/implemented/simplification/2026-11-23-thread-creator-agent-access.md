@@ -15,7 +15,7 @@
 
 ## 收益与代价
 
-这条边界使同一 Thread 的调用和派生 Work 都由一个用户负责。其他成员需要在自己创建的 Thread 中发起 Agent 工作。US-008 的跨用户调用和接续场景留待后续重新确定权限和执行语义。 [US-008](../../../../docs/vision.md#us-008) · [项目内共享 Agent 提案](../../../../docs/prd/proposed/2026-11-23-project-agent-sharing.md)
+这条边界使同一 Thread 的调用和派生 Work 都由一个用户负责。其他成员需要在自己创建的 Thread 中发起 Agent 工作。US-008 的跨用户调用和接续场景留待后续重新确定权限和执行语义。 [US-008](../../../../docs/vision.md#us-008)
 
 ## 验证
 

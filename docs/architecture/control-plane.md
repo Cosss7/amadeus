@@ -19,4 +19,6 @@ SQLite 启用 WAL、外键和 busy timeout，单连接顺序处理事务。控�
 
 ## HTTP API
 
-Web 业务入口需要有效的[登录会话](control-plane/accounts.md#会话与请求身份)。写请求拒绝未知字段、非对象和多个 JSON 值，正文上限 1 MiB。错误格式为 `{error:{code,message}}`，区分未认证、参数错误、名称或状态冲突、记录不存在及内部错误。[HTTP 路由与解码](../../services/control-plane/api.go)
+Web 业务入口需要有效的[登录会话](control-plane/accounts.md#会话与请求身份)。接收 JSON 正文的接口要求 `Content-Type: application/json`，允许附带参数。正文读取时限为 5 秒，大小上限为 1 MiB，包含对象前后的空白。媒体类型无效、正文超限和正文读取超时分别对应 `415`、`413` 和 `408`。
+
+JSON 正文必须恰好包含一个对象。接口字段名区分大小写，未知字段、重复键、无效 UTF-8 和 `null` 均返回 `400`。必填字段由各路由声明，选填字段通过省略表达。提供 `location` 时需要指定 `nodeId`，提供 `mention` 时需要指定 `kind` 和 `id`。Agent 的 `options` 按对应引擎的规则检查。错误格式为 `{error:{code,message}}`，区分未认证、参数错误、名称或状态冲突、记录不存在及内部错误。[HTTP 路由与解码](../../services/control-plane/api.go) · [登录入口](../../services/control-plane/accounts.go)

@@ -237,7 +237,7 @@ type Workspace struct {
 
 type RetryWorkspaceInput struct {
 	CommandID string `json:"commandId"`
-	NodeID    string `json:"nodeId,omitempty"`
+	NodeID    string `json:"nodeId"`
 }
 
 type CreateThreadInput struct {

@@ -43,7 +43,7 @@ func (a *accountSessions) login(w http.ResponseWriter, r *http.Request) {
 		Login    string `json:"login"`
 		Password string `json:"password"`
 	}
-	if !decodeBody(w, r, &input) {
+	if !decodeBody(w, r, &input, "login", "password") {
 		return
 	}
 	user, err := a.projects.AuthenticateAccount(r.Context(), input.Login, input.Password)

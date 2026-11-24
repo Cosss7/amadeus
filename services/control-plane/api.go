@@ -3,13 +3,18 @@ package main
 import (
 	"bytes"
 	"context"
-	"encoding/json"
+	"encoding/json/jsontext"
+	jsonv2 "encoding/json/v2"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"log"
+	"mime"
 	"net/http"
+	"os"
 	"strings"
+	"time"
 
 	p "github.com/Cosss7/amadeus/packages/protocol"
 	"github.com/Cosss7/amadeus/services/control-plane/internal/project"
@@ -19,6 +24,9 @@ type API struct {
 	projects *project.Service
 	hub      *Hub
 }
+
+const jsonBodyReadTimeout = 5 * time.Second
+const maxJSONBodyBytes = 1 << 20
 
 func newHandler(projects *project.Service, hub *Hub, static fs.FS) http.Handler {
 	a := &API{projects: projects, hub: hub}
@@ -42,11 +50,14 @@ func newHandler(projects *project.Service, hub *Hub, static fs.FS) http.Handler 
 		writeJSON(w, map[string]any{"ok": true, "version": version})
 	})
 	accounts := newAccountSessions(projects)
-	mux.HandleFunc("POST /api/session", accounts.login)
+	mux.HandleFunc("POST /api/session", withJSONBodyReadDeadline(accounts.login))
 	mux.HandleFunc("GET /api/session", accounts.current)
 	mux.HandleFunc("DELETE /api/session", accounts.logout)
 	userRoute := func(pattern string, handler http.HandlerFunc) {
 		mux.HandleFunc(pattern, accounts.requireUser(handler))
+	}
+	jsonUserRoute := func(pattern string, handler http.HandlerFunc) {
+		mux.HandleFunc(pattern, withJSONBodyReadDeadline(accounts.requireUser(handler)))
 	}
 	userRoute("GET /api/state", a.state)
 	userRoute("GET /api/engines", func(w http.ResponseWriter, r *http.Request) {
@@ -58,7 +69,7 @@ func newHandler(projects *project.Service, hub *Hub, static fs.FS) http.Handler 
 		a.reply(w, snapshot.Nodes, err, 200)
 	})
 	userRoute("GET /api/nodes/{id}", a.ownedNode)
-	userRoute("POST /api/nodes", a.createNode)
+	jsonUserRoute("POST /api/nodes", a.createNode)
 	userRoute("GET /api/agents", func(w http.ResponseWriter, r *http.Request) {
 		v, err := projects.Agents(r.Context())
 		a.reply(w, v, err, 200)
@@ -67,9 +78,9 @@ func newHandler(projects *project.Service, hub *Hub, static fs.FS) http.Handler 
 		v, err := projects.Agent(r.Context(), r.PathValue("id"))
 		a.reply(w, v, err, 200)
 	})
-	userRoute("POST /api/agents", func(w http.ResponseWriter, r *http.Request) {
+	jsonUserRoute("POST /api/agents", func(w http.ResponseWriter, r *http.Request) {
 		var input project.AgentInput
-		if !decodeBody(w, r, &input) {
+		if !decodeBody(w, r, &input, "name", "engineId", "nodeId") {
 			return
 		}
 		v, err := projects.CreateAgent(r.Context(), input)
@@ -79,9 +90,9 @@ func newHandler(projects *project.Service, hub *Hub, static fs.FS) http.Handler 
 		v, err := projects.Projects(r.Context())
 		a.reply(w, v, err, 200)
 	})
-	userRoute("POST /api/projects", func(w http.ResponseWriter, r *http.Request) {
+	jsonUserRoute("POST /api/projects", func(w http.ResponseWriter, r *http.Request) {
 		var input project.ProjectInput
-		if !decodeBody(w, r, &input) {
+		if !decodeBody(w, r, &input, "name") {
 			return
 		}
 		v, err := projects.CreateProject(r.Context(), input)
@@ -91,7 +102,7 @@ func newHandler(projects *project.Service, hub *Hub, static fs.FS) http.Handler 
 		v, err := projects.ProjectLocations(r.Context(), r.PathValue("id"))
 		a.reply(w, v, err, 200)
 	})
-	userRoute("PUT /api/projects/{id}/locations/{nodeId}", func(w http.ResponseWriter, r *http.Request) {
+	jsonUserRoute("PUT /api/projects/{id}/locations/{nodeId}", func(w http.ResponseWriter, r *http.Request) {
 		var input project.ProjectLocationInput
 		if !decodeBody(w, r, &input) {
 			return
@@ -99,11 +110,11 @@ func newHandler(projects *project.Service, hub *Hub, static fs.FS) http.Handler 
 		v, err := projects.SetProjectLocation(r.Context(), r.PathValue("id"), r.PathValue("nodeId"), input)
 		a.reply(w, v, err, 200)
 	})
-	userRoute("POST /api/projects/{id}/locations/{nodeId}/retry", func(w http.ResponseWriter, r *http.Request) {
+	jsonUserRoute("POST /api/projects/{id}/locations/{nodeId}/retry", func(w http.ResponseWriter, r *http.Request) {
 		var input struct {
 			CommandID string `json:"commandId"`
 		}
-		if !decodeBody(w, r, &input) {
+		if !decodeBody(w, r, &input, "commandId") {
 			return
 		}
 		v, err := projects.RetryProjectLocation(r.Context(), r.PathValue("id"), r.PathValue("nodeId"), input.CommandID)
@@ -113,11 +124,11 @@ func newHandler(projects *project.Service, hub *Hub, static fs.FS) http.Handler 
 		v, err := projects.ProjectMembers(r.Context(), r.PathValue("id"))
 		a.reply(w, v, err, 200)
 	})
-	userRoute("POST /api/projects/{id}/members", func(w http.ResponseWriter, r *http.Request) {
+	jsonUserRoute("POST /api/projects/{id}/members", func(w http.ResponseWriter, r *http.Request) {
 		var input struct {
 			Login string `json:"login"`
 		}
-		if !decodeBody(w, r, &input) {
+		if !decodeBody(w, r, &input, "login") {
 			return
 		}
 		v, err := projects.AddProjectMember(r.Context(), r.PathValue("id"), input.Login)
@@ -127,9 +138,9 @@ func newHandler(projects *project.Service, hub *Hub, static fs.FS) http.Handler 
 		v, err := projects.Threads(r.Context())
 		a.reply(w, v, err, 200)
 	})
-	userRoute("POST /api/threads", func(w http.ResponseWriter, r *http.Request) {
+	jsonUserRoute("POST /api/threads", func(w http.ResponseWriter, r *http.Request) {
 		var input project.CreateThreadInput
-		if !decodeBody(w, r, &input) {
+		if !decodeBody(w, r, &input, "clientId", "title", "projectId", "body") {
 			return
 		}
 		v, err := projects.CreateThread(r.Context(), input)
@@ -139,23 +150,23 @@ func newHandler(projects *project.Service, hub *Hub, static fs.FS) http.Handler 
 		v, err := projects.Thread(r.Context(), r.PathValue("id"))
 		a.reply(w, v, err, 200)
 	})
-	userRoute("POST /api/threads/{id}/posts", func(w http.ResponseWriter, r *http.Request) {
+	jsonUserRoute("POST /api/threads/{id}/posts", func(w http.ResponseWriter, r *http.Request) {
 		var input project.CreatePostInput
-		if !decodeBody(w, r, &input) {
+		if !decodeBody(w, r, &input, "clientId", "body") {
 			return
 		}
 		v, err := projects.CreatePost(r.Context(), r.PathValue("id"), input)
 		a.reply(w, v, err, 201)
 	})
-	userRoute("POST /api/threads/{id}/workspace/retry", func(w http.ResponseWriter, r *http.Request) {
+	jsonUserRoute("POST /api/threads/{id}/workspace/retry", func(w http.ResponseWriter, r *http.Request) {
 		var input project.RetryWorkspaceInput
-		if !decodeBody(w, r, &input) {
+		if !decodeBody(w, r, &input, "nodeId", "commandId") {
 			return
 		}
 		v, err := projects.RetryWorkspace(r.Context(), r.PathValue("id"), input)
 		a.reply(w, v, err, 200)
 	})
-	userRoute("POST /api/threads/{id}/works/{workId}/cancel", func(w http.ResponseWriter, r *http.Request) {
+	jsonUserRoute("POST /api/threads/{id}/works/{workId}/cancel", func(w http.ResponseWriter, r *http.Request) {
 		var input struct{}
 		if !decodeBody(w, r, &input) {
 			return
@@ -163,7 +174,7 @@ func newHandler(projects *project.Service, hub *Hub, static fs.FS) http.Handler 
 		work, err := projects.CancelQueuedWork(r.Context(), r.PathValue("id"), r.PathValue("workId"))
 		a.reply(w, work, err, 200)
 	})
-	userRoute("POST /api/threads/{id}/works/{workId}/stop", func(w http.ResponseWriter, r *http.Request) {
+	jsonUserRoute("POST /api/threads/{id}/works/{workId}/stop", func(w http.ResponseWriter, r *http.Request) {
 		var input struct{}
 		if !decodeBody(w, r, &input) {
 			return
@@ -286,7 +297,7 @@ func (a *API) createNode(w http.ResponseWriter, r *http.Request) {
 	var input struct {
 		Name string `json:"name"`
 	}
-	if !decodeBody(w, r, &input) {
+	if !decodeBody(w, r, &input, "name") {
 		return
 	}
 	credentials, err := a.projects.CreateNode(r.Context(), input.Name)
@@ -335,27 +346,98 @@ func writeError(w http.ResponseWriter, status int, code, message string) {
 	writeJSON(w, map[string]any{"error": map[string]string{"code": code, "message": message}})
 }
 
-func decodeBody(w http.ResponseWriter, r *http.Request, target any) bool {
-	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20))
-	var raw json.RawMessage
-	if err := decoder.Decode(&raw); err != nil {
-		writeError(w, 400, "invalid_argument", "无效的请求正文："+err.Error())
+func withJSONBodyReadDeadline(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if r.Body != http.NoBody {
+			if err := http.NewResponseController(w).SetReadDeadline(time.Now().Add(jsonBodyReadTimeout)); err != nil {
+				if r.ProtoMajor == 1 {
+					w.Header().Set("Connection", "close")
+				}
+				log.Printf("Set JSON body read deadline: %v", err)
+				writeError(w, http.StatusInternalServerError, "internal_error", "请求失败")
+				return
+			}
+		}
+		next(w, r)
+	}
+}
+
+func decodeBody(w http.ResponseWriter, r *http.Request, target any, required ...string) bool {
+	mediaType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	if err != nil || mediaType != "application/json" || len(r.Header.Values("Content-Type")) != 1 {
+		if r.ProtoMajor == 1 && r.Body != http.NoBody {
+			w.Header().Set("Connection", "close")
+		}
+		writeError(w, http.StatusUnsupportedMediaType, "unsupported_media_type", "请求的 Content-Type 必须是 application/json")
 		return false
 	}
-	if len(raw) == 0 || raw[0] != '{' {
-		writeError(w, 400, "invalid_argument", "请求正文必须是 JSON 对象")
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxJSONBodyBytes))
+	if err != nil {
+		var limit *http.MaxBytesError
+		switch {
+		case errors.As(err, &limit):
+			writeError(w, http.StatusRequestEntityTooLarge, "content_too_large", "请求正文不能超过 1 MiB")
+		case errors.Is(err, os.ErrDeadlineExceeded):
+			if r.ProtoMajor == 1 {
+				w.Header().Set("Connection", "close")
+			}
+			writeError(w, http.StatusRequestTimeout, "request_timeout", "读取请求正文超时")
+		default:
+			writeError(w, http.StatusBadRequest, "invalid_argument", "无法读取请求正文")
+		}
 		return false
 	}
-	fields := json.NewDecoder(bytes.NewReader(raw))
-	fields.DisallowUnknownFields()
-	if err := fields.Decode(target); err != nil {
-		writeError(w, 400, "invalid_argument", "无效的请求正文："+err.Error())
+	if r.Body != http.NoBody {
+		_ = http.NewResponseController(w).SetReadDeadline(time.Time{})
+	}
+
+	if err := validateJSONObject(body, required); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_argument", err.Error())
 		return false
 	}
-	var trailing any
-	if err := decoder.Decode(&trailing); err != io.EOF {
-		writeError(w, 400, "invalid_argument", "请求正文只能包含一个 JSON 对象")
+	if err := jsonv2.Unmarshal(body, target, jsonv2.RejectUnknownMembers(true)); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_argument", "无效的请求字段："+err.Error())
 		return false
 	}
 	return true
+}
+
+func validateJSONObject(body []byte, required []string) error {
+	decoder := jsontext.NewDecoder(bytes.NewReader(body))
+	first, err := decoder.ReadToken()
+	if err != nil {
+		return fmt.Errorf("无效的请求正文：%w", err)
+	}
+	if first.Kind() != jsontext.KindBeginObject {
+		return errors.New("请求正文必须是 JSON 对象")
+	}
+
+	missing := make(map[string]struct{}, len(required))
+	for _, name := range required {
+		missing[name] = struct{}{}
+	}
+	for decoder.StackDepth() > 0 {
+		token, err := decoder.ReadToken()
+		if err != nil {
+			return fmt.Errorf("无效的请求正文：%w", err)
+		}
+		if token.Kind() == jsontext.KindNull {
+			return fmt.Errorf("请求字段 %q 不能为 null", decoder.StackPointer())
+		}
+		if len(missing) > 0 && decoder.StackDepth() == 1 && token.Kind() == jsontext.KindString {
+			// Object names and values are counted separately. Names have odd indexes.
+			if _, count := decoder.StackIndex(1); count%2 == 1 {
+				delete(missing, token.String())
+			}
+		}
+	}
+	if _, err := decoder.ReadToken(); err != io.EOF {
+		return errors.New("请求正文只能包含一个 JSON 对象")
+	}
+	for _, name := range required {
+		if _, ok := missing[name]; ok {
+			return fmt.Errorf("缺少必填请求字段 %q", name)
+		}
+	}
+	return nil
 }

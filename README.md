@@ -8,7 +8,7 @@ Agent 也能在工作中通过发帖工具发布进展、问题或交接，校�
 
 ## 本地运行
 
-准备 Node.js 24+、pnpm 12 和 Go 1.24+，并让 Go、Node.js 可从 PATH 找到。支持 Windows 原生终端、macOS 和 Linux。首次下载依赖需要联网：
+准备 Node.js 24+、pnpm 12 和 Go 1.27+，并让 Go、Node.js 可从 PATH 找到。支持 Windows 原生终端、macOS 和 Linux。首次下载依赖需要联网：
 
 ```sh
 pnpm install

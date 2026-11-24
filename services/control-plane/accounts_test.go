@@ -50,6 +50,9 @@ func TestAccountSessionsSurviveRestartAndExpire(t *testing.T) {
 	const local = "http://control.test:7801"
 	request := func(method, path, body string, cookie *http.Cookie, origin string) *httptest.ResponseRecorder {
 		req := httptest.NewRequest(method, local+path, strings.NewReader(body))
+		if body != "" {
+			req.Header.Set("Content-Type", "application/json")
+		}
 		if cookie != nil {
 			req.AddCookie(cookie)
 		}
