@@ -226,6 +226,7 @@ func (r *Runtime) collectTerminal(session engine.Session, result *p.Result) erro
 			final := copy
 			final.Stop = strongerStop(final.Stop, current.Cleanup)
 			current.Result, current.LastSeq = &final, result.Seq
+			current.ObservedResult = nil
 			if result.Handle != nil && current.Handle == nil {
 				current.Handle, current.Receipt.Handle = result.Handle, result.Handle
 			}

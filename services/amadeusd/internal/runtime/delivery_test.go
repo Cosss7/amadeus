@@ -54,7 +54,7 @@ func TestObservedTerminalSurvivesRestartDuringDeliveryCollection(t *testing.T) {
 	r = testRuntime(t, config)
 	defer r.Close()
 	saved, _, err := r.journal.get(d.CommandID)
-	if err != nil || saved.Result == nil || saved.Result.State != p.Completed || saved.Result.Output != result.Output || saved.Result.Delivery == nil || saved.Result.Delivery.Repository != d.Config.Cwd || saved.Result.Delivery.Diagnostic == "" {
+	if err != nil || saved.ObservedResult != nil || saved.Result == nil || saved.Result.State != p.Completed || saved.Result.Output != result.Output || saved.Result.Delivery == nil || saved.Result.Delivery.Repository != d.Config.Cwd || saved.Result.Delivery.Diagnostic == "" {
 		t.Fatal("observed terminal lost during recovery", saved, err)
 	}
 	if saved.Cleanup == nil || saved.Cleanup.ConfirmsStop() || !r.active[d.CommandID] {

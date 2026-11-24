@@ -175,6 +175,10 @@ func TestTerminalPersistenceRecoversWithoutRestartOrRepeatingSideEffects(t *test
 				t.Fatal("cleanup advanced before the terminal checkpoint was durable")
 			}
 			if !checkpoint {
+				saved, _, err := r.journal.get(dispatch.CommandID)
+				if err != nil || saved.ObservedResult == nil || saved.Result != nil {
+					t.Fatal("failed final write did not retain the native terminal checkpoint", saved, err)
+				}
 				if err := os.WriteFile(artifact, []byte("changed after snapshot"), 0600); err != nil {
 					t.Fatal(err)
 				}
@@ -183,6 +187,9 @@ func TestTerminalPersistenceRecoversWithoutRestartOrRepeatingSideEffects(t *test
 				t.Fatal(err)
 			}
 			completed := waitRecord(t, r, func(rec record) bool { return rec.Result != nil && rec.Cleanup != nil && rec.Cleanup.ConfirmsStop() })
+			if completed.ObservedResult != nil {
+				t.Fatal("final result did not retire the terminal checkpoint", completed)
+			}
 			if completed.Result.Output != "terminal-retention-token" || completed.Result.State != p.Completed || completed.Result.Handle.NativeID != session.Info().Handle.NativeID {
 				t.Fatal("storage recovery changed the original terminal fact", completed)
 			}

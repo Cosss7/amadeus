@@ -266,6 +266,7 @@ func (j *journal) recover() error {
 				}
 			}
 			r.Result = &result
+			r.ObservedResult = nil
 			r.Stage = "delivery_interrupted"
 			if result.Seq > r.LastSeq {
 				r.LastSeq = result.Seq
@@ -276,7 +277,7 @@ func (j *journal) recover() error {
 			}
 			if proof != nil && proof.ConfirmsStop() {
 				r.Cleanup = proof
-				result.Stop = proof
+				result.Stop = strongerStop(result.Stop, proof)
 				if err := j.put(r, r.Result); err != nil {
 					return err
 				}

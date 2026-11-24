@@ -24,7 +24,7 @@ Runtime 将最终结果和引用原命令的待处理记录同事务保存，随
 
 ## 终态、停止与容量释放
 
-Runtime 先保存原生终态的 `ObservedResult` 检查点，再核实清理并保存取得的停止证据。在满足快照条件时采集工作区交付，随后提交最终 `Result` 和待处理记录。保存重试时释放全局锁，重读账本并保留并发写入的可靠停止证明，复用已经完成的 `Close` 和快照。尚在采集的终态在本进程对账中保持待核实。重启时复用已提交的 `Result`。只有检查点时，Runtime 保留原终态和输出，有已就绪的工作区则同时标明交付未确认。 [终态采集](../../../services/amadeusd/internal/runtime/terminal.go) · [账本恢复](../../../services/amadeusd/internal/runtime/journal.go) · [工作区快照条件](workspace.md#执行与快照) · [工作结算](../app/execution.md#最终回复与工作结算)
+Runtime 先保存原生终态的 `ObservedResult` 检查点，再核实清理并保存取得的停止证据。在满足快照条件时采集工作区交付，随后在同一事务中提交最终 `Result`、待处理记录并清除原生终态检查点。保存重试时释放全局锁，重读账本并保留并发写入的可靠停止证明，复用已经完成的 `Close` 和快照。尚在采集的终态在本进程对账中保持待核实。重启时复用已提交的 `Result`。只有检查点时，Runtime 保留原终态和输出，有已就绪的工作区则同时标明交付未确认。 [终态采集](../../../services/amadeusd/internal/runtime/terminal.go) · [账本恢复](../../../services/amadeusd/internal/runtime/journal.go) · [工作区快照条件](workspace.md#执行与快照) · [工作结算](../app/execution.md#最终回复与工作结算)
 
 有终态但清理尚无可靠证明时，Runtime 仍保留本机容量占用。对账时如果仍持有匹配实例，Runtime 会重试 `Close` 并保存新的清理观察。 [Runtime 对账](../../../services/amadeusd/internal/runtime/runtime.go)
 
