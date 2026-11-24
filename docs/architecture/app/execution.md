@@ -48,7 +48,9 @@ completed 的原始 output 经原 Run 的[Agent 发帖规则](thread-posts.md#ag
 
 `StopWork` 对当前占用的 Work 保存 stopId 和 WorkStop，冻结原 Run、Execution、已知实例和独立 Cancel 命令。重复操作沿用该记录。尚未标记发送的 Run 可直接结算。已发送且缺少可靠停止证据时保留占用并进入 stopping。停止清除待修正标记并阻止后续领取或发送。
 
-进程内链路优先发送持久的停止请求，重启时沿用原命令。`amadeusd` 根据停止命令核对回执的原 Execution 和实例，事务内保存停止进展。可靠停止证据可先于原 Result 解除该 Run 的节点与 Thread 占用。取消回执不推进原输入的 Post 游标。迟到的真实 completed 仍按原 Run 发布最终 Post，发布成功时可将已停止的 Work 结算为 completed。后续 Run 的占用及投影使用各自的事实。
+进程内链路优先发送持久的停止请求，重启时沿用原命令。`amadeusd` 根据停止命令核对回执的原 Execution 和实例，事务内保存停止进展。可靠停止证据可先于原 Result 解除该 Run 的节点与 Thread 占用。取消回执不推进原输入的 Post 游标。
+
+对有停止意图的 Run，应用执行事实时在同一事务中根据停止证据结算一次停止状态。若已有最终结果，先处理最终回复再结算。迟到的真实 completed 在最终回复发布成功后可以将已停止的 Work 结算为 completed。后续 Run 的占用及投影使用各自的事实。 [执行事实事务](../../../services/amadeusd/internal/app/project/execution.go) · [Runtime 停止证据](../amadeusd/execution.md#执行停止)
 
 通过 `SessionNotCreated` 撤销本次派发的可能存在标记前，还要核对句柄、接纳、构造及历史存在证据。详情根据实际占用和停止记录提供 canStop，已发布 Post 和其他排队项保留。[停止事务](../../../services/amadeusd/internal/app/project/stop.go) · [Web 工作反馈](../web.md#工作区与工作反馈) · [执行停止协议](../execution-protocol.md#执行停止) · [Runtime 停止与本机占用](../amadeusd/execution.md#执行停止)
 

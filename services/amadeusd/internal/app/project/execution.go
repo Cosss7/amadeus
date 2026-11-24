@@ -511,7 +511,7 @@ func acceptExecutionFactTx(ctx context.Context, tx *sql.Tx, nodeID, messageID st
 			}
 		}
 	}
-	if work.StopID != "" {
+	if run.Result == nil && work.StopID != "" {
 		if err := projectStoppedWork(ctx, tx, &run, &work); err != nil {
 			return err
 		}

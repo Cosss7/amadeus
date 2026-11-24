@@ -166,7 +166,17 @@ func TestStopAndCompletedResultRetainRealPublicationInEitherOrder(t *testing.T) 
 			accept(t, s, "proof", stopReceipt(stop, provenStop()))
 			next := claim(t, s, registration)
 			if !resultFirst {
+				if _, err := s.db.Exec(`
+create temp table stop_writes (stop_id text not null);
+create temp trigger record_stop_write after update on work_stop
+begin insert into stop_writes values (new.id); end;`); err != nil {
+					t.Fatal(err)
+				}
 				accept(t, s, "result", result)
+				var writes int
+				if err := s.db.QueryRow("select count(*) from stop_writes where stop_id=?", stop.ID).Scan(&writes); err != nil || writes != 1 {
+					t.Fatal("late result must settle the stop once", writes, err)
+				}
 			}
 			accept(t, s, "result-copy", result)
 			oldStop := event(run, 4, p.StopReported)
