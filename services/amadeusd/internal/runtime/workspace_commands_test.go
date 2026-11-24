@@ -154,11 +154,7 @@ func TestPendingWorkspacePreparationRecoversReservedResource(t *testing.T) {
 	gitFixture(t, config.Roots[0])
 	r := noEngineRuntime(t, config)
 	request := workspaceRequest(config, "thread")
-	fingerprint, err := p.Encode("command", request)
-	if err != nil {
-		t.Fatal(err)
-	}
-	command := workspaceCommand{Request: request, Fingerprint: string(fingerprint), MessageID: "interrupted-workspace-result"}
+	command := workspaceCommand{Request: request, MessageID: "interrupted-workspace-result"}
 	if err := r.journal.putWorkspaceCommand(command, false); err != nil {
 		t.Fatal(err)
 	}
@@ -428,11 +424,7 @@ func TestWorkspaceResultAndOutboxCommitTogether(t *testing.T) {
 	config := testConfig(t)
 	r := noEngineRuntime(t, config)
 	request := workspaceRequest(config, "thread")
-	fingerprint, err := p.Encode("command", request)
-	if err != nil {
-		t.Fatal(err)
-	}
-	command := workspaceCommand{Request: request, Fingerprint: string(fingerprint), MessageID: "stable-workspace-result"}
+	command := workspaceCommand{Request: request, MessageID: "stable-workspace-result"}
 	if err := r.journal.putWorkspaceCommand(command, false); err != nil {
 		t.Fatal(err)
 	}

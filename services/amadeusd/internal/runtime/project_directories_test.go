@@ -131,15 +131,11 @@ func TestClonePreservesTargetAndRecoversPromotion(t *testing.T) {
 		t.Fatal(err)
 	}
 	request.CommandID = "clone-retry"
-	fingerprint, err := p.Encode("command", request)
-	if err != nil {
-		t.Fatal(err)
-	}
 	git := workspace.Git(config.GitBin)
 	ctx := context.Background()
 	stage := workspace.CloneStage(target, "preparing")
 	// Reproduce a crash between successful promotion and outbox publication.
-	reserved := projectCommand{Request: request, Fingerprint: string(fingerprint), MessageID: "reserved-clone-result", Directory: target, CloneStage: stage}
+	reserved := projectCommand{Request: request, MessageID: "reserved-clone-result", Directory: target, CloneStage: stage}
 	if err := r.journal.putProjectCommand(reserved); err != nil {
 		t.Fatal(err)
 	}

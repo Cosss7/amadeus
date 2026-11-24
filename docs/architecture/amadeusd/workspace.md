@@ -1,6 +1,6 @@
 # Runtime 工作区与交付
 
-修改项目目录、Thread 工作区的准备、复用或交付时读本文。`amadeusd` 保存准备进度，Runtime 保存真实路径、实际资源及每次准备命令的决定。[项目目录准备请求](../app/project-node-binding.md#项目目录准备) · [Thread 工作区准备状态](../app/workspace.md)
+修改项目目录、Thread 工作区的准备、复用或交付时读本文。两种准备命令都保存原请求，并在重投时逐字段核对。`amadeusd` 保存准备进度，Runtime 保存真实路径、实际资源及每次准备命令的决定。[项目目录准备请求](../app/project-node-binding.md#项目目录准备) · [Thread 工作区准备状态](../app/workspace.md)
 
 ## 项目目录准备
 

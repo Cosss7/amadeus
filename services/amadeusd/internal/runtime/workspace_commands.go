@@ -15,20 +15,15 @@ import (
 )
 
 type workspaceCommand struct {
-	Request     p.PrepareWorkspace   `json:"request"`
-	Fingerprint string               `json:"fingerprint"`
-	MessageID   string               `json:"messageId"`
-	Result      *p.WorkspacePrepared `json:"result,omitempty"`
-	Diagnostic  string               `json:"diagnostic,omitempty"`
+	Request    p.PrepareWorkspace   `json:"request"`
+	MessageID  string               `json:"messageId"`
+	Result     *p.WorkspacePrepared `json:"result,omitempty"`
+	Diagnostic string               `json:"diagnostic,omitempty"`
 }
 
 func (r *Runtime) prepareWorkspaceCommand(request p.PrepareWorkspace) error {
 	if request.NodeID != r.config.NodeID {
 		return fmt.Errorf("workspace preparation targets another node")
-	}
-	fingerprint, err := p.Encode("command", request)
-	if err != nil {
-		return err
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -50,7 +45,7 @@ func (r *Runtime) prepareWorkspaceCommand(request p.PrepareWorkspace) error {
 		return err
 	}
 	if exists {
-		if command.Fingerprint != string(fingerprint) {
+		if command.Request != request {
 			return engine.ErrConflict
 		}
 		if command.Result != nil {
@@ -61,7 +56,7 @@ func (r *Runtime) prepareWorkspaceCommand(request p.PrepareWorkspace) error {
 			return nil
 		}
 	} else {
-		command = workspaceCommand{Request: request, Fingerprint: string(fingerprint), MessageID: "workspace-" + newID()}
+		command = workspaceCommand{Request: request, MessageID: "workspace-" + newID()}
 		// This identity is durable before Plan or Ensure can touch the repository.
 		if err := r.journal.putWorkspaceCommand(command, false); err != nil {
 			return err

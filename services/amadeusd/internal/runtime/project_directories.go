@@ -15,12 +15,11 @@ import (
 )
 
 type projectCommand struct {
-	Request     p.PrepareProject   `json:"request"`
-	Fingerprint string             `json:"fingerprint"`
-	MessageID   string             `json:"messageId"`
-	Directory   string             `json:"directory,omitempty"`
-	CloneStage  string             `json:"cloneStage,omitempty"`
-	Result      *p.ProjectPrepared `json:"result,omitempty"`
+	Request    p.PrepareProject   `json:"request"`
+	MessageID  string             `json:"messageId"`
+	Directory  string             `json:"directory,omitempty"`
+	CloneStage string             `json:"cloneStage,omitempty"`
+	Result     *p.ProjectPrepared `json:"result,omitempty"`
 }
 
 type projectDirectory struct {
@@ -31,10 +30,6 @@ type projectDirectory struct {
 func (r *Runtime) prepareProjectCommand(request p.PrepareProject) error {
 	if request.NodeID != r.config.NodeID {
 		return fmt.Errorf("project preparation targets another node")
-	}
-	fingerprint, err := p.Encode("command", request)
-	if err != nil {
-		return err
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -56,7 +51,7 @@ func (r *Runtime) prepareProjectCommand(request p.PrepareProject) error {
 		return err
 	}
 	if exists {
-		if command.Fingerprint != string(fingerprint) {
+		if command.Request != request {
 			return engine.ErrConflict
 		}
 		if command.Result != nil {
@@ -67,7 +62,7 @@ func (r *Runtime) prepareProjectCommand(request p.PrepareProject) error {
 			return nil
 		}
 	} else {
-		command = projectCommand{Request: request, Fingerprint: string(fingerprint), MessageID: "project-" + newID()}
+		command = projectCommand{Request: request, MessageID: "project-" + newID()}
 		if err := r.journal.putProjectCommand(command); err != nil {
 			return err
 		}
