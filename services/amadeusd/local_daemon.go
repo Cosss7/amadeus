@@ -84,7 +84,7 @@ func runLocal(ctx context.Context, config startup.Config, control <-chan error, 
 				roots = nil
 				continue
 			}
-			if err := node.UpdateAuthorization(allowed, nil); err != nil {
+			if err := node.UpdateAuthorization(allowed); err != nil {
 				log.Printf("Update local authorization: %v", err)
 			}
 		}

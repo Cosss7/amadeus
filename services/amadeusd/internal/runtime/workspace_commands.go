@@ -133,20 +133,11 @@ func (r *Runtime) ensureWorkspace(ctx context.Context, projectID, workspaceID, r
 	}
 	git := workspace.Git(r.config.GitBin)
 	if !exists {
-		directories, err := r.journal.projectDirectories(projectID)
+		binding, err := r.journal.boundProjectDirectory(projectID, repository)
 		if err != nil {
 			return resource, err
 		}
-		// Fixtures and standalone routes with a static repository grant retain
-		// Git behavior. The personal directory binding determines new workspaces.
-		nonGit := false
-		for _, directory := range directories {
-			if workspace.SameDirectory(directory.directory, repository) {
-				nonGit = !directory.git
-				break
-			}
-		}
-		if nonGit {
+		if !binding.git {
 			if threadID == "" {
 				return resource, fmt.Errorf("non-Git workspace requires a prepared thread directory")
 			}

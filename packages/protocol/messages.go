@@ -23,11 +23,6 @@ type EngineRegistration struct {
 	Diagnostic   string       `json:"diagnostic,omitempty"`
 }
 
-type ProjectAuthorization struct {
-	ID         string `json:"id"`
-	Repository string `json:"repository"`
-}
-
 func (m Register) Validate() error {
 	if err := required("nodeId", m.NodeID, "name", m.Name, "version", m.Version); err != nil {
 		return err

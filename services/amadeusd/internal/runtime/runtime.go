@@ -11,7 +11,6 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
-	"strings"
 	"sync"
 	"time"
 
@@ -23,12 +22,11 @@ import (
 func newID() string { return rand.Text() }
 
 type Config struct {
-	NodeID        string                   `json:"nodeId"`
-	Name          string                   `json:"name"`
-	MaxConcurrent int                      `json:"maxConcurrent"`
-	GitBin        string                   `json:"gitBin"`
-	Roots         []string                 `json:"roots"`
-	Projects      []p.ProjectAuthorization `json:"projects"`
+	NodeID        string   `json:"nodeId"`
+	Name          string   `json:"name"`
+	MaxConcurrent int      `json:"maxConcurrent"`
+	GitBin        string   `json:"gitBin"`
+	Roots         []string `json:"roots"`
 }
 type Runtime struct {
 	config             Config
@@ -59,12 +57,8 @@ type Runtime struct {
 }
 
 func NewWithDatabase(config Config, registry *engine.Registry, engines []p.EngineRegistration, db *sql.DB) (*Runtime, error) {
-	config.Projects = append([]p.ProjectAuthorization{}, config.Projects...)
 	registration := p.Register{NodeID: config.NodeID, Name: config.Name, Version: "dev", MaxConcurrent: config.MaxConcurrent, Engines: engines}
 	if err := registration.Validate(); err != nil {
-		return nil, err
-	}
-	if err := validateLocalProjects(config.Projects); err != nil {
 		return nil, err
 	}
 	canonical, err := canonicalAuthorizationRoots(config.Roots)
@@ -185,41 +179,8 @@ func (r *Runtime) allowRepository(nodeID, projectID, repository string) error {
 		}
 		return &workspace.PreparationError{Message: "仓库目录不可用，请检查目录和访问权限", Cause: err}
 	}
-	directories, err := r.journal.projectDirectories(projectID)
-	if err != nil {
-		return err
-	}
-	for _, directory := range directories {
-		current, err := filepath.EvalSymlinks(directory.directory)
-		if err == nil && current == directory.directory && workspace.SameDirectory(absolute, current) {
-			return nil
-		}
-	}
-	for _, project := range r.config.Projects {
-		if project.ID != projectID {
-			continue
-		}
-		repository, err := filepath.Abs(project.Repository)
-		if err != nil {
-			return &workspace.PreparationError{Message: "节点授权的仓库路径无效，请检查本机项目授权", Cause: err}
-		}
-		repository, err = filepath.EvalSymlinks(repository)
-		if err != nil {
-			return &workspace.PreparationError{Message: "节点授权的仓库无法访问，请检查本机目录和访问权限", Cause: err}
-		}
-		repositoryInfo, err := os.Stat(repository)
-		if err != nil || !repositoryInfo.IsDir() {
-			if err == nil {
-				err = fmt.Errorf("authorized project repository is not a directory")
-			}
-			return &workspace.PreparationError{Message: "节点授权的仓库目录不可用，请检查本机项目授权", Cause: err}
-		}
-		if !os.SameFile(info, repositoryInfo) {
-			return &workspace.PreparationError{Message: "项目仓库与节点授权目录不一致，请核对项目配置和本机授权", Cause: fmt.Errorf("working directory does not match the authorized project repository")}
-		}
-		return nil
-	}
-	return &workspace.PreparationError{Message: "项目工作目录尚未在此节点准备，请检查项目目录设置", Cause: fmt.Errorf("project is not locally authorized for this directory")}
+	_, err = r.journal.boundProjectDirectory(projectID, absolute)
+	return err
 }
 func (r *Runtime) dispatch(ctx context.Context, d p.Dispatch) error {
 	fingerprint, err := p.Encode("command", d)
@@ -804,12 +765,9 @@ func canonicalAuthorizationRoots(roots []string) ([]string, error) {
 	return canonical, nil
 }
 
-func (r *Runtime) UpdateAuthorization(roots []string, projects []p.ProjectAuthorization) error {
+func (r *Runtime) UpdateAuthorization(roots []string) error {
 	canonical, err := canonicalAuthorizationRoots(roots)
 	if err != nil {
-		return err
-	}
-	if err := validateLocalProjects(projects); err != nil {
 		return err
 	}
 	r.mu.Lock()
@@ -818,21 +776,6 @@ func (r *Runtime) UpdateAuthorization(roots []string, projects []p.ProjectAuthor
 		return engine.ErrClosed
 	}
 	r.config.Roots = canonical
-	r.config.Projects = append([]p.ProjectAuthorization{}, projects...)
-	return nil
-}
-
-func validateLocalProjects(projects []p.ProjectAuthorization) error {
-	seen := map[string]bool{}
-	for _, project := range projects {
-		if strings.TrimSpace(project.ID) == "" || strings.TrimSpace(project.Repository) == "" {
-			return fmt.Errorf("local project id and repository are required")
-		}
-		if seen[project.ID] {
-			return fmt.Errorf("duplicate local project %q", project.ID)
-		}
-		seen[project.ID] = true
-	}
 	return nil
 }
 

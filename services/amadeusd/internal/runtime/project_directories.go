@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"path/filepath"
 
 	p "github.com/Cosss7/amadeus/packages/protocol"
 	"github.com/Cosss7/amadeus/services/amadeusd/internal/engine"
@@ -82,9 +83,8 @@ func (r *Runtime) runProjectCommand(command projectCommand) {
 	defer r.projectPreparation.Unlock()
 	r.mu.Lock()
 	roots := r.config.Roots
-	configured := r.config.Projects
 	r.mu.Unlock()
-	directory, git, err := r.prepareProjectDirectory(command.Request, roots, configured)
+	directory, git, err := r.prepareProjectDirectory(command.Request, roots)
 	if r.ctx.Err() != nil {
 		return
 	}
@@ -104,7 +104,7 @@ func (r *Runtime) runProjectCommand(command projectCommand) {
 	r.notify()
 }
 
-func (r *Runtime) prepareProjectDirectory(request p.PrepareProject, roots []string, configured []p.ProjectAuthorization) (string, bool, error) {
+func (r *Runtime) prepareProjectDirectory(request p.PrepareProject, roots []string) (string, bool, error) {
 	if err := r.ctx.Err(); err != nil {
 		return "", false, err
 	}
@@ -115,9 +115,6 @@ func (r *Runtime) prepareProjectDirectory(request p.PrepareProject, roots []stri
 	bindings, err := r.journal.projectDirectories("")
 	if err != nil {
 		return "", false, err
-	}
-	for _, project := range configured {
-		bindings = append(bindings, projectDirectory{projectID: project.ID, directory: project.Repository})
 	}
 	for _, binding := range bindings {
 		if binding.projectID != request.ProjectID && workspace.SameDirectory(directory, binding.directory) {
@@ -184,6 +181,20 @@ func (j *journal) projectDirectories(projectID string) ([]projectDirectory, erro
 		directories = append(directories, dir)
 	}
 	return directories, rows.Err()
+}
+
+func (j *journal) boundProjectDirectory(projectID, directory string) (projectDirectory, error) {
+	bindings, err := j.projectDirectories(projectID)
+	if err != nil {
+		return projectDirectory{}, err
+	}
+	for _, binding := range bindings {
+		current, err := filepath.EvalSymlinks(binding.directory)
+		if err == nil && current == binding.directory && workspace.SameDirectory(directory, current) {
+			return binding, nil
+		}
+	}
+	return projectDirectory{}, &workspace.PreparationError{Message: "项目工作目录尚未在此节点准备，请检查项目目录设置", Cause: fmt.Errorf("project is not locally authorized for this directory")}
 }
 
 func (j *journal) putProjectCommand(command projectCommand) error {

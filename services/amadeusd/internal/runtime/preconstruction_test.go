@@ -150,8 +150,7 @@ func TestPreconstructionCapacityRefusalDoesNotPreventFirstNativeStart(t *testing
 
 func TestPreconstructionPolicyRefusalDoesNotPreventFirstNativeStart(t *testing.T) {
 	config := testConfig(t)
-	grants := config.Projects
-	config.Projects = nil
+	config.projectDirectory = ""
 	driver := &preconstructionDriver{Scripted: fake.NewScripted()}
 	r := preconstructionRuntime(t, config, driver)
 	defer r.Close()
@@ -163,7 +162,7 @@ func TestPreconstructionPolicyRefusalDoesNotPreventFirstNativeStart(t *testing.T
 	if driver.creates.Load() != 0 {
 		t.Fatal("policy refusal called the factory", driver.creates.Load())
 	}
-	if err := r.UpdateAuthorization(config.Roots, grants); err != nil {
+	if err := bindFixtureProject(r, "project", config.Roots[0]); err != nil {
 		t.Fatal(err)
 	}
 	requireFirstNativeStart(t, r, driver, nextPreconstructionDispatch(original, "retry-policy"), 1)
@@ -194,6 +193,7 @@ func TestPreconstructionShutdownRefusalSurvivesRestartWithoutInventingHistory(t 
 
 func TestPreconstructionWorkspaceRefusalDoesNotPreventFirstNativeStart(t *testing.T) {
 	config := testConfig(t)
+	initUnbornGitFixture(t, config.Roots[0])
 	driver := &preconstructionDriver{Scripted: fake.NewScripted()}
 	r := preconstructionRuntime(t, config, driver)
 	defer r.Close()
@@ -422,7 +422,7 @@ func TestPreconstructionRefusalDoesNotEraseAnEarlierNativeSession(t *testing.T) 
 	original := testDispatch(config)
 	first := requireFirstNativeStart(t, r, driver, original, 1)
 	waitCommand(t, r, original.CommandID, func(rec record) bool { return rec.Result != nil && rec.Cleanup != nil && rec.Cleanup.ConfirmsStop() })
-	if err := r.UpdateAuthorization(config.Roots, nil); err != nil {
+	if err := r.UpdateAuthorization([]string{t.TempDir()}); err != nil {
 		t.Fatal(err)
 	}
 	refused := nextPreconstructionDispatch(original, "policy-with-existing-history")
@@ -430,7 +430,7 @@ func TestPreconstructionRefusalDoesNotEraseAnEarlierNativeSession(t *testing.T) 
 		t.Fatal(err)
 	}
 	requirePreconstructionRefusal(t, r, refused.CommandID, "local_policy")
-	if err := r.UpdateAuthorization(config.Roots, config.Projects); err != nil {
+	if err := r.UpdateAuthorization(config.Roots); err != nil {
 		t.Fatal(err)
 	}
 	retry := nextPreconstructionDispatch(original, "retry-with-existing-history")

@@ -3,6 +3,7 @@ package runtime
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -15,28 +16,57 @@ import (
 
 func waitProjectDirectory(t *testing.T, r *runtimeFixture, request p.PrepareProject) projectCommand {
 	t.Helper()
-	if err := r.Handle(context.Background(), &request); err != nil {
+	command, err := settleProjectCommand(r, request)
+	if err != nil {
 		t.Fatal(err)
 	}
-	deadline := time.Now().Add(6 * time.Second)
+	return command
+}
+
+func settleProjectCommand(r *runtimeFixture, request p.PrepareProject) (projectCommand, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
+	defer cancel()
+	if err := r.Handle(ctx, &request); err != nil {
+		return projectCommand{}, err
+	}
+	ticker := time.NewTicker(10 * time.Millisecond)
+	defer ticker.Stop()
 	for {
 		command, exists, err := r.journal.getProjectCommand(request.CommandID)
 		if err != nil {
-			t.Fatal(err)
+			return command, err
 		}
 		if exists && command.Result != nil {
-			return command
+			return command, nil
 		}
-		if time.Now().After(deadline) {
-			t.Fatalf("project command did not settle: %+v", command)
+		select {
+		case <-ticker.C:
+		case <-ctx.Done():
+			return command, fmt.Errorf("project command did not settle: %w", ctx.Err())
 		}
-		time.Sleep(10 * time.Millisecond)
 	}
+}
+
+func bindFixtureProject(r *runtimeFixture, projectID, directory string) error {
+	request := p.PrepareProject{
+		CommandID: "fixture-project-" + projectID, NodeID: r.config.NodeID,
+		ProjectID: projectID, Directory: directory,
+	}
+	command, err := settleProjectCommand(r, request)
+	if err != nil {
+		return err
+	}
+	if command.Result.State != "ready" {
+		return fmt.Errorf("bind fixture project %s: %s", projectID, command.Result.Failure.Message)
+	}
+	// Simulate the App consuming the project result before any execution traffic.
+	_, err = r.database.DB.Exec("delete from outbox where id=?", command.MessageID)
+	return err
 }
 
 func TestPersonalDirectoryBindingAndExistingThreadAfterChange(t *testing.T) {
 	config := testConfig(t)
-	config.Projects = nil
+	config.projectDirectory = ""
 	r := noEngineRuntime(t, config)
 	alice := p.PrepareProject{CommandID: "alice-dir", NodeID: config.NodeID, ProjectID: "alice", Directory: filepath.Join(config.Roots[0], "Alice")}
 	bob := p.PrepareProject{CommandID: "bob-dir", NodeID: config.NodeID, ProjectID: "bob", Directory: filepath.Join(config.Roots[0], "Bob")}
@@ -115,7 +145,7 @@ func TestPersonalDirectoryBindingAndExistingThreadAfterChange(t *testing.T) {
 
 func TestLocalDirectoryPreparationReplaysPendingCommandAndRejectsChanges(t *testing.T) {
 	config := testConfig(t)
-	config.Projects = nil
+	config.projectDirectory = ""
 	r := noEngineRuntime(t, config)
 	target := filepath.Join(config.Roots[0], "repository")
 	request := p.PrepareProject{CommandID: "check-local-directory", NodeID: config.NodeID, ProjectID: "project", Directory: target}

@@ -18,9 +18,11 @@ func TestAuthorizationUpdatesRejectInvalidPoliciesAndApplyNarrowingImmediately(t
 	if err := os.Mkdir(inner, 0700); err != nil {
 		t.Fatal(err)
 	}
-	config.Projects = append(config.Projects, p.ProjectAuthorization{ID: "retained", Repository: inner})
 	r := testRuntime(t, config)
 	t.Cleanup(func() { r.Close() })
+	if err := bindFixtureProject(r, "retained", inner); err != nil {
+		t.Fatal(err)
+	}
 	allowed := func(projectID, repository string) bool {
 		r.mu.Lock()
 		defer r.mu.Unlock()
@@ -29,24 +31,17 @@ func TestAuthorizationUpdatesRejectInvalidPoliciesAndApplyNarrowingImmediately(t
 	if !allowed("project", outer) || !allowed("retained", inner) {
 		t.Fatal("initial policy does not allow both repositories")
 	}
-	if err := r.UpdateAuthorization([]string{inner, filepath.Join(outer, "missing")}, config.Projects); err == nil {
+	if err := r.UpdateAuthorization([]string{inner, filepath.Join(outer, "missing")}); err == nil {
 		t.Fatal("authorization update accepted a missing root")
 	}
 	if !allowed("project", outer) || !allowed("retained", inner) {
 		t.Fatal("invalid root update changed the current policy")
 	}
-	if err := r.UpdateAuthorization([]string{inner}, config.Projects); err != nil {
+	if err := r.UpdateAuthorization([]string{inner}); err != nil {
 		t.Fatal(err)
 	}
 	if allowed("project", outer) || !allowed("retained", inner) {
 		t.Fatal("narrowed policy did not take effect immediately")
-	}
-	duplicate := []p.ProjectAuthorization{config.Projects[0], config.Projects[0]}
-	if err := r.UpdateAuthorization([]string{outer}, duplicate); err == nil {
-		t.Fatal("authorization update accepted duplicate projects")
-	}
-	if allowed("project", outer) || !allowed("retained", inner) {
-		t.Fatal("invalid project update changed the current policy")
 	}
 }
 
@@ -67,7 +62,7 @@ func TestLocalAuthorizationUpdatesDoNotRefreshNodeRegistration(t *testing.T) {
 	if wire.Payload["projects"] != nil {
 		t.Fatal("registration transmitted project directories", string(initial))
 	}
-	if err := r.UpdateAuthorization(config.Roots, nil); err != nil {
+	if err := r.UpdateAuthorization(config.Roots); err != nil {
 		t.Fatal(err)
 	}
 	updated, err := p.Encode("registration", r.registration)
@@ -89,8 +84,8 @@ func TestJournalOwnershipAndAuthorizationReloadDoNotRestartWork(t *testing.T) {
 		t.Fatal(err)
 	}
 	before := waitRecord(t, r, func(rec record) bool { return rec.Started })
-	// Removing a grant affects future inputs, not an already authorized native activity.
-	if err := r.UpdateAuthorization(config.Roots, nil); err != nil {
+	// A narrower root affects future inputs while the admitted activity continues.
+	if err := r.UpdateAuthorization([]string{t.TempDir()}); err != nil {
 		t.Fatal(err)
 	}
 	r.mu.Lock()

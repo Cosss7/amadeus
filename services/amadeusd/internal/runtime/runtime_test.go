@@ -20,7 +20,8 @@ import (
 
 type runtimeFixtureConfig struct {
 	Config
-	databasePath string
+	databasePath     string
+	projectDirectory string
 }
 
 type runtimeFixture struct {
@@ -38,7 +39,13 @@ func newRuntimeFixture(config runtimeFixtureConfig, registry *engine.Registry, e
 	if err != nil {
 		return nil, errors.Join(err, database.Close())
 	}
-	return &runtimeFixture{Runtime: instance, database: database, databasePath: config.databasePath}, nil
+	fixture := &runtimeFixture{Runtime: instance, database: database, databasePath: config.databasePath}
+	if config.projectDirectory != "" {
+		if err := bindFixtureProject(fixture, "project", config.projectDirectory); err != nil {
+			return nil, errors.Join(err, fixture.Close())
+		}
+	}
+	return fixture, nil
 }
 
 func (r *runtimeFixture) Close() error {
@@ -47,8 +54,8 @@ func (r *runtimeFixture) Close() error {
 
 func testConfig(t *testing.T) runtimeFixtureConfig {
 	directory := t.TempDir()
-	config := Config{NodeID: "node", Name: "local", MaxConcurrent: 2, GitBin: os.Getenv("AMADEUS_GIT_BIN"), Roots: []string{directory}, Projects: []p.ProjectAuthorization{{ID: "project", Repository: directory}}}
-	return runtimeFixtureConfig{Config: config, databasePath: filepath.Join(directory, "journal.db")}
+	config := Config{NodeID: "node", Name: "local", MaxConcurrent: 2, GitBin: os.Getenv("AMADEUS_GIT_BIN"), Roots: []string{directory}}
+	return runtimeFixtureConfig{Config: config, databasePath: filepath.Join(directory, "journal.db"), projectDirectory: directory}
 }
 func testRuntime(t *testing.T, config runtimeFixtureConfig) *runtimeFixture {
 	t.Helper()
@@ -327,15 +334,18 @@ func TestLocalPolicyRequiresAuthorizedProjectRepositoryAndEngine(t *testing.T) {
 						t.Fatal(err)
 					}
 				}
-				config.Projects[0].Repository = filepath.Join(config.Roots[0], "project")
+				config.projectDirectory = filepath.Join(config.Roots[0], "project")
 				d.Config.Cwd = filepath.Join(config.Roots[0], "sibling")
-			case "outside roots":
-				config.Roots = []string{t.TempDir()}
 			case "engine":
 				d.Config.EngineID = "not-registered"
 			}
 			r := testRuntime(t, config)
 			defer r.Close()
+			if kind == "outside roots" {
+				if err := r.UpdateAuthorization([]string{t.TempDir()}); err != nil {
+					t.Fatal(err)
+				}
+			}
 			if err := r.Handle(context.Background(), &d); err != nil {
 				t.Fatal(err)
 			}

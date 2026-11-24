@@ -29,7 +29,7 @@ func noEngineRuntime(t *testing.T, config runtimeFixtureConfig) *runtimeFixture 
 }
 
 func workspaceRequest(config runtimeFixtureConfig, id string) p.PrepareWorkspace {
-	return p.PrepareWorkspace{CommandID: "prepare-" + id, NodeID: config.NodeID, ProjectID: config.Projects[0].ID, WorkspaceID: id, ThreadID: "thread-" + id, Repository: config.Projects[0].Repository}
+	return p.PrepareWorkspace{CommandID: "prepare-" + id, NodeID: config.NodeID, ProjectID: "project", WorkspaceID: id, ThreadID: "thread-" + id, Repository: config.projectDirectory}
 }
 
 func waitWorkspaceCommand(t *testing.T, r *runtimeFixture, id string) workspaceCommand {
@@ -124,6 +124,7 @@ func TestWorkspacePreparationReplayUsesStableResultWithoutEngine(t *testing.T) {
 
 func TestWorkspacePreparationFailureCanBeRetriedWithNewCommand(t *testing.T) {
 	config := testConfig(t)
+	initUnbornGitFixture(t, config.Roots[0])
 	r := noEngineRuntime(t, config)
 	request := workspaceRequest(config, "thread")
 	if err := r.Handle(context.Background(), &request); err != nil {
@@ -211,12 +212,15 @@ func TestWorkspacePreparationRequiresExactRepositoryAuthorization(t *testing.T) 
 						t.Fatal(err)
 					}
 				}
-				config.Projects[0].Repository = filepath.Join(config.Roots[0], "authorized")
+				config.projectDirectory = filepath.Join(config.Roots[0], "authorized")
 				request.Repository = filepath.Join(config.Roots[0], "sibling")
-			case "outside roots":
-				config.Roots = []string{t.TempDir()}
 			}
 			r := noEngineRuntime(t, config)
+			if kind == "outside roots" {
+				if err := r.UpdateAuthorization([]string{t.TempDir()}); err != nil {
+					t.Fatal(err)
+				}
+			}
 			err := r.Handle(context.Background(), &request)
 			if kind == "node" {
 				if err == nil {
@@ -241,16 +245,21 @@ func TestWorkspacePreparationRequiresExactRepositoryAuthorization(t *testing.T) 
 	}
 }
 
-func TestUnbornRepositoryHasActionableReasonAndDurableDiagnostic(t *testing.T) {
-	config := testConfig(t)
+func initUnbornGitFixture(t *testing.T, root string) {
+	t.Helper()
 	executable := os.Getenv("AMADEUS_GIT_BIN")
 	if executable == "" {
 		executable = "git"
 	}
-	initialize := exec.Command(executable, "-C", config.Roots[0], "init", "-q")
+	initialize := exec.Command(executable, "-C", root, "init", "-q")
 	if output, err := initialize.CombinedOutput(); err != nil {
 		t.Fatalf("initialize empty fixture: %v: %s", err, output)
 	}
+}
+
+func TestUnbornRepositoryHasActionableReasonAndDurableDiagnostic(t *testing.T) {
+	config := testConfig(t)
+	initUnbornGitFixture(t, config.Roots[0])
 	r := noEngineRuntime(t, config)
 	request := workspaceRequest(config, "no-first-commit")
 	if err := r.Handle(context.Background(), &request); err != nil {
