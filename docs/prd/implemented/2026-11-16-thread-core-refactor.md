@@ -76,8 +76,8 @@ Agent 主动 Post 使用薄的 Amadeus 发帖 CLI，由执行环境提供当前�
 按以下五个阶段组织实施。每个阶段替换业务时同步删除对应旧入口和断言，不保留迁移适配层。各阶段分别验收和提交代码与对应需求文档。
 
 1. **清理历史实现与测试目录。** 将仍直接测试 Go/CLI 的八份系统测试迁到明确的集成测试目录；删除旧 TS node-runtime 源码、engine-port、engine-fake、旧实现测试、H0 导入及旧协议兼容分支。更新工作区依赖和测试发现路径。保留 Go fake 及当前启动、停止和进程监管实现。 [清理旧执行实现与兼容分支](2026-11-16-legacy-runtime-cleanup.md)
-2. **重建业务模型和基础入口。** 2A [解耦注册与项目配置](2026-11-16-agent-project-configuration.md)，同步清理旧业务入口、看板与审批页面。2B [接通 Thread 与 Post 基础入口](2026-11-16-thread-post-foundation.md)，覆盖事务创建、列表、详情和普通发帖。2C [接通提及、参与者和工作记录](2026-11-16-thread-mentions.md)，覆盖逻辑会话绑定、原子创建待执行工作及提交幂等。
-3. **接通工作区与参与者会话。** 拆为四步：3A [独立准备 Thread 工作区](2026-11-16-thread-workspace.md)，3B [可靠派发与会话执行基础](2026-11-16-thread-execution-foundation.md)，3C [最终回复发布、修正与工作结算](2026-11-16-thread-result-publication.md)，3D 在新链路上进行真实 dsh 多参与者和原生恢复验收。3B 验证执行基础，3C 后验收完整 fake FIFO 协作。
+2. **重建业务模型和基础入口。** 2A [解耦注册与项目配置](../archived/2026-11-16-agent-project-configuration.md)，同步清理旧业务入口、看板与审批页面。2B [接通 Thread 与 Post 基础入口](../archived/2026-11-16-thread-post-foundation.md)，覆盖事务创建、列表、详情和普通发帖。2C [接通提及、参与者和工作记录](../archived/2026-11-16-thread-mentions.md)，覆盖逻辑会话绑定、原子创建待执行工作及提交幂等。
+3. **接通工作区与参与者会话。** 拆为四步：3A [独立准备 Thread 工作区](../archived/2026-11-16-thread-workspace.md)，3B [可靠派发与会话执行基础](2026-11-16-thread-execution-foundation.md)，3C [最终回复发布、修正与工作结算](2026-11-16-thread-result-publication.md)，3D 在新链路上进行真实 dsh 多参与者和原生恢复验收。3B 验证执行基础，3C 后验收完整 fake FIFO 协作。
 4. **完成执行中的协作。** 4A 接通[主动发帖工具、工作中错误反馈与提问接续](2026-11-17-thread-agent-post-tool.md)。4B 取消控制面排队项，4C 停止当前工作及完整中断恢复，后两步共用[取消与停止技术需求](2026-11-17-thread-work-interruption.md)。问题用普通正文提出，用户提及原参与者名字回答；用户的提及名另行确定。各步包含必要的重复、离线和重启验收，真实 dsh 验证实际工具调用及停止后原生接续。最终回复自动发布仍使用 3C，未知执行先核实仍遵循 3B。
 5. **完成界面、演示与整体验收。** 在触发 Post 下落实等待、处理中和失败反馈，成功后移除临时状态，以正式回复呈现结果，完成 Post 浏览与协作操作；重写 Go fake 演示和集成测试场景，删除残留的旧卡片、计划、终审、报告提示词和无调用组件。README 与架构文档随最终实现更新。
 

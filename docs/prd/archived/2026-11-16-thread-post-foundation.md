@@ -2,7 +2,11 @@
 
 类型：技术需求
 
-属于 [Thread 协作核心重构](2026-11-16-thread-core-refactor.md) 的 2B 子阶段，支持 [Thread 与 Post](2026-11-16-thread-posts.md) 中的创建、访问、列表与普通交流。
+## 归档原因
+
+2B 记录的是仅接通普通交流的阶段，已由[Thread 与 Post](../implemented/2026-11-16-thread-posts.md)的完整协作流程及[共享 Thread 与作者](../implemented/2026-11-20-multi-user-thread-collaboration.md)的作者和重放规则替代。
+
+属于 [Thread 协作核心重构](../implemented/2026-11-16-thread-core-refactor.md) 的 2B 子阶段，支持 [Thread 与 Post](../implemented/2026-11-16-thread-posts.md) 中的创建、访问、列表与普通交流。
 
 ## 解决的问题
 

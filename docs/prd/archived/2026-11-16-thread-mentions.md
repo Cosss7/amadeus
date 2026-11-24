@@ -2,7 +2,11 @@
 
 类型：技术需求
 
-属于 [Thread 协作核心重构](2026-11-16-thread-core-refactor.md) 的 2C 子阶段，支持 [Thread 与 Post](2026-11-16-thread-posts.md) 和 [邀请与会话接续](2026-11-16-thread-agent-sessions.md) 的提及寻址与持久身份。
+## 归档原因
+
+人工发帖已由正文解析转为提交显式提及目标，现行规则见[各自发起 Agent 工作](../implemented/2026-11-20-multi-user-agent-work.md)和[Thread、Post 与参与者](../../architecture/control-plane/thread-posts.md)。参与者、会话和排队写入仍由统一发帖事务处理。
+
+属于 [Thread 协作核心重构](../implemented/2026-11-16-thread-core-refactor.md) 的 2C 子阶段，支持 [Thread 与 Post](../implemented/2026-11-16-thread-posts.md) 和 [邀请与会话接续](../implemented/2026-11-16-thread-agent-sessions.md) 的提及寻址与持久身份。
 
 ## 解决的问题
 

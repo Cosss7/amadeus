@@ -2,7 +2,11 @@
 
 类型：技术需求
 
-属于 [Thread 协作核心重构](2026-11-16-thread-core-refactor.md) 的 2A 子阶段，支持 [用户注册 Agent](2026-11-16-agent-registration.md) 与 [工作执行](2026-11-16-thread-execution.md) 中的配置前提。
+## 归档原因
+
+固定项目节点、启动器默认绑定与自动授权清单已由[个人执行节点](../implemented/2026-11-23-personal-execution-nodes.md)和[个人项目目录与工作区](../implemented/2026-11-23-personal-project-workspaces.md)的归属和准备流程替代。独立 Agent 配置继续由[用户注册 Agent](../implemented/2026-11-16-agent-registration.md)描述。
+
+属于 [Thread 协作核心重构](../implemented/2026-11-16-thread-core-refactor.md) 的 2A 子阶段，支持 [用户注册 Agent](../implemented/2026-11-16-agent-registration.md) 与 [工作执行](../implemented/2026-11-16-thread-execution.md) 中的配置前提。
 
 ## 解决的问题
 
