@@ -84,13 +84,9 @@ func TestInvitationsAndContinuationsKeepIndependentSessionBindings(t *testing.T)
 	if tableCount(t, s, "registered_agent") != 2 || tableCount(t, s, "participant") != 2 || tableCount(t, s, "session") != 2 || tableCount(t, s, "work") != 3 {
 		t.Fatal("invitation changed registrations or continuation created a session")
 	}
-	configuration, err := s.Agent(ctx, dsh.ID)
-	if err != nil || configuration.Model != dsh.Model {
-		t.Fatal(configuration, err)
-	}
-	configuration, err = s.Agent(ctx, helper.ID)
-	if err != nil || configuration.Model != helper.Model {
-		t.Fatal(configuration, err)
+	registrations, err := s.Agents(ctx)
+	if err != nil || !reflect.DeepEqual(registrations, []RegisteredAgent{dsh, helper}) {
+		t.Fatal(registrations, err)
 	}
 	if err := s.Close(); err != nil {
 		t.Fatal(err)

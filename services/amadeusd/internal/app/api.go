@@ -56,10 +56,6 @@ func (a *API) handler(static fs.FS) http.Handler {
 		v, err := projects.Agents(r.Context())
 		a.reply(w, v, err, 200)
 	})
-	userRoute("GET /api/agents/{id}", func(w http.ResponseWriter, r *http.Request) {
-		v, err := projects.Agent(r.Context(), r.PathValue("id"))
-		a.reply(w, v, err, 200)
-	})
 	jsonUserRoute("POST /api/agents", func(w http.ResponseWriter, r *http.Request) {
 		var input project.AgentInput
 		if !decodeBody(w, r, &input, "name", "engineId", "nodeId") {

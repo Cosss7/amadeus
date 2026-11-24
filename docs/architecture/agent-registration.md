@@ -4,7 +4,7 @@
 
 ## 归属与状态
 
-`amadeusd` 在 `registered_agent` 保存注册 ID、本机用户与执行身份、注册名、引擎、可选模型、引擎选项和创建时间。`POST /api/agents` 返回 `201` 和持久保存的注册记录，`GET /api/agents` 按创建顺序列出本机注册，`GET /api/agents/{id}` 按稳定 ID 查询。注册记录创建后保留原配置，同一配置可跨本机项目使用。[Web 注册和目录刷新](web.md#项目和-agent-目录)
+`amadeusd` 在 `registered_agent` 保存注册 ID、本机用户与执行身份、注册名、引擎、可选模型、引擎选项和创建时间。`POST /api/agents` 返回 `201` 和持久保存的注册记录，`GET /api/agents` 按创建顺序列出本机注册。注册记录创建后保留原配置，同一配置可跨本机项目使用。[Web 注册和目录刷新](web.md#项目和-agent-目录)
 
 创建时修剪 `name`、`engineId`、`model` 和 `nodeId` 两端空白，并核对 `nodeId` 归本机用户所有。注册名允许 1 至 64 个 Unicode 字母、数字、下划线或连字符，在本机唯一，可以与已有参与者同名。引擎支持 dsh 和开发用 fake，模型可省略。dsh 选项支持非空字符串 `reasoningEffort` 与正整数 `maxTokens`，fake 的选项须为空。[本机身份与就绪](app/project-node-binding.md#连接登记与就绪) · [注册服务](../../services/amadeusd/internal/app/project/service.go)
 

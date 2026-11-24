@@ -75,6 +75,7 @@ func TestRegistryAPIRejectsInvalidWritesWithoutChangingRecords(t *testing.T) {
 	if errorBody.Error.Message == "" || errorBody.Error.Code != "conflict" {
 		t.Fatal(errorBody)
 	}
+	call(t, server, "GET", "/api/agents/"+agent.ID, "", 404, nil)
 	call(t, server, "PUT", "/api/agents/"+agent.ID, `{"model":"changed"}`, 405, nil)
 	call(t, server, "DELETE", "/api/agents/"+agent.ID, "", 405, nil)
 	var saved []project.RegisteredAgent

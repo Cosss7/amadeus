@@ -75,14 +75,6 @@ func agents(ctx context.Context, q queryer, userID string) ([]RegisteredAgent, e
 	return many[RegisteredAgent](ctx, q, "select body from registered_agent where owner_id=? order by rowid", userID)
 }
 
-func (s *Service) Agent(ctx context.Context, agentID string) (RegisteredAgent, error) {
-	user, err := requestUser(ctx)
-	if err != nil {
-		return RegisteredAgent{}, err
-	}
-	return one[RegisteredAgent](ctx, s.db, "select body from registered_agent where id=? and owner_id=?", agentID, user.ID)
-}
-
 func (s *Service) CreateProject(ctx context.Context, input ProjectInput) (Project, error) {
 	user, err := requestUser(ctx)
 	if err != nil {

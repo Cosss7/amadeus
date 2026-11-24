@@ -42,7 +42,6 @@ test('同引擎多份注册配置独立保存，允许保存不可用的引擎�
   assert.equal(primary.ownerId, control.user.userId);
   assert.equal(helper.ownerId, control.user.userId);
   assert.equal(primary.nodeId, nodeId);
-  assert.deepEqual(await json(control.base, '/api/agents/' + primary.id), primary);
   const listed = await json<RegisteredAgent[]>(control.base, '/api/agents');
   const directory = await json<{ agents: RegisteredAgent[]; defaultNodeId: string; engines: typeof engines }>(
     control.base,
