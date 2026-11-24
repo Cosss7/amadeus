@@ -84,10 +84,11 @@ execution:
 
 ```sh
 pnpm test:real:dsh --list
+pnpm build
 pnpm test:real:dsh --config .amadeus/real-dsh.json --check
 pnpm test:real:dsh --config .amadeus/real-dsh.json --scenario posting
 ```
 
-`--list` 查看场景，`--check` 预检配置、路径和构建产物。两者均不启动引擎。可选场景为 collaboration（独立注册、共享文件和重启接续）、posting（发帖、错误反馈和提问接续）、stop-resume（工具退出、文件保留和原名接续）。不指定场景时运行三项。
+`--list` 直接查看场景。`--check` 预检配置、路径和已有构建产物。执行场景时先构建服务。可选场景为 collaboration（独立注册、共享文件和重启接续）、posting（发帖、错误反馈和提问接续）、stop-resume（工具退出、文件保留和原名接续）。不指定场景时运行三项。
 
 真实场景失败后由使用者决定是否重跑。结果和进程日志保存在 `.build/real-dsh-*`，引擎原生历史保留在显式配置的 home。常规回归和真实模型运行分别报告。

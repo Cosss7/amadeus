@@ -20,7 +20,7 @@
     "test:go": "node scripts/tasks.mjs test:go",
     "test:node": "node scripts/tasks.mjs test:node",
     "test:browser": "pnpm build && node scripts/browser-regression.mjs",
-    "test:real:dsh": "pnpm build && node scripts/real-dsh/main.mjs",
+    "test:real:dsh": "node scripts/real-dsh/main.mjs",
     "verify": "node scripts/verify.mjs",
     "clean": "node scripts/tasks.mjs clean",
     "amadeus": "node apps/cli/src/main.ts"

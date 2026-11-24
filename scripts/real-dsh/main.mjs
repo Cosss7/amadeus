@@ -1,3 +1,4 @@
+import { spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -30,7 +31,7 @@ export async function main(argv, output = console.log) {
     options = parseArguments(argv);
     if (options.mode === 'help') {
       output(
-        'Usage: pnpm test:real:dsh -- --config FILE [--scenario collaboration|posting|stop-resume|all] [--check]\n       node scripts/real-dsh/main.mjs --list',
+        'Usage: pnpm test:real:dsh --config FILE [--scenario collaboration|posting|stop-resume|all] [--check]\n       pnpm test:real:dsh --list',
       );
       return 0;
     }
@@ -43,6 +44,15 @@ export async function main(argv, output = console.log) {
     const config = loadConfiguration(options.config);
     const selected = selectedScenarios(options.scenario);
     const expectedEngineInputs = selected.reduce((total, item) => total + item.expectedEngineInputs, 0);
+    if (options.mode === 'run') {
+      const build = spawnSync(process.execPath, ['scripts/tasks.mjs', 'build'], {
+        cwd: root,
+        stdio: ['ignore', process.stderr, 'inherit'],
+        windowsHide: true,
+      });
+      if (build.error) throw build.error;
+      if (build.status !== 0) throw new Error(`Build failed (${build.signal ?? build.status})`);
+    }
     const ready = preflight(config, root);
     if (options.mode === 'check' || ready.status !== 'ready') {
       output(
