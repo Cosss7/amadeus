@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState, type FormEvent } from 'react';
+import { useCallback, useMemo, useRef, useState, type FormEvent } from 'react';
 import Markdown from 'react-markdown';
 import {
   type AgentView,
@@ -96,21 +96,37 @@ function WorkspaceFeedback({
   );
 }
 
-function queuedWorkLabel(work: WorkView, detail: ThreadDetail) {
-  const workspace = detail.workspaces?.find((item) => item.nodeId === work.nodeId);
-  if (workspace && workspace.state !== 'ready') return '等待工作区准备';
-  const blockingWork = detail.posts.some((post) => {
-    const earlier = post.work;
-    return (
-      earlier &&
-      earlier.id !== work.id &&
-      (earlier.state !== 'queued' || earlier.sequence < work.sequence) &&
-      earlier.state !== 'completed' &&
-      earlier.state !== 'cancelled' &&
-      (earlier.state !== 'failed' || earlier.canStop)
-    );
-  });
-  return blockingWork ? '等待前一项工作结束' : '等待处理';
+function queuedWorkLabels(detail: ThreadDetail | null) {
+  const labels = new Map<string, string>();
+  if (!detail) return labels;
+
+  const queued: WorkView[] = [];
+  let firstQueuedSequence = Infinity;
+  let blockingWork = false;
+  for (const { work } of detail.posts) {
+    if (!work) continue;
+    if (work.state === 'queued') {
+      queued.push(work);
+      firstQueuedSequence = Math.min(firstQueuedSequence, work.sequence);
+    } else if (work.state !== 'completed' && work.state !== 'cancelled' && (work.state !== 'failed' || work.canStop)) {
+      blockingWork = true;
+    }
+  }
+  if (!queued.length) return labels;
+
+  const unreadyNodes = new Set(
+    detail.workspaces?.filter((workspace) => workspace.state !== 'ready').map((workspace) => workspace.nodeId),
+  );
+  for (const work of queued) {
+    let label = '等待处理';
+    if (work.nodeId && unreadyNodes.has(work.nodeId)) {
+      label = '等待工作区准备';
+    } else if (blockingWork || work.sequence > firstQueuedSequence) {
+      label = '等待前一项工作结束';
+    }
+    labels.set(work.id, label);
+  }
+  return labels;
 }
 
 function WorkFeedback({
@@ -356,6 +372,7 @@ function ThreadPage({
 }) {
   const read = useCallback((signal: AbortSignal) => api.thread(id, signal), [api, id]);
   const { snapshot: detail, error, refresh } = usePollingSnapshot(read, true);
+  const queuedLabels = useMemo(() => queuedWorkLabels(detail), [detail]);
   const submitting = useRef(false);
 
   const submit = async (event: FormEvent<HTMLFormElement>) => {
@@ -450,7 +467,7 @@ function ThreadPage({
                   {work && (
                     <WorkFeedback
                       work={work}
-                      queuedLabel={queuedWorkLabel(work, detail)}
+                      queuedLabel={queuedLabels.get(work.id) ?? ''}
                       onCancel={(workId) => changeWork(workId, 'cancel')}
                       onStop={(workId) => changeWork(workId, 'stop')}
                     />

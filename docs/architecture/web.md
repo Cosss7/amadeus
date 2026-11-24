@@ -26,7 +26,7 @@ Web 渲染正式 Post 的 Markdown 段落、列表和代码，并跳过原始 HT
 
 首 Post 下显示 Thread 工作区准备进展。项目目录准备失败时可前往项目设置处理，Thread 工作区失败时提交本机执行 ID 和失败 commandId 重试。重试成功后从详情快照读取新命令和准备状态。工作区就绪后隐藏准备反馈。[工作区重试](app/workspace.md#失败重试)
 
-取消和停止动作按原 Work ID 提交。后续的详情读取更新其所在 Post 的状态。Web 根据工作区状态和同一 Thread 中未完成的 Work 提示等待原因。[工作停止](app/execution.md#单项取消与当前工作停止)
+取消和停止动作按原 Work ID 提交。后续的详情读取更新其所在 Post 的状态。Web 对每份 Thread 快照汇总未就绪的工作区、尚未结束的 Work 和最早的排队 Work，为排队项显示等待原因。[工作停止](app/execution.md#单项取消与当前工作停止)
 
 ## 项目和 Agent 目录
 
