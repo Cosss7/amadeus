@@ -12,7 +12,7 @@
 
 ## 2. 消息封装
 
-共享实现位于 `packages/protocol`。两端经进程内通道收发 UTF-8 JSON 消息，沿用账本所保存的封装和校验。链路关闭时释放两端正在等待的收发。[进程内链路](../../packages/protocol/local_link.go) · [执行端收发](../../services/amadeusd/internal/runtime/link.go)
+共享实现位于 `packages/protocol`。两端经无缓冲的进程内通道收发 UTF-8 JSON 消息。发送成功表示对端已取走消息。持久接收由消息对应的确认规则决定。关闭链路会释放两端等待中的收发。 [进程内链路](../../packages/protocol/local_link.go) · [控制面接收执行事实](control-plane/execution.md#接收执行事实) · [执行账本与确认](amadeusd/execution.md#持久执行与连接恢复)
 
 ```json
 {
@@ -34,9 +34,9 @@
 
 `id` 标识传输封装，重发同一待传帧时保留原 ID。`commandId` 标识操作，同一命令的回执、进度和结果都关联它。重投重复命令时，已存事实可能重新封装为新消息，仍按事实身份去重。取消使用自己的命令 ID，并指向已有活动。
 
-派发冻结输入按 4 MiB 校验编码大小。对账响应按观察项分帧以控制编码尺寸，每个内嵌 Result 保持完整，各帧沿用同一 requestId。
+进程内通道传递编码后的字节，大小预算由消息生产端执行。控制面校验完整 `dispatch` 封装，超过 4 MiB 时将本次尝试记为 `input_too_large` 并保留 Thread 原有内容。执行端把非空对账响应拆成单项消息，每条沿用同一 `requestId` 并完整携带该项的 Result，单条编码超过 4 MiB 时返回错误。带工作区的 Result 预留对账封装空间，超出快照预算时保留原始输出并裁剪交付内容。 [派发输入与失败结算](control-plane/execution.md#领取与派发) · [执行端对账](amadeusd/execution.md#持久执行与连接恢复) · [交付快照预算](amadeusd/workspace.md#执行与快照)
 
-仅接收和发送 v8，拒绝其他版本、未知消息、未知字段、空身份、空/null payload 及尾随第二个 JSON 值；字段采用下述大小写。新增字段或消息时升级协议版本，控制面与 amadeusd 同步更新，不保留历史协议读取或指纹升级逻辑。`options` 和交互 `answer` 是显式开放的 JSON；普通字符串、整数、布尔值不携带引擎 SDK 对象。
+编解码使用 v8。解码要求封装和载荷各自为一个 JSON 对象，校验版本、消息类型、字段及消息身份。发送采用下述字段名。新增字段或消息时升级协议版本，并同步更新控制面、执行管理和持久记录中的消息定义。`options` 和交互 `answer` 允许携带未预定义结构的 JSON 值。 [编解码校验](../../packages/protocol/codec.go)
 
 ## 3. 消息目录
 
@@ -51,7 +51,7 @@
 | `workspace.prepare` | CP → N | `commandId/nodeId/projectId/workspaceId/repository/threadId?`，在已准备的项目目录准备 Thread 工作区 |
 | `workspace.prepared` | N → CP | `commandId/nodeId/projectId/workspaceId/repository/state`，ready 携带 `cwd` 和 `baseRevision` 或 `nonGit`，failed 携带 `failure` |
 | `dispatch` | CP → N | `commandId/execution/config/input`，可选 `resume`、`workspace{id}`；config 包含 `engineId/cwd` 和可选 `model/systemPrompt/options`，由 amadeusd 校验本机授权 |
-| `input` | CP → N | `commandId/execution/instanceId/text`，以现存实例作为下一活动的目标。节点身份核对和实例复用规则见 [接纳与提交](amadeusd/execution.md#接纳与提交) |
+| `input` | CP → N | `commandId/execution/instanceId/text`，执行端可对现存实例提交下一活动。当前 Thread 调度使用 `dispatch`。实例核对和复用见 [接纳与提交](amadeusd/execution.md#接纳与提交) |
 | `cancel` | CP → N | `commandId/execution/reason`，可选 `instanceId`；已知实例必须指定，尚未启动时可按已登记的活动撤销 |
 | `respond` | CP → N | `commandId/execution/instanceId/requestId/answer`，为引擎交互回复保留的编解码格式。当前节点执行入口返回不支持 |
 | `receipt` | N → CP | `commandId/execution/admission`，可选 `instanceId/failure/stop/handle`；见第 4 节 |
@@ -67,7 +67,7 @@
 
 事件 kind 与载荷：`session.opened` 可带真实 `handle`，无持久句柄时不编造；`activity.started` 无附加载荷；`message` 带 `text`；`tool.call/tool.result` 带 `tool`；`usage` 带非负 `inputTokens/outputTokens`；`interaction.request` 带 `interaction{requestId,kind,prompt}`；`stop` 带停止证据。每条只能带与 kind 对应的载荷。`interaction.kind` 为 `approval` 或 `question`。工具调用至少包含 `callId/name`，结果至少包含 `callId`，可带 `input/output/isError`。
 
-引擎的 available 与 diagnostic 来自驱动 Probe。dsh 的探测只证明启动程序等基本条件，认证和模型访问仍需实际执行验证。[控制面连接登记与就绪](control-plane/project-node-binding.md#连接登记与就绪)
+首次消息 `register` 带入本次启动的探测结果和容量。`available` 与 `diagnostic` 来自驱动 Probe，控制面核实执行身份后使用这份登记。 [执行端如何构造登记](amadeusd/engines.md#探测与登记) · [控制面连接登记与就绪](control-plane/project-node-binding.md#连接登记与就绪)
 
 同一执行实例产生的 event 与 result 共用从 1 开始递增的 `seq`，跨活动延续。重放事实保留原序号和时间，接收端按节点、实例、序号去重并核验活动关联。事实可能因重放乱序到达，`occurredAt` 是观测时间。对账游标按活动记录最近事实，可存在序号间隔。[节点回传账本](amadeusd/execution.md#持久执行与连接恢复) · [控制面事实接收](control-plane/execution.md#接收执行事实)
 
@@ -110,17 +110,20 @@
 | 同一 commandId、不同请求 | 拒绝身份冲突，不覆盖先前执行；重试业务尝试使用新的 Run 和命令 |
 | 引擎可能已接受但回执丢失 | 保留 unknown/待确认并对账；恢复传输不等于允许重新执行命令 |
 | 旧 activity/instance 的取消迟到 | 只查询或处理原目标，不能取消新活动或新实例 |
-| 进程内链路中断或服务重启 | 补传未确认的持久事实，原执行结果未知时等待核实 |
+| 运行中的链路任一端退出 | 服务进入关闭流程，已保存且未确认的事实保留在账本 |
+| 服务再次启动并登记本机执行端 | 重发未确认的持久事实，仍无证据的已发送执行等待核实 |
 | 取消回执或确认丢失 | 沿用原取消命令身份，补传原目标的证据 |
 | 对账没有相关记录 | 返回 unknown，不能把“没有本地记录”当作未执行证明 |
 | 对账返回终态 | 必须附可校验的原 result，关联、状态和序号与快照一致，再按正常结果路径去重落库 |
 | 恢复历史缺失、工作环境不匹配或能力不支持 | 明确拒绝；新建会话需要独立决定，不能冒充原生恢复 |
 
-对账的非终态为 `unknown/queued/running`；running 必须标明实例，已知序号也必须标明实例。对账响应应覆盖请求中的活动，额外回报本机未确认活动；CP 将缺少响应的条目保留为待对账，不能按“未出现”结算。禁止凭内存中的 unknown 状态承诺跨重启幂等。
+服务进程拥有一对进程内链路。正常关闭时会暂时保留链路以确认已经保存的事实。重新启动时建立新链路，协作库与执行账本共同提供恢复依据。 [服务退出顺序](amadeusd/execution.md#服务退出) · [控制面恢复工作状态](control-plane/execution.md#断连与对账)
+
+对账的非终态为 `unknown/queued/running`。`running` 和包含已知序号的观察都需要标明实例。对账响应覆盖请求中的活动，并额外回报本机未确认的活动。控制面将缺少响应的条目保留为待对账。跨进程的幂等性依赖持久的命令与事实记录。
 
 requestId 关联当前连接发出的查询轮次。接收端仅用当前连接已发出、且不早于已应用轮次的响应更新非终态。同轮分帧响应均可应用，已收到较新轮次后忽略旧轮次的动态状态。
 
-旧响应仍可补齐原生 handle 或回传原 result，经相同事实事务校验、去重和保存后才 ack。handle 的原生身份及 metadata 不可变；快照与内嵌 result 同时携带 handle 时必须完全相同。queued 只表示当前节点仍持有、尚未提交输入的活动；节点重启后的未决记录及查无记录均返回 unknown。快照如何推进 Work 与 Run 见 [控制面断连与对账](control-plane/execution.md#断连与对账)。
+旧响应仍可补齐原生 `handle` 或回传原 Result，经相同事实事务校验、去重和保存后才 ack。句柄的原生身份和 `metadata` 不可变。快照与内嵌 Result 各自携带句柄时，两者必须完全相同。`queued` 要求当前进程仍持有该活动，且记录仍在打开会话前的 `admitted` 阶段。从重启前恢复的活动若仍无终态，以及查无记录的活动，均返回 `unknown`。 [执行端如何得出观察状态](amadeusd/execution.md#持久执行与连接恢复) · [控制面如何更新 Work 与 Run](control-plane/execution.md#断连与对账)
 
 ### 项目目录准备
 

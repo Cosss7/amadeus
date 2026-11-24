@@ -6,20 +6,20 @@ Amadeus 围绕 Thread 保存协作背景。`amadeusd` 为本机 Web 提供协作
 
 ```mermaid
 flowchart LR
-  Web["本机 Web"]
+  Web["浏览器"]
   CLI["本机 CLI"]
   subgraph Daemon["amadeusd"]
     CP["控制面"] <-->|"进程内执行消息"| RT["执行管理"]
   end
-  Web <--> CP
-  CLI --> Daemon
+  Web <-->|"本机 HTTP"| CP
+  CLI -->|"启动、配置与停止"| Daemon
   CP <--> DB[("协作数据库")]
   RT <--> Journal[("执行账本")]
   RT --> Files["项目目录与 Thread 工作区"]
   RT <--> Engine["引擎及其原生历史"]
 ```
 
-控制面持有注册 Agent、项目、Thread/Post、参与者、逻辑 Session 和 Work。用户从已有本机目录建立项目。发帖事务解析提及并排队，首次发起 Work 时登记 Thread 工作区。Work 开工时，控制面冻结本轮背景，发送含稳定命令、Run 和 Activity 身份的请求。执行管理核对本机允许目录和工作区，用 Git worktree 或独立的 Thread 目录启动或恢复引擎会话。[控制面](control-plane.md) · [执行管理](amadeusd/README.md)
+控制面持有注册 Agent、项目、Thread/Post、参与者、逻辑 Session 和 Work。用户从已有本机目录建立项目。控制面核对用户发帖时提交的显式提及目标，并解析 Agent 正文中的实际提及。有效提及随 Post 保存并排队，首次发起 Work 的事务还登记 Thread 工作区。Work 开工时，控制面冻结本轮背景，发送含稳定命令、Run 和 Activity 身份的请求。执行管理核对本机允许目录和工作区，用 Git worktree 或独立的 Thread 目录启动或恢复引擎会话。 [Thread 发帖与提及](control-plane/thread-posts.md#thread-参与者与会话) · [执行管理](amadeusd/README.md)
 
 引擎提供原生句柄和执行观察，执行管理持久记录后回传。控制面核实事实后发布正式回复，或在原会话中要求修正。控制面与执行管理分别持久核对停止证据后再释放其管理的占用。[执行协议](execution-protocol.md) · [派发与结算](control-plane/execution.md)
 
@@ -57,4 +57,4 @@ flowchart LR
 
 ## 其他阅读入口
 
-产品目标与用户故事见 [产品愿景](../vision.md)。启动与配置见 [使用说明](../../README.md)。首版重构范围和验收条件见 [Thread 核心重构](../prd/implemented/2026-11-16-thread-core-refactor.md)。
+产品目标与用户故事见 [产品愿景](../vision.md)。当前本地协作范围见 [单机 PRD](../prd/implemented/2026-11-24-local-first-deployment.md)，启动与配置见 [使用说明](../../README.md)。早期协作核心的实现范围见 [Thread 核心重构](../prd/implemented/2026-11-16-thread-core-refactor.md)。

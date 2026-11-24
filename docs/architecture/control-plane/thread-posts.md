@@ -16,7 +16,7 @@ Post 保存发布时的提及目标。详情中的 `Post.work` 从 Work 权威�
 
 ## 创建 Thread
 
-用户提交 clientId、标题、项目、首条正文和可选的注册 Agent 提及目标。控制面从本机请求身份确定 Thread 创建者和首 Post 作者。Thread、首 Post 以及首次工作的关联记录同事务提交，校验或持久化失败后原 clientId 可再次使用。[本机项目](project-node-binding.md#保存项目) · [控制面工作区准备](workspace.md#状态归属)
+用户提交 `clientId`、标题、项目、首条正文和可选的注册 Agent 提及目标。控制面从本机请求身份确定 Thread 创建者和首 Post 作者。Thread、首 Post 和提及触发的 Work 及工作区准备请求在同一事务中提交。请求校验或入库失败时，事务回滚，校正请求后可复用原 `clientId`。[本机项目](project-node-binding.md#保存项目) · [控制面工作区准备](workspace.md#状态归属) · [Web 草稿与提交身份](../web.md#草稿与提交身份)
 
 创建按当前用户 ID 和 clientId 去重。控制面检查请求项目和原 Thread 的本机归属。原样重放返回同一 Thread 的当前详情。修改标题、项目、正文或提及目标后复用原 clientId 会产生冲突。首 Post 随 Thread 创建，普通回复有独立的操作身份范围。[控制面请求身份](../control-plane.md#http-api)
 
@@ -24,11 +24,11 @@ Post 保存发布时的提及目标。详情中的 `Post.work` 从 Work 权威�
 
 用户回复按 Thread、当前用户 ID 和 clientId 去重，比较原正文及提及目标的类型和 ID。原样重放返回原 Post 和当前 Work 状态。正文或提及目标变更会返回冲突。新的 clientId 表示新的发布操作。
 
-Post 要求有效的非空 UTF-8 正文，用户正文中的 @ 是普通文本。成功发布后保留原正文，分配 Thread 内 Post 序号和全局发布顺序。[Post 发布事务](../../../services/amadeusd/internal/collaboration/project/thread.go)
+Post 要求有效的非空 UTF-8 正文，用户正文中的 @ 是普通文本。成功发布后保留原正文，分配 Thread 内 Post 序号和全局发布顺序。HTTP 响应返回 Post 及其关联的可选 Work，Web 按 Post ID 合并更新。[Post 发布事务](../../../services/amadeusd/internal/collaboration/project/thread.go) · [Web 发帖响应合并](../web.md#详情刷新与写入响应)
 
 ## Thread 参与者与会话
 
-用户可用可选的 `mention: {kind,id}` 调用本机注册 Agent 或接续参与者。服务端按稳定 ID 和类型核对归属，参与者必须属于当前 Thread 且绑定本机注册。首帖支持注册 Agent，回复支持两种目标。
+用户可用可选的 `mention: {kind,id}` 调用本机注册 Agent 或接续参与者。服务端按稳定 ID 和类型核对归属，参与者必须属于当前 Thread 且绑定本机注册。首帖支持注册 Agent，回复支持两种目标。[Web 提及选择](../web.md#草稿与提交身份)
 
 - 选择 `registered_agent` 时，新建 Participant 和独立逻辑 Session。参与者名以注册名加 `-` 开头，在当前 Thread 内唯一。Post 的 Mention 标识注册目标，Work 关联实际参与者和 Session。
 - 选择 `participant` 时，沿用原 Participant、Session 和节点。Post 的 Mention 和 Work 都指向该参与者。参与者可以与注册 Agent 同名。
@@ -47,7 +47,7 @@ Post 要求有效的非空 UTF-8 正文，用户正文中的 @ 是普通文本�
 
 ## 读取与 HTTP 入口
 
-Thread 详情在同一个只读事务中返回项目、参与者目录及按 Thread 内序号排列的 Post，并关联现有工作区和 Work 状态。列表包含本机项目的 Thread，并按各 Thread 最后一个正式 Post 的全局发布顺序排序。摘要折叠空白，超过 120 字符时保留前 120 字符并追加省略号。[Web 草稿与提交身份](../web.md#草稿与提交身份) · [Web 详情刷新与写入响应](../web.md#详情刷新与写入响应)
+Thread 详情在同一个只读事务中返回项目、参与者目录及按 Thread 内序号排列的 Post，并关联现有工作区和 Work 状态。列表包含本机项目的 Thread，并按各 Thread 最后一个正式 Post 的全局发布顺序排序。摘要折叠空白，超过 120 个 Unicode 码点时保留前 120 个并追加省略号。[控制面工作区状态投影](workspace.md#对协作与派发的影响) · [Web 列表与详情读取](../web.md#详情刷新与写入响应)
 
 | 入口 | 行为 |
 |---|---|

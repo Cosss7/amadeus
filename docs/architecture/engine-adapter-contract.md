@@ -1,14 +1,14 @@
 # 引擎适配契约
 
-修改驱动、会话能力、引擎输入或停止证据时读本文。适配器提供 amadeusd 进程内的工厂和会话接口，经原生进程协议、网络接口或 SDK 调用引擎。协作模块与执行管理间的字段和确认见 [执行协议](execution-protocol.md)，节点的接纳和持久化见 [节点执行生命周期](amadeusd/execution.md)。
+修改驱动、会话能力、引擎输入或停止证据时读本文。适配器向 amadeusd 的执行管理提供进程内的工厂和会话接口。执行管理用这些接口创建或打开原生会话、提交输入、读取观察并取得停止证据。 [执行端接纳与提交](amadeusd/execution.md#接纳与提交) · [执行协议](execution-protocol.md)
 
 ## 1. 边界与默认形态
 
-适配器默认以 Go 实现并运行在 amadeusd 内部，引擎可运行在独立进程或外部服务中。fake 和 dsh 的启动形态、探测与原生协议差异见 [节点引擎接入](amadeusd/engines.md)。需要访问 dsh 内部能力时，可以在 dsh 扩展环境使用 TypeScript 插件。需要隔离或复用其他语言 SDK 时，外置适配器遵循同一操作语义。[节点内部结构](amadeusd/README.md#内部结构)
+当前两个 Go 驱动均在 amadeusd 内运行。fake 在进程内模拟会话，dsh 驱动经 stdio JSON-RPC 管理独立的引擎进程。执行管理持有注册表和活动实例，适配器负责将原生观察映射为会话事件和停止证据。 [节点内部结构](amadeusd/README.md#内部结构) · [启动配置与驱动探测](amadeusd/engines.md#探测与登记)
 
 ## 2. 注册与复用
 
-Driver 可由同一接口或协议族的会话共享。Definition 提供引擎标识和能力上限，Probe 根据实际配置给出可用性、版本、诊断和可用能力。各次 Create 或 Resume 返回独立实例。
+注册表按引擎 ID 持有可共享的 Driver。`Definition` 提供标识和能力上限，`Probe` 根据传入配置报告可用性、版本、诊断和可用能力。执行端启动时探测供控制面登记。打开或恢复会话时，注册表还会按当前会话配置探测一次，通过后才调用 `Create` 或 `Resume` 取得独立实例。 [启动探测与登记](amadeusd/engines.md#探测与登记) · [打开及恢复前的检查](../../services/amadeusd/internal/engine/registry.go)
 
 Session 保存自己的原生句柄、当前活动、事件订阅和待答复请求。创建、提交、原生事件和停止操作推进这些状态。引擎持有持久历史，通用进程监管负责节点持有的进程和工作负载。
 
@@ -29,7 +29,7 @@ Session 保存自己的原生句柄、当前活动、事件订阅和待答复请
 | `Responder` | Respond 按 requestId 回应引擎交互。当前协议执行入口的支持情况见 [消息目录](execution-protocol.md#3-消息目录) |
 | `ToolEnvironmentUpdater` | SetToolEnvironment 在空闲实例上替换下一活动的本机工具环境，保留旧活动身份的隔离 |
 
-Definition、Probe 和实例能力逐层收窄。注册表校验恢复入口，创建或恢复时校验实际句柄、更新流和可选中断或交互入口。无效实例会触发 Close，并保留可核实的清理证据。[Go 接口](../../services/amadeusd/internal/engine/engine.go) · [驱动注册与校验](../../services/amadeusd/internal/engine/registry.go)
+`Definition`、`Probe` 和实例能力逐层收窄。注册表校验恢复入口，创建或恢复时校验实际句柄、更新流和可选中断或交互入口。恢复返回的 `nativeId` 必须与原句柄一致。返回的实例校验失败时，注册表调用 `Close` 并保留取得的清理证据。工厂既未报错也未返回实例时，注册表报告不确定。 [Go 接口](../../services/amadeusd/internal/engine/engine.go) · [驱动注册与校验](../../services/amadeusd/internal/engine/registry.go)
 
 Submit 的 context 约束调用等待，实际活动以后续终态或显式中断为准。节点通过 OpenOptions.ToolEnvironment 提供活动发帖命令和私有调用配置。节点选择实例和复用的条件见 [接纳与提交](amadeusd/execution.md#接纳与提交)，发帖凭据的作用域见 [节点活动发帖](amadeusd/agent-post.md#活动作用域)。
 

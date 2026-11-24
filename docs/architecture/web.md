@@ -4,7 +4,7 @@
 
 ## 本机入口
 
-Web 加载后按 URL 直接打开相应的 Thread 页面或设置页。服务端使用本机身份处理协作请求。读取失败时页面显示错误，目录和 Thread 详情继续按各自的轮询间隔更新。[本机 HTTP 接口](control-plane.md#http-api) · [Web 入口](../../apps/web/src/main.tsx)
+Web 加载后根据 URL 的片段打开 Thread 列表、详情、新建页面或设置页。服务端使用本机身份处理协作请求。目录在应用启动时读取，Thread 列表和详情在进入对应页面时读取。三者随后每两秒轮询，跳过前一次读取尚未完成的轮次，仍在等待的读取会在十秒后取消。读取失败会显示错误，后续轮询仍可恢复。详情收到 `404` 时清除该 Thread 的页面快照。 [本机 HTTP 接口](control-plane.md#http-api) · [Thread 读取接口](control-plane/thread-posts.md#读取与-http-入口) · [Web 路由](../../apps/web/src/thread-route.ts)
 
 ## 草稿与提交身份
 
@@ -18,7 +18,7 @@ ThreadPages 在内存中维护一份新建 Thread 草稿，并按 Thread ID 分�
 
 ## 详情刷新与写入响应
 
-详情按 Thread ID 挂载，进入页面立即读取，随后每两秒轮询。普通轮询期间已有读取就跳过这一轮，强制刷新会取消旧读取。读响应只有在页面仍活跃、请求是最新一次、读取启动时的写入版本仍匹配时才应用。卸载页面时取消读取。
+详情按 Thread ID 挂载。成功的发帖或工作区重试会强制刷新，取消或停止请求结束后也会刷新。强制刷新会取消旧读取。读响应只有在页面仍活跃、请求是最新一次、读取启动时的写入版本仍匹配时才应用。卸载页面时取消读取。
 
 发帖成功时先推进写入版本。页面若缺少该 Post，则按 ID 插入并按 sequence 排列。页面若已有同一 Post，则保留现有记录及其 Work。迟到的发帖响应即使仍带 queued，也不会覆盖详情已经读到的 completed、failed 或 cancelled。随后强制刷新详情。普通详情响应按前述请求守卫更新快照，工作区另按下一节的规则合并。
 
@@ -34,6 +34,6 @@ Web 渲染正式 Post 的 Markdown 段落、列表和代码，并跳过原始 HT
 
 Web 并行读取 `/api/state`、`/api/engines` 和 `/api/agents`，获得项目、本机执行 ID、引擎状态和 Agent。新增项目或 Agent 成功时按 ID 合并并推进目录版本，早于该写入启动的轮询结果不能覆盖更新。项目位置与授权见 [项目接口](control-plane/project-node-binding.md#接口)，引擎可用性与注册配置见 [Agent 注册](agent-registration.md#注册如何进入执行)。[目录刷新](../../apps/web/src/App.tsx)
 
-新增项目时提交已有本地目录的绝对路径。打开项目的工作目录设置时，页面轮询该项目的本机目录配置和准备状态。刷新状态不会覆盖已经编辑的目录输入。保存或重试后，同一命令已显示的更后阶段会保留。Agent 注册表单选择本机引擎，并显示探测状态。[项目接口](control-plane/project-node-binding.md#接口) · [项目页面](../../apps/web/src/Projects.tsx)
+新增项目时提交已有本地目录的绝对路径。创建响应返回项目记录，目录准备进度通过项目的目录接口另行读取。打开工作目录设置时，页面轮询本机目录和准备状态。刷新状态不会覆盖已经编辑的目录输入。保存或重试后，同一命令已显示的同级或更后阶段会保留。Agent 注册表单选择本机引擎，并显示探测状态。 [保存项目与目录准备](control-plane/project-node-binding.md#保存项目) · [项目页面](../../apps/web/src/Projects.tsx)
 
 修改迟到响应、跨 Thread 草稿或停止反馈时，用 [浏览器回归](../../README.md#测试与验收) 验证。现有用例会延迟发帖响应，等详情展示较新的 Work 状态，再释放旧响应并检查状态与草稿。[迟到发帖响应](../../scripts/browser/post-response.mjs) · [协作交互回归](../../scripts/browser/collaboration.mjs)

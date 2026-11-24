@@ -4,7 +4,7 @@
 
 ## 接纳与提交
 
-节点以 `commandId` 和命令内容去重。新命令经本机授权、剩余容量及工作区和会话占用检查后，将接纳决定和回执写入账本。接纳后记录本机占用，再核实工作区、准备活动工具环境、创建或恢复引擎实例。只有节点已经知道的原生句柄才会随实例身份在提交前保存，首次提交后获得的句柄由适配器随执行事实提供。节点将控制面冻结的输入原样交给 Submit。[控制面领取与派发](../control-plane/execution.md#领取与派发) · [节点配置与授权](configuration.md#节点配置与授权) · [接纳与提交](../../../services/amadeusd/internal/runtime/runtime.go)
+节点以 `commandId` 和命令内容去重。新命令经本机授权、剩余容量及工作区和会话占用检查后，将接纳决定和回执写入账本。接纳后记录本机占用，再核实工作区、准备活动工具环境、创建或恢复引擎实例。已知的原生句柄随实例身份在提交前保存，首次提交后获得的句柄由适配器随执行事实提供。节点将控制面冻结的输入原样交给 `Submit`。 [控制面领取与派发](../control-plane/execution.md#领取与派发) · [节点配置与授权](configuration.md#节点配置与授权) · [实际执行目录](workspace.md#执行与快照) · [活动发帖的工具环境](agent-post.md#活动作用域) · [接纳与提交实现](../../../services/amadeusd/internal/runtime/runtime.go)
 
 控制面的正常派发和修正使用 Dispatch。节点收到协议的 Input 时，先核对目标 instanceId 对应当前逻辑 Session 的本机实例，再把输入与该实例的配置、原仓库、工作区和已知句柄组合成 Dispatch，沿正常接纳路径处理。是否复用原实例由实际配置和适配器能力决定。[执行消息目录](../execution-protocol.md#3-消息目录) · [Input 入口](../../../services/amadeusd/internal/runtime/cancellation.go)
 
@@ -14,15 +14,15 @@
 
 ## 持久执行与连接恢复
 
-执行账本与协作数据库独立，默认位于 `.amadeus/execution.db`，以 `application_id=AMAJ` 和 `user_version=6` 标识当前格式。账本保存 command、outbox、workspace、workspace_command 和 agent_post 等记录。独占文件锁防止多个 amadeusd 同时持有同一份账本。
+执行账本默认位于 `.amadeus/execution.db`，与协作数据库分别持久化。启动时核对 `application_id=AMAJ` 和 `user_version=6`。账本保存命令、待确认消息、项目目录、工作区及活动发帖操作。文件账本由执行端独占加锁。 [执行账本配置](configuration.md#节点配置与授权) · [账本存储](../../../services/amadeusd/internal/runtime/journal.go)
 
-执行回执、事件和结果与账本同事务写入 outbox，收到控制面的持久确认后移除，命令账本继续用于去重。构造失败时也保存已知句柄和停止证明。重启补传保留原帧，重复命令可以用新的消息封装原回执。活动发帖请求由匹配的发布决定结束重传，规则见 [活动发帖工具](agent-post.md#发布与重放)。[消息封装](../execution-protocol.md#2-消息封装) · [节点账本](../../../services/amadeusd/internal/runtime/journal.go)
+执行回执、事件和结果与账本同事务写入 outbox，收到控制面的持久确认后移除，命令账本继续用于去重。构造失败时也保存已知句柄和停止证明。重启补传保留原消息封装，重复命令可以用新的封装发送已保存回执。活动发帖请求由匹配的发布决定结束重传。 [消息封装](../execution-protocol.md#2-消息封装) · [控制面持久确认](../control-plane/execution.md#接收执行事实) · [活动发帖的确认条件](agent-post.md#发布与重放)
 
-进程内链接中止时，已保存的待确认事实保留到重启。对账响应保留 requestId，分帧时保留原结果身份。running 需要本进程仍持有已开始、状态明确的实例，queued 需要本进程已接纳且尚处在打开会话前。服务重启后，仍无可靠结果或停止证据的未决命令保持占用并报告 unknown。查无记录也返回 unknown。对账不会再次提交输入。进程内消息确认和重放规则见 [执行协议](../execution-protocol.md#5-重复断连与恢复规则)，快照如何应用见 [控制面断连与对账](../control-plane/execution.md#断连与对账)。
+进程内链路在服务启动时建立，任一端异常退出都会触发服务关闭。下次启动时，执行端从账本补传未确认事实，并回答新链路上的对账查询。对账响应保留 `requestId`，分帧时保留原结果身份。`running` 需要本进程仍持有已开始、状态明确的实例，`queued` 需要本进程已接纳且尚处在打开会话前。服务重启后，仍无可靠结果或停止证据的未决命令保持占用并报告 `unknown`，查无记录也返回 `unknown`。若账本已有终态但缺少可靠的清理证据，且仍持有匹配实例，执行端会重试 `Close` 并保存新观察。控制面根据原命令的身份和证据核实输入状态。 [重放与对账协议](../execution-protocol.md#5-重复断连与恢复规则) · [控制面应用对账结果](../control-plane/execution.md#断连与对账) · [执行端对账](../../../services/amadeusd/internal/runtime/runtime.go)
 
 ## 终态、停止与容量释放
 
-采集流程依次保存原生终态的 ObservedResult 检查点、清理证据和最终事实。保存重试时释放全局锁、重读账本并保留并发写入的可靠停止证明，已完成的 Close 和快照只执行一次。尚未落盘的终态在本进程对账中保持待核实。重启遇到已保存的检查点时沿用原终态和输出，并标明未完成的交付。是否可以释放容量仍取决于持久停止证明。[终态采集](../../../services/amadeusd/internal/runtime/terminal.go)
+采集流程依次保存原生终态的 `ObservedResult` 检查点、清理证据和最终事实。保存重试时释放全局锁、重读账本并保留并发写入的可靠停止证明，已完成的 `Close` 和快照只执行一次。尚未落盘的终态在本进程对账中保持待核实。重启遇到已保存的检查点时沿用原终态和输出，并标明未完成的交付。持久停止证明决定何时释放本机容量。 [终态采集](../../../services/amadeusd/internal/runtime/terminal.go) · [工作区快照条件](workspace.md#执行与快照) · [控制面工作结算](../control-plane/execution.md#最终回复与工作结算)
 
 ### 执行停止
 
@@ -40,6 +40,6 @@
 
 ## 服务退出
 
-退出时先停止派发并关闭 Web 服务，再结束本机活动及持久保存结果。执行链路可用时最多补传 3 秒，未确认的数据保留到重启。CLI 通过本次实例的私有控制管道请求关闭，管道关闭也触发托管服务退出。[CLI 停止与确认](../cli.md#停止与确认)
+进程退出信号触发关闭。托管运行还接收私有控制管道中的 `stop`，管道关闭也触发退出。服务开始关闭时暂停控制面的派发，已经开始的 SQLite 操作继续完成。Web 优雅关闭的等待窗口为 5 秒，超时后主动关闭。随后执行端停止本机活动并保存事实。 [CLI 停止与确认](../cli.md#停止与确认) · [控制面停止派发与事实确认](../control-plane/execution.md#服务退出) · [服务退出实现](../../../services/amadeusd/local_daemon.go)
 
-待存终态和关闭时新取得的清理证据使用独立于活动取消的排空预算。保存超过预算仍失败时返回 ErrUnpersistedFacts，amadeusd 以非零状态退出；退出通知仍有界消费，避免引擎关闭因事件通道背压卡住。在途数据库操作仍受既有超时约束。已保存检查点继续通过日志恢复；任何终态记录尚未落盘前被强杀时保持 Unknown，不推定结果或重交原输入。
+待存终态和关闭时新取得的清理证据使用独立于活动取消的保存预算。超出预算仍无法保存时，执行端返回 `ErrUnpersistedFacts`，服务以非零状态退出。进入关闭流程时若两端尚在运行，服务在本机活动收尾后最多等待 3 秒确认待传事实。随后取消链路，等待两端退出，再关闭执行账本和协作数据库。仍未确认的已保存事实留待下次启动补传。强制结束时，只有已经保存的检查点和可靠证据可用于恢复。 [链路生命周期与重放](../execution-protocol.md#5-重复断连与恢复规则) · [本机退出与补传](../../../services/amadeusd/internal/runtime/runtime.go) · [事实保存预算](../../../services/amadeusd/internal/runtime/terminal.go)
