@@ -26,7 +26,7 @@ func TestRequeueUnsentRunRefreezesNewPostsAfterRestart(t *testing.T) {
 	if _, err := s.CreatePost(ctx, detail.Thread.ID, CreatePostInput{ClientID: "offline-post", Body: "恢复后新增加的背景"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.RecoverUnadmittedRuns(ctx, "node"); err != nil {
+	if err := s.RecoverLocalRuns(ctx, "node"); err != nil {
 		t.Fatal(err)
 	}
 	abandoned, _ := s.Run(ctx, old.ID)
@@ -47,15 +47,37 @@ func TestRecoveryPreservesRunWithObservedInstance(t *testing.T) {
 	run := claim(t, s, registration)
 	sent(t, s, run)
 	accept(t, s, "started", event(run, 1, p.ActivityStarted))
-	if err := s.RecoverUnadmittedRuns(ctx, "node"); err != nil {
-		t.Fatal(err)
-	}
-	if err := s.MarkNodeUncertain(ctx, "node"); err != nil {
+	if err := s.RecoverLocalRuns(ctx, "node"); err != nil {
 		t.Fatal(err)
 	}
 	loaded, err := s.Run(ctx, run.ID)
 	if err != nil || !loaded.Sent || !loaded.NeedsReconcile || !loaded.NodeHeld || !loaded.ThreadHeld || !loaded.InputAccepted {
 		t.Fatal("observed execution was not retained for reconciliation", loaded, err)
+	}
+}
+
+func TestStartupRecoveryRollsBackUnadmittedRunWhenMarkingUncertaintyFails(t *testing.T) {
+	ctx := testUserContext()
+	s := testStore(t, ":memory:")
+	project, registration := executionProject(t, s)
+	registration.MaxConcurrent = 2
+	executionThread(t, s, project, "unadmitted")
+	unadmitted := claim(t, s, registration)
+	sent(t, s, unadmitted)
+	executionThread(t, s, project, "admitted")
+	admitted := claim(t, s, registration)
+	sent(t, s, admitted)
+	accept(t, s, "started", event(admitted, 1, p.ActivityStarted))
+	if _, err := s.db.Exec(`create trigger reject_uncertainty before update on execution_run
+		when json_extract(new.body,'$.needsReconcile')=1 begin select raise(abort,'injected recovery failure'); end`); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RecoverLocalRuns(ctx, "node"); err == nil || !strings.Contains(err.Error(), "injected recovery failure") {
+		t.Fatal("expected the uncertainty update to fail", err)
+	}
+	run, err := s.Run(ctx, unadmitted.ID)
+	if err != nil || !run.Sent || !run.NodeHeld || run.State != "sent" {
+		t.Fatal("failed recovery partially committed", run, err)
 	}
 }
 

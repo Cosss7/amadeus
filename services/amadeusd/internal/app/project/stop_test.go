@@ -57,7 +57,7 @@ func TestStopUnsentReservationIsLocalAndCannotBeSentOrRequeued(t *testing.T) {
 	if ready, err := s.MarkRunDispatched(ctx, run.ID); err != nil || ready {
 		t.Fatal("stopped reservation was sent", ready, err)
 	}
-	if err := s.RecoverUnadmittedRuns(ctx, "node"); err != nil {
+	if err := s.RecoverLocalRuns(ctx, "node"); err != nil {
 		t.Fatal(err)
 	}
 	view, _ = s.Thread(ctx, detail.Thread.ID)
@@ -95,7 +95,7 @@ func TestRecoverySettlesStopOnlyWhenDispatchWasUnadmitted(t *testing.T) {
 				receipt.Failure = &p.Failure{Code: "stop_unproven", Message: "exit not observed"}
 				accept(t, s, "unproven", receipt)
 			}
-			if err := s.RecoverUnadmittedRuns(ctx, "node"); err != nil {
+			if err := s.RecoverLocalRuns(ctx, "node"); err != nil {
 				t.Fatal(err)
 			}
 			loaded, err := s.Run(ctx, run.ID)
@@ -282,7 +282,7 @@ func TestStopSuppressesCorrectionBeforeOrAfterNextRunIsClaimed(t *testing.T) {
 			}
 			late := p.Receipt{Execution: source.Dispatch.Execution, CommandID: source.Dispatch.CommandID, InstanceID: "instance-" + source.ID, Admission: p.Admitted}
 			accept(t, s, "source-late", late)
-			if err := s.RecoverUnadmittedRuns(ctx, "node"); err != nil {
+			if err := s.RecoverLocalRuns(ctx, "node"); err != nil {
 				t.Fatal(err)
 			}
 			if next, err := s.ClaimNextRun(ctx, registration); err != nil || next != nil {

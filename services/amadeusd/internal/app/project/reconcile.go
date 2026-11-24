@@ -43,10 +43,10 @@ func storeFact(ctx context.Context, tx *sql.Tx, nodeID, messageID, key string, b
 	return seen, nil
 }
 
-// RecoverUnadmittedRuns runs before local dispatch starts, after the previous
+// RecoverLocalRuns runs before local dispatch starts, after the previous
 // process has released the database lock. Runtime records the command before
-// starting any native execution, so only then can absence settle delivery.
-func (s *Service) RecoverUnadmittedRuns(ctx context.Context, nodeID string) error {
+// starting native execution, so only then can absence settle delivery.
+func (s *Service) RecoverLocalRuns(ctx context.Context, nodeID string) error {
 	return s.change(ctx, func(tx *sql.Tx) error {
 		runs, err := many[Run](ctx, tx, `select body from execution_run where node_id=? and node_held=1
 			and not exists(select 1 from command where command.id=execution_run.command_id)`, nodeID)
@@ -106,7 +106,7 @@ func (s *Service) RecoverUnadmittedRuns(ctx context.Context, nodeID string) erro
 				return err
 			}
 		}
-		return nil
+		return markNodeUncertain(ctx, tx, nodeID)
 	})
 }
 

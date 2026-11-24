@@ -211,7 +211,7 @@ func TestUnadmittedAndCapacityRetryKeepPublicationFeedback(t *testing.T) {
 	accept(t, s, "result", result)
 	fix := claim(t, s, registration)
 	sent(t, s, fix)
-	if err := s.RecoverUnadmittedRuns(ctx, "node"); err != nil {
+	if err := s.RecoverLocalRuns(ctx, "node"); err != nil {
 		t.Fatal(err)
 	}
 	thread, _ := s.Thread(ctx, detail.Thread.ID)

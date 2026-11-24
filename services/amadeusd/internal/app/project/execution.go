@@ -252,32 +252,35 @@ func (s *Service) MarkRunDispatched(ctx context.Context, runID string) (bool, er
 }
 
 func (s *Service) MarkNodeUncertain(ctx context.Context, nodeID string) error {
-	return s.change(ctx, func(tx *sql.Tx) error {
-		runs, err := many[Run](ctx, tx, "select body from execution_run where node_id=? and node_held=1", nodeID)
+	return s.change(ctx, func(tx *sql.Tx) error { return markNodeUncertain(ctx, tx, nodeID) })
+}
+
+func markNodeUncertain(ctx context.Context, tx *sql.Tx, nodeID string) error {
+	runs, err := many[Run](ctx, tx, "select body from execution_run where node_id=? and node_held=1", nodeID)
+	if err != nil {
+		return err
+	}
+	for _, run := range runs {
+		if !run.Sent || run.Result != nil {
+			continue
+		}
+		run.State, run.NeedsReconcile = "unknown", true
+		if err := saveRun(ctx, tx, run); err != nil {
+			return err
+		}
+		work, err := one[Work](ctx, tx, "select body from work where id=?", run.WorkID)
 		if err != nil {
 			return err
 		}
-		for _, run := range runs {
-			if run.Sent && run.Result == nil {
-				run.State, run.NeedsReconcile = "unknown", true
-				if err := saveRun(ctx, tx, run); err != nil {
-					return err
-				}
-				work, err := one[Work](ctx, tx, "select body from work where id=?", run.WorkID)
-				if err != nil {
-					return err
-				}
-				work.State = "unknown"
-				if work.StopID != "" {
-					work.State = "stopping"
-				}
-				if err := saveRunWork(ctx, tx, run, work); err != nil {
-					return err
-				}
-			}
+		work.State = "unknown"
+		if work.StopID != "" {
+			work.State = "stopping"
 		}
-		return nil
-	})
+		if err := saveRunWork(ctx, tx, run, work); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func bindHandle(session *Session, run Run, handle *p.SessionHandle) error {
