@@ -141,8 +141,6 @@ func (r *Runtime) Handle(ctx context.Context, message p.Message) error {
 		return r.dispatch(ctx, *m)
 	case *p.Cancel:
 		return r.cancelCommand(*m)
-	case *p.ReconcileRequest:
-		return r.reconcile(*m)
 	case *p.AgentPostResult:
 		return r.acceptAgentPostResult(*m)
 	default:
@@ -585,60 +583,6 @@ func (r *Runtime) collect(session *liveSession) {
 	r.notify()
 }
 
-func (r *Runtime) reconcile(request p.ReconcileRequest) error {
-	if request.NodeID != r.config.NodeID {
-		return fmt.Errorf("reconciliation belongs to another node")
-	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	records, err := r.journal.all()
-	if err != nil {
-		return err
-	}
-	response := p.ReconcileResponse{NodeID: r.config.NodeID, RequestID: request.RequestID, Observations: []p.Observation{}}
-	seen := map[p.Execution]bool{}
-	requested := map[p.Execution]bool{}
-	for _, cursor := range request.Known {
-		requested[cursor.Execution] = true
-	}
-	for _, rec := range records {
-		if rec.Kind == "cancel" {
-			continue
-		}
-		if !requested[rec.Execution] && (rec.Result != nil || rec.Receipt.Admission == p.Rejected) {
-			continue
-		}
-		observation := p.Observation{Cursor: p.Cursor{Execution: rec.Execution, InstanceID: rec.Receipt.InstanceID, LastSeq: rec.LastSeq}, State: "unknown", Result: rec.Result, Handle: rec.Handle}
-		if rec.Result != nil {
-			observation.State = string(rec.Result.State)
-			observation.LastSeq = rec.Result.Seq
-			observation.InstanceID = rec.Result.InstanceID
-		} else if rec.ObservedResult == nil && r.terminals[rec.CommandID] == nil && r.active[rec.CommandID] && rec.Started && r.sessions[rec.Execution.SessionID] != nil && !r.sessions[rec.Execution.SessionID].Info().Uncertain {
-			observation.State = "running"
-		} else if rec.ObservedResult == nil && r.active[rec.CommandID] && !rec.Started && rec.Stage == "admitted" && rec.Receipt.Admission == p.Admitted && r.ctx.Err() == nil {
-			observation.State = "queued"
-		}
-		response.Observations = append(response.Observations, observation)
-		seen[rec.Execution] = true
-	}
-	for _, cursor := range request.Known {
-		if !seen[cursor.Execution] {
-			response.Observations = append(response.Observations, p.Observation{Cursor: cursor, State: "unknown"})
-		}
-	}
-	if len(response.Observations) == 0 {
-		err = r.journal.enqueue(response)
-	} else {
-		for _, observation := range response.Observations {
-			part := p.ReconcileResponse{NodeID: response.NodeID, RequestID: request.RequestID, Observations: []p.Observation{observation}}
-			if err = r.journal.enqueue(part); err != nil {
-				break
-			}
-		}
-	}
-	r.notify()
-	return err
-}
 func (r *Runtime) quiesce() error {
 	r.mu.Lock()
 	drain := time.AfterFunc(r.factDrain, r.stopFacts)

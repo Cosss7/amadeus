@@ -45,6 +45,9 @@ create table if not exists project_directory_command (id text primary key,body t
 create table if not exists runtime_project_directory (path text primary key,project_id text not null,git integer not null,default_directory integer not null,cloned_from text not null);
 create index if not exists runtime_project_directory_project on runtime_project_directory(project_id);
 create table if not exists agent_post (id text primary key,frame_id text not null unique,body text not null);
+-- Earlier reconciliation frames copied already durable command and result facts.
+delete from outbox where case when json_valid(cast(frame as text))
+ then json_extract(cast(frame as text),'$.type')='reconcile.response' else 0 end;
 `)
 	return err
 }
@@ -127,17 +130,8 @@ func prepareDelivery(message p.Message) (delivery, error) {
 		return entry, nil
 	}
 	body, err := p.Encode(entry.id, message)
-	if err != nil {
-		return delivery{}, err
-	}
-	switch message.(type) {
-	case p.ReconcileResponse, *p.ReconcileResponse:
-		if len(body) > 4<<20 {
-			return delivery{}, fmt.Errorf("single reconciliation observation exceeds 4 MiB")
-		}
-	}
 	entry.body = body
-	return entry, nil
+	return entry, err
 }
 
 func (j *journal) putRecords(records []record, messages ...p.Message) error {

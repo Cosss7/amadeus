@@ -51,15 +51,9 @@ func TestStopReceiptNeedsProofAndSurvivesReplayWithoutInventingResult(t *testing
 	if stopped.State != "stopping" || stopped.StopID == "" || repeated.StopID != stopped.StopID {
 		t.Fatal(stopped, repeated)
 	}
-	var command *p.Cancel
-	for command == nil {
-		switch message := wire.read().(type) {
-		case *p.Cancel:
-			command = message
-		case *p.ReconcileRequest:
-		default:
-			t.Fatalf("unexpected message before stop dispatch: %T", message)
-		}
+	command, ok := wire.read().(*p.Cancel)
+	if !ok {
+		t.Fatal("missing stop dispatch")
 	}
 	if command.CommandID != stopped.StopID || command.Execution != dispatch.Execution || command.InstanceID != "instance" {
 		t.Fatal(command)
@@ -93,15 +87,9 @@ func TestStopReceiptNeedsProofAndSurvivesReplayWithoutInventingResult(t *testing
 	if err != nil {
 		t.Fatal(err)
 	}
-	var next *p.Dispatch
-	for next == nil {
-		switch message := wire.read().(type) {
-		case *p.Dispatch:
-			next = message
-		case *p.ReconcileRequest:
-		default:
-			t.Fatalf("unexpected message after confirmed stop: %T", message)
-		}
+	next, ok := wire.read().(*p.Dispatch)
+	if !ok {
+		t.Fatal("missing dispatch after confirmed stop")
 	}
 	if next.Execution.AgentID != continued.Work.ParticipantID {
 		t.Fatal("wrong queued item advanced", next)

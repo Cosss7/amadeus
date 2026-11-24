@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -84,11 +85,12 @@ func TestObservedTerminalSurvivesRestartDuringDeliveryCollection(t *testing.T) {
 	}
 }
 
-func TestReconciliationSplitsLargeDeliverySnapshotsIntoBoundedFrames(t *testing.T) {
+func TestObserveRunsReturnsBothLargePersistedDeliveries(t *testing.T) {
 	config := testConfig(t)
 	r := testRuntime(t, config)
 	defer r.Close()
-	request := p.ReconcileRequest{NodeID: config.NodeID, RequestID: "large-reconciliation"}
+	commandIDs := make([]string, 0, 2)
+	results := make(map[string]*p.Result)
 	for i := 0; i < 2; i++ {
 		d := testDispatch(config)
 		d.CommandID = fmt.Sprintf("large-command-%d", i)
@@ -99,36 +101,22 @@ func TestReconciliationSplitsLargeDeliverySnapshotsIntoBoundedFrames(t *testing.
 		if err := r.journal.put(rec, result); err != nil {
 			t.Fatal(err)
 		}
-		request.Known = append(request.Known, p.Cursor{Execution: d.Execution, InstanceID: result.InstanceID, LastSeq: 1})
+		commandIDs = append(commandIDs, d.CommandID)
+		results[d.CommandID] = result
 	}
-	if err := r.Handle(context.Background(), &request); err != nil {
-		t.Fatal(err)
+	observations, err := r.ObserveRuns(t.Context(), commandIDs)
+	if err != nil || len(observations) != len(commandIDs) {
+		t.Fatalf("expected both persisted deliveries, got %d: %v", len(observations), err)
 	}
-	frames, err := r.journal.pending()
-	if err != nil {
-		t.Fatal(err)
-	}
-	count, total := 0, 0
-	seen := map[string]bool{}
-	for _, frame := range frames {
-		if response, ok := frame.Message.(*p.ReconcileResponse); ok {
-			encoded, err := p.Encode(frame.ID, response)
-			if err != nil || len(encoded) > 4<<20 {
-				t.Fatal("reconciliation response exceeded its encoding budget", len(encoded), err)
-			}
-			if response.RequestID != request.RequestID {
-				t.Fatal("response frame lost its reconciliation request identity", response)
-			}
-			count++
-			total += len(encoded)
-			if len(response.Observations) != 1 {
-				t.Fatal("large observations were combined")
-			}
-			seen[response.Observations[0].Execution.RunID] = true
+	for _, observation := range observations {
+		if observation.Result == nil {
+			t.Fatal("missing persisted result for", observation.Execution)
 		}
-	}
-	if count != 2 || len(seen) != 2 || total <= 4<<20 {
-		t.Fatalf("reconciliation did not preserve both large deliveries: count=%d total=%d", count, total)
+		commandID := observation.Result.CommandID
+		if !reflect.DeepEqual(observation.Result, results[commandID]) {
+			t.Fatalf("persisted delivery for %s was altered, duplicated or truncated", commandID)
+		}
+		delete(results, commandID)
 	}
 }
 

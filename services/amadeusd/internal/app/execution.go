@@ -12,16 +12,16 @@ import (
 type executionPeer struct {
 	registration       p.Register
 	link               p.Link
-	reconciliations    map[string]uint64
-	reconcileNext      uint64
-	reconcileApplied   uint64
+	observe            observeRuns
 	lastReconciliation time.Time
 	stopSent           map[string]time.Time
 }
 
+type observeRuns func(context.Context, []string) ([]p.Observation, error)
+
 // RunLocal dispatches work and accepts durable execution facts. Dispatch can
 // stop independently while the executor flushes its pending facts.
-func (a *API) RunLocal(lifetime, dispatchLifetime context.Context, nodeID string, link p.Link) (linkErr error) {
+func (a *API) RunLocal(lifetime, dispatchLifetime context.Context, nodeID string, link p.Link, observe observeRuns) (linkErr error) {
 	ctx, cancel := context.WithCancel(lifetime)
 	defer cancel()
 	firstCtx, firstCancel := context.WithTimeout(ctx, 5*time.Second)
@@ -34,7 +34,7 @@ func (a *API) RunLocal(lifetime, dispatchLifetime context.Context, nodeID string
 	if !ok || registration.NodeID != nodeID {
 		return fmt.Errorf("expected registration for node %s", nodeID)
 	}
-	peer := &executionPeer{registration: *registration, link: link}
+	peer := &executionPeer{registration: *registration, link: link, observe: observe}
 	if err := a.attachNodeExecution(ctx, peer); err != nil {
 		return fmt.Errorf("execution recovery: %w", err)
 	}
@@ -93,10 +93,6 @@ func (a *API) receiveExecution(ctx context.Context, peer *executionPeer, frame p
 	case *p.Receipt, *p.Event:
 		if err := a.projects.AcceptExecutionFact(ctx, nodeID, frame.ID, message); err != nil {
 			return fmt.Errorf("%w: %v", executionPolicyError("Execution fact does not match a persisted command"), err)
-		}
-	case *p.ReconcileResponse:
-		if err := a.acceptReconciliation(ctx, peer, frame.ID, *message); err != nil {
-			return fmt.Errorf("%w: %v", executionPolicyError("Reconciliation does not match persisted execution"), err)
 		}
 	case *p.AgentPostRequest:
 		result, err := a.projects.AcceptPostRequest(ctx, nodeID, frame.ID, *message)

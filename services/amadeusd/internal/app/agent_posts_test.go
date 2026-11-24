@@ -64,15 +64,12 @@ func TestAgentPostDecisionSurvivesLostResponseAndActivityEnd(t *testing.T) {
 	wire = connect()
 	decision := func() p.AgentPostResult {
 		t.Helper()
-		for {
-			switch message := wire.read().(type) {
-			case *p.AgentPostResult:
-				return *message
-			case *p.ReconcileRequest:
-			default:
-				t.Fatalf("unexpected message while waiting for post decision: %T", message)
-			}
+		message := wire.read()
+		result, ok := message.(*p.AgentPostResult)
+		if !ok {
+			t.Fatalf("unexpected message while waiting for post decision: %T", message)
 		}
+		return *result
 	}
 	wire.send("request-first", postRequest)
 	first := decision()

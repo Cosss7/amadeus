@@ -166,8 +166,8 @@ func TestStopDecisionPersistsAndOnlyProofReleasesWithoutInventingResult(t *testi
 	if err := s.MarkNodeUncertain(ctx, "node"); err != nil {
 		t.Fatal(err)
 	}
-	unknown := responseFor(run, "current", "unknown", 0)
-	if err := s.ApplyReconciliation(ctx, "node", "unknown", unknown, "current"); err != nil {
+	unknown := observationFor(run, "unknown", 0)
+	if err := s.ApplyObservations(ctx, "node", []p.Observation{unknown}); err != nil {
 		t.Fatal(err)
 	}
 	view, _ := s.Thread(ctx, detail.Thread.ID)
@@ -187,8 +187,8 @@ func TestStopDecisionPersistsAndOnlyProofReleasesWithoutInventingResult(t *testi
 		t.Fatal("proof was lost or a terminal was invented", loaded, view)
 	}
 	newRun := claim(t, s, registration)
-	running := responseFor(run, "new", "running", 5)
-	if err := s.ApplyReconciliation(ctx, "node", "old-running", running, "new"); err != nil {
+	running := observationFor(run, "running", 5)
+	if err := s.ApplyObservations(ctx, "node", []p.Observation{running}); err != nil {
 		t.Fatal(err)
 	}
 	old, _ := s.Run(ctx, run.ID)
@@ -347,10 +347,10 @@ func TestExplicitUncreatedSessionProofAllowsOriginalParticipantFirstUse(t *testi
 	if next.Dispatch.Resume != nil || next.Dispatch.Execution.SessionID != run.Dispatch.Execution.SessionID || next.BackgroundFrom != 1 {
 		t.Fatal(next)
 	}
-	contradictory := responseFor(run, "stale", "unknown", result.Seq)
-	contradictory.Observations[0].InstanceID = result.InstanceID
-	contradictory.Observations[0].Handle = &p.SessionHandle{EngineID: "fake", SessionID: run.Dispatch.Execution.SessionID, NativeID: "old-impossible-native"}
-	requireCode(t, s.ApplyReconciliation(ctx, "node", "old-handle", contradictory, "stale"), "conflict")
+	contradictory := observationFor(run, "unknown", result.Seq)
+	contradictory.InstanceID = result.InstanceID
+	contradictory.Handle = &p.SessionHandle{EngineID: "fake", SessionID: run.Dispatch.Execution.SessionID, NativeID: "old-impossible-native"}
+	requireCode(t, s.ApplyObservations(ctx, "node", []p.Observation{contradictory}), "conflict")
 	sent(t, s, next)
 	opened := event(next, 1, p.SessionOpened)
 	opened.Handle = &p.SessionHandle{EngineID: "fake", SessionID: next.Dispatch.Execution.SessionID, NativeID: "first-actual-native"}

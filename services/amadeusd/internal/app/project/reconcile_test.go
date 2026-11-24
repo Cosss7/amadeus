@@ -8,8 +8,8 @@ import (
 	p "github.com/Cosss7/amadeus/packages/protocol"
 )
 
-func responseFor(run Run, request, state string, seq uint64) p.ReconcileResponse {
-	return p.ReconcileResponse{NodeID: "node", RequestID: request, Observations: []p.Observation{{Cursor: p.Cursor{Execution: run.Dispatch.Execution, InstanceID: "instance-" + run.ID, LastSeq: seq}, State: state}}}
+func observationFor(run Run, state string, seq uint64) p.Observation {
+	return p.Observation{Execution: run.Dispatch.Execution, InstanceID: "instance-" + run.ID, LastSeq: seq, State: state}
 }
 
 func TestRequeueUnsentRunRefreezesNewPostsAfterRestart(t *testing.T) {
@@ -81,7 +81,7 @@ func TestStartupRecoveryRollsBackUnadmittedRunWhenMarkingUncertaintyFails(t *tes
 	}
 }
 
-func TestOnlyFreshCurrentSnapshotCanResolveConnectionUncertainty(t *testing.T) {
+func TestOnlyCurrentSequenceCanResolveConnectionUncertainty(t *testing.T) {
 	ctx := testUserContext()
 	s := testStore(t, ":memory:")
 	project, registration := executionProject(t, s)
@@ -91,31 +91,23 @@ func TestOnlyFreshCurrentSnapshotCanResolveConnectionUncertainty(t *testing.T) {
 	if err := s.MarkNodeUncertain(ctx, "node"); err != nil {
 		t.Fatal(err)
 	}
-	old := responseFor(run, "old-request", "running", 2)
-	if err := s.ApplyReconciliation(ctx, "node", "old", old, "new-request"); err != nil {
+	current := observationFor(run, "running", 2)
+	if err := s.ApplyObservations(ctx, "node", []p.Observation{current}); err != nil {
 		t.Fatal(err)
 	}
 	loaded, _ := s.Run(ctx, run.ID)
-	if !loaded.NeedsReconcile || loaded.State != "unknown" {
-		t.Fatal("old snapshot resolved current state", loaded)
-	}
-	current := responseFor(run, "new-request", "running", 2)
-	if err := s.ApplyReconciliation(ctx, "node", "current", current, "new-request"); err != nil {
-		t.Fatal(err)
-	}
-	loaded, _ = s.Run(ctx, run.ID)
 	thread, _ := s.Thread(ctx, detail.Thread.ID)
 	if loaded.NeedsReconcile || loaded.State != "running" || !loaded.InputAccepted || thread.Posts[0].Work.State != "running" {
 		t.Fatal(loaded, thread)
 	}
-	if err := s.ApplyReconciliation(ctx, "node", "current-copy", current, "new-request"); err != nil {
+	if err := s.ApplyObservations(ctx, "node", []p.Observation{current}); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.MarkNodeUncertain(ctx, "node"); err != nil {
 		t.Fatal(err)
 	}
-	behind := responseFor(run, "next-request", "running", 1)
-	if err := s.ApplyReconciliation(ctx, "node", "behind", behind, "next-request"); err != nil {
+	behind := observationFor(run, "running", 1)
+	if err := s.ApplyObservations(ctx, "node", []p.Observation{behind}); err != nil {
 		t.Fatal(err)
 	}
 	loaded, _ = s.Run(ctx, run.ID)
@@ -134,8 +126,8 @@ func TestUnknownAndMissingSnapshotNeverProveWorkDidNotRun(t *testing.T) {
 	if err := s.MarkNodeUncertain(ctx, "node"); err != nil {
 		t.Fatal(err)
 	}
-	for id, response := range map[string]p.ReconcileResponse{"unknown": responseFor(run, "request", "unknown", 0), "missing": {NodeID: "node", RequestID: "request", Observations: []p.Observation{}}} {
-		if err := s.ApplyReconciliation(ctx, "node", id, response, "request"); err != nil {
+	for _, observations := range [][]p.Observation{{observationFor(run, "unknown", 0)}, nil} {
+		if err := s.ApplyObservations(ctx, "node", observations); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -148,7 +140,7 @@ func TestUnknownAndMissingSnapshotNeverProveWorkDidNotRun(t *testing.T) {
 	}
 }
 
-func TestOldResponseResultIsAppliedWithoutLosingNewerStop(t *testing.T) {
+func TestOlderObservedResultIsAppliedWithoutLosingNewerStop(t *testing.T) {
 	ctx := testUserContext()
 	s := testStore(t, ":memory:")
 	project, registration := executionProject(t, s)
@@ -159,25 +151,23 @@ func TestOldResponseResultIsAppliedWithoutLosingNewerStop(t *testing.T) {
 	stop.Stop = provenStop()
 	accept(t, s, "stop", stop)
 	result := terminal(run, 4, p.Completed)
-	response := responseFor(run, "old", "completed", 4)
-	response.Observations[0].Result = &result
-	if err := s.ApplyReconciliation(ctx, "node", "wrapper", response, "current"); err != nil {
+	response := observationFor(run, "completed", 4)
+	response.Result = &result
+	if err := s.ApplyObservations(ctx, "node", []p.Observation{response}); err != nil {
 		t.Fatal(err)
 	}
 	accept(t, s, "direct-result", result)
-	if err := s.ApplyReconciliation(ctx, "node", "duplicate-wrapper", response, "current"); err != nil {
+	if err := s.ApplyObservations(ctx, "node", []p.Observation{response}); err != nil {
 		t.Fatal(err)
 	}
 	loaded, _ := s.Run(ctx, run.ID)
 	if loaded.Result == nil || loaded.NodeHeld || loaded.CleanupSeq != 5 || loaded.ThreadHeld || loaded.State != "completed" {
 		t.Fatal(loaded)
 	}
-	changed := response
-	changed.RequestID = "changed"
-	requireCode(t, s.ApplyReconciliation(ctx, "node", "wrapper", changed, "changed"), "conflict")
+
 }
 
-func TestResponseAndItsResultCommitAtomically(t *testing.T) {
+func TestObservedResultAndFactCommitAtomically(t *testing.T) {
 	ctx := testUserContext()
 	s := testStore(t, ":memory:")
 	project, registration := executionProject(t, s)
@@ -185,12 +175,12 @@ func TestResponseAndItsResultCommitAtomically(t *testing.T) {
 	run := claim(t, s, registration)
 	sent(t, s, run)
 	result := terminal(run, 1, p.Completed)
-	response := responseFor(run, "request", "completed", 1)
-	response.Observations[0].Result = &result
+	response := observationFor(run, "completed", 1)
+	response.Result = &result
 	if _, err := s.db.Exec("create trigger reject_run before update on execution_run begin select raise(abort,'injected'); end"); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.ApplyReconciliation(ctx, "node", "response", response, "request"); err == nil {
+	if err := s.ApplyObservations(ctx, "node", []p.Observation{response}); err == nil {
 		t.Fatal("accepted partial response")
 	}
 	var count int
@@ -200,7 +190,7 @@ func TestResponseAndItsResultCommitAtomically(t *testing.T) {
 	if _, err := s.db.Exec("drop trigger reject_run"); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.ApplyReconciliation(ctx, "node", "response", response, "request"); err != nil {
+	if err := s.ApplyObservations(ctx, "node", []p.Observation{response}); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -241,10 +231,10 @@ func TestTerminalSnapshotCanSupplyHandleWithoutChangingResult(t *testing.T) {
 	sent(t, s, run)
 	result := terminal(run, 2, p.Completed)
 	result.Stop = provenStop()
-	response := responseFor(run, "old", "completed", 2)
-	response.Observations[0].Result = &result
-	response.Observations[0].Handle = &p.SessionHandle{EngineID: "fake", SessionID: run.Dispatch.Execution.SessionID, NativeID: "snapshot-native", Metadata: map[string]string{"home": "original"}}
-	if err := s.ApplyReconciliation(ctx, "node", "snapshot", response, "current"); err != nil {
+	response := observationFor(run, "completed", 2)
+	response.Result = &result
+	response.Handle = &p.SessionHandle{EngineID: "fake", SessionID: run.Dispatch.Execution.SessionID, NativeID: "snapshot-native", Metadata: map[string]string{"home": "original"}}
+	if err := s.ApplyObservations(ctx, "node", []p.Observation{response}); err != nil {
 		t.Fatal(err)
 	}
 	loaded, _ := s.Run(ctx, run.ID)
@@ -263,10 +253,10 @@ func TestSnapshotAndResultHandleConflictDoesNotCommit(t *testing.T) {
 	sent(t, s, run)
 	result := terminal(run, 2, p.Completed)
 	result.Handle = &p.SessionHandle{EngineID: "fake", SessionID: run.Dispatch.Execution.SessionID, NativeID: "result-native"}
-	response := responseFor(run, "request", "completed", 2)
-	response.Observations[0].Result = &result
-	response.Observations[0].Handle = &p.SessionHandle{EngineID: "fake", SessionID: run.Dispatch.Execution.SessionID, NativeID: "snapshot-native"}
-	if err := s.ApplyReconciliation(ctx, "node", "snapshot", response, "request"); err == nil {
+	response := observationFor(run, "completed", 2)
+	response.Result = &result
+	response.Handle = &p.SessionHandle{EngineID: "fake", SessionID: run.Dispatch.Execution.SessionID, NativeID: "snapshot-native"}
+	if err := s.ApplyObservations(ctx, "node", []p.Observation{response}); err == nil {
 		t.Fatal("different native handles accepted")
 	}
 	session, _ := s.Session(ctx, run.Dispatch.Execution.SessionID)
@@ -276,7 +266,7 @@ func TestSnapshotAndResultHandleConflictDoesNotCommit(t *testing.T) {
 	}
 }
 
-func TestRejectedRunCanLearnStaticHandleFromOldSnapshot(t *testing.T) {
+func TestRejectedRunCanLearnHandleWithoutChangingWork(t *testing.T) {
 	ctx := testUserContext()
 	s := testStore(t, ":memory:")
 	project, registration := executionProject(t, s)
@@ -285,9 +275,9 @@ func TestRejectedRunCanLearnStaticHandleFromOldSnapshot(t *testing.T) {
 	sent(t, s, run)
 	rejected := p.Receipt{Execution: run.Dispatch.Execution, CommandID: run.Dispatch.CommandID, Admission: p.Rejected, Failure: &p.Failure{Code: "engine_open", Message: "open failed"}, Stop: provenStop()}
 	accept(t, s, "rejected", rejected)
-	response := responseFor(run, "old", "unknown", 0)
-	response.Observations[0].Handle = &p.SessionHandle{EngineID: "fake", SessionID: run.Dispatch.Execution.SessionID, NativeID: "native-opened"}
-	if err := s.ApplyReconciliation(ctx, "node", "snapshot", response, "current"); err != nil {
+	response := observationFor(run, "unknown", 0)
+	response.Handle = &p.SessionHandle{EngineID: "fake", SessionID: run.Dispatch.Execution.SessionID, NativeID: "native-opened"}
+	if err := s.ApplyObservations(ctx, "node", []p.Observation{response}); err != nil {
 		t.Fatal(err)
 	}
 	loaded, _ := s.Run(ctx, run.ID)
@@ -330,14 +320,13 @@ func TestReceiptAndObservationPersistTheFirstNativeHandle(t *testing.T) {
 	if session.Handle == nil || session.Handle.NativeID != "native" {
 		t.Fatal(session)
 	}
-	response := responseFor(run, "request", "queued", 0)
-	response.Observations[0].Handle = handle
-	if err := s.ApplyReconciliation(ctx, "node", "snapshot", response, "request"); err != nil {
+	response := observationFor(run, "queued", 0)
+	response.Handle = handle
+	if err := s.ApplyObservations(ctx, "node", []p.Observation{response}); err != nil {
 		t.Fatal(err)
 	}
 	wrong := *handle
 	wrong.Metadata = map[string]string{"cwd": "other"}
-	response.RequestID = "next"
-	response.Observations[0].Handle = &wrong
-	requireCode(t, s.ApplyReconciliation(ctx, "node", "changed", response, "next"), "conflict")
+	response.Handle = &wrong
+	requireCode(t, s.ApplyObservations(ctx, "node", []p.Observation{response}), "conflict")
 }

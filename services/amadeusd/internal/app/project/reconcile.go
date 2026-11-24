@@ -5,7 +5,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"database/sql"
-	"fmt"
 
 	p "github.com/Cosss7/amadeus/packages/protocol"
 )
@@ -110,27 +109,20 @@ func (s *Service) RecoverLocalRuns(ctx context.Context, nodeID string) error {
 	})
 }
 
-func (s *Service) ApplyReconciliation(ctx context.Context, nodeID, messageID string, response p.ReconcileResponse, currentRequestID string) error {
-	if messageID == "" {
-		return problem("invalid_argument", "核实消息身份不能为空")
+func (s *Service) ApplyObservations(ctx context.Context, nodeID string, observations []p.Observation) error {
+	if len(observations) == 0 {
+		return nil
 	}
-	if err := response.Validate(); err != nil {
-		return err
-	}
-	if response.NodeID != nodeID {
-		return problem("conflict", "核实响应属于其他节点")
-	}
-	body, err := p.Encode("reconciliation", response)
-	if err != nil {
-		return err
-	}
-	key := fmt.Sprintf("reconciliation:%x", sha256.Sum256(body))
-	return s.acceptOutboxFact(ctx, messageID, func(tx *sql.Tx) error {
-		seen, err := storeFact(ctx, tx, nodeID, messageID, key, body)
-		if err != nil || seen {
+	for _, observation := range observations {
+		if err := observation.Validate(); err != nil {
 			return err
 		}
-		for _, observation := range response.Observations {
+		if observation.Execution.NodeID != nodeID {
+			return problem("conflict", "核实观察属于其他节点")
+		}
+	}
+	return s.change(ctx, func(tx *sql.Tx) error {
+		for _, observation := range observations {
 			run, err := one[Run](ctx, tx, "select body from execution_run where id=?", observation.Execution.RunID)
 			if err != nil {
 				return err
@@ -163,9 +155,6 @@ func (s *Service) ApplyReconciliation(ctx context.Context, nodeID, messageID str
 				if err := acceptExecutionFactTx(ctx, tx, nodeID, "", observation.Result); err != nil {
 					return err
 				}
-				continue
-			}
-			if currentRequestID == "" || response.RequestID != currentRequestID {
 				continue
 			}
 			if run.Result != nil || run.Rejected || !run.NodeHeld {

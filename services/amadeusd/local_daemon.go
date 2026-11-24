@@ -59,7 +59,7 @@ func runLocal(ctx context.Context, config startup.Config, control <-chan error, 
 	left, right := p.NewLocalLink()
 	defer left.Close()
 	linkDone := make(chan error, 2)
-	go func() { linkDone <- api.RunLocal(linkCtx, dispatchCtx, app.LocalNodeID, left) }()
+	go func() { linkDone <- api.RunLocal(linkCtx, dispatchCtx, app.LocalNodeID, left, node.ObserveRuns) }()
 	go func() { linkDone <- node.RunLocal(linkCtx, right) }()
 	server := &http.Server{Handler: api.Handler(static), ReadHeaderTimeout: 5 * time.Second}
 	serverDone := make(chan error, 1)

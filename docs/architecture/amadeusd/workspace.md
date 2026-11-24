@@ -20,6 +20,6 @@ Thread 每轮使用完整 `Dispatch`。`config.cwd` 指项目工作目录，`wor
 
 执行端确认引擎和工具已停止且工作区仍稳定后，从 Git 工作区采集相对基准提交的累计 diff，并排除 `.amadeus` 输出目录。普通工作区只采集附件。两种工作区均从 `.amadeus/deliveries/` 下由项目和 `runId` 决定的子目录收集最多 16 个普通文件，支持 UTF-8 的 `.txt`、`.log`、`.md`、`.json` 以及与扩展名匹配的 PNG/JPEG。diff 和附件原始字节合计最多 2 MiB，采集问题写入 `delivery.diagnostic`。 [交付快照字段与保证](../execution-protocol.md#交付快照) · [快照采集实现](../../../services/amadeusd/internal/workspace/workspace.go)
 
-`Result` 分别保存 `delivery` 和模型 `output`。停止证据不足或工作区已经交给后继活动时，`delivery.diagnostic` 记录未采集原因。带交付内容的结果编码超过 `4 MiB - 16 KiB` 时，执行端移除 diff 和附件，保留模型输出及工作区原文件，并记录诊断。预留空间供对账响应封装使用。 [消息编码预算](../execution-protocol.md#2-消息封装) · [终态与快照时机](execution.md#终态停止与容量释放) · [结果裁剪实现](../../../services/amadeusd/internal/runtime/terminal.go)
+`Result` 分别保存 `delivery` 和模型 `output`。停止证据不足或工作区已经交给后继活动时，`delivery.diagnostic` 记录未采集原因。带交付内容的结果编码超过 4 MiB 时，执行端移除 diff 和附件，保留模型输出及工作区原文件，并记录诊断。 [消息编码预算](../execution-protocol.md#2-消息封装) · [终态与快照时机](execution.md#终态停止与容量释放) · [结果裁剪实现](../../../services/amadeusd/internal/runtime/terminal.go)
 
 Git 可执行文件由 `execution.gitBin` 指定，`AMADEUS_GIT_BIN` 可覆盖。Windows 默认优先查找标准 Git for Windows 的 `Git/cmd/git.exe`，其次查找 `PATH` 中的 Git。执行端以独立参数调用 Git。 [本机启动配置](configuration.md#节点配置与授权)

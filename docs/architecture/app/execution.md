@@ -60,10 +60,10 @@ completed 的原始 output 经原 Run 的[Agent 发帖规则](thread-posts.md#ag
 
 ## 断连与对账
 
-进程内链路任一端先于服务退出时，`amadeusd` 开始关闭。`amadeusd` 在当前链路脱离时将已发出、仍占用节点且无终态的 Run 标为待对账。接受证据与待对账标记分别保存。应用侧串行处理本机链路的登记、脱离、Run 派发及对账状态更新。 [本机执行端登记与就绪](project-node-binding.md#连接登记与就绪)
+进程内链路任一端先于服务退出时，`amadeusd` 开始关闭。派发循环退出后，应用侧将已发出、仍占用节点且无终态的 Run 标为待对账。接受证据与待对账标记分别保存。 [本机执行端登记与就绪](project-node-binding.md#连接登记与就绪)
 
 下次启动时，上一进程已释放数据库锁，当前派发尚未开始。应用侧在共享库按原 CommandID 检查 Runtime 命令。命令账本无对应记录且没有已观察的接纳、执行或停止事实时，原 Run 按未接纳处理，并在同一事务核对及撤销仅由它引入的 Session 可能存在标记。若已提交停止意图，结算原 Work。否则，普通 Work 返回 queued，修正 Work 保留 Thread 占用及原错误。重新领取时生成新 Run 和命令并刷新背景。旧 Run 保留冻结输入供核查。 [启动恢复事务](../../../services/amadeusd/internal/app/project/reconcile.go) · [原生命令的入账边界](../amadeusd/execution.md#接纳与提交) · [服务关闭实现](../../../services/amadeusd/local_daemon.go)
 
-同一启动事务将仍占用节点、已发出且没有终态的 Run 标为待核实。它们保留原命令、输入及未确认的占用。应用侧随后向 Runtime 查询。只有当前连接发出的有效轮次和未落后的序号可更新非终态。旧轮次仍可带回可校验的原 Result 或补齐真实句柄。缺失观察或 unknown 继续等待核实。每条连接最多保留八个查询身份，最近已应用的轮次保留以接收同轮分帧，窗口满时暂停发起新查询。
+同一启动事务将仍占用节点、已发出且没有终态的 Run 标为待核实。它们保留原命令、输入及未确认的占用。派发循环需要对账时，把仍占用节点的已发出命令 ID 一次传给 Runtime，并在读取结束后处理这批观察。查询期间，链路继续接收并保存执行事实。缺失观察或 `unknown` 继续等待核实。
 
-对账包装、内嵌事实与对应待传记录的移除同事务处理。旧 Run 的迟到事实按原身份处理，Work 当前状态仍以它的最新 Run 为准。[对账事务](../../../services/amadeusd/internal/app/project/reconcile.go) · [连接查询与派发](../../../services/amadeusd/internal/app/execution_runs.go) · [协议的重复与对账规则](../execution-protocol.md#5-重复断连与恢复规则) · [Runtime 账本与连接恢复](../amadeusd/execution.md#持久执行与连接恢复)
+应用侧事务重读 Run 和 Work。只有未落后的序号可更新非终态，已保存的原停止意图继续决定 Work 的停止状态。较早的观察仍可补齐真实句柄，原 Result 继续按执行事实去重和发布。旧 Run 的迟到事实按原身份处理，Work 当前状态仍以它的最新 Run 为准。 [对账事务](../../../services/amadeusd/internal/app/project/reconcile.go) · [本机查询与派发](../../../services/amadeusd/internal/app/execution_runs.go) · [协议的重复与对账规则](../execution-protocol.md#5-重复断连与恢复规则) · [Runtime 账本与连接恢复](../amadeusd/execution.md#持久执行与连接恢复)

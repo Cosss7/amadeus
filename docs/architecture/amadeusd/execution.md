@@ -20,7 +20,7 @@ Runtime 将明确未构造的 BeforeOpen 工厂错误回传为 engine_not_opened
 
 Runtime 将最终结果和引用原命令的待处理记录同事务保存，随后发送 `LocalResultReady`。应用侧读取原结果后，在发布事务中移除该记录。活动发帖请求由匹配的发布决定结束重传。 [最终结果通知](../execution-protocol.md#最终结果通知) · [应用侧发布](../app/execution.md#最终回复与工作结算) · [活动发帖的确认条件](agent-post.md#发布与重放)
 
-进程内链路在服务启动时建立，任一端异常退出都会触发服务关闭。下次启动时，Runtime 补传待传消息和待处理的结果通知，并回答新链路上的对账查询。对账查询读取执行账本和当前实例状态。对账响应保留 `requestId`，分条发送时保留原结果身份。`running` 需要本进程仍持有已开始、状态明确的实例，`queued` 需要本进程已接纳且尚处在打开会话前。重启后，持久的最终结果仍按原终态报告，其余无法核实的请求报告 `unknown`。 [重放与对账协议](../execution-protocol.md#5-重复断连与恢复规则) · [应用对账结果](../app/execution.md#断连与对账) · [Runtime 对账](../../../services/amadeusd/internal/runtime/runtime.go)
+进程内链路在服务启动时建立，任一端异常退出都会触发服务关闭。下次启动时，Runtime 补传待传消息和待处理的结果通知。应用侧通过进程内调用按命令 ID 批量读取账本和当前实例状态。`running` 需要本进程仍持有已开始、状态明确的实例，`queued` 需要本进程已接纳且尚处在打开会话前。已持久化的原结果保持其终态，无终态且无法核实的命令报告 `unknown`。启动时清理旧版待传对账包装，原账本和独立执行事实仍可恢复。 [重放与对账协议](../execution-protocol.md#5-重复断连与恢复规则) · [应用对账结果](../app/execution.md#断连与对账) · [Runtime 观察](../../../services/amadeusd/internal/runtime/observations.go)
 
 ## 终态、停止与容量释放
 

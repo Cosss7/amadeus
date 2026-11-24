@@ -28,11 +28,11 @@ func TestMessageRoundTrips(t *testing.T) {
 		p.Dispatch{CommandID: "command-1", Execution: execution(), Config: p.SessionConfig{EngineID: "fake", Cwd: "/work"}, Input: "work"},
 		p.Cancel{CommandID: "cancel-1", Execution: execution(), Reason: "user requested"},
 		p.Receipt{CommandID: "command-1", Execution: execution(), Admission: p.Unknown, Failure: &p.Failure{Code: "transport_lost", Message: "acceptance is unproven"}},
+		p.Receipt{CommandID: "command-1", Execution: execution(), InstanceID: "instance-1", Admission: p.Admitted,
+			Handle: &p.SessionHandle{EngineID: "fake", SessionID: execution().SessionID, NativeID: "confirmed-native"}},
 		p.Event{Execution: execution(), InstanceID: "instance-1", CommandID: "command-1", Seq: 1, OccurredAt: r.OccurredAt,
 			Kind: p.ToolCall, Tool: &p.Tool{CallID: "tool-1", Name: "read", Input: json.RawMessage(`{"path":"a.txt"}`)}},
 		r,
-		p.ReconcileRequest{NodeID: "node-1", RequestID: "reconcile-1", Known: []p.Cursor{{Execution: execution(), InstanceID: "instance-1", LastSeq: 1}}},
-		p.ReconcileResponse{NodeID: "node-1", RequestID: "reconcile-1", Observations: []p.Observation{{Cursor: p.Cursor{Execution: execution(), InstanceID: "instance-1", LastSeq: 2}, State: "completed", Result: &r}}},
 	}
 	for _, message := range messages {
 		t.Run(reflect.TypeOf(message).Name(), func(t *testing.T) {
@@ -152,13 +152,11 @@ func TestCrossIdentityAndStateValidation(t *testing.T) {
 	cases := map[string]p.Message{
 		"accepted without instance": p.Receipt{CommandID: "c", Execution: execution(), Admission: p.Accepted},
 		"unknown without reason":    p.Receipt{CommandID: "c", Execution: execution(), Admission: p.Unknown},
+		"receipt handle for another session": p.Receipt{CommandID: "c", Execution: execution(), Admission: p.Admitted,
+			Handle: &p.SessionHandle{EngineID: "fake", SessionID: "another-session", NativeID: "native"}},
 		"resume another session": p.Dispatch{CommandID: "c", Execution: execution(), Config: p.SessionConfig{EngineID: "fake", Cwd: "/work"}, Input: "work",
 			Resume: &p.SessionHandle{EngineID: "fake", SessionID: "another", NativeID: "native"}},
-		"snapshot disagrees with result": p.ReconcileResponse{NodeID: "node-1", RequestID: "reconcile-1", Observations: []p.Observation{{Cursor: p.Cursor{Execution: execution(), InstanceID: "instance-1", LastSeq: 2}, State: "cancelled", Result: &r}}},
-		"snapshot from another node":     p.ReconcileRequest{NodeID: "another", RequestID: "reconcile-1", Known: []p.Cursor{{Execution: execution()}}},
-		"running without instance":       p.ReconcileResponse{NodeID: "node-1", RequestID: "reconcile-1", Observations: []p.Observation{{Cursor: p.Cursor{Execution: execution()}, State: "running"}}},
-		"unproven terminal snapshot":     p.ReconcileResponse{NodeID: "node-1", RequestID: "reconcile-1", Observations: []p.Observation{{Cursor: p.Cursor{Execution: execution()}, State: "cancelled"}}},
-		"event with mixed payloads":      p.Event{Execution: execution(), InstanceID: "i", CommandID: "c", Seq: 1, OccurredAt: r.OccurredAt, Kind: p.MessageText, Text: "hi", Usage: &p.Usage{}},
+		"event with mixed payloads": p.Event{Execution: execution(), InstanceID: "i", CommandID: "c", Seq: 1, OccurredAt: r.OccurredAt, Kind: p.MessageText, Text: "hi", Usage: &p.Usage{}},
 	}
 	for name, message := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -166,9 +164,5 @@ func TestCrossIdentityAndStateValidation(t *testing.T) {
 				t.Fatal("accepted invalid message")
 			}
 		})
-	}
-	unknown := p.ReconcileResponse{NodeID: "node-1", RequestID: "reconcile-1", Observations: []p.Observation{{Cursor: p.Cursor{Execution: execution()}, State: "unknown"}}}
-	if err := unknown.Validate(); err != nil {
-		t.Fatal(err)
 	}
 }

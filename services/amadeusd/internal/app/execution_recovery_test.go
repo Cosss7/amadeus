@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"net/http/httptest"
 	"path/filepath"
@@ -18,22 +17,6 @@ import (
 	"github.com/Cosss7/amadeus/services/amadeusd/internal/localdb"
 	"github.com/Cosss7/amadeus/services/amadeusd/internal/runtime"
 )
-
-func TestSlowReconciliationKeepsOutstandingRequestsUntilAnswered(t *testing.T) {
-	peer := &executionPeer{registration: p.Register{NodeID: LocalNodeID}, reconciliations: map[string]uint64{}, reconcileNext: 8}
-	for index := uint64(1); index <= 8; index++ {
-		peer.reconciliations[fmt.Sprintf("request-%d", index)] = index
-	}
-	run := project.Run{Sent: true, NodeHeld: true, NeedsReconcile: true, Dispatch: p.Dispatch{Execution: p.Execution{NodeID: LocalNodeID}}}
-	// The node has not answered any of these requests yet. No ninth request
-	// should be sent, and its oldest pending response must remain usable.
-	if err := (&API{}).reconcileRuns(context.Background(), peer, []project.Run{run}); err != nil {
-		t.Fatal(err)
-	}
-	if len(peer.reconciliations) != 8 || peer.reconciliations["request-1"] != 1 || peer.reconcileNext != 8 {
-		t.Fatal("slow node lost all valid reconciliation identities", peer.reconciliations)
-	}
-}
 
 type recoveryWire struct {
 	t    *testing.T
@@ -60,14 +43,18 @@ func testExecutionAPI(t *testing.T) (*API, *httptest.Server, *sql.DB) {
 	return api, server, db.DB
 }
 
-func connectExecution(t *testing.T, ctx context.Context, api *API, db *sql.DB, registration p.Register) *recoveryWire {
+func connectExecution(t *testing.T, ctx context.Context, api *API, db *sql.DB, registration p.Register, observers ...observeRuns) *recoveryWire {
 	t.Helper()
 	executor, scheduler := p.NewLocalLink()
 	wire := &recoveryWire{t: t, ctx: ctx, db: db, link: executor, done: make(chan struct{})}
+	observe := func(context.Context, []string) ([]p.Observation, error) { return nil, nil }
+	if len(observers) != 0 {
+		observe = observers[0]
+	}
 	go func() {
 		defer close(wire.done)
 		defer scheduler.Close()
-		wire.err = api.RunLocal(ctx, ctx, LocalNodeID, scheduler)
+		wire.err = api.RunLocal(ctx, ctx, LocalNodeID, scheduler, observe)
 	}()
 	t.Cleanup(wire.close)
 	wire.send("register", registration)
@@ -219,17 +206,7 @@ func (wire *recoveryWire) readFrame() p.Frame {
 	return frame
 }
 
-func (wire *recoveryWire) query() *p.ReconcileRequest {
-	wire.t.Helper()
-	message := wire.read()
-	query, ok := message.(*p.ReconcileRequest)
-	if !ok {
-		wire.t.Fatalf("sent input was dispatched again instead of queried: %T", message)
-	}
-	return query
-}
-
-func TestConnectionRecoveryRejectsStaleSnapshotsAndReplaysCommittedResults(t *testing.T) {
+func TestConnectionRecoveryAppliesOnlyCurrentObservationsAndReplaysCommittedResults(t *testing.T) {
 	api, _, db := testExecutionAPI(t)
 	store, user := api.projects, api.local
 	ctx, cancel := context.WithTimeout(project.WithUser(context.Background(), user), 12*time.Second)
@@ -248,10 +225,22 @@ func TestConnectionRecoveryRejectsStaleSnapshotsAndReplaysCommittedResults(t *te
 	}
 	prepareThreadFixture(t, ctx, store, thread, "/repo/.amadeus/worktree")
 	registration := p.Register{NodeID: LocalNodeID, Name: "Local", Version: "test", MaxConcurrent: 1, Engines: []p.EngineRegistration{{ID: "fake", Available: true, Capabilities: p.Capabilities{Resume: true, Interrupt: p.InterruptTurn}}}}
-	connect := func() *recoveryWire {
-		return connectExecution(t, ctx, api, db, registration)
+	queries := make(chan []string)
+	answers := make(chan []p.Observation)
+	observe := func(ctx context.Context, ids []string) ([]p.Observation, error) {
+		select {
+		case queries <- ids:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+		select {
+		case answer := <-answers:
+			return answer, nil
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
 	}
-	wire := connect()
+	wire := connectExecution(t, ctx, api, db, registration)
 	dispatch, ok := wire.read().(*p.Dispatch)
 	if !ok {
 		t.Fatal("missing initial dispatch")
@@ -259,50 +248,62 @@ func TestConnectionRecoveryRejectsStaleSnapshotsAndReplaysCommittedResults(t *te
 	wire.persistDispatch(dispatch)
 	// A crash can occur after admission and before even its first receipt.
 	wire.close()
-	wire = connect()
-	known := wire.query().Known
-	if len(known) != 1 || known[0].Execution != dispatch.Execution || known[0].InstanceID != "" {
-		t.Fatal("admitted command lost its original Run", known)
-	}
-	handle := &p.SessionHandle{EngineID: "fake", SessionID: dispatch.Execution.SessionID, NativeID: "original-native"}
-	wire.publishFact("accepted", p.Receipt{Execution: dispatch.Execution, CommandID: dispatch.CommandID, InstanceID: "instance", Admission: p.Accepted, Handle: handle})
-	started := p.Event{Execution: dispatch.Execution, CommandID: dispatch.CommandID, InstanceID: "instance", Seq: 1, OccurredAt: time.Now().UTC(), Kind: p.ActivityStarted}
-	wire.publishFact("started", started)
-	wire.publishFact("acceptance-unknown", p.Receipt{Execution: dispatch.Execution, CommandID: dispatch.CommandID, InstanceID: "instance", Admission: p.Unknown, Failure: &p.Failure{Code: "native_acceptance_unknown", Message: "acceptance reply was lost"}})
-	oldQuery := wire.query()
-	wire.close()
-	wire = connect()
-	observation := p.Observation{Cursor: p.Cursor{Execution: dispatch.Execution, InstanceID: "instance", LastSeq: 1}, State: "running", Handle: handle}
-	response := func(requestID string, value p.Observation) p.ReconcileResponse {
-		return p.ReconcileResponse{NodeID: LocalNodeID, RequestID: requestID, Observations: []p.Observation{value}}
-	}
-	wire.publishFact("old-connection", response(oldQuery.RequestID, observation))
-	assertUnknown := func() {
+	wire = connectExecution(t, ctx, api, db, registration, observe)
+	awaitQuery := func() {
 		t.Helper()
-		run, err := store.Run(ctx, dispatch.Execution.RunID)
-		if err != nil || run.State != "unknown" || !run.NeedsReconcile || !run.NodeHeld || !run.ThreadHeld {
-			t.Fatal("old snapshot cleared unresolved execution", run, err)
+		select {
+		case ids := <-queries:
+			if len(ids) != 1 || ids[0] != dispatch.CommandID {
+				t.Fatal("admitted command lost its original Run", ids)
+			}
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
 		}
 	}
-	assertUnknown()
-	firstQuery, laterQuery := wire.query(), wire.query()
-	unknown := observation
-	unknown.State = "unknown"
-	wire.publishFact("current-unknown", response(laterQuery.RequestID, unknown))
-	wire.publishFact("earlier-round", response(firstQuery.RequestID, observation))
-	assertUnknown()
-	current := wire.query()
-	wire.publishFact("current-running", response(current.RequestID, observation))
-	run, err := store.Run(ctx, dispatch.Execution.RunID)
-	if err != nil || run.State != "running" || run.NeedsReconcile {
-		t.Fatal("fresh running evidence did not restore the existing run", run, err)
+	awaitQuery()
+	// The fact reader can commit newer evidence while the observation is in flight.
+	handle := &p.SessionHandle{EngineID: "fake", SessionID: dispatch.Execution.SessionID, NativeID: "original-native"}
+	wire.publishFact("accepted", p.Receipt{Execution: dispatch.Execution, CommandID: dispatch.CommandID, InstanceID: "instance", Admission: p.Accepted, Handle: handle})
+	started := p.Event{Execution: dispatch.Execution, CommandID: dispatch.CommandID, InstanceID: "instance", Seq: 2, OccurredAt: time.Now().UTC(), Kind: p.ActivityStarted}
+	wire.publishFact("started", started)
+	observation := p.Observation{Execution: dispatch.Execution, InstanceID: "instance", LastSeq: 1, State: "running", Handle: handle}
+	answer := func(value p.Observation) {
+		t.Helper()
+		select {
+		case answers <- []p.Observation{value}:
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
+		}
 	}
-	result := p.Result{Execution: dispatch.Execution, CommandID: dispatch.CommandID, InstanceID: "instance", Seq: 2, OccurredAt: time.Now().UTC(), State: p.Completed, Output: "原结果", Handle: handle, Stop: &p.StopEvidence{Mode: p.InterruptProcess, ActivityStopped: true, Root: p.ExitNotApplicable, Workload: p.ExitNotApplicable}}
+	answer(observation)
+	awaitQuery()
+	run, err := store.Run(ctx, dispatch.Execution.RunID)
+	if err != nil || run.State != "unknown" || !run.NeedsReconcile || !run.NodeHeld || !run.ThreadHeld {
+		t.Fatal("observation older than the accepted event cleared uncertainty", run, err)
+	}
+	observation.LastSeq = started.Seq
+	answer(observation)
+	for {
+		run, err = store.Run(ctx, dispatch.Execution.RunID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if run.State == "running" && !run.NeedsReconcile {
+			break
+		}
+		select {
+		case <-ctx.Done():
+			t.Fatal("fresh observation did not resolve uncertainty", ctx.Err())
+		case <-time.After(5 * time.Millisecond):
+		}
+	}
+	result := p.Result{Execution: dispatch.Execution, CommandID: dispatch.CommandID, InstanceID: "instance", Seq: 3, OccurredAt: time.Now().UTC(), State: p.Completed, Output: "原结果", Handle: handle, Stop: &p.StopEvidence{Mode: p.InterruptProcess, ActivityStopped: true, Root: p.ExitNotApplicable, Workload: p.ExitNotApplicable}}
 	// The Runtime commits before notifying the app. The next connection
 	// can consume the original pending result and replay its notification.
 	wire.persistResult("pending-result", result)
 	wire.close()
-	wire = connect()
+	wire = connectExecution(t, ctx, api, db, registration, observe)
+	awaitQuery()
 	wire.notifyResult("pending-result", result.CommandID)
 	wire.send("pending-result", p.LocalResultReady{CommandID: result.CommandID})
 	wire.publishResult("same-fact-new-notification", result)
@@ -314,4 +315,6 @@ func TestConnectionRecoveryRejectsStaleSnapshotsAndReplaysCommittedResults(t *te
 	if err != nil || len(detail.Posts) != 2 || len(detail.Participants) != 1 || detail.Participants[0].SessionID != handle.SessionID || detail.Posts[1].Author.ID != dispatch.Execution.AgentID || detail.Posts[1].Body != result.Output || detail.Posts[0].Work.State != "completed" {
 		t.Fatal("recovery republished output or replaced a participant", detail, err)
 	}
+	// Closing the link cancels the still-blocked observation and joins dispatch.
+	wire.close()
 }

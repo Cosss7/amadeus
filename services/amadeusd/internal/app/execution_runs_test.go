@@ -39,16 +39,7 @@ func TestExecutionConnectionPublishesOnceAndAdvancesFIFOAfterStop(t *testing.T) 
 	}
 	registration := p.Register{NodeID: LocalNodeID, Name: "Local", Version: "test", MaxConcurrent: 1, Engines: []p.EngineRegistration{{ID: "fake", Available: true, Capabilities: p.Capabilities{Resume: true, Interrupt: p.InterruptTurn}}}}
 	wire := connectExecution(t, ctx, api, db, registration)
-	read := func() p.Message {
-		t.Helper()
-		for {
-			message := wire.read()
-			if _, query := message.(*p.ReconcileRequest); !query {
-				return message
-			}
-		}
-	}
-	dispatch, ok := read().(*p.Dispatch)
+	dispatch, ok := wire.read().(*p.Dispatch)
 	if !ok || dispatch.Execution.AgentID != thread.Participants[0].ID || dispatch.Execution.SessionID != thread.Participants[0].SessionID || dispatch.Config.Model != configuration.Model || dispatch.Workspace == nil || dispatch.Workspace.ID != thread.Workspaces[0].ID || !strings.Contains(dispatch.Input, "排队期间补充背景") {
 		t.Fatal("incorrect dispatch", dispatch)
 	}
@@ -70,7 +61,7 @@ func TestExecutionConnectionPublishesOnceAndAdvancesFIFOAfterStop(t *testing.T) 
 	wire.publishResult("same-result-new-notification", result)
 	stop := p.Event{Execution: dispatch.Execution, CommandID: dispatch.CommandID, InstanceID: "instance", Seq: 4, OccurredAt: time.Now().UTC(), Kind: p.StopReported, Stop: &p.StopEvidence{Mode: p.InterruptProcess, ActivityStopped: true, Root: p.ExitNotApplicable, Workload: p.ExitNotApplicable}}
 	wire.publishFact("stop", stop)
-	next, _ := read().(*p.Dispatch)
+	next, _ := wire.read().(*p.Dispatch)
 	if next == nil || next.Workspace.ID != thread.Workspaces[0].ID || next.Execution.AgentID != dispatch.Execution.AgentID || next.Resume == nil || next.Resume.NativeID != result.Handle.NativeID {
 		t.Fatal("confirmed stop did not release the next FIFO work", next)
 	}

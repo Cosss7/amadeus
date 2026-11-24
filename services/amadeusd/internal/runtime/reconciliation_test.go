@@ -10,7 +10,7 @@ import (
 	"github.com/Cosss7/amadeus/services/amadeusd/internal/engine/fake"
 )
 
-func TestEarlyNativeHandleSurvivesUnknownRestartAndKeepsRequestAssociation(t *testing.T) {
+func TestObserveRunsPreservesEarlyNativeHandleAcrossRestart(t *testing.T) {
 	config := testConfig(t)
 	driver := &heldSubmitDriver{Driver: fake.New(), submitting: make(chan struct{}), release: make(chan struct{})}
 	registry := &engine.Registry{}
@@ -35,15 +35,24 @@ func TestEarlyNativeHandleSurvivesUnknownRestartAndKeepsRequestAssociation(t *te
 	if err != nil || opened.Handle == nil || opened.Receipt.Handle == nil {
 		t.Fatal("early handle was not persisted with the admission receipt", opened, err)
 	}
-	request := p.ReconcileRequest{NodeID: config.NodeID, RequestID: "before-restart", Known: []p.Cursor{{Execution: d.Execution}}}
-	if err := r.Handle(context.Background(), &request); err != nil {
-		t.Fatal(err)
+	assertUnknown := func(r *runtimeFixture) {
+		t.Helper()
+		observations, err := r.ObserveRuns(t.Context(), []string{d.CommandID, "missing-command"})
+		if err != nil || len(observations) != 1 {
+			t.Fatal("observation must only include the existing command", observations, err)
+		}
+		unknown := observations[0]
+		if unknown.Execution != d.Execution || unknown.InstanceID != opened.Receipt.InstanceID || unknown.State != "unknown" ||
+			unknown.Result != nil || unknown.Handle == nil || unknown.Handle.NativeID != opened.Handle.NativeID {
+			t.Fatal("observation invented execution or lost its early handle", unknown)
+		}
 	}
+	assertUnknown(r)
 	frames, err := r.journal.pending()
 	if err != nil {
 		t.Fatal(err)
 	}
-	admitted, snapshot := false, false
+	admitted := false
 	for _, frame := range frames {
 		switch message := frame.Message.(type) {
 		case *p.Receipt:
@@ -52,38 +61,17 @@ func TestEarlyNativeHandleSurvivesUnknownRestartAndKeepsRequestAssociation(t *te
 			if message.Kind == p.SessionOpened || message.Kind == p.ActivityStarted {
 				t.Fatal("blocked input produced execution events", message)
 			}
-		case *p.ReconcileResponse:
-			if message.RequestID != request.RequestID || len(message.Observations) != 1 || message.Observations[0].State != "unknown" || message.Observations[0].Handle == nil || message.Observations[0].Handle.NativeID != opened.Handle.NativeID {
-				t.Fatal("snapshot invented execution or lost its early handle", message)
-			}
-			snapshot = true
 		}
 	}
-	if !admitted || !snapshot {
-		t.Fatal("confirmed identity was not available before submission", admitted, snapshot)
+	if !admitted {
+		t.Fatal("confirmed identity was not available before submission")
 	}
 	if err := r.Close(); err != nil {
 		t.Fatal(err)
 	}
 	r = testRuntime(t, config)
-	request.RequestID = "after-restart"
-	if err := r.Handle(context.Background(), &request); err != nil {
-		t.Fatal(err)
-	}
-	frames, err = r.journal.pending()
-	if err != nil {
-		t.Fatal(err)
-	}
-	requests := map[string]bool{}
-	for _, frame := range frames {
-		if response, ok := frame.Message.(*p.ReconcileResponse); ok {
-			requests[response.RequestID] = true
-			if len(response.Observations) != 1 || response.Observations[0].State != "unknown" || response.Observations[0].Handle == nil || response.Observations[0].Handle.NativeID != opened.Handle.NativeID {
-				t.Fatal("restart fabricated a queued/running activity or changed native identity", response)
-			}
-		}
-	}
-	if !requests["before-restart"] || !requests["after-restart"] || len(r.sessions) != 0 || !r.active[d.CommandID] {
-		t.Fatal("outbox snapshots lost request identity or unknown work was replayed", requests)
+	assertUnknown(r)
+	if len(r.sessions) != 0 || !r.active[d.CommandID] {
+		t.Fatal("restart replayed or released unresolved work")
 	}
 }

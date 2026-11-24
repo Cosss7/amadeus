@@ -106,32 +106,23 @@ func TestCleanupRetryLeavesObservationResponsiveAndKeepsCapacityUntilCommit(t *t
 	t.Cleanup(func() { log.SetOutput(previousLog) })
 
 	waitCleanupSignal(t, native.retryStarted)
-	query := p.ReconcileRequest{RequestID: "during-cleanup", NodeID: original.Execution.NodeID, Known: []p.Cursor{
-		{Execution: original.Execution, InstanceID: original.Receipt.InstanceID, LastSeq: original.LastSeq},
-	}}
-	observed := make(chan error, 1)
-	go func() { observed <- r.Handle(t.Context(), &query) }()
+	type observationResult struct {
+		observations []p.Observation
+		err          error
+	}
+	observed := make(chan observationResult, 1)
+	go func() {
+		observations, err := r.ObserveRuns(t.Context(), []string{original.CommandID})
+		observed <- observationResult{observations, err}
+	}()
 	select {
-	case err := <-observed:
-		if err != nil {
-			t.Fatal(err)
+	case reply := <-observed:
+		if reply.err != nil || len(reply.observations) != 1 || reply.observations[0].Result == nil ||
+			reply.observations[0].Result.Seq != original.Result.Seq {
+			t.Fatal("query changed or lost the durable terminal", reply)
 		}
 	case <-time.After(500 * time.Millisecond):
 		t.Fatal("observation waited on the engine cleanup")
-	}
-	frames, err := r.journal.pending()
-	if err != nil {
-		t.Fatal(err)
-	}
-	var response *p.ReconcileResponse
-	for _, frame := range frames {
-		if reply, ok := frame.Message.(*p.ReconcileResponse); ok && reply.RequestID == query.RequestID {
-			response = reply
-		}
-	}
-	if response == nil || len(response.Observations) != 1 || response.Observations[0].Result == nil ||
-		response.Observations[0].Result.Seq != original.Result.Seq {
-		t.Fatal("query changed or lost the durable terminal", response)
 	}
 
 	stop := p.Cancel{CommandID: "late-cancel", Execution: original.Execution, InstanceID: original.Receipt.InstanceID, Reason: "late stop"}

@@ -2,8 +2,8 @@ package app
 
 import (
 	"context"
-	"crypto/rand"
 	"errors"
+	"fmt"
 	"log"
 	"time"
 
@@ -40,15 +40,10 @@ func (a *API) detachNodeExecution(peer *executionPeer) {
 }
 
 func (a *API) dispatchRuns(ctx context.Context, peer *executionPeer) error {
-	a.executionMu.Lock()
-	defer a.executionMu.Unlock()
 	if err := ctx.Err(); err != nil {
 		return err
 	}
 	storeCtx := context.WithoutCancel(ctx)
-	if a.execution.Load() != peer {
-		return nil
-	}
 	if err := a.dispatchStops(ctx, peer); err != nil {
 		return err
 	}
@@ -90,53 +85,27 @@ func (a *API) reconcileRuns(ctx context.Context, peer *executionPeer, pending []
 	if time.Since(peer.lastReconciliation) < time.Second {
 		return nil
 	}
-	known := []p.Cursor{}
+	var commandIDs []string
+	needsReconciliation := false
 	for _, run := range pending {
-		needsReconciliation := run.NeedsReconcile || run.State == "unknown" || run.Rejected || run.Result != nil || run.Receipt != nil && run.Receipt.Admission == p.Unknown
-		if run.Sent && needsReconciliation {
-			known = append(known, p.Cursor{Execution: run.Dispatch.Execution, InstanceID: run.InstanceID, LastSeq: run.LastSeq})
+		if !run.Sent {
+			continue
 		}
+		needsReconciliation = needsReconciliation || run.NeedsReconcile || run.State == "unknown" || run.Rejected || run.Result != nil || run.Receipt != nil && run.Receipt.Admission == p.Unknown
+		commandIDs = append(commandIDs, run.Dispatch.CommandID)
 	}
-	if len(known) == 0 {
+	if !needsReconciliation {
 		return nil
 	}
-	if peer.reconciliations == nil {
-		peer.reconciliations = map[string]uint64{}
-	}
-	// Keep outstanding requests valid when a node takes longer to answer.
-	// Backpressure limits memory without expiring every slow response.
-	if len(peer.reconciliations) >= 8 {
-		return nil
-	}
-	id := "reconcile-" + rand.Text()
-	peer.reconcileNext++
-	peer.reconciliations[id] = peer.reconcileNext
 	peer.lastReconciliation = time.Now()
-	return writeExecution(ctx, peer.link, id, p.ReconcileRequest{NodeID: peer.registration.NodeID, RequestID: id, Known: known})
-}
-
-func (a *API) acceptReconciliation(ctx context.Context, peer *executionPeer, messageID string, response p.ReconcileResponse) error {
-	a.executionMu.Lock()
-	defer a.executionMu.Unlock()
-	requestID := ""
-	order, issued := peer.reconciliations[response.RequestID]
-	if a.execution.Load() == peer && issued && order >= peer.reconcileApplied {
-		requestID = response.RequestID
+	observations, err := peer.observe(ctx, commandIDs)
+	if err != nil {
+		return fmt.Errorf("observe local runs: %w", err)
 	}
-	if err := a.projects.ApplyReconciliation(ctx, peer.registration.NodeID, messageID, response, requestID); err != nil {
+	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if requestID != "" {
-		if order > peer.reconcileApplied {
-			peer.reconcileApplied = order
-		}
-		for previous, previousOrder := range peer.reconciliations {
-			if previousOrder < peer.reconcileApplied {
-				delete(peer.reconciliations, previous)
-			}
-		}
-	}
-	return nil
+	return a.projects.ApplyObservations(context.WithoutCancel(ctx), peer.registration.NodeID, observations)
 }
 
 func (a *API) dispatchStops(ctx context.Context, peer *executionPeer) error {

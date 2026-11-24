@@ -263,9 +263,9 @@ func TestRestartAndDuplicateOutputDoNotRepeatFinalPost(t *testing.T) {
 		t.Fatal(err)
 	}
 	s = testStore(t, filename)
-	response := responseFor(run, "old", "completed", result.Seq)
-	response.Observations[0].Result = &result
-	if err := s.ApplyReconciliation(ctx, "node", "response", response, "current"); err != nil {
+	observation := observationFor(run, "completed", result.Seq)
+	observation.Result = &result
+	if err := s.ApplyObservations(ctx, "node", []p.Observation{observation}); err != nil {
 		t.Fatal(err)
 	}
 	accept(t, s, "direct-copy", result)

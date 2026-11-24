@@ -248,17 +248,13 @@ func TestTerminalCheckpointFailureReportsUnknownAndDrainsDuringShutdown(t *testi
 		t.Fatal(err)
 	}
 	waitTerminalFault(t, capture)
-	if err := r.Handle(context.Background(), &p.ReconcileRequest{NodeID: r.config.NodeID, RequestID: "pending-terminal", Known: []p.Cursor{{Execution: dispatch.Execution}}}); err != nil {
-		t.Fatal(err)
+	observations, err := r.ObserveRuns(t.Context(), []string{dispatch.CommandID})
+	if err != nil || len(observations) != 1 {
+		t.Fatal("expected the pending terminal's run to be observed", observations, err)
 	}
-	frames, err := r.journal.pending()
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, frame := range frames {
-		if response, ok := frame.Message.(*p.ReconcileResponse); ok && response.RequestID == "pending-terminal" && response.Observations[0].State != "unknown" {
-			t.Fatal("an observed terminal was reported as running", response)
-		}
+	pending := observations[0]
+	if pending.Execution != dispatch.Execution || pending.State != "unknown" || pending.Result != nil {
+		t.Fatal("an unpublished terminal was reported as running or completed", pending)
 	}
 	finished := make(chan error, 1)
 	go func() { finished <- r.Close() }()

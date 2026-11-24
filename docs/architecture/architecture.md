@@ -11,7 +11,7 @@ flowchart LR
   subgraph Daemon["amadeusd"]
     App["项目协作与派发"]
     RT["Runtime"]
-    App <-->|"Go 消息"| RT
+    App <-->|"Go 消息与本机观察"| RT
   end
   Web <-->|"本机 HTTP"| App
   CLI -->|"启动、配置与停止"| Daemon

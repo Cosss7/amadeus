@@ -330,81 +330,49 @@ func (m Result) Validate() error {
 	return nil
 }
 
-type Cursor struct {
-	Execution  Execution `json:"execution"`
-	InstanceID string    `json:"instanceId,omitempty"`
-	LastSeq    uint64    `json:"lastSeq"`
+type Observation struct {
+	Execution  Execution
+	InstanceID string
+	LastSeq    uint64
+	State      string
+	Result     *Result
+	Handle     *SessionHandle
 }
 
-type ReconcileRequest struct {
-	NodeID    string   `json:"nodeId"`
-	RequestID string   `json:"requestId"`
-	Known     []Cursor `json:"known"`
-}
-
-func (m ReconcileRequest) Validate() error {
-	if err := required("nodeId", m.NodeID, "requestId", m.RequestID); err != nil {
+func (m Observation) Validate() error {
+	if err := m.Execution.Validate(); err != nil {
 		return err
 	}
-	for _, cursor := range m.Known {
-		if err := cursor.Execution.Validate(); err != nil {
+	if (m.LastSeq != 0 || m.State == "running") && m.InstanceID == "" {
+		return fmt.Errorf("observation requires an instanceId")
+	}
+	if m.Handle != nil {
+		if err := m.Handle.Validate(); err != nil {
 			return err
 		}
-		if cursor.Execution.NodeID != m.NodeID {
-			return fmt.Errorf("reconciliation cursor belongs to another node")
-		}
-		if cursor.LastSeq != 0 && cursor.InstanceID == "" {
-			return fmt.Errorf("event cursor requires an instanceId")
+		if m.Handle.SessionID != m.Execution.SessionID {
+			return fmt.Errorf("observed handle does not match its logical session")
 		}
 	}
-	return nil
-}
-
-type Observation struct {
-	Cursor
-	State  string         `json:"state"`
-	Result *Result        `json:"result,omitempty"`
-	Handle *SessionHandle `json:"handle,omitempty"`
-}
-
-type ReconcileResponse struct {
-	NodeID       string        `json:"nodeId"`
-	RequestID    string        `json:"requestId"`
-	Observations []Observation `json:"observations"`
-}
-
-func (m ReconcileResponse) Validate() error {
-	cursors := make([]Cursor, 0, len(m.Observations))
-	for _, observation := range m.Observations {
-		cursors = append(cursors, observation.Cursor)
-		if observation.Handle != nil {
-			if err := observation.Handle.Validate(); err != nil {
-				return err
-			}
-			if observation.Handle.SessionID != observation.Execution.SessionID {
-				return fmt.Errorf("observed handle does not match its logical session")
-			}
-		}
-		if observation.Result != nil {
-			if err := observation.Result.Validate(); err != nil {
-				return err
-			}
-			if observation.Handle != nil && observation.Result.Handle != nil && !reflect.DeepEqual(observation.Handle, observation.Result.Handle) {
-				return fmt.Errorf("reconciled handle does not match its terminal result")
-			}
-			result := observation.Result
-			if result.Execution != observation.Execution || result.InstanceID != observation.InstanceID ||
-				string(result.State) != observation.State || result.Seq != observation.LastSeq {
-				return fmt.Errorf("reconciled result does not match observation")
-			}
-		} else if observation.State != "unknown" && observation.State != "queued" && observation.State != "running" {
+	result := m.Result
+	if result == nil {
+		switch m.State {
+		case "unknown", "queued", "running":
+			return nil
+		default:
 			return fmt.Errorf("terminal observation requires its result")
 		}
-		if observation.State == "running" && observation.InstanceID == "" {
-			return fmt.Errorf("running observation requires an instanceId")
-		}
 	}
-	return (ReconcileRequest{NodeID: m.NodeID, RequestID: m.RequestID, Known: cursors}).Validate()
+	if err := result.Validate(); err != nil {
+		return err
+	}
+	if m.Handle != nil && result.Handle != nil && !reflect.DeepEqual(m.Handle, result.Handle) {
+		return fmt.Errorf("observed handle does not match its terminal result")
+	}
+	if result.Execution != m.Execution || result.InstanceID != m.InstanceID || string(result.State) != m.State || result.Seq != m.LastSeq {
+		return fmt.Errorf("observed result does not match observation")
+	}
+	return nil
 }
 
 func validateFact(execution Execution, instanceID, commandID string, seq uint64, at time.Time) error {

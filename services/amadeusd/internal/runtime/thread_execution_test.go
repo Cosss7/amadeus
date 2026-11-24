@@ -159,7 +159,7 @@ func TestCleanupPersistenceFailureKeepsCapacityUntilStorageRecovers(t *testing.T
 	if err := r.Handle(context.Background(), &d); err != nil {
 		t.Fatal(err)
 	}
-	started := waitRecord(t, r, func(rec record) bool { return rec.Started })
+	waitRecord(t, r, func(rec record) bool { return rec.Started })
 	if _, err := r.journal.db.Exec(`create trigger reject_cleanup before update on command
  when instr(new.body,'"cleanup":')>0 begin select raise(abort,'injected cleanup write failure'); end`); err != nil {
 		t.Fatal(err)
@@ -177,8 +177,9 @@ func TestCleanupPersistenceFailureKeepsCapacityUntilStorageRecovers(t *testing.T
 	if rec.Result != nil || rec.ObservedResult.Output != "known terminal output" || rec.Cleanup != nil || !held {
 		t.Fatal("failed cleanup write silently released capacity", rec, held)
 	}
-	if err := r.Handle(context.Background(), &p.ReconcileRequest{NodeID: config.NodeID, RequestID: "cleanup-reconciliation", Known: []p.Cursor{{Execution: d.Execution, InstanceID: started.Receipt.InstanceID, LastSeq: rec.LastSeq}}}); err != nil {
-		t.Fatal(err)
+	observations, err := r.ObserveRuns(t.Context(), []string{d.CommandID})
+	if err != nil || len(observations) != 1 || observations[0].State != "unknown" || observations[0].Result != nil {
+		t.Fatal("uncommitted cleanup became observable", observations, err)
 	}
 	if _, err := r.journal.db.Exec("drop trigger reject_cleanup"); err != nil {
 		t.Fatal(err)
