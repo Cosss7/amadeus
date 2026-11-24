@@ -20,7 +20,7 @@ Run 上的 `NodeHeld` 计入该节点的派发配额。数据库保证同一 Thr
 
 `ClaimNextRun` 同事务保存 Run、稳定 Dispatch、节点和 Thread 占用，并将 Work 标为 dispatching。冻结输入包含触发 Post、领取时自 Session 游标之后的正式 Post、实际工作目录、活动发帖说明和可调用目标的类型、ID 与名字。修正时还包含原发布错误。`amadeusd` 检查完整 Dispatch 消息的编码大小。超过 4 MiB 时以 `input_too_large` 记录失败，该次尝试不占用节点或 Thread 配额，完整背景仍保存在 Thread 中。 [活动发帖投影](thread-posts.md#agent-发帖) · [消息编码预算](../execution-protocol.md#2-消息封装)
 
-发送前，`MarkRunDispatched` 核对仍持有节点配额且 Work 无停止意图，再持久标记已发送和 Session 可能已存在。进程在标记后的任意时刻中断，`amadeusd` 均按原命令可能已抵达节点处理。Runtime 按稳定命令身份和关联执行处理，独立核对本机授权、工作区和容量。[派发事务](../../../services/amadeusd/internal/app/project/execution.go) · [Runtime 接纳与提交](../amadeusd/execution.md#接纳与提交) · [执行消息目录](../execution-protocol.md#3-消息目录)
+发送前，`MarkRunDispatched` 核对仍持有节点配额且 Work 无停止意图，再持久标记已发送和 Session 可能已存在。Runtime 按稳定命令身份和关联执行处理，独立核对本机授权、工作区和容量。Runtime 在构造会话和提交输入前写入命令账本。下次启动可据此判断某次发送是否停在接纳前。[派发事务](../../../services/amadeusd/internal/app/project/execution.go) · [Runtime 接纳与提交](../amadeusd/execution.md#接纳与提交) · [执行消息目录](../execution-protocol.md#3-消息目录)
 
 ## 接收执行事实
 
@@ -46,7 +46,7 @@ completed 的原始 output 经原 Run 的[Agent 发帖规则](thread-posts.md#ag
 
 用户操作通过 `POST /api/threads/{id}/works/{workId}/cancel` 或 `POST /api/threads/{id}/works/{workId}/stop` 提交空 JSON 对象。两个入口都检查 Work 是否属于当前 Thread，以及本机用户是否为发起人。
 
-`StopWork` 对当前占用的 Work 保存 stopId 和 WorkStop，冻结原 Run、Execution、已知实例和独立 Cancel 命令。重复操作沿用该记录。尚未标记发送的 Run 可直接结算。已发送且缺少可靠停止证据时保留占用并进入 stopping。停止清除待修正标记并阻止后续领取或发送。
+`StopWork` 对当前占用的 Work 保存 stopId 和 WorkStop，冻结原 Run、Execution、已知实例和独立 Cancel 命令。重复操作沿用该记录。尚未标记发送的 Run 可直接结算。运行期间，已发送且缺少可靠停止证据时保留占用并进入 stopping。启动恢复证明原命令未接纳时，也可直接结算已保存的停止意图。停止清除待修正标记并阻止后续领取或发送。
 
 进程内链路优先发送持久的停止请求，重启时沿用原命令。`amadeusd` 根据停止命令核对回执的原 Execution 和实例，事务内保存停止进展。可靠停止证据可先于原 Result 解除该 Run 的节点与 Thread 占用。取消回执不推进原输入的 Post 游标。
 
@@ -60,8 +60,10 @@ completed 的原始 output 经原 Run 的[Agent 发帖规则](thread-posts.md#ag
 
 ## 断连与对账
 
-进程内链路任一端先于服务退出时，`amadeusd` 开始关闭。`amadeusd` 在当前链路脱离时将已发出、仍占用节点且无终态的 Run 标为待对账。接受证据与待对账标记分别保存。应用侧串行处理本机链路的登记、脱离、Run 派发及对账状态更新。下次启动重建链路时，普通的未发送 Run 释放占用，Work 回到 queued，重新领取时刷新背景。未发送的修正保留 Thread 占用及原错误，停止意图优先结算。 [本机执行端登记与就绪](project-node-binding.md#连接登记与就绪) · [服务关闭实现](../../../services/amadeusd/local_daemon.go)
+进程内链路任一端先于服务退出时，`amadeusd` 开始关闭。`amadeusd` 在当前链路脱离时将已发出、仍占用节点且无终态的 Run 标为待对账。接受证据与待对账标记分别保存。应用侧串行处理本机链路的登记、脱离、Run 派发及对账状态更新。 [本机执行端登记与就绪](project-node-binding.md#连接登记与就绪)
 
-需要核实的已发送 Run 保留原命令、输入及未确认的占用，服务重启时向 Runtime 查询。只有当前连接发出的有效轮次和未落后的序号可更新非终态。旧轮次仍可带回可校验的原 Result 或补齐真实句柄。缺失观察或 unknown 继续等待核实。每条连接最多保留八个查询身份，最近已应用的轮次保留以接收同轮分帧，窗口满时暂停发起新查询。
+下次启动时，上一进程已释放数据库锁，当前派发尚未开始。应用侧在共享库按原 CommandID 检查 Runtime 命令。命令账本无对应记录且没有已观察的接纳、执行或停止事实时，原 Run 按未接纳处理，并在同一事务核对及撤销仅由它引入的 Session 可能存在标记。若已提交停止意图，结算原 Work。否则，普通 Work 返回 queued，修正 Work 保留 Thread 占用及原错误。重新领取时生成新 Run 和命令并刷新背景。旧 Run 保留冻结输入供核查。 [启动恢复事务](../../../services/amadeusd/internal/app/project/reconcile.go) · [原生命令的入账边界](../amadeusd/execution.md#接纳与提交) · [服务关闭实现](../../../services/amadeusd/local_daemon.go)
+
+有 Runtime 命令记录或已观察事实的 Run 保留原命令、输入及未确认的占用。需要核实的 Run 由应用侧在服务重启时向 Runtime 查询。只有当前连接发出的有效轮次和未落后的序号可更新非终态。旧轮次仍可带回可校验的原 Result 或补齐真实句柄。缺失观察或 unknown 继续等待核实。每条连接最多保留八个查询身份，最近已应用的轮次保留以接收同轮分帧，窗口满时暂停发起新查询。
 
 对账包装与内嵌事实在同一事务核验并保存，成功后才发送 ack。旧 Run 的迟到事实按原身份处理，Work 当前状态仍以它的最新 Run 为准。[对账事务](../../../services/amadeusd/internal/app/project/reconcile.go) · [连接查询与派发](../../../services/amadeusd/internal/app/execution_runs.go) · [协议的重复与对账规则](../execution-protocol.md#5-重复断连与恢复规则) · [Runtime 账本与连接恢复](../amadeusd/execution.md#持久执行与连接恢复)

@@ -108,6 +108,25 @@ func (wire *recoveryWire) send(id string, message p.Message) {
 	}
 }
 
+func (wire *recoveryWire) persistDispatch(dispatch *p.Dispatch) {
+	wire.t.Helper()
+	fingerprint, err := p.Encode("command", dispatch)
+	if err != nil {
+		wire.t.Fatal(err)
+	}
+	body, err := json.Marshal(map[string]any{
+		"kind": "dispatch", "stage": "admitted", "commandId": dispatch.CommandID,
+		"execution": dispatch.Execution, "fingerprint": string(fingerprint),
+		"receipt": p.Receipt{CommandID: dispatch.CommandID, Execution: dispatch.Execution, Admission: p.Admitted},
+	})
+	if err != nil {
+		wire.t.Fatal(err)
+	}
+	if _, err := wire.db.ExecContext(wire.ctx, "insert into command(id,body) values(?,?)", dispatch.CommandID, string(body)); err != nil {
+		wire.t.Fatal(err)
+	}
+}
+
 func (wire *recoveryWire) persistResult(id string, result p.Result) {
 	wire.t.Helper()
 	body, err := json.Marshal(struct {
@@ -121,7 +140,8 @@ func (wire *recoveryWire) persistResult(id string, result p.Result) {
 		wire.t.Fatal(err)
 	}
 	defer tx.Rollback()
-	if _, err := tx.ExecContext(wire.ctx, "insert into command(id,body) values(?,?) on conflict(id) do nothing", result.CommandID, string(body)); err != nil {
+	if _, err := tx.ExecContext(wire.ctx, `insert into command(id,body) values(?,?)
+		on conflict(id) do update set body=json_patch(command.body, excluded.body)`, result.CommandID, string(body)); err != nil {
 		wire.t.Fatal(err)
 	}
 	if _, err := tx.ExecContext(wire.ctx, "insert into outbox(id,result_command_id) values(?,?)", id, result.CommandID); err != nil {
@@ -233,6 +253,14 @@ func TestConnectionRecoveryRejectsStaleSnapshotsAndReplaysCommittedResults(t *te
 	dispatch, ok := wire.read().(*p.Dispatch)
 	if !ok {
 		t.Fatal("missing initial dispatch")
+	}
+	wire.persistDispatch(dispatch)
+	// A crash can occur after admission and before even its first receipt.
+	wire.close()
+	wire = connect()
+	known := wire.query().Known
+	if len(known) != 1 || known[0].Execution != dispatch.Execution || known[0].InstanceID != "" {
+		t.Fatal("admitted command lost its original Run", known)
 	}
 	handle := &p.SessionHandle{EngineID: "fake", SessionID: dispatch.Execution.SessionID, NativeID: "original-native"}
 	wire.send("accepted", p.Receipt{Execution: dispatch.Execution, CommandID: dispatch.CommandID, InstanceID: "instance", Admission: p.Accepted, Handle: handle})

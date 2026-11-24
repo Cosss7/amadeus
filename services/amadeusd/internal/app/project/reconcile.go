@@ -43,16 +43,19 @@ func storeFact(ctx context.Context, tx *sql.Tx, nodeID, messageID, key string, b
 	return seen, nil
 }
 
-// RequeueUnsentRuns is called while the node connection lifecycle is locked,
-// before any sender can pick up the previous process's reservations.
-func (s *Service) RequeueUnsentRuns(ctx context.Context, nodeID string) error {
+// RecoverUnadmittedRuns runs before local dispatch starts, after the previous
+// process has released the database lock. Runtime records the command before
+// starting any native execution, so only then can absence settle delivery.
+func (s *Service) RecoverUnadmittedRuns(ctx context.Context, nodeID string) error {
 	return s.change(ctx, func(tx *sql.Tx) error {
-		runs, err := many[Run](ctx, tx, "select body from execution_run where node_id=? and node_held=1", nodeID)
+		runs, err := many[Run](ctx, tx, `select body from execution_run where node_id=? and node_held=1
+			and not exists(select 1 from command where command.id=execution_run.command_id)`, nodeID)
 		if err != nil {
 			return err
 		}
 		for _, run := range runs {
-			if run.Sent {
+			if run.Receipt != nil || run.InstanceID != "" || run.LastSeq != 0 || run.NativeObserved ||
+				run.InputAccepted || run.Started || run.Result != nil || run.Cleanup != nil {
 				continue
 			}
 			work, err := one[Work](ctx, tx, "select body from work where id=?", run.WorkID)
@@ -60,29 +63,44 @@ func (s *Service) RequeueUnsentRuns(ctx context.Context, nodeID string) error {
 				return err
 			}
 			if work.StopID != "" {
-				run.NodeHeld = false
+				stop, err := one[WorkStop](ctx, tx, "select body from work_stop where id=?", work.StopID)
+				if err != nil {
+					return err
+				}
+				if stop.RunID != run.ID || stop.Request.InstanceID != "" || stop.Receipt != nil {
+					continue
+				}
+			}
+			if run.Sent {
+				session, err := one[Session](ctx, tx, "select body from session where id=?", run.Dispatch.Execution.SessionID)
+				if err != nil {
+					return err
+				}
+				if err := clearUnopenedSession(ctx, tx, run, &session); err != nil {
+					return err
+				}
+				if !session.MayExist {
+					if err := saveSession(ctx, tx, session); err != nil {
+						return err
+					}
+				}
+				run.Sent = false
+			}
+			run.NodeHeld = false
+			if work.StopID != "" {
 				if err := projectStoppedWork(ctx, tx, &run, &work); err != nil {
 					return err
 				}
-				if err := saveRun(ctx, tx, run); err != nil {
-					return err
+			} else {
+				run.State, run.ThreadHeld, run.NeedsReconcile = "abandoned", run.FeedbackFor != "", false
+				work.State, work.Failure = "queued", nil
+				if run.FeedbackFor != "" {
+					work.State = "correcting"
+					work.PendingFeedbackFor = run.FeedbackFor
 				}
-				if err := saveRunWork(ctx, tx, run, work); err != nil {
-					return err
-				}
-				continue
-			}
-			run.State, run.NodeHeld, run.ThreadHeld, run.NeedsReconcile = "abandoned", false, false, false
-			if run.FeedbackFor != "" {
-				run.ThreadHeld = true
 			}
 			if err := saveRun(ctx, tx, run); err != nil {
 				return err
-			}
-			work.State, work.Failure = "queued", nil
-			if run.FeedbackFor != "" {
-				work.State = "correcting"
-				work.PendingFeedbackFor = run.FeedbackFor
 			}
 			if err := saveRunWork(ctx, tx, run, work); err != nil {
 				return err

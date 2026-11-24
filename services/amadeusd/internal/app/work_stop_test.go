@@ -36,6 +36,7 @@ func TestStopReceiptNeedsProofAndSurvivesLostAckWithoutInventingResult(t *testin
 	if !ok {
 		t.Fatal("missing first dispatch")
 	}
+	wire.persistDispatch(dispatch)
 	handle := &p.SessionHandle{EngineID: "fake", SessionID: dispatch.Execution.SessionID, NativeID: "native"}
 	wire.send("opened", p.Event{Execution: dispatch.Execution, CommandID: dispatch.CommandID, InstanceID: "instance", Seq: 1, OccurredAt: time.Now().UTC(), Kind: p.SessionOpened, Handle: handle})
 	wire.ack("opened")

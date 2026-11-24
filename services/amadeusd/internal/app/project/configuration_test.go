@@ -10,6 +10,7 @@ import (
 
 	p "github.com/Cosss7/amadeus/packages/protocol"
 	"github.com/Cosss7/amadeus/services/amadeusd/internal/localdb"
+	"github.com/Cosss7/amadeus/services/amadeusd/internal/runtime"
 )
 
 type projectFixture struct {
@@ -21,7 +22,7 @@ func (s *projectFixture) Close() error { return s.database.Close() }
 
 func testStore(t *testing.T, filename string) *projectFixture {
 	t.Helper()
-	database, err := localdb.Open(filename, InitSchema)
+	database, err := localdb.Open(filename, InitSchema, runtime.InitSchema)
 	if err != nil {
 		t.Fatal(err)
 	}

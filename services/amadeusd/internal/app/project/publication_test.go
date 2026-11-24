@@ -2,6 +2,7 @@ package project
 
 import (
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -198,7 +199,7 @@ func TestCorrectionClaimFailureKeepsOriginalThreadOwner(t *testing.T) {
 	}
 }
 
-func TestUnsentAndCapacityRetryKeepPublicationFeedback(t *testing.T) {
+func TestUnadmittedAndCapacityRetryKeepPublicationFeedback(t *testing.T) {
 	ctx := testUserContext()
 	s := testStore(t, ":memory:")
 	project, registration := executionProject(t, s)
@@ -209,15 +210,19 @@ func TestUnsentAndCapacityRetryKeepPublicationFeedback(t *testing.T) {
 	result.Stop = provenStop()
 	accept(t, s, "result", result)
 	fix := claim(t, s, registration)
-	if err := s.RequeueUnsentRuns(ctx, "node"); err != nil {
+	sent(t, s, fix)
+	if err := s.RecoverUnadmittedRuns(ctx, "node"); err != nil {
 		t.Fatal(err)
 	}
 	thread, _ := s.Thread(ctx, detail.Thread.ID)
-	if thread.Posts[0].Work.State != "correcting" || thread.Posts[0].Work.PendingFeedbackFor != run.ID {
-		t.Fatal(thread)
+	recovered, err := s.Run(ctx, fix.ID)
+	if err != nil || recovered.Sent || recovered.NodeHeld || !recovered.ThreadHeld ||
+		thread.Posts[0].Work.State != "correcting" || thread.Posts[0].Work.PendingFeedbackFor != run.ID {
+		t.Fatal(recovered, thread, err)
 	}
 	retry := claim(t, s, registration)
-	if retry.ID == fix.ID || retry.FeedbackFor != run.ID || !strings.Contains(retry.Dispatch.Input, `"publicationError"`) {
+	if retry.ID == fix.ID || retry.FeedbackFor != run.ID || !strings.Contains(retry.Dispatch.Input, `"publicationError"`) ||
+		!reflect.DeepEqual(retry.Dispatch.Resume, result.Handle) {
 		t.Fatal(retry)
 	}
 	sent(t, s, retry)

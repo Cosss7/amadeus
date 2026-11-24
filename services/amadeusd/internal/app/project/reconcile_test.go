@@ -26,7 +26,7 @@ func TestRequeueUnsentRunRefreezesNewPostsAfterRestart(t *testing.T) {
 	if _, err := s.CreatePost(ctx, detail.Thread.ID, CreatePostInput{ClientID: "offline-post", Body: "恢复后新增加的背景"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.RequeueUnsentRuns(ctx, "node"); err != nil {
+	if err := s.RecoverUnadmittedRuns(ctx, "node"); err != nil {
 		t.Fatal(err)
 	}
 	abandoned, _ := s.Run(ctx, old.ID)
@@ -37,13 +37,25 @@ func TestRequeueUnsentRunRefreezesNewPostsAfterRestart(t *testing.T) {
 	if current.ID == old.ID || current.WorkID != old.WorkID || current.Dispatch.Input == old.Dispatch.Input || !strings.Contains(current.Dispatch.Input, "恢复后新增加的背景") {
 		t.Fatal(current)
 	}
-	sent(t, s, current)
-	if err := s.RequeueUnsentRuns(ctx, "node"); err != nil {
+}
+
+func TestRecoveryPreservesRunWithObservedInstance(t *testing.T) {
+	ctx := testUserContext()
+	s := testStore(t, ":memory:")
+	project, registration := executionProject(t, s)
+	executionThread(t, s, project, "first")
+	run := claim(t, s, registration)
+	sent(t, s, run)
+	accept(t, s, "started", event(run, 1, p.ActivityStarted))
+	if err := s.RecoverUnadmittedRuns(ctx, "node"); err != nil {
 		t.Fatal(err)
 	}
-	loaded, _ := s.Run(ctx, current.ID)
-	if !loaded.Sent || !loaded.NodeHeld || !loaded.ThreadHeld {
-		t.Fatal("sent input was retried", loaded)
+	if err := s.MarkNodeUncertain(ctx, "node"); err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := s.Run(ctx, run.ID)
+	if err != nil || !loaded.Sent || !loaded.NeedsReconcile || !loaded.NodeHeld || !loaded.ThreadHeld || !loaded.InputAccepted {
+		t.Fatal("observed execution was not retained for reconciliation", loaded, err)
 	}
 }
 

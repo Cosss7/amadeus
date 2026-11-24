@@ -4,7 +4,7 @@
 
 ## 接纳与提交
 
-Runtime 以 `commandId` 和命令内容去重。新命令经本机授权、剩余容量及工作区和会话占用检查后，将接纳决定和回执写入账本。接纳后记录本机占用，再核实工作区、准备活动工具环境、创建或恢复引擎实例。已知的原生句柄随实例身份在提交前保存，首次提交后获得的句柄由适配器随执行事实提供。Runtime 将派发时冻结的输入原样交给 `Submit`。 [领取与派发](../app/execution.md#领取与派发) · [节点配置与授权](configuration.md#节点配置与授权) · [实际执行目录](workspace.md#执行与快照) · [活动发帖的工具环境](agent-post.md#活动作用域) · [接纳与提交实现](../../../services/amadeusd/internal/runtime/runtime.go)
+Runtime 以 `commandId` 和命令内容去重。新命令经本机授权、剩余容量及工作区和会话占用检查后，将接纳决定和回执写入账本。入账事务提交后才记录本机占用、核实工作区、准备活动工具环境、创建或恢复引擎实例。应用侧在独占启动阶段用此顺序识别尚未接纳的 Run。已知的原生句柄随实例身份在提交前保存，首次提交后获得的句柄由适配器随执行事实提供。Runtime 将派发时冻结的输入原样交给 `Submit`。 [启动恢复](../app/execution.md#断连与对账) · [领取与派发](../app/execution.md#领取与派发) · [节点配置与授权](configuration.md#节点配置与授权) · [实际执行目录](workspace.md#执行与快照) · [活动发帖的工具环境](agent-post.md#活动作用域) · [接纳与提交实现](../../../services/amadeusd/internal/runtime/runtime.go)
 
 正常派发和修正均使用 Dispatch，接续活动同时携带原生会话句柄。Runtime 根据实际配置和适配器能力决定是否复用原实例。 [执行消息目录](../execution-protocol.md#3-消息目录) · [引擎接纳契约](../engine-adapter-contract.md#3-身份与持久句柄)
 

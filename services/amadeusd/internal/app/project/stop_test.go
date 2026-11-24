@@ -57,7 +57,7 @@ func TestStopUnsentReservationIsLocalAndCannotBeSentOrRequeued(t *testing.T) {
 	if ready, err := s.MarkRunDispatched(ctx, run.ID); err != nil || ready {
 		t.Fatal("stopped reservation was sent", ready, err)
 	}
-	if err := s.RequeueUnsentRuns(ctx, "node"); err != nil {
+	if err := s.RecoverUnadmittedRuns(ctx, "node"); err != nil {
 		t.Fatal(err)
 	}
 	view, _ = s.Thread(ctx, detail.Thread.ID)
@@ -69,6 +69,64 @@ func TestStopUnsentReservationIsLocalAndCannotBeSentOrRequeued(t *testing.T) {
 	}
 	if next, err := s.ClaimNextRun(ctx, registration); err != nil || next != nil {
 		t.Fatal("stopped work was requeued", next, err)
+	}
+}
+
+func TestRecoverySettlesStopOnlyWhenDispatchWasUnadmitted(t *testing.T) {
+	for _, test := range []struct {
+		name   string
+		report bool
+	}{
+		{name: "stop before admission"},
+		{name: "unproven stop with an observed instance", report: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			ctx := testUserContext()
+			s := testStore(t, ":memory:")
+			project, registration := executionProject(t, s)
+			detail := executionThread(t, s, project, "first")
+			run := claim(t, s, registration)
+			sent(t, s, run)
+			stop := stopWork(t, s, run)
+			if test.report {
+				sendStop(t, s, stop)
+				receipt := stopReceipt(stop, &p.StopEvidence{Mode: p.InterruptProcess, Root: p.ExitUnproven, Workload: p.ExitUnproven})
+				receipt.Admission = p.Unknown
+				receipt.Failure = &p.Failure{Code: "stop_unproven", Message: "exit not observed"}
+				accept(t, s, "unproven", receipt)
+			}
+			if err := s.RecoverUnadmittedRuns(ctx, "node"); err != nil {
+				t.Fatal(err)
+			}
+			loaded, err := s.Run(ctx, run.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			session, err := s.Session(ctx, run.Dispatch.Execution.SessionID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			view, err := s.Thread(ctx, detail.Thread.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			pending, err := s.PendingStops(ctx, "node")
+			if err != nil {
+				t.Fatal(err)
+			}
+			work := view.Posts[0].Work
+			if test.report {
+				if len(pending) != 1 || work.State != "stopping" || !loaded.Sent || !loaded.NodeHeld || !loaded.ThreadHeld || !session.MayExist {
+					t.Fatal("unproven stop released an observed activity", pending, work, loaded, session)
+				}
+			} else if len(pending) != 0 || work.State != "cancelled" || work.StopID != stop.ID ||
+				loaded.Sent || loaded.NodeHeld || loaded.ThreadHeld || loaded.Result != nil || session.MayExist {
+				t.Fatal("unadmitted work did not settle locally", pending, work, loaded, session)
+			}
+			if next, err := s.ClaimNextRun(ctx, registration); err != nil || next != nil {
+				t.Fatal("stopped work was queued again", next, err)
+			}
+		})
 	}
 }
 
@@ -224,7 +282,7 @@ func TestStopSuppressesCorrectionBeforeOrAfterNextRunIsClaimed(t *testing.T) {
 			}
 			late := p.Receipt{Execution: source.Dispatch.Execution, CommandID: source.Dispatch.CommandID, InstanceID: "instance-" + source.ID, Admission: p.Admitted}
 			accept(t, s, "source-late", late)
-			if err := s.RequeueUnsentRuns(ctx, "node"); err != nil {
+			if err := s.RecoverUnadmittedRuns(ctx, "node"); err != nil {
 				t.Fatal(err)
 			}
 			if next, err := s.ClaimNextRun(ctx, registration); err != nil || next != nil {

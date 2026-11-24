@@ -4,6 +4,62 @@ import { test } from 'node:test';
 import { assertRunning, executionFixture, work } from './execution-fixture.ts';
 import { sendNodeControl, waitFor } from './helpers.ts';
 
+test('派发已标记发送但接纳入账失败，重启后重新领取并完成工作', async (t) => {
+  const env = await executionFixture(t, 'dispatch-admission-restart');
+  await env.agent('runner');
+  const database = new DatabaseSync(env.database);
+  database.exec('pragma busy_timeout=5000');
+  const failure = 'injected dispatch admission failure';
+  try {
+    database.exec(`
+      create trigger reject_dispatch_admission before insert on command
+      when json_extract(new.body, '$.kind') = 'dispatch'
+      begin select raise(abort, '${failure}'); end;
+    `);
+    const thread = await env.createThread('接纳入账失败后恢复工作', '@runner 完成本轮。', env.invite('runner'));
+    const original = work(thread.posts[0]!);
+    const node = env.app;
+    await waitFor(
+      async () => (node.child.exitCode !== null || node.child.signalCode !== null ? true : undefined),
+      () => 'dispatch admission failure did not stop the service: ' + node.log(),
+      10000,
+    );
+    await node.closed;
+    assert.ok(node.child.exitCode !== null && node.child.exitCode !== 0, node.log());
+    assert.ok(node.log().includes(failure), node.log());
+    const [undelivered] = env.runs();
+    assert.equal(undelivered?.workId, original.id);
+    assert.equal(undelivered.sent, true);
+    assert.equal(undelivered.result, undefined);
+    assert.equal(env.commands().length, 0);
+    assert.equal(env.sessions().find((session) => session.id === original.sessionId)?.handle, undefined);
+
+    database.exec('drop trigger reject_dispatch_admission');
+    const restarted = await env.startApp();
+    const completed = await env.waitRun(original.id, (run) => run.state === 'completed' && !run.nodeHeld, restarted);
+    assert.notEqual(completed.id, undelivered.id);
+    assert.notEqual(completed.dispatch.commandId, undelivered.dispatch.commandId);
+    assert.equal(completed.dispatch.execution.sessionId, original.sessionId);
+    assert.equal(completed.dispatch.resume, undefined);
+    assert.deepEqual(
+      env.commands().map((command) => command.commandId),
+      [completed.dispatch.commandId],
+    );
+    const abandoned = env.runs().find((run) => run.id === undelivered.id);
+    assert.equal(abandoned?.state, 'abandoned');
+    assert.equal(abandoned.nodeHeld, false);
+    assert.equal(abandoned.threadHeld, false);
+    const detail = await env.detail(thread.thread.id);
+    assert.deepEqual(
+      detail.posts.filter((post) => post.author.kind === 'agent').map((post) => post.id),
+      [completed.finalPostId],
+    );
+  } finally {
+    database.exec('drop trigger if exists reject_dispatch_admission');
+    database.close();
+  }
+});
+
 const persistenceFailure = 'injected terminal persistence failure';
 
 for (const fault of ['checkpoint-and-result', 'result-outbox'] as const) {

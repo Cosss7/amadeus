@@ -20,7 +20,7 @@ func (a *API) attachNodeExecution(ctx context.Context, peer *executionPeer) erro
 	if err := a.projects.ValidateNodeRegistration(ctx, peer.registration); err != nil {
 		return err
 	}
-	if err := a.projects.RequeueUnsentRuns(ctx, peer.registration.NodeID); err != nil {
+	if err := a.projects.RecoverUnadmittedRuns(ctx, peer.registration.NodeID); err != nil {
 		return err
 	}
 	if err := a.projects.MarkNodeUncertain(ctx, peer.registration.NodeID); err != nil {
