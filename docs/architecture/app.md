@@ -14,7 +14,7 @@
 
 ## 数据与事务
 
-`database` 指定本机 SQLite 文件，默认位于 `.amadeus/projects.db`。服务持有一个文件锁，应用侧和 Runtime 共用一个数据库连接。连接启用外键和 busy timeout，文件库使用 WAL。新库写入 `application_id=AMDB` 和 `user_version=1`，打开时核对两个标记。 [数据库路径配置](amadeusd/configuration.md#节点配置与授权) · [旧开发库配置调整](../../README.md#本机配置与数据) · [数据库生命周期](../../services/amadeusd/internal/localdb/database.go) · [开发期数据库版本](../../.agents/notes/implemented/architecture/2026-11-23-pre-release-database-version.md)
+`database` 指定本机 SQLite 文件，默认位于 `.amadeus/projects.db`。服务持有一个文件锁，应用侧和 Runtime 共用一个数据库连接。连接启用外键和 busy timeout，文件库使用 WAL。新库写入 `application_id=AMDB` 和 `user_version=1`，打开时核对两个标记。若已有开发库仍保存旧版执行事实正文，启动会提示指定新的数据库路径。 [数据库路径配置](amadeusd/configuration.md#节点配置与授权) · [旧开发库配置调整](../../README.md#本机配置与数据) · [数据库生命周期](../../services/amadeusd/internal/localdb/database.go) · [开发期数据库版本](../../.agents/notes/implemented/architecture/2026-11-23-pre-release-database-version.md)
 
 两侧各自管理协作表和执行账本。索引用的关联字段与完整 JSON body 同事务保存。最终结果先由 Runtime 持久化，应用侧在保存发布决定、相关 Post 与 Work 的事务中清除待处理记录。 [协作表](../../services/amadeusd/internal/app/project/store.go) · [接收执行事实](app/execution.md#接收执行事实) · [执行账本](amadeusd/execution.md#持久执行与连接恢复)
 

@@ -10,7 +10,7 @@
 | Run | 同一 Work 的一次执行尝试，包含冻结的 Dispatch、输入范围、原生实例关联、已观察事实、发布决定和资源占用 |
 | Session | 参与者对应的逻辑会话，保存原生句柄、执行位置、会话可能已存在的标记和已确认的 Post 游标 |
 | WorkStop | 对原 Run 的持久停止意图、独立 Cancel 命令及其确认进展 |
-| 执行事实与消息记录 | 分别按事实身份和传输消息身份记录，用于核验重放及避免重复应用 |
+| 执行事实与消息记录 | 事实身份与内容的 SHA-256 摘要，以及传输消息身份，用于核验重放及避免重复应用 |
 
 Run 上的 `NodeHeld` 计入该节点的派发配额。数据库保证同一 Thread 最多有一个持有 `ThreadHeld` 的 Run，该占用阻止其他 Work 开工。原生执行或清理尚未确定时可同时保留两者。执行资源已释放而回复仍需修正时，可以释放节点配额并保留 Thread 占用。[记录定义](../../../services/amadeusd/internal/app/project/model.go) · [占用约束](../../../services/amadeusd/internal/app/project/store.go)
 

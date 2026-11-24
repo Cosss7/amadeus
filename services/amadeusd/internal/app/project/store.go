@@ -67,7 +67,7 @@ create table if not exists execution_run (
  node_held integer not null,thread_held integer not null,body text not null);
 create unique index if not exists execution_thread_owner on execution_run(thread_id) where thread_held=1;
 create table if not exists execution_fact (
- fact_key text primary key,node_id text not null,body text not null);
+ fact_key text primary key,node_id text not null,body_digest blob not null);
 create table if not exists execution_message (
  message_id text primary key,fact_key text not null references execution_fact(fact_key));
 create table if not exists agent_post_operation (
@@ -84,8 +84,17 @@ type Service struct {
 }
 
 func InitSchema(tx *sql.Tx) error {
-	_, err := tx.Exec(schema)
-	return err
+	if _, err := tx.Exec(schema); err != nil {
+		return err
+	}
+	var hasDigest bool
+	if err := tx.QueryRow("select exists(select 1 from pragma_table_info('execution_fact') where name='body_digest')").Scan(&hasDigest); err != nil {
+		return err
+	}
+	if !hasDigest {
+		return errors.New("execution facts use an earlier development schema; use a new database path")
+	}
+	return nil
 }
 
 func New(db *sql.DB) *Service { return &Service{db: db} }

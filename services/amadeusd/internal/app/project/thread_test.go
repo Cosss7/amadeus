@@ -10,6 +10,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/Cosss7/amadeus/services/amadeusd/internal/localdb"
 )
 
 func threadProject(t *testing.T, s *Service) Project {
@@ -356,6 +358,38 @@ func TestPreviousSchemaIsRejectedWithoutMigration(t *testing.T) {
 	var value string
 	if err := db.QueryRow("select value from previous").Scan(&value); err != nil || value != "old" {
 		t.Fatal(value, err)
+	}
+}
+
+func TestPreviousFactSchemaRequiresNewDevelopmentDatabase(t *testing.T) {
+	filename := filepath.Join(t.TempDir(), "previous.db")
+	old, err := localdb.Open(filename, func(tx *sql.Tx) error {
+		_, err := tx.Exec(`create table execution_fact(fact_key text primary key,node_id text not null,body text not null);
+insert into execution_fact values('fact','node','original body');`)
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := old.Close(); err != nil {
+		t.Fatal(err)
+	}
+	store, err := Open(filename)
+	if err == nil {
+		store.Close()
+		t.Fatal("opened a previous fact schema")
+	}
+	if !strings.Contains(err.Error(), "use a new database path") {
+		t.Fatal(err)
+	}
+	old, err = localdb.Open(filename)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer old.Close()
+	var body string
+	if err := old.DB.QueryRow("select body from execution_fact where fact_key='fact'").Scan(&body); err != nil || body != "original body" {
+		t.Fatal("previous execution fact was changed", body, err)
 	}
 }
 

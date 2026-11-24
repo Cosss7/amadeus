@@ -1,6 +1,7 @@
 package project
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"database/sql"
@@ -20,17 +21,18 @@ func storeFact(ctx context.Context, tx *sql.Tx, nodeID, messageID, key string, b
 			return false, problem("conflict", "执行消息身份冲突")
 		}
 	}
+	digest := sha256.Sum256(body)
 	var previous []byte
-	err := tx.QueryRowContext(ctx, "select body from execution_fact where fact_key=?", key).Scan(&previous)
+	err := tx.QueryRowContext(ctx, "select body_digest from execution_fact where fact_key=?", key).Scan(&previous)
 	if err != nil && err != sql.ErrNoRows {
 		return false, err
 	}
 	seen := err == nil
 	if seen {
-		if string(previous) != string(body) {
+		if !bytes.Equal(previous, digest[:]) {
 			return false, problem("conflict", "同一事实身份的内容冲突")
 		}
-	} else if _, err := tx.ExecContext(ctx, "insert into execution_fact(fact_key,node_id,body) values(?,?,?)", key, nodeID, string(body)); err != nil {
+	} else if _, err := tx.ExecContext(ctx, "insert into execution_fact(fact_key,node_id,body_digest) values(?,?,?)", key, nodeID, digest[:]); err != nil {
 		return false, err
 	}
 	if messageID != "" {
