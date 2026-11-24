@@ -1,46 +1,6 @@
-import { spawn } from 'node:child_process';
 import { mkdir, mkdtemp, realpath, rename, rm } from 'node:fs/promises';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { formatGoFailures } from './go-test-failures.mjs';
-import { offlineEnvironment } from './offline-environment.mjs';
-
-const root = fileURLToPath(new URL('..', import.meta.url));
-
-function run(command, args, { capture = false, quiet = false, env = process.env } = {}) {
-  if (!quiet) console.log(`[amadeus] ${command} ${args.join(' ')}`);
-  return new Promise((resolve, reject) => {
-    const child = spawn(command, args, {
-      cwd: root,
-      stdio: quiet ? ['ignore', 'pipe', 'pipe'] : capture ? ['ignore', 'pipe', 'inherit'] : 'inherit',
-      windowsHide: true,
-      env,
-    });
-    let output = '';
-    let stderr = '';
-    child.stdout?.setEncoding('utf8').on('data', (chunk) => {
-      output += chunk;
-    });
-    child.stderr?.setEncoding('utf8').on('data', (chunk) => {
-      stderr += chunk;
-    });
-    child.once('error', (error) => {
-      reject(new Error(`Could not start ${command}: ${error.message}`, { cause: error }));
-    });
-    child.once('close', (code, signal) => {
-      if (code === 0) resolve(output);
-      else {
-        const error = new Error(
-          `${command} ${args.join(' ')} ${signal ? `stopped by ${signal}` : `exited with ${code}`}`,
-        );
-        error.exitCode = code ?? 1;
-        error.stdout = output;
-        error.stderr = stderr;
-        reject(error);
-      }
-    });
-  });
-}
+import { root, run, runGoTests, runNodeTests } from './commands.mjs';
 
 function isInside(directory, target) {
   const relative = path.relative(directory, target);
@@ -129,28 +89,6 @@ async function build() {
   await run('go', ['build', '-o', path.join(root, '.build', 'amadeusd' + extension), './services/amadeusd']);
 }
 
-async function testGo(quiet = false) {
-  try {
-    await run('go', ['test', ...(quiet ? ['-json'] : []), './...'], {
-      quiet,
-      env: offlineEnvironment(),
-    });
-  } catch (error) {
-    if (quiet) {
-      const output = formatGoFailures(error.stdout ?? '') + (error.stderr ?? '');
-      if (output) {
-        process.stderr.write(output.endsWith('\n') ? output : output + '\n');
-        error.reported = true;
-      }
-    }
-    throw error;
-  }
-}
-
-async function testNode(_quiet, args = []) {
-  await run(process.execPath, ['--test', ...args], { env: offlineEnvironment() });
-}
-
 async function clean() {
   for (const name of ['.build', 'services/amadeusd/web']) await removeOutput(name);
 }
@@ -158,20 +96,19 @@ async function clean() {
 const tasks = new Map([
   ['build', build],
   ['build:web', buildWeb],
-  ['test:go', testGo],
-  ['test:node', testNode],
+  ['test:go', () => runGoTests()],
+  ['test:node', runNodeTests],
   ['clean', clean],
 ]);
 
 try {
   const task = tasks.get(process.argv[2]);
-  const quiet = process.argv[2] === 'test:go' && process.argv.length === 4 && process.argv[3] === '--quiet';
   const nodeTest = process.argv[2] === 'test:node';
-  if (!task || (!nodeTest && process.argv.length !== 3 && !quiet)) {
-    throw new Error(`Usage: node scripts/tasks.mjs <${[...tasks.keys()].join('|')}> [--quiet for test:go]`);
+  if (!task || (!nodeTest && process.argv.length !== 3)) {
+    throw new Error(`Usage: node scripts/tasks.mjs <${[...tasks.keys()].join('|')}>`);
   }
-  await task(quiet, nodeTest ? process.argv.slice(3) : []);
+  await task(process.argv.slice(3));
 } catch (error) {
-  if (!error.reported) console.error(`[amadeus] ${error.message}`);
+  console.error(`[amadeus] ${error.message}`);
   process.exitCode = error.exitCode ?? 1;
 }

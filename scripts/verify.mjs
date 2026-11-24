@@ -1,57 +1,32 @@
-import { spawn } from 'node:child_process';
-import { fileURLToPath } from 'node:url';
+import { run, runGoTests, runNodeTests } from './commands.mjs';
 import { offlineEnvironment } from './offline-environment.mjs';
 
-const root = fileURLToPath(new URL('..', import.meta.url));
 const args = process.argv.slice(2);
 const verbose = args.length === 1 && args[0] === '--verbose';
-
-function check(name, args) {
-  console.log(`[verify] ${name}`);
-  return new Promise((resolve) => {
-    const output = [];
-    let launchError;
-    const child = spawn(process.execPath, args, {
-      cwd: root,
-      stdio: verbose ? 'inherit' : ['ignore', 'pipe', 'pipe'],
-      windowsHide: true,
-      env: offlineEnvironment(),
-    });
-    for (const stream of [child.stdout, child.stderr]) {
-      stream?.setEncoding('utf8').on('data', (chunk) => output.push(chunk));
-    }
-    child.once('error', (error) => {
-      launchError = error;
-    });
-    child.once('close', (code, signal) => {
-      if (code === 0 && !launchError) return resolve(0);
-      console.error(`FAIL ${name}`);
-      const log = output.join('');
-      if (log) process.stderr.write(log.endsWith('\n') ? log : log + '\n');
-      if (launchError) console.error(launchError.message);
-      if (signal) console.error(`Stopped by ${signal}`);
-      if (!verbose && !log && !launchError && !signal) console.error(`Exited with ${code}`);
-      resolve(code ?? 1);
-    });
-  });
-}
 
 if (args.length && !verbose) {
   console.error('Usage: pnpm verify [--verbose]');
   process.exitCode = 2;
 } else {
+  const quiet = !verbose;
+  const options = { quiet, env: offlineEnvironment() };
+  const script = (...args) => run(process.execPath, args, options);
   const checks = [
-    ['format:check', ['scripts/format.mjs', '--check']],
-    ['docs:check', ['scripts/check-docs.mjs']],
-    ['build', ['scripts/tasks.mjs', 'build']],
-    ['typecheck', ['node_modules/typescript/bin/tsc', '-p', 'tsconfig.json']],
-    ['test:go', ['scripts/tasks.mjs', 'test:go', ...(verbose ? [] : ['--quiet'])]],
-    ['test:node', ['--test', ...(verbose ? [] : ['--test-reporter=./scripts/failure-reporter.mjs'])]],
+    ['format:check', () => script('scripts/format.mjs', '--check')],
+    ['docs:check', () => script('scripts/check-docs.mjs')],
+    ['build', () => script('scripts/tasks.mjs', 'build')],
+    ['typecheck', () => script('node_modules/typescript/bin/tsc', '-p', 'tsconfig.json')],
+    ['test:go', () => runGoTests(quiet)],
+    ['test:node', () => runNodeTests([], quiet)],
   ];
-  for (const [name, command] of checks) {
-    const code = await check(name, command);
-    if (code !== 0) {
-      process.exitCode = code;
+  for (const [name, check] of checks) {
+    console.log(`[verify] ${name}`);
+    try {
+      await check();
+    } catch (error) {
+      console.error(`FAIL ${name}
+${error.message}`);
+      process.exitCode = error.exitCode ?? 1;
       break;
     }
   }

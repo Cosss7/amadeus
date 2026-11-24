@@ -24,7 +24,7 @@ function fixture(t) {
     rmSync(root, { recursive: true, force: true });
   });
   mkdirSync(path.join(root, 'scripts'));
-  for (const name of ['tasks.mjs', 'go-test-failures.mjs', 'offline-environment.mjs']) {
+  for (const name of ['tasks.mjs', 'commands.mjs', 'go-test-failures.mjs', 'offline-environment.mjs']) {
     if (existsSync(new URL(name, import.meta.url))) {
       copyFileSync(new URL(name, import.meta.url), path.join(root, 'scripts', name));
     }

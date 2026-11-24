@@ -78,7 +78,7 @@ execution:
 | `pnpm test:browser` | 构建后以 Chrome 和 fake 引擎验证本机界面协作 | 涉及界面交互时 |
 | `pnpm test:real:dsh` | 使用显式配置运行真实 dsh 场景 | 主动按需运行 |
 
-`pnpm verify` 自动构建，默认显示步骤和结果，失败时输出诊断。可用 `pnpm verify --verbose` 查看完整日志。单独执行 Go 与 Node 回归前，先运行 `pnpm build`。Go 测试从仓库根模块发现各包，系统测试位于 `tests/integration/`。常规回归忽略终端残留的真实模型配置。可单独运行 `pnpm run docs:check` 检查文档。GitHub CI 仅保留手动运行。 [提交前检查](AGENTS.md#提交前检查)
+`pnpm verify` 自动构建，与手工 Go 和 Node 测试共用执行入口。默认显示步骤和结果，测试失败时输出相关诊断。可用 `pnpm verify --verbose` 查看完整日志。单独执行 Go 与 Node 回归前，先运行 `pnpm build`。Go 测试从仓库根模块发现各包，系统测试位于 `tests/integration/`。常规回归忽略终端残留的真实模型配置。可单独运行 `pnpm run docs:check` 检查文档。GitHub CI 仅保留手动运行。 [提交前检查](AGENTS.md#提交前检查)
 
 浏览器入口从本机启动和创建项目开始，覆盖 Thread 邀请、正式回复、原名接续、草稿、迟到响应、失败、取消和停止。脚本查找系统安装的 Chrome/Chromium，也可用 `AMADEUS_CHROME_BIN` 指定可执行文件的绝对路径。结果、日志和 320px/375px 截图保存在 `.build/browser-regression-*`，结束时停止自启进程。
 
