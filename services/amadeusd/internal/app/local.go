@@ -31,9 +31,7 @@ func newLocal(ctx context.Context, projects *project.Service) (*API, error) {
 		projects.Close()
 		return nil, err
 	}
-	a := newAPI(projects, NewHub())
-	a.local = user
-	return a, nil
+	return &API{projects: projects, local: user}, nil
 }
 
 func (a *API) Close() error { return a.projects.Close() }

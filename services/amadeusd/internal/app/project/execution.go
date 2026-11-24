@@ -62,16 +62,12 @@ func saveRunWork(ctx context.Context, tx *sql.Tx, run Run, work Work) error {
 	return saveWork(ctx, tx, work)
 }
 
-func (s *Service) ClaimNextRun(ctx context.Context, registration p.Register, onlineNodes ...string) (*Run, error) {
+func (s *Service) ClaimNextRun(ctx context.Context, registration p.Register) (*Run, error) {
 	if err := registration.Validate(); err != nil {
 		return nil, err
 	}
-	online, err := json.Marshal(append(onlineNodes, registration.NodeID))
-	if err != nil {
-		return nil, err
-	}
 	var claimed *Run
-	err = s.change(ctx, func(tx *sql.Tx) error {
+	err := s.change(ctx, func(tx *sql.Tx) error {
 		var held int
 		if err := tx.QueryRowContext(ctx, "select count(*) from execution_run where node_id=? and node_held=1", registration.NodeID).Scan(&held); err != nil {
 			return err
@@ -83,9 +79,9 @@ func (s *Service) ClaimNextRun(ctx context.Context, registration p.Register, onl
  where workspace.state='ready' and workspace.node_id=? and work.stop_id='' and (
  (work.state='queued' and not exists(select 1 from execution_run where execution_run.thread_id=work.thread_id and thread_held=1)
  and not exists(select 1 from work earlier where earlier.thread_id=work.thread_id and earlier.sequence<work.sequence and earlier.state='queued'
- and earlier.node_id in (select value from json_each(?))))
+ and earlier.node_id=work.node_id))
  or (work.state='correcting' and not exists(select 1 from execution_run where execution_run.thread_id=work.thread_id and node_held=1)))
- order by work.rowid`, registration.NodeID, string(online))
+ order by work.rowid`, registration.NodeID)
 		if err != nil {
 			return err
 		}

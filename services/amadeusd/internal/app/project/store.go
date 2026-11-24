@@ -27,8 +27,7 @@ create table if not exists registered_agent (
  id text primary key, owner_id text not null, node_id text not null references node_identity(id), name text not null, body text not null,
  unique(owner_id,name));
 create table if not exists node_identity (
- id text primary key,name text not null,owner_id text not null references local_identity(id),
- registration text);
+ id text primary key,name text not null,owner_id text not null references local_identity(id));
 create index if not exists node_owner on node_identity(owner_id);
 create table if not exists thread (
  id text primary key, project_id text not null references project(id),

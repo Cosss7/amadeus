@@ -2,7 +2,6 @@ package app
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
 	"encoding/json/jsontext"
 	jsonv2 "encoding/json/v2"
@@ -15,6 +14,8 @@ import (
 	"net/http"
 	"os"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	p "github.com/Cosss7/amadeus/packages/protocol"
@@ -24,32 +25,14 @@ import (
 const version = "0.1.0"
 
 type API struct {
-	projects *project.Service
-	hub      *Hub
-	local    project.User
+	projects    *project.Service
+	local       project.User
+	executionMu sync.Mutex
+	execution   atomic.Pointer[executionPeer]
 }
 
 const jsonBodyReadTimeout = 5 * time.Second
 const maxJSONBodyBytes = 1 << 20
-
-func newAPI(projects *project.Service, hub *Hub) *API {
-	if nodes, err := projects.NodeIdentities(context.Background()); err == nil {
-		for _, node := range nodes {
-			hub.nodes[node.ID] = &Node{ID: node.ID, Name: node.Name}
-		}
-	} else {
-		log.Printf("Restore node directory: %v", err)
-	}
-	if registrations, err := projects.Registrations(context.Background()); err == nil {
-		for _, registration := range registrations {
-			copy := registration
-			hub.nodes[copy.NodeID] = &Node{ID: copy.NodeID, Name: copy.Name, Version: copy.Version, Registration: &copy}
-		}
-	} else {
-		log.Printf("Restore node registrations: %v", err)
-	}
-	return &API{projects: projects, hub: hub}
-}
 
 func (a *API) handler(static fs.FS) http.Handler {
 	projects := a.projects
@@ -200,17 +183,30 @@ func (a *API) state(w http.ResponseWriter, r *http.Request) {
 	}{snapshot, directory.Projects, directory.Agents, engineViews(snapshot.Nodes), defaultNodeID}, nil, 200)
 }
 
+type Snapshot struct {
+	Version string     `json:"version"`
+	Now     time.Time  `json:"now"`
+	Nodes   []NodeView `json:"nodes"`
+}
+
+type NodeView struct {
+	ID      string                 `json:"id"`
+	Name    string                 `json:"name"`
+	Version string                 `json:"version"`
+	Ready   bool                   `json:"ready"`
+	Engines []p.EngineRegistration `json:"engines"`
+}
+
 func (a *API) nodeSnapshot(nodes []project.NodeIdentity) Snapshot {
-	snapshot := a.hub.Snapshot()
-	byID := make(map[string]NodeView, len(snapshot.Nodes))
-	for _, node := range snapshot.Nodes {
-		byID[node.ID] = node
-	}
-	snapshot.Nodes = make([]NodeView, 0, len(nodes))
+	peer := a.execution.Load()
+	snapshot := Snapshot{Version: version, Now: time.Now(), Nodes: make([]NodeView, 0, len(nodes))}
 	for _, node := range nodes {
-		view, connected := byID[node.ID]
-		if !connected {
-			view = NodeView{ID: node.ID, Name: node.Name, Engines: []p.EngineRegistration{}}
+		view := NodeView{ID: node.ID, Name: node.Name, Engines: []p.EngineRegistration{}}
+		if peer != nil && peer.registration.NodeID == node.ID {
+			view.Name = peer.registration.Name
+			view.Version = peer.registration.Version
+			view.Ready = true
+			view.Engines = append(view.Engines, peer.registration.Engines...)
 		}
 		snapshot.Nodes = append(snapshot.Nodes, view)
 	}

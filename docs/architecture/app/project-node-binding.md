@@ -8,8 +8,8 @@
 |---|---|
 | 项目名称与创建身份 | 协作表 `project` |
 | 项目当前目录尝试、命令、状态、实际路径和结果消息 | 协作表 `project_directory` 和 `project_directory_attempt` |
-| 本机用户、执行身份和最近一次登记的信息 | 协作表 `local_identity` 和 `node_identity` |
-| 当前执行连接、连接代次和引擎可用性 | 进程内的执行端目录 |
+| 本机用户和执行身份 | 协作表 `local_identity` 和 `node_identity` |
+| 当前执行链路和引擎探测结果 | 进程内的 Runtime 登记 |
 | 项目真实路径和目录准备记录 | 执行账本 |
 | 允许目录 | 本机配置的 `execution.roots` 和 Runtime 内存 |
 
@@ -19,7 +19,7 @@
 
 ## 连接登记与就绪
 
-启动时，`amadeusd` 在本机数据库中初始化本机用户 `local-user` 和执行身份 `local-node`。`/api/state` 在恰有一个本机执行身份时返回该 ID 为 `defaultNodeId`。进程内执行链路的第一条消息由 Runtime 发出，携带执行身份、引擎探测结果和容量。`amadeusd` 核对本机执行身份，保存登记，恢复未发和待核实的执行记录，再将该执行端标为 `ready`。`nodes[].ready` 表示当前链路已完成登记。`/api/state` 在同一读事务中取得本机项目列表、注册 Agent 和执行身份，再用一次连接快照补充执行状态和引擎可用性。各项目的目录准备状态通过目录接口报告。 [本机身份](../../../services/amadeusd/internal/app/local.go) · [执行链路](../../../services/amadeusd/internal/app/execution.go) · [消息目录](../execution-protocol.md#3-消息目录) · [Runtime 探测与登记](../amadeusd/engines.md#探测与登记) · [Agent 可用性](../agent-registration.md#注册如何进入执行)
+启动时，`amadeusd` 在本机数据库中初始化本机用户 `local-user` 和执行身份 `local-node`。Runtime 在链路首条消息中提供执行身份、引擎探测结果和容量。`amadeusd` 核对本机执行身份、恢复未发和待核实的执行记录，再让这条链路进入 `ready`。`/api/state` 在同一读事务中取得本机项目列表、注册 Agent 和执行身份，从当前链路的内存登记补充 `nodes[].ready` 和引擎可用性。恰有一个本机执行身份时返回该 ID 为 `defaultNodeId`。各项目的目录准备状态通过目录接口报告。 [本机身份](../../../services/amadeusd/internal/app/local.go) · [执行链路](../../../services/amadeusd/internal/app/execution.go) · [消息目录](../execution-protocol.md#3-消息目录) · [Runtime 探测与登记](../amadeusd/engines.md#探测与登记) · [Agent 可用性](../agent-registration.md#注册如何进入执行)
 
 CLI 通过 `/health` 确认本次启动的 Web 服务，Web 通过 `/api/state` 取得执行状态和执行身份。[CLI 启动与实例归属](../cli.md#启动与实例归属) · [Web 项目和 Agent 目录](../web.md#项目和-agent-目录)
 

@@ -135,7 +135,7 @@ async function ready(owner: Owner): Promise<void> {
       if (owner.child.exitCode !== null || owner.child.signalCode !== null) throw new Error(owner.log());
       try {
         const state = await request(owner.base, '/api/state');
-        return state.nodes.some((item: any) => item.online && item.ready) ? true : undefined;
+        return state.nodes.some((item: any) => item.ready) ? true : undefined;
       } catch {
         return undefined;
       }
@@ -257,7 +257,7 @@ test(
     await stopped(a);
     assert.deepEqual(readFileSync(a.config), configuration, 'down should leave deployment settings read-only');
     assert.equal(
-      (await request(b.base, '/api/state')).nodes.some((item: any) => item.online && item.ready),
+      (await request(b.base, '/api/state')).nodes.some((item: any) => item.ready),
       true,
     );
 

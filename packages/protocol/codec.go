@@ -14,7 +14,6 @@ type Message interface {
 }
 
 func (Register) messageType() string          { return "register" }
-func (Heartbeat) messageType() string         { return "heartbeat" }
 func (Dispatch) messageType() string          { return "dispatch" }
 func (Cancel) messageType() string            { return "cancel" }
 func (Receipt) messageType() string           { return "receipt" }
@@ -96,8 +95,6 @@ func Decode(data []byte) (Frame, error) {
 		message = &WorkspacePrepared{}
 	case "register":
 		message = &Register{}
-	case "heartbeat":
-		message = &Heartbeat{}
 	case "dispatch":
 		message = &Dispatch{}
 	case "cancel":

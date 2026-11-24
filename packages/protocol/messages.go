@@ -51,12 +51,6 @@ func (m Register) Validate() error {
 	return nil
 }
 
-type Heartbeat struct {
-	NodeID string `json:"nodeId"`
-}
-
-func (m Heartbeat) Validate() error { return required("nodeId", m.NodeID) }
-
 type Dispatch struct {
 	CommandID string            `json:"commandId"`
 	Execution Execution         `json:"execution"`

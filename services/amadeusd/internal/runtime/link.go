@@ -63,13 +63,6 @@ func (r *Runtime) RunLocal(lifetime context.Context, link p.Link) (linkErr error
 			return ctx.Err()
 		case <-r.wake:
 		case <-ticker.C:
-			heartbeat, err := p.NewFrame(newID(), p.Heartbeat{NodeID: r.config.NodeID})
-			if err != nil {
-				return err
-			}
-			if err := write(heartbeat); err != nil {
-				return err
-			}
 		}
 	}
 }

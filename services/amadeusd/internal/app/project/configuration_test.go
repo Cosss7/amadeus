@@ -52,7 +52,7 @@ func TestRegistrationsRemainIndependentAcrossProjectsNodesAndRestart(t *testing.
 		t.Fatal(locations, err)
 	}
 	registration := p.Register{NodeID: "node", Name: "Local", Version: "test", MaxConcurrent: 1, Engines: []p.EngineRegistration{{ID: "fake", Available: true, Capabilities: p.Capabilities{Interrupt: p.InterruptNone}}}}
-	if err := s.RegisterNode(ctx, registration); err != nil {
+	if err := s.ValidateNodeRegistration(ctx, registration); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.Close(); err != nil {

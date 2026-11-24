@@ -25,7 +25,6 @@ func TestMessageRoundTrips(t *testing.T) {
 	messages := []p.Message{
 		p.Register{NodeID: "node-1", Name: "laptop", Version: "dev", MaxConcurrent: 2,
 			Engines: []p.EngineRegistration{{ID: "fake", Available: true, Capabilities: p.Capabilities{Interrupt: p.InterruptNone}}, {ID: "dsh", Diagnostic: "command is not configured", Capabilities: p.Capabilities{Interrupt: p.InterruptProcess}}}},
-		p.Heartbeat{NodeID: "node-1"},
 		p.Dispatch{CommandID: "command-1", Execution: execution(), Config: p.SessionConfig{EngineID: "fake", Cwd: "/work"}, Input: "work"},
 		p.Cancel{CommandID: "cancel-1", Execution: execution(), Reason: "user requested"},
 		p.Receipt{CommandID: "command-1", Execution: execution(), Admission: p.Unknown, Failure: &p.Failure{Code: "transport_lost", Message: "acceptance is unproven"}},
@@ -84,23 +83,23 @@ func TestLanguageNeutralFlowFixture(t *testing.T) {
 }
 
 func TestDecodeRejectsMalformedOrUnsupportedFrames(t *testing.T) {
-	valid := `{"version":8,"id":"f","type":"heartbeat","payload":{"nodeId":"n"}}`
+	valid := `{"version":8,"id":"f","type":"ack","payload":{"nodeId":"n","messageId":"m"}}`
 	cases := map[string]string{
-		"future version":                `{"version":9,"id":"f","type":"heartbeat","payload":{"nodeId":"n"}}`,
-		"previous tool version":         `{"version":6,"id":"f","type":"heartbeat","payload":{"nodeId":"n"}}`,
-		"previous execution version":    `{"version":5,"id":"f","type":"heartbeat","payload":{"nodeId":"n"}}`,
-		"previous workspace version":    `{"version":4,"id":"f","type":"heartbeat","payload":{"nodeId":"n"}}`,
-		"previous registration version": `{"version":3,"id":"f","type":"heartbeat","payload":{"nodeId":"n"}}`,
-		"old version":                   `{"version":1,"id":"f","type":"heartbeat","payload":{"nodeId":"n"}}`,
-		"previous version":              `{"version":2,"id":"f","type":"heartbeat","payload":{"nodeId":"n"}}`,
-		"missing version":               `{"id":"f","type":"heartbeat","payload":{"nodeId":"n"}}`,
+		"future version":                `{"version":9,"id":"f","type":"ack","payload":{"nodeId":"n","messageId":"m"}}`,
+		"previous tool version":         `{"version":6,"id":"f","type":"ack","payload":{"nodeId":"n","messageId":"m"}}`,
+		"previous execution version":    `{"version":5,"id":"f","type":"ack","payload":{"nodeId":"n","messageId":"m"}}`,
+		"previous workspace version":    `{"version":4,"id":"f","type":"ack","payload":{"nodeId":"n","messageId":"m"}}`,
+		"previous registration version": `{"version":3,"id":"f","type":"ack","payload":{"nodeId":"n","messageId":"m"}}`,
+		"old version":                   `{"version":1,"id":"f","type":"ack","payload":{"nodeId":"n","messageId":"m"}}`,
+		"previous version":              `{"version":2,"id":"f","type":"ack","payload":{"nodeId":"n","messageId":"m"}}`,
+		"missing version":               `{"id":"f","type":"ack","payload":{"nodeId":"n","messageId":"m"}}`,
 		"business RPC":                  `{"version":8,"id":"f","type":"task.create","payload":{}}`,
-		"unknown envelope field":        `{"version":8,"id":"f","type":"heartbeat","payload":{"nodeId":"n"},"secret":true}`,
-		"unknown payload field":         `{"version":8,"id":"f","type":"heartbeat","payload":{"nodeId":"n","homeNodeId":"n"}}`,
+		"unknown envelope field":        `{"version":8,"id":"f","type":"ack","payload":{"nodeId":"n","messageId":"m"},"secret":true}`,
+		"unknown payload field":         `{"version":8,"id":"f","type":"ack","payload":{"nodeId":"n","messageId":"m","homeNodeId":"n"}}`,
 		"old agent registration":        `{"version":8,"id":"f","type":"register","payload":{"nodeId":"n","name":"node","version":"dev","maxConcurrent":1,"agents":[]}}`,
-		"null payload":                  `{"version":8,"id":"f","type":"heartbeat","payload":null}`,
-		"missing payload":               `{"version":8,"id":"f","type":"heartbeat"}`,
-		"missing identity":              `{"version":8,"type":"heartbeat","payload":{"nodeId":"n"}}`,
+		"null payload":                  `{"version":8,"id":"f","type":"ack","payload":null}`,
+		"missing payload":               `{"version":8,"id":"f","type":"ack"}`,
+		"missing identity":              `{"version":8,"type":"ack","payload":{"nodeId":"n","messageId":"m"}}`,
 		"trailing value":                valid + `{}`,
 		"array":                         `[]`,
 		"empty":                         ``,
@@ -112,11 +111,11 @@ func TestDecodeRejectsMalformedOrUnsupportedFrames(t *testing.T) {
 			}
 		})
 	}
-	var typedNil *p.Heartbeat
+	var typedNil *p.Ack
 	if _, err := p.Encode("f", typedNil); err == nil {
 		t.Fatal("accepted typed nil")
 	}
-	if _, err := p.Encode("", p.Heartbeat{NodeID: "n"}); err == nil {
+	if _, err := p.Encode("", p.Ack{NodeID: "n", MessageID: "m"}); err == nil {
 		t.Fatal("accepted empty identity")
 	}
 }

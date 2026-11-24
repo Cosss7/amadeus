@@ -382,8 +382,6 @@ func TestPendingResultIsReplayedAfterRestart(t *testing.T) {
 		for {
 			frame := read()
 			switch notice := frame.Message.(type) {
-			case *p.Heartbeat:
-				continue
 			case *p.LocalResultReady:
 				if notice.CommandID != testDispatch(config).CommandID {
 					t.Fatalf("result notice belongs to %q", notice.CommandID)

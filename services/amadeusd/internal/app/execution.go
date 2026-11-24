@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"sync"
 	"time"
 
 	p "github.com/Cosss7/amadeus/packages/protocol"
@@ -12,50 +11,12 @@ import (
 
 type executionPeer struct {
 	registration       p.Register
-	generation         uint64
 	link               p.Link
-	cancel             context.CancelFunc
-	reconcileMu        sync.Mutex
 	reconciliations    map[string]uint64
 	reconcileNext      uint64
 	reconcileApplied   uint64
 	lastReconciliation time.Time
 	stopSent           map[string]time.Time
-}
-
-func (h *Hub) attachExecution(peer *executionPeer) {
-	h.mu.Lock()
-	id := peer.registration.NodeID
-	old := h.peers[id]
-	node := h.nodes[id]
-	if node == nil {
-		node = &Node{ID: id}
-		h.nodes[id] = node
-	}
-	node.Name, node.Version, node.Online, node.LastSeenAt = peer.registration.Name, peer.registration.Version, true, h.now()
-	node.generation++
-	peer.generation = node.generation
-	registration := peer.registration
-	node.Registration = &registration
-	h.peers[id] = peer
-	h.mu.Unlock()
-	if old != nil {
-		old.cancel()
-	}
-}
-
-func (h *Hub) dropExecution(peer *executionPeer) bool {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	id := peer.registration.NodeID
-	if h.peers[id] != peer {
-		return false
-	}
-	delete(h.peers, id)
-	if node := h.nodes[id]; node != nil && node.generation == peer.generation {
-		node.Online = false
-	}
-	return true
 }
 
 // RunLocal dispatches work and accepts durable execution facts. Dispatch can
@@ -73,10 +34,7 @@ func (a *API) RunLocal(lifetime, dispatchLifetime context.Context, nodeID string
 	if !ok || registration.NodeID != nodeID {
 		return fmt.Errorf("expected registration for node %s", nodeID)
 	}
-	if err := a.projects.RegisterNode(ctx, *registration); err != nil {
-		return fmt.Errorf("%w: %v", executionPolicyError("Node registration rejected"), err)
-	}
-	peer := &executionPeer{registration: *registration, link: link, cancel: cancel}
+	peer := &executionPeer{registration: *registration, link: link}
 	if err := a.attachNodeExecution(ctx, peer); err != nil {
 		return fmt.Errorf("execution recovery: %w", err)
 	}
@@ -120,12 +78,6 @@ func (e executionPolicyError) Error() string { return string(e) }
 func (a *API) receiveExecution(ctx context.Context, peer *executionPeer, frame p.Frame) error {
 	nodeID := peer.registration.NodeID
 	switch message := frame.Message.(type) {
-	case *p.Heartbeat:
-		if message.NodeID != nodeID {
-			return executionPolicyError("Heartbeat belongs to another node")
-		}
-		a.hub.heartbeatGeneration(nodeID, peer.generation)
-		return nil
 	case *p.WorkspacePrepared:
 		if err := a.projects.AcceptWorkspaceResult(ctx, nodeID, frame.ID, *message); err != nil {
 			return fmt.Errorf("%w: %v", executionPolicyError("Workspace result does not match a persisted request"), err)
@@ -182,10 +134,7 @@ func (a *API) dispatchRequests(ctx context.Context, peer *executionPeer) error {
 	storeCtx := context.WithoutCancel(ctx)
 	sent := map[string]time.Time{}
 	for ctx.Err() == nil {
-		a.hub.mu.Lock()
-		current := a.hub.peers[peer.registration.NodeID] == peer && a.hub.nodes[peer.registration.NodeID].Online
-		a.hub.mu.Unlock()
-		if current {
+		if a.execution.Load() == peer {
 			locations, err := a.projects.PendingProjectLocations(storeCtx, peer.registration.NodeID)
 			if err != nil {
 				return err

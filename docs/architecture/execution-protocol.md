@@ -27,7 +27,6 @@ Runtime 与适配器如何使用句柄与运行时实例，见 [适配器身份�
 | 消息或事实 | 方向或位置 | 内容 |
 |---|---|---|
 | `register` | Runtime → `amadeusd` | `nodeId/name/version/maxConcurrent`，`engines[]` 的 `id/version?/capabilities/available/diagnostic?` |
-| `heartbeat` | Runtime → `amadeusd` | `nodeId`，更新当前执行端的最近活动时间 |
 | `project.prepare` | `amadeusd` → Runtime | `commandId/nodeId/projectId/projectName/directory?/remoteUrl?/useLocal?`，准备或核实项目目录 |
 | `project.prepared` | Runtime → `amadeusd` | `commandId/nodeId/projectId/state`，ready 携带 `directory` 及可选 `git`，failed 携带 `failure` |
 | `workspace.prepare` | `amadeusd` → Runtime | `commandId/nodeId/projectId/workspaceId/repository/threadId?`，在已准备的项目目录准备 Thread 工作区 |
