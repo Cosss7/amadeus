@@ -14,15 +14,17 @@ Runtime 将明确未构造的 BeforeOpen 工厂错误回传为 engine_not_opened
 
 ## 持久执行与连接恢复
 
-执行账本默认位于 `.amadeus/execution.db`，与项目数据库分别持久化。启动时核对 `application_id=AMAJ` 和 `user_version=6`。账本保存命令、待确认消息、项目目录、工作区及活动发帖操作。文件账本由 Runtime 独占加锁。 [执行账本配置](configuration.md#节点配置与授权) · [账本存储](../../../services/amadeusd/internal/runtime/journal.go)
+执行账本使用服务打开的本机 SQLite，和协作记录共用连接。Runtime 管理账本中的命令、待传记录、项目目录、工作区及活动发帖操作。 [本机数据与事务](../app.md#数据与事务) · [账本存储](../../../services/amadeusd/internal/runtime/journal.go)
 
-执行回执、事件和结果与账本同事务写入 outbox，收到持久确认后移除，命令账本继续用于去重。构造失败时也保存已知句柄和停止证明。重启补传保留原消息封装，重复命令可以用新的封装发送已保存回执。活动发帖请求由匹配的发布决定结束重传。 [消息封装](../execution-protocol.md#2-消息封装) · [执行事实的持久确认](../app/execution.md#接收执行事实) · [活动发帖的确认条件](agent-post.md#发布与重放)
+执行回执和事件与账本同事务写入 outbox，收到持久确认后移除。Runtime 将最终结果和引用原命令的待处理记录同事务保存，随后发送 `LocalResultReady`。应用侧读取原结果后，在发布事务中移除该记录。重启重发沿用待传记录的身份，重复命令可以用新的消息交接已保存回执。构造失败时也保存已知句柄和停止证明。活动发帖请求由匹配的发布决定结束重传。 [最终结果通知](../execution-protocol.md#最终结果通知) · [应用侧处理执行事实](../app/execution.md#接收执行事实) · [活动发帖的确认条件](agent-post.md#发布与重放)
 
-进程内链路在服务启动时建立，任一端异常退出都会触发服务关闭。下次启动时，Runtime 从账本补传未确认事实，并回答新链路上的对账查询。对账响应保留 `requestId`，分帧时保留原结果身份。`running` 需要本进程仍持有已开始、状态明确的实例，`queued` 需要本进程已接纳且尚处在打开会话前。服务重启后，仍无可靠结果或停止证据的未决命令保持占用并报告 `unknown`，查无记录也返回 `unknown`。若账本已有终态但缺少可靠的清理证据，且仍持有匹配实例，Runtime 会重试 `Close` 并保存新观察。`amadeusd` 根据原命令的身份和证据核实输入状态。 [重放与对账协议](../execution-protocol.md#5-重复断连与恢复规则) · [应用对账结果](../app/execution.md#断连与对账) · [Runtime 对账](../../../services/amadeusd/internal/runtime/runtime.go)
+进程内链路在服务启动时建立，任一端异常退出都会触发服务关闭。下次启动时，Runtime 补传未确认消息和待处理的结果通知，并回答新链路上的对账查询。对账响应保留 `requestId`，分条发送时保留原结果身份。`running` 需要本进程仍持有已开始、状态明确的实例，`queued` 需要本进程已接纳且尚处在打开会话前。重启后，持久的最终结果仍按原终态报告，其余无法核实的请求报告 `unknown`。 [重放与对账协议](../execution-protocol.md#5-重复断连与恢复规则) · [应用对账结果](../app/execution.md#断连与对账) · [Runtime 对账](../../../services/amadeusd/internal/runtime/runtime.go)
 
 ## 终态、停止与容量释放
 
-采集流程依次保存原生终态的 `ObservedResult` 检查点、清理证据和最终事实。保存重试时释放全局锁、重读账本并保留并发写入的可靠停止证明，已完成的 `Close` 和快照只执行一次。尚未落盘的终态在本进程对账中保持待核实。重启遇到已保存的检查点时沿用原终态和输出，并标明未完成的交付。持久停止证明决定何时释放本机容量。 [终态采集](../../../services/amadeusd/internal/runtime/terminal.go) · [工作区快照条件](workspace.md#执行与快照) · [工作结算](../app/execution.md#最终回复与工作结算)
+Runtime 先保存原生终态的 `ObservedResult` 检查点，再核实清理并保存取得的停止证据。在满足快照条件时采集工作区交付，随后提交最终 `Result` 和待处理记录。保存重试时释放全局锁，重读账本并保留并发写入的可靠停止证明，复用已经完成的 `Close` 和快照。尚在采集的终态在本进程对账中保持待核实。重启时复用已提交的 `Result`。只有检查点时，Runtime 保留原终态和输出，有已就绪的工作区则同时标明交付未确认。 [终态采集](../../../services/amadeusd/internal/runtime/terminal.go) · [账本恢复](../../../services/amadeusd/internal/runtime/journal.go) · [工作区快照条件](workspace.md#执行与快照) · [工作结算](../app/execution.md#最终回复与工作结算)
+
+有终态但清理尚无可靠证明时，Runtime 仍保留本机容量占用。对账时如果仍持有匹配实例，Runtime 会重试 `Close` 并保存新的清理观察。 [Runtime 对账](../../../services/amadeusd/internal/runtime/runtime.go)
 
 ### 执行停止
 
@@ -40,6 +42,6 @@ Runtime 独立持久保存 Cancel 命令和目标命令的取消意图，以原 
 
 ## 服务退出
 
-进程退出信号触发关闭。托管运行还接收私有控制管道中的 `stop`，管道关闭也触发退出。服务开始关闭时暂停工作派发，已经开始的 SQLite 操作继续完成。Web 优雅关闭的等待窗口为 5 秒，超时后主动关闭。随后 Runtime 停止本机活动并保存事实。 [CLI 停止与确认](../cli.md#停止与确认) · [暂停派发与确认事实](../app/execution.md#服务退出) · [服务退出实现](../../../services/amadeusd/local_daemon.go)
+进程退出信号触发关闭。托管运行还接收私有控制管道中的 `stop`，管道关闭也触发退出。服务开始关闭时暂停工作派发，已经开始的派发数据库操作可以完成。Web 优雅关闭的等待窗口为 5 秒，超时后主动关闭。随后 Runtime 停止本机活动并保存事实。 [CLI 停止与确认](../cli.md#停止与确认) · [暂停派发与处理事实](../app/execution.md#服务退出) · [服务退出实现](../../../services/amadeusd/local_daemon.go)
 
-待存终态和关闭时新取得的清理证据使用独立于活动取消的保存预算。超出预算仍无法保存时，Runtime 返回 `ErrUnpersistedFacts`，服务以非零状态退出。进入关闭流程时若两端尚在运行，服务在本机活动收尾后最多等待 3 秒确认待传事实。随后取消链路，等待两端退出，再关闭执行账本和项目数据库。仍未确认的已保存事实留待下次启动补传。强制结束时，只有已经保存的检查点和可靠证据可用于恢复。 [链路生命周期与重放](../execution-protocol.md#5-重复断连与恢复规则) · [本机退出与补传](../../../services/amadeusd/internal/runtime/runtime.go) · [事实保存预算](../../../services/amadeusd/internal/runtime/terminal.go)
+待存终态和关闭时新取得的清理证据使用独立于活动取消的保存预算。超出预算仍无法保存时，Runtime 返回 `ErrUnpersistedFacts`，服务以非零状态退出。进入关闭流程时若两端尚在运行，服务在本机活动收尾后最多等待 3 秒处理待传记录。随后取消链路，等待两端退出，再关闭共享数据库。仍待处理的记录留到下次启动。强制结束时，只有已经保存的检查点和可靠证据可用于恢复。 [链路生命周期与重放](../execution-protocol.md#5-重复断连与恢复规则) · [本机退出与补传](../../../services/amadeusd/internal/runtime/runtime.go) · [事实保存预算](../../../services/amadeusd/internal/runtime/terminal.go)

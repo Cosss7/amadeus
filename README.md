@@ -32,17 +32,16 @@ pnpm stop --addr 127.0.0.1:7802
 addr: 127.0.0.1:7801
 database: projects.db
 execution:
-  database: execution.db
   roots:
     - 'C:/code'
 ```
 
 默认只监听本机环回地址，允许使用启动目录或当前系统用户主目录下的项目。可用 `execution.roots` 配置允许范围，或用 `--work-dir DIR` 临时指定单个目录。目录授权可以重新加载，其余配置在重启后生效。启动和停止期间配置文件保持原样。引擎和工具以运行 `amadeusd` 的系统用户权限执行。 [本机配置](docs/architecture/amadeusd/configuration.md)
 
-默认 `.amadeus/projects.db` 保存项目、Agent 注册和 Thread/Post，`.amadeus/execution.db` 保存执行记录。不同实例使用各自的数据库文件。`.amadeus/instances/` 保存当前启动器的私有记录，正常退出后移除。
+默认 `.amadeus/projects.db` 保存项目、Agent 注册、Thread/Post 和执行记录。不同实例使用各自的数据库文件。从拆分数据库的版本更新时，删除配置中的 `execution.database`，并用 `database` 或 `--db` 指定新的开发库文件。`.amadeus/instances/` 保存当前启动器的私有记录，正常退出后移除。
 
 ```sh
-pnpm start --addr 127.0.0.1:7802 --db .amadeus/work.db --node-db .amadeus/work-execution.db --work-dir C:/code/my-project
+pnpm start --addr 127.0.0.1:7802 --db .amadeus/work.db --work-dir C:/code/my-project
 pnpm build     # 构建嵌入 Web 界面的 amadeusd
 pnpm demo      # 使用 .build 下的独立仓库和数据进行离线演示
 pnpm clean     # 清理构建产物

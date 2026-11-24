@@ -37,7 +37,7 @@ Post 要求有效的非空 UTF-8 正文，用户正文中的 @ 是普通文本�
 
 ## Agent 发帖
 
-活动发帖和最终回复沿用用户发帖的发布事务。派发时冻结 `tools.post.instructions` 和可调用目标，目标包含类型、稳定 ID 和名字，来自注册所有者的注册目录和当前 Thread 的参与者。[Runtime 活动发帖工具](../amadeusd/agent-post.md#活动作用域)
+用户发帖、活动发帖和最终回复共用 `publishPost` 写入 Post 和提及派生的 Work。活动发帖在发布请求的事务中保存决定，最终回复随执行结果处理。派发时冻结 `tools.post.instructions` 和可调用目标，目标包含类型、稳定 ID 和名字，来自注册所有者的注册目录和当前 Thread 的参与者。 [Post 写入逻辑](../../../services/amadeusd/internal/app/project/thread.go) · [最终回复事务](execution.md#最终回复与工作结算) · [Runtime 活动发帖工具](../amadeusd/agent-post.md#活动作用域)
 
 `AcceptPostRequest` 核对本机执行身份、已发送的原 Run、命令、完整 Execution 和已知实例，从原 Run 确定作者。已接纳的请求可以晚于原活动终态或下一项 Work 开工。活动发帖和最终回复均复核原 Work 的本机归属与调用目标，再按原 Run 解析正文中的一个实际 `@名字`。只有唯一匹配且仍具备调用资格的目标能创建新 Work，沿用原发起人。CommonMark 代码、邮箱和转义中的 @ 作为普通文本。已拒绝或未创建原生会话的执行不能登记新发布决定。[正文提及解析](../../../services/amadeusd/internal/app/project/post_body.go)
 

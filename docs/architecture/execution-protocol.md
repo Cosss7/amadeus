@@ -1,4 +1,4 @@
-# 执行协议 v8
+# 执行协议
 
 本文说明 `amadeusd` 向 Runtime 交接命令和接收执行事实时的消息、身份关联、确认和重放。发出请求和处理事实的业务规则见 [工作派发与结算](app/execution.md)，执行账本、接纳和清理见 [Runtime 执行生命周期](amadeusd/execution.md)，对引擎的调用见 [引擎适配契约](engine-adapter-contract.md)。相关入口见 [本机 HTTP 与存储](app.md) 与 [Runtime](amadeusd/README.md)。
 
@@ -12,37 +12,19 @@ Runtime 与适配器如何使用句柄与运行时实例，见 [适配器身份�
 
 ## 2. 消息封装
 
-共享实现位于 `packages/protocol`。两端经无缓冲的进程内通道收发 UTF-8 JSON 消息。发送成功表示对端已取走消息。持久接收由消息对应的确认规则决定。关闭链路会释放两端等待中的收发。 [进程内链路](../../packages/protocol/local_link.go) · [接收执行事实](app/execution.md#接收执行事实) · [执行账本与确认](amadeusd/execution.md#持久执行与连接恢复)
-
-```json
-{
-  "version": 8,
-  "id": "dispatch-1",
-  "type": "dispatch",
-  "payload": {
-    "commandId": "command-1",
-    "execution": {
-      "projectId": "project-1", "runId": "run-1",
-      "agentId": "agent-1", "nodeId": "node-1",
-      "sessionId": "session-1", "activityId": "activity-1"
-    },
-    "config": {"engineId": "fake", "cwd": "/work/amadeus"},
-    "input": "检查当前仓库并返回结果。"
-  }
-}
-```
+共享实现位于 `packages/protocol`。两端经无缓冲的进程内通道交接 `Frame`，其中包含消息 ID 和通过校验的 Go 消息。发送成功表示对端已取走消息及其可变字段。关闭链路会释放两端等待中的收发。持久接收由各消息的确认规则决定。 [进程内链路](../../packages/protocol/local_link.go) · [接收执行事实](app/execution.md#接收执行事实) · [执行账本与确认](amadeusd/execution.md#持久执行与连接恢复)
 
 `id` 标识传输封装，重发同一待传帧时保留原 ID。`commandId` 标识操作，同一命令的回执、进度和结果都关联它。重投重复命令时，已存事实可能重新封装为新消息，仍按事实身份去重。取消使用自己的命令 ID，并指向已有活动。
 
-进程内通道传递编码后的字节，大小预算由消息生产端执行。`amadeusd` 校验完整 `dispatch` 封装，超过 4 MiB 时将本次尝试记为 `input_too_large` 并保留 Thread 原有内容。Runtime 把非空对账响应拆成单项消息，每条沿用同一 `requestId` 并完整携带该项的 Result，单条编码超过 4 MiB 时返回错误。带工作区的 Result 预留对账封装空间，超出快照预算时保留原始输出并裁剪交付内容。 [派发输入与失败结算](app/execution.md#领取与派发) · [Runtime 对账](amadeusd/execution.md#持久执行与连接恢复) · [交付快照预算](amadeusd/workspace.md#执行与快照)
+大小预算由生产端按编码后的大小执行。`amadeusd` 校验完整 `dispatch` 封装，超过 4 MiB 时将本次尝试记为 `input_too_large` 并保留 Thread 原有内容。Runtime 把非空对账响应拆成单项消息，每条沿用同一 `requestId` 并完整携带该项的 Result，单条编码超过 4 MiB 时返回错误。带工作区的 Result 预留对账封装空间，超出快照预算时保留原始输出并裁剪交付内容。 [派发输入与失败结算](app/execution.md#领取与派发) · [Runtime 对账](amadeusd/execution.md#持久执行与连接恢复) · [交付快照预算](amadeusd/workspace.md#执行与快照)
 
-编解码使用 v8。解码要求封装和载荷各自为一个 JSON 对象，校验版本、消息类型、字段及消息身份。发送采用下述字段名。新增字段或消息时升级协议版本，并同步更新派发逻辑、Runtime 和持久记录中的消息定义。`options` 和交互 `answer` 允许携带未预定义结构的 JSON 值。 [编解码校验](../../packages/protocol/codec.go)
+需要保存完整待传消息时，Runtime 使用 v8 JSON 封装，读取时解码为 Go 消息。命令内容指纹和大小预算也使用这个编码。解码时校验版本、消息类型、字段及消息身份。变更持久编码时，同步更新版本及读写两侧的消息定义。`options` 和交互 `answer` 允许携带未预定义结构的 JSON 值。 [编解码校验](../../packages/protocol/codec.go)
 
 ## 3. 消息目录
 
-下表的方向标明消息在 `amadeusd` 的派发逻辑与 Runtime 之间的传递方向。每条均包含第 2 节的封装，Go 字段的 JSON 名称和校验以 `packages/protocol/messages.go`、`types.go` 为准。
+下表列出进程内消息及账本中的 `Result`。字段采用持久编码中的名称，`LocalResultReady` 使用 Go 字段。字段和校验以 `packages/protocol` 的定义为准。
 
-| type | 方向 | payload |
+| 消息或事实 | 方向或位置 | 内容 |
 |---|---|---|
 | `register` | Runtime → `amadeusd` | `nodeId/name/version/maxConcurrent`，`engines[]` 的 `id/version?/capabilities/available/diagnostic?` |
 | `heartbeat` | Runtime → `amadeusd` | `nodeId`，更新当前执行端的最近活动时间 |
@@ -56,8 +38,9 @@ Runtime 与适配器如何使用句柄与运行时实例，见 [适配器身份�
 | `respond` | `amadeusd` → Runtime | `commandId/execution/instanceId/requestId/answer`，为引擎交互回复保留的编解码格式。当前 Runtime 返回不支持 |
 | `receipt` | Runtime → `amadeusd` | `commandId/execution/admission`，可选 `instanceId/failure/stop/handle`；见第 4 节 |
 | `event` | Runtime → `amadeusd` | `execution/instanceId/commandId/seq/occurredAt/kind` 和对应载荷；见下文 |
-| `result` | Runtime → `amadeusd` | 同样的关联、序号与时间，`state`，可选 `output/failure/usage/handle/stop/delivery/sessionNotCreated` |
-| `ack` | `amadeusd` → Runtime | `nodeId/messageId`；表示已持久保存某条回传消息，不能代替引擎接受回执 |
+| `result` | 执行账本及对账响应 | 同样的关联、序号与时间，`state`，可选 `output/failure/usage/handle/stop/delivery/sessionNotCreated` |
+| `LocalResultReady` | Runtime → `amadeusd` | `CommandID`，`Frame.ID` 标识所引用的待处理记录。见 [最终结果通知](#最终结果通知) |
+| `ack` | `amadeusd` → Runtime | `nodeId/messageId`，确认已提交的执行回执、事件、项目目录或工作区准备结果及对账响应 |
 | `reconcile.request` | `amadeusd` → Runtime | `nodeId/requestId/known[]`；每项含 `execution/instanceId?/lastSeq` |
 | `reconcile.response` | Runtime → `amadeusd` | `nodeId/requestId/observations[]`；每项含上述游标、`state` 和可选 `result/handle` |
 | `agent.post.request` | Runtime → `amadeusd` | `requestId/commandId/execution/instanceId/body`，原活动作用域内已经持久接受的主动发帖操作 |
@@ -86,7 +69,7 @@ Runtime 与适配器如何使用句柄与运行时实例，见 [适配器身份�
 
 ### 交付快照
 
-`workspace{id}` 标识 Thread 在执行节点上的稳定工作区，`config.cwd` 指项目目录。`delivery{workspaceId,repository,cwd,baseRevision?,nonGit?,diff,artifacts,diagnostic?}` 的 repository 回显 `dispatch.config.cwd`，cwd 是实际工作目录。Git 工作区须提供基准提交，`nonGit: true` 时无基准提交且 diff 为空。每项 artifact 含 name、mediaType、data，其中 data 是 base64 编码的文件字节。支持 text/plain、image/png、image/jpeg，文件字节与 diff 合计最多 2 MiB。无 diagnostic 的完整快照须伴随可靠停止证据。[Runtime 快照采集](amadeusd/workspace.md#执行与快照)
+`workspace{id}` 标识 Thread 在执行节点上的稳定工作区，`config.cwd` 指项目目录。`delivery{workspaceId,repository,cwd,baseRevision?,nonGit?,diff,artifacts,diagnostic?}` 的 repository 回显 `dispatch.config.cwd`，cwd 是实际工作目录。Git 工作区须提供基准提交，`nonGit: true` 时无基准提交且 diff 为空。每项 artifact 含 name、mediaType、data，文件字节在 Go 中以 `[]byte` 表示，写入 JSON 时使用 base64。支持 text/plain、image/png、image/jpeg，文件字节与 diff 合计最多 2 MiB。无 diagnostic 的完整快照须伴随可靠停止证据。[Runtime 快照采集](amadeusd/workspace.md#执行与快照)
 
 ### 执行停止
 
@@ -111,19 +94,23 @@ Runtime 与适配器如何使用句柄与运行时实例，见 [适配器身份�
 | 引擎可能已接受但回执丢失 | 保留 unknown/待确认并对账；恢复传输不等于允许重新执行命令 |
 | 旧 activity/instance 的取消迟到 | 只查询或处理原目标，不能取消新活动或新实例 |
 | 运行中的链路任一端退出 | 服务进入关闭流程，已保存且未确认的事实保留在账本 |
-| 服务再次启动并登记本机执行端 | 重发未确认的持久事实，仍无证据的已发送执行等待核实 |
+| 服务再次启动并登记本机执行端 | 重发待确认的消息和待处理的结果通知，仍无证据的已发送执行等待核实 |
 | 取消回执或确认丢失 | 沿用原取消命令身份，补传原目标的证据 |
 | 对账没有相关记录 | 返回 unknown，不能把“没有本地记录”当作未执行证明 |
-| 对账返回终态 | 必须附可校验的原 result，关联、状态和序号与快照一致，再按正常结果路径去重落库 |
+| 对账返回终态 | 必须附可校验的原 result，关联、状态和序号与快照一致，沿用执行事实校验和去重逻辑 |
 | 恢复历史缺失、工作环境不匹配或能力不支持 | 明确拒绝；新建会话需要独立决定，不能冒充原生恢复 |
 
-服务进程拥有一对进程内链路。正常关闭时会暂时保留链路以确认已经保存的事实。重新启动时建立新链路，项目数据库与执行账本共同提供恢复依据。 [服务退出顺序](amadeusd/execution.md#服务退出) · [恢复 Work 状态](app/execution.md#断连与对账)
+正常关闭时暂时保留链路以处理已经保存的事实。重新启动时建立新链路，从共享库补传待确认的消息和待处理的结果通知。 [服务退出顺序](amadeusd/execution.md#服务退出) · [恢复 Work 状态](app/execution.md#断连与对账)
 
 对账的非终态为 `unknown/queued/running`。`running` 和包含已知序号的观察都需要标明实例。对账响应覆盖请求中的活动，并额外回报本机未确认的活动。`amadeusd` 将缺少响应的条目保留为待对账。跨进程的幂等性依赖持久的命令与事实记录。
 
 requestId 关联当前连接发出的查询轮次。接收端仅用当前连接已发出、且不早于已应用轮次的响应更新非终态。同轮分帧响应均可应用，已收到较新轮次后忽略旧轮次的动态状态。
 
 旧响应仍可补齐原生 `handle` 或回传原 Result，经相同事实事务校验、去重和保存后才 ack。句柄的原生身份和 `metadata` 不可变。快照与内嵌 Result 各自携带句柄时，两者必须完全相同。`queued` 要求当前进程仍持有该活动，且记录仍在打开会话前的 `admitted` 阶段。从重启前恢复的活动若仍无终态，以及查无记录的活动，均返回 `unknown`。 [Runtime 如何得出观察状态](amadeusd/execution.md#持久执行与连接恢复) · [更新 Work 与 Run](app/execution.md#断连与对账)
+
+### 最终结果通知
+
+Runtime 将最终 `Result` 写入命令账本，并在同一事务中写入指向该命令的待处理记录。`LocalResultReady` 通过 Go 通道携带记录 ID 和命令 ID。应用侧按记录 ID 从共享库读取原结果，核对命令和执行身份，并在保存发布决定的事务中删除待处理记录。记录删除后，重复通知直接结束。事务回滚时，原结果和待处理记录可在重启后继续使用。 [Runtime 结果记账](amadeusd/execution.md#持久执行与连接恢复) · [应用侧发布](app/execution.md#最终回复与工作结算)
 
 ### 项目目录准备
 
@@ -147,7 +134,7 @@ requestId 关联当前连接发出的查询轮次。接收端仅用当前连接�
 
 ## 6. 派发与事实确认示例
 
-[`flow.json`](../../packages/protocol/testdata/flow.json) 提供注册与两组 dispatch/result 的编解码样例。交互顺序如下。
+[`flow.json`](../../packages/protocol/testdata/flow.json) 提供 JSON 编解码样例。本机处理回执、事件和最终结果的流程如下。
 
 ```mermaid
 sequenceDiagram
@@ -159,10 +146,16 @@ sequenceDiagram
   C->>N: dispatch（稳定 commandId）
   N->>N: 持久登记命令与接纳回执
   N->>E: 创建或恢复会话，提交输入
-  E-->>N: 接受、活动开始与终态证据
-  N->>N: 持久保存执行事实与 outbox
-  N-->>C: receipt / event / result
+  E-->>N: 接受与活动开始证据
+  N->>N: 持久保存回执和事件
+  N-->>C: receipt / event
   C->>C: 校验关联、去重并持久保存
   C->>N: ack（原 messageId）
   N->>N: 删除已确认的 outbox 消息
+  E-->>N: 终态证据
+  N->>N: 保存终态检查点
+  N->>N: 核实清理并采集交付
+  N->>N: 同事务保存最终结果和待处理记录
+  N-->>C: LocalResultReady（待处理记录 ID 与命令 ID）
+  C->>C: 读取账本，同事务应用结果并删除待处理记录
 ```

@@ -10,6 +10,6 @@
 
 ## 注册如何进入执行
 
-选择注册 Agent 时，新建参与者和逻辑 Session。选择已有参与者 ID 时接续原会话。派发从注册读取引擎、模型和选项，使用该 Thread 的工作区。项目数据库中的业务记录保存注册 ID，`execution.agentId` 保存参与者 ID。 [Thread 参与者与会话](app/thread-posts.md#thread-参与者与会话) · [领取与派发](app/execution.md#领取与派发) · [Runtime 状态归属](amadeusd/README.md#状态归属) · [引擎启动配置的归属](amadeusd/configuration.md#节点配置与授权)
+选择注册 Agent 时，新建参与者和逻辑 Session。选择已有参与者 ID 时接续原会话。派发从注册读取引擎、模型和选项，使用该 Thread 的工作区。参与者和 Session 的协作记录保存注册 ID，`execution.agentId` 保存参与者 ID。 [Thread 参与者与会话](app/thread-posts.md#thread-参与者与会话) · [领取与派发](app/execution.md#领取与派发) · [Runtime 状态归属](amadeusd/README.md#状态归属) · [引擎启动配置的归属](amadeusd/configuration.md#节点配置与授权)
 
 `GET /api/engines` 返回引擎、默认注册名、当前连接的探测结果与不可用原因。`amadeusd` 用 Runtime 登记中的引擎可用性判断 queued Work 是否能被领取。创建注册只检查配置和本机归属，当前不可用的引擎也可以保存合法注册。认证和模型访问在实际执行时验证。[Runtime 探测与登记](amadeusd/engines.md#探测与登记) · [Web 项目和 Agent 目录](web.md#项目和-agent-目录)

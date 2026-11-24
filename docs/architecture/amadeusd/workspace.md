@@ -6,11 +6,11 @@
 
 收到 `project.prepare` 时，执行端先持久登记 `commandId`，再解析用户选择的绝对路径，并核对目录是否存在且落在 `execution.roots` 的范围内。同一真实目录最多绑定一个项目。如果目录本身包含 `.git`，执行端核实该目录是 Git 工作目录的根。其余目录按普通目录处理。 [本机目录授权](configuration.md#节点配置与授权)
 
-Runtime 持久保存 `project.prepared` 待传消息。成功结果提供规范路径和 Git 类型，失败结果提供原因。`amadeusd` 保存匹配结果后确认，Runtime 才清除待传消息。 [保存项目目录准备结果](../app/project-node-binding.md#项目目录准备) · [目录结果的身份与确认](../execution-protocol.md#项目目录准备) · [项目目录命令](../../../services/amadeusd/internal/runtime/project_directories.go) · [本机路径检查](../../../services/amadeusd/internal/workspace/project.go)
+Runtime 在执行账本的 `runtime_project_directory` 保存实际目录绑定，在 `project_directory_command` 保存准备命令和结果。`project.prepared` 的成功结果提供规范路径和 Git 类型，失败结果提供原因。应用侧保存匹配结果后发送 ack，Runtime 据此清除待传消息。 [应用侧项目目录状态](../app/project-node-binding.md#项目目录准备) · [目录结果的身份与确认](../execution-protocol.md#项目目录准备) · [项目目录命令](../../../services/amadeusd/internal/runtime/project_directories.go) · [本机路径检查](../../../services/amadeusd/internal/workspace/project.go)
 
 ## 资源与准备命令
 
-节点按 commandId 持久保存工作区准备命令和结果，按项目和 workspaceId 保存路径、Git 类型及准备状态。Git 工作区还保存基准提交。节点收到 `workspace.prepare` 后按账本和允许目录核对真实路径。Git 项目在 `.amadeus/worktrees/` 下以稳定标识创建 detached worktree，基于首次准备时的 HEAD。普通项目在项目工作目录下创建以 Thread ID 命名的子目录。准备独立于模型执行容量。
+Runtime 在 `workspace_command` 按 commandId 保存准备命令和结果，在 `runtime_workspace` 按项目和 workspaceId 保存路径、Git 类型及准备状态。Git 工作区还保存基准提交。节点收到 `workspace.prepare` 后按账本和允许目录核对真实路径。Git 项目在 `.amadeus/worktrees/` 下以稳定标识创建 detached worktree，基于首次准备时的 HEAD。普通项目在项目工作目录下创建以 Thread ID 命名的子目录。准备独立于模型执行容量。
 
 对同一工作区串行核实。已有工作区须匹配前次准备的实际目录，Git 还核对公共目录。目录丢失或被重定向时，Runtime 拒绝并保留文件。以新命令重试时沿用已持久预留的路径和基准提交。Runtime 把 `workspace.prepared` 结果和待传消息同事务保存，重投已完成命令时重传原结果。[工作区准备协议](../execution-protocol.md#工作区准备) · [Thread 工作区准备状态](../app/workspace.md#请求与结果) · [工作区命令](../../../services/amadeusd/internal/runtime/workspace_commands.go) · [工作区实现](../../../services/amadeusd/internal/workspace/workspace.go)
 

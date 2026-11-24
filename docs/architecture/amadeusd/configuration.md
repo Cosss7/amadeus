@@ -10,13 +10,12 @@
 addr: '127.0.0.1:7801'
 database: ./projects.db
 execution:
-  database: ./execution.db
   maxConcurrent: 2
   roots:
     - /work
 ```
 
-`addr` 必须使用回环 IP 和有效端口。`database` 与 `execution.database` 分别指定项目数据库和执行账本，使用文件时须为不同数据库。执行配置还决定允许目录、容量上限和引擎启动方式。派发命令从 Agent 注册带入引擎、模型和选项。引擎和工具以当前操作系统用户身份运行。 [Web 监听与本机身份](../app.md#http-api) · [项目数据库](../app.md#数据与事务) · [执行账本](execution.md#持久执行与连接恢复) · [Agent 注册如何进入执行](../agent-registration.md#注册如何进入执行) · [启动时的引擎配置与探测](engines.md#探测与登记)
+`addr` 必须使用回环 IP 和有效端口。`database` 指定本机 SQLite 文件，同时保存协作数据和执行账本。`execution` 决定允许目录、容量上限和引擎启动方式。派发命令从 Agent 注册带入引擎、模型和选项。引擎和工具以当前操作系统用户身份运行。 [Web 监听与本机身份](../app.md#http-api) · [本机数据库](../app.md#数据与事务) · [执行账本](execution.md#持久执行与连接恢复) · [Agent 注册如何进入执行](../agent-registration.md#注册如何进入执行) · [启动时的引擎配置与探测](engines.md#探测与登记)
 
 Runtime 按 `execution.roots` 校验真实路径。未设置允许目录时使用启动目录及可用的系统用户主目录，`--work-dir` 或 `AMADEUS_WORK_DIR` 可将其覆盖为单一目录。`amadeusd` 发送目录准备命令，Runtime 核实用户指定的目录并将绑定写入账本。接纳派发时重新验证目录绑定和引擎可用性，打开会话前再次核实工作区。 [项目目录准备请求](../app/project-node-binding.md#项目目录准备) · [项目目录核对](workspace.md#项目目录准备) · [派发中的身份与目录字段](../execution-protocol.md#1-数据边界) · [执行接纳](execution.md#接纳与提交)
 

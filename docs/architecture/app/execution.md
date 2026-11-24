@@ -18,13 +18,15 @@ Run 上的 `NodeHeld` 计入该节点的派发配额。数据库保证同一 Thr
 
 发布有效提及时，同事务创建 queued Work，并记录注册所绑定的执行身份。`amadeusd` 按 Thread 内工作序号领取。开工要求工作区就绪、引擎可用、仍有派发配额且 Thread 无其他占用。已经运行、修正或等待停止证据的 Work 按原 Run 的占用推进。引擎、模型和选项来自参与者关联的注册。[提及与 Work 创建](thread-posts.md#thread-参与者与会话) · [工作区准备状态](workspace.md#对协作与派发的影响) · [执行端就绪](project-node-binding.md#连接登记与就绪) · [注册配置如何进入执行](../agent-registration.md#注册如何进入执行)
 
-`ClaimNextRun` 同事务保存 Run、稳定 Dispatch、节点和 Thread 占用，并将 Work 标为 dispatching。冻结输入包含触发 Post、领取时自 Session 游标之后的正式 Post、实际工作目录、活动发帖说明和可调用目标的类型、ID 与名字。修正时还包含原发布错误。`amadeusd` 检查完整 Dispatch 消息的编码大小。超过 4 MiB 时以 `input_too_large` 记录失败，该次尝试不占用节点或 Thread 配额，完整背景留在项目数据库。[活动发帖投影](thread-posts.md#agent-发帖) · [消息编码预算](../execution-protocol.md#2-消息封装)
+`ClaimNextRun` 同事务保存 Run、稳定 Dispatch、节点和 Thread 占用，并将 Work 标为 dispatching。冻结输入包含触发 Post、领取时自 Session 游标之后的正式 Post、实际工作目录、活动发帖说明和可调用目标的类型、ID 与名字。修正时还包含原发布错误。`amadeusd` 检查完整 Dispatch 消息的编码大小。超过 4 MiB 时以 `input_too_large` 记录失败，该次尝试不占用节点或 Thread 配额，完整背景仍保存在 Thread 中。 [活动发帖投影](thread-posts.md#agent-发帖) · [消息编码预算](../execution-protocol.md#2-消息封装)
 
 发送前，`MarkRunDispatched` 核对仍持有节点配额且 Work 无停止意图，再持久标记已发送和 Session 可能已存在。进程在标记后的任意时刻中断，`amadeusd` 均按原命令可能已抵达节点处理。Runtime 按稳定命令身份和关联执行处理，独立核对本机授权、工作区和容量。[派发事务](../../../services/amadeusd/internal/app/project/execution.go) · [Runtime 接纳与提交](../amadeusd/execution.md#接纳与提交) · [执行消息目录](../execution-protocol.md#3-消息目录)
 
 ## 接收执行事实
 
-`AcceptExecutionFact` 核对本机执行身份、已发送的命令、完整 Execution 和实例，事务内保存事实、传输消息身份及受影响的业务状态，提交后发送 ack。事件和结果按节点、实例、序号去重，回执按内容去重。迟到的接受或开始事实可补齐原输入证据，保留已观察终态和待对账状态。清理证据按序号和证明强度更新。[消息身份](../execution-protocol.md#2-消息封装) · [执行账本和回传](../amadeusd/execution.md#持久执行与连接恢复)
+`amadeusd` 核对本机执行身份、已发送的命令、完整 Execution 和实例，并在事务内保存事实、消息身份及受影响的业务状态。提交回执和事件后，`amadeusd` 发送 ack。收到 `LocalResultReady` 时，`AcceptPendingResult` 从共享库读取 Runtime 已持久保存的最终结果，在应用结果的事务中移除该待处理记录。存储错误使该事务回滚并触发服务关闭，重启后沿用原结果和待处理记录重试。 [待处理结果](../../../services/amadeusd/internal/app/project/pending_result.go) · [结果通知契约](../execution-protocol.md#最终结果通知) · [执行账本和回传](../amadeusd/execution.md#持久执行与连接恢复) · [发布恢复验收](../../../tests/integration/fact-persistence.e2e.test.ts)
+
+事件和结果按节点、实例、序号去重，回执按内容去重。迟到的接受或开始事实可补齐原输入证据，保留已观察终态和待对账状态。清理证据按序号和证明强度更新。
 
 Session 在收到真实句柄后绑定执行位置。输入的 accepted 回执、activity.started、completed 结果或有效的 running 对账可以确认输入，把 Post 游标推进到该 Run 冻结的范围。只观察到原生会话存在，例如收到可信的活动发帖请求，不代表原输入已获确认。可能已有原生会话但缺少可恢复句柄时，继续用原名字派发会以 `session_unavailable` 失败。
 
@@ -32,7 +34,7 @@ Session 在收到真实句柄后绑定执行位置。输入的 accepted 回执�
 
 ## 最终回复与工作结算
 
-completed 的原始 output 经原 Run 的[Agent 发帖规则](thread-posts.md#agent-发帖)校验并发布。原生终态、正式 Post 或拒绝决定、提及派生的 Work 都在事实事务中保存。成功时，Run 保存 `FinalPostID`，重放复用原发布。无完整最终输出时以 `missing_final_reply` 结算失败，事件文本和工具日志各自保留。[Runtime 的终态与停止证据](../amadeusd/execution.md#终态停止与容量释放) · [结果和停止证据语义](../execution-protocol.md#4-接受终态与取消)
+completed 的原始 output 经原 Run 的[Agent 发帖规则](thread-posts.md#agent-发帖)校验并发布。应用侧在同一事务中保存 Run 上的结果和发布决定，并清除结果通知关联的待处理记录。发布成功时，同一事务还保存正式 Post 及提及派生的 Work，Run 记录 `FinalPostID`，重放复用原发布。无完整最终输出时以 `missing_final_reply` 结算失败，事件文本和工具日志各自保留。 [结果通知契约](../execution-protocol.md#最终结果通知) · [Runtime 的终态与停止证据](../amadeusd/execution.md#终态停止与容量释放)
 
 发布成功且仍缺少可靠停止证据时，Work 为 awaiting_post 并继续占用。证据落库后释放配额和 Thread 占用，Work 进入 completed，队首下一项可参与领取。引擎失败或取消会投影到 Work，资源清理待证实时继续保留占用。
 
@@ -52,7 +54,7 @@ completed 的原始 output 经原 Run 的[Agent 发帖规则](thread-posts.md#ag
 
 ## 服务退出
 
-服务退出先取消派发循环。已开始的 SQLite 操作可以完成，新一轮派发和消息发送受取消信号约束。链路仍可用时，`amadeusd` 在 Runtime 收尾期间继续接收并持久确认事实。进程等待派发和收发退出后关闭项目数据库。[派发循环](../../../services/amadeusd/internal/app/execution.go) · [Runtime 收尾](../amadeusd/execution.md#服务退出)
+服务退出先取消派发循环。已开始的派发数据库操作可以完成，新一轮派发和消息发送受取消信号约束。链路仍可用时，应用侧在 Runtime 收尾期间继续确认回执和事件并处理待发布结果。服务等待链路两端退出后关闭共享数据库。 [派发循环](../../../services/amadeusd/internal/app/execution.go) · [Runtime 收尾](../amadeusd/execution.md#服务退出)
 
 ## 断连与对账
 
