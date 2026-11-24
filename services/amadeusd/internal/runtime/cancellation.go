@@ -11,18 +11,6 @@ import (
 	"github.com/Cosss7/amadeus/services/amadeusd/internal/engine"
 )
 
-func (r *Runtime) input(ctx context.Context, input p.Input) error {
-	r.mu.Lock()
-	session := r.sessions[input.Execution.SessionID]
-	configuration := r.sessionConfigs[input.Execution.SessionID]
-	r.mu.Unlock()
-	if session == nil || session.Info().InstanceID != input.InstanceID {
-		return engine.ErrStaleActivity
-	}
-	config := configuration.Config
-	config.Cwd = configuration.Repository
-	return r.dispatch(ctx, p.Dispatch{CommandID: input.CommandID, Execution: input.Execution, Config: config, Input: input.Text, Resume: session.Info().Handle, Workspace: configuration.Workspace})
-}
 func (r *Runtime) sessionNotCreatedLocked(rec record) bool {
 	if rec.Stage != "admitted" || rec.Started || rec.Handle != nil || rec.Receipt.Handle != nil || rec.Receipt.InstanceID != "" || rec.Receipt.Admission != p.Admitted || r.sessions[rec.Execution.SessionID] != nil {
 		return false

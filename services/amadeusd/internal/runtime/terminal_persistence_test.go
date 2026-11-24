@@ -340,7 +340,8 @@ func TestTerminalFinalWriteRetryKeepsReusableTurnInstance(t *testing.T) {
 	if ended.Result.State != p.Cancelled || !ended.Result.Stop.SessionUsable || driver.closes.Load() != 0 {
 		t.Fatal("a persistence retry closed a reusable turn instance", ended, driver.closes.Load())
 	}
-	next := p.Input{CommandID: "next-input", Execution: dispatch.Execution, InstanceID: session.Info().InstanceID, Text: "Continue in the same native instance."}
+	next := dispatch
+	next.CommandID, next.Input, next.Resume = "next-input", "Continue in the same native instance.", ended.Handle
 	next.Execution.RunID, next.Execution.ActivityID = "next-run", "next-activity"
 	if err := r.Handle(context.Background(), &next); err != nil {
 		t.Fatal(err)

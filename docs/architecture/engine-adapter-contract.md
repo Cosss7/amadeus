@@ -26,7 +26,7 @@ Session 保存自己的原生句柄、当前活动、事件订阅和待答复请
 | `Resumer` | Resume。仅当实际配置支持时，使用匹配的原生句柄打开实例 |
 | `Session` | Info、Submit、Updates、Close。输入、事件与终态关联原活动和实例 |
 | `Interrupter` | Interrupt 按 activityId 处理目标，调用者先核对实际实例 |
-| `Responder` | Respond 按 requestId 回应引擎交互。当前协议执行入口的支持情况见 [消息目录](execution-protocol.md#3-消息目录) |
+| `Responder` | Respond 按 requestId 回应引擎交互，当前协作流程尚无调用入口 |
 | `ToolEnvironmentUpdater` | SetToolEnvironment 在空闲实例上替换下一活动的本机工具环境，保留旧活动身份的隔离 |
 
 `Definition`、`Probe` 和实例能力逐层收窄。注册表校验恢复入口，创建或恢复时校验实际句柄、更新流和可选中断或交互入口。恢复返回的 `nativeId` 必须与原句柄一致。返回的实例校验失败时，注册表调用 `Close` 并保留取得的清理证据。工厂既未报错也未返回实例时，注册表报告不确定。 [Go 接口](../../services/amadeusd/internal/engine/engine.go) · [驱动注册与校验](../../services/amadeusd/internal/engine/registry.go)

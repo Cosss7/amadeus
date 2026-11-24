@@ -120,24 +120,6 @@ func (m Cancel) Validate() error {
 	return m.Execution.Validate()
 }
 
-type Respond struct {
-	CommandID  string          `json:"commandId"`
-	Execution  Execution       `json:"execution"`
-	InstanceID string          `json:"instanceId"`
-	RequestID  string          `json:"requestId"`
-	Answer     json.RawMessage `json:"answer"`
-}
-
-func (m Respond) Validate() error {
-	if err := required("commandId", m.CommandID, "instanceId", m.InstanceID, "requestId", m.RequestID); err != nil {
-		return err
-	}
-	if !json.Valid(m.Answer) {
-		return fmt.Errorf("answer must be JSON")
-	}
-	return m.Execution.Validate()
-}
-
 type Receipt struct {
 	CommandID  string         `json:"commandId"`
 	Execution  Execution      `json:"execution"`

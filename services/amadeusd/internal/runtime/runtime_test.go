@@ -78,7 +78,8 @@ func TestTurnCancellationKeepsSessionAndLateCancelCannotStopNextActivity(t *test
 		t.Fatal(ended)
 	}
 	waitCommand(t, r, "cancel", func(rec record) bool { return rec.Receipt.Admission == p.Accepted })
-	next := p.Input{CommandID: "next", Execution: d.Execution, InstanceID: started.Receipt.InstanceID, Text: "new activity"}
+	next := d
+	next.CommandID, next.Input, next.Resume = "next", "new activity", started.Handle
 	next.Execution.RunID = "next-run"
 	next.Execution.ActivityID = "next-activity"
 	if err := r.Handle(context.Background(), &next); err != nil {

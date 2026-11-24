@@ -31,12 +31,6 @@ type Config struct {
 	Roots         []string                 `json:"roots"`
 	Projects      []p.ProjectAuthorization `json:"projects"`
 }
-type sessionConfiguration struct {
-	Config     p.SessionConfig
-	Repository string
-	Workspace  *p.WorkspaceRequest
-}
-
 type Runtime struct {
 	config             Config
 	registry           *engine.Registry
@@ -51,7 +45,7 @@ type Runtime struct {
 	cancel             context.CancelFunc
 	closed             bool
 	cancelTasks        map[string]bool
-	sessionConfigs     map[string]sessionConfiguration
+	sessionConfigs     map[string]p.SessionConfig
 	shutdownOnce       sync.Once
 	shutdownErr        error
 	workspaceTasks     map[string]bool
@@ -148,7 +142,7 @@ func newRuntime(config Config, registry *engine.Registry, engines []p.EngineRegi
 			active[rec.CommandID] = true
 		}
 	}
-	r := &Runtime{config: config, registry: registry, registration: registration, journal: j, sessions: map[string]engine.Session{}, active: active, wake: make(chan struct{}, 1), ctx: lifetime, cancel: cancel, cancelTasks: map[string]bool{}, sessionConfigs: map[string]sessionConfiguration{}, workspaceTasks: map[string]bool{}, workspaceLocks: map[string]*sync.Mutex{}}
+	r := &Runtime{config: config, registry: registry, registration: registration, journal: j, sessions: map[string]engine.Session{}, active: active, wake: make(chan struct{}, 1), ctx: lifetime, cancel: cancel, cancelTasks: map[string]bool{}, sessionConfigs: map[string]p.SessionConfig{}, workspaceTasks: map[string]bool{}, workspaceLocks: map[string]*sync.Mutex{}}
 	r.factContext, r.stopFacts, r.factDrain, r.terminals = factContext, stopFacts, factDrainTimeout, map[string]*terminalProgress{}
 	if err := r.startPostGateway(); err != nil {
 		cancel()
@@ -177,8 +171,6 @@ func (r *Runtime) Handle(ctx context.Context, message p.Message) error {
 		return r.dispatch(ctx, *m)
 	case *p.Cancel:
 		return r.cancelCommand(*m)
-	case *p.Input:
-		return r.input(ctx, *m)
 	case *p.Ack:
 		if m.NodeID != r.config.NodeID {
 			return fmt.Errorf("ack belongs to another node")
@@ -388,7 +380,6 @@ func (r *Runtime) execute(ctx context.Context, d p.Dispatch) {
 	cached := r.sessions[d.Execution.SessionID]
 	cachedConfig := r.sessionConfigs[d.Execution.SessionID]
 	r.mu.Unlock()
-	repository := d.Config.Cwd
 	if d.Workspace != nil {
 		prepared, err := r.prepareWorkspace(ctx, d)
 		if err != nil {
@@ -406,7 +397,7 @@ func (r *Runtime) execute(ctx context.Context, d p.Dispatch) {
 	options.ToolEnvironment = environment
 	var session engine.Session
 	reused := false
-	if d.Workspace == nil && d.Resume != nil && cached != nil && cached.Info().Handle != nil && cached.Info().Handle.NativeID == d.Resume.NativeID && reflect.DeepEqual(cachedConfig.Config, d.Config) {
+	if d.Workspace == nil && d.Resume != nil && cached != nil && cached.Info().Handle != nil && cached.Info().Handle.NativeID == d.Resume.NativeID && reflect.DeepEqual(cachedConfig, d.Config) {
 		if updater, ok := cached.(engine.ToolEnvironmentUpdater); ok {
 			if err := updater.SetToolEnvironment(environment); err != nil {
 				r.refuse(d.CommandID, "tool_environment", engine.BeforeOpen(err))
@@ -454,7 +445,7 @@ func (r *Runtime) execute(ctx context.Context, d p.Dispatch) {
 		return
 	}
 	r.sessions[d.Execution.SessionID] = session
-	r.sessionConfigs[d.Execution.SessionID] = sessionConfiguration{Config: d.Config, Repository: repository, Workspace: d.Workspace}
+	r.sessionConfigs[d.Execution.SessionID] = d.Config
 	rec, _, err := r.journal.get(d.CommandID)
 	if err == nil {
 		rec.Receipt.InstanceID = session.Info().InstanceID

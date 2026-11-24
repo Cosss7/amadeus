@@ -18,7 +18,7 @@ Runtime 与适配器如何使用句柄与运行时实例，见 [适配器身份�
 
 大小预算由生产端按编码后的大小执行。`amadeusd` 校验完整 `dispatch` 封装，超过 4 MiB 时将本次尝试记为 `input_too_large` 并保留 Thread 原有内容。Runtime 把非空对账响应拆成单项消息，每条沿用同一 `requestId` 并完整携带该项的 Result，单条编码超过 4 MiB 时返回错误。带工作区的 Result 预留对账封装空间，超出快照预算时保留原始输出并裁剪交付内容。 [派发输入与失败结算](app/execution.md#领取与派发) · [Runtime 对账](amadeusd/execution.md#持久执行与连接恢复) · [交付快照预算](amadeusd/workspace.md#执行与快照)
 
-需要保存完整待传消息时，Runtime 使用 v8 JSON 封装，读取时解码为 Go 消息。命令内容指纹和大小预算也使用这个编码。解码时校验版本、消息类型、字段及消息身份。变更持久编码时，同步更新版本及读写两侧的消息定义。`options` 和交互 `answer` 允许携带未预定义结构的 JSON 值。 [编解码校验](../../packages/protocol/codec.go)
+需要保存完整待传消息时，Runtime 使用 v8 JSON 封装，读取时解码为 Go 消息。命令内容指纹和大小预算也使用这个编码。解码时校验版本、消息类型、字段及消息身份。变更持久编码时，同步更新版本及读写两侧的消息定义。`options` 允许携带未预定义结构的 JSON 值。 [编解码校验](../../packages/protocol/codec.go)
 
 ## 3. 消息目录
 
@@ -33,9 +33,7 @@ Runtime 与适配器如何使用句柄与运行时实例，见 [适配器身份�
 | `workspace.prepare` | `amadeusd` → Runtime | `commandId/nodeId/projectId/workspaceId/repository/threadId?`，在已准备的项目目录准备 Thread 工作区 |
 | `workspace.prepared` | Runtime → `amadeusd` | `commandId/nodeId/projectId/workspaceId/repository/state`，ready 携带 `cwd` 和 `baseRevision` 或 `nonGit`，failed 携带 `failure` |
 | `dispatch` | `amadeusd` → Runtime | `commandId/execution/config/input`，可选 `resume`、`workspace{id}`；config 包含 `engineId/cwd` 和可选 `model/systemPrompt/options`，由 Runtime 校验本机授权 |
-| `input` | `amadeusd` → Runtime | `commandId/execution/instanceId/text`，Runtime 可对现存实例提交下一活动。当前 Thread 调度使用 `dispatch`。实例核对和复用见 [接纳与提交](amadeusd/execution.md#接纳与提交) |
 | `cancel` | `amadeusd` → Runtime | `commandId/execution/reason`，可选 `instanceId`；已知实例必须指定，尚未启动时可按已登记的活动撤销 |
-| `respond` | `amadeusd` → Runtime | `commandId/execution/instanceId/requestId/answer`，为引擎交互回复保留的编解码格式。当前 Runtime 返回不支持 |
 | `receipt` | Runtime → `amadeusd` | `commandId/execution/admission`，可选 `instanceId/failure/stop/handle`；见第 4 节 |
 | `event` | Runtime → `amadeusd` | `execution/instanceId/commandId/seq/occurredAt/kind` 和对应载荷；见下文 |
 | `result` | 执行账本及对账响应 | 同样的关联、序号与时间，`state`，可选 `output/failure/usage/handle/stop/delivery/sessionNotCreated` |

@@ -6,7 +6,7 @@
 
 Runtime 以 `commandId` 和命令内容去重。新命令经本机授权、剩余容量及工作区和会话占用检查后，将接纳决定和回执写入账本。接纳后记录本机占用，再核实工作区、准备活动工具环境、创建或恢复引擎实例。已知的原生句柄随实例身份在提交前保存，首次提交后获得的句柄由适配器随执行事实提供。Runtime 将派发时冻结的输入原样交给 `Submit`。 [领取与派发](../app/execution.md#领取与派发) · [节点配置与授权](configuration.md#节点配置与授权) · [实际执行目录](workspace.md#执行与快照) · [活动发帖的工具环境](agent-post.md#活动作用域) · [接纳与提交实现](../../../services/amadeusd/internal/runtime/runtime.go)
 
-正常派发和修正均使用 Dispatch。Runtime 收到协议的 Input 时，先核对目标 instanceId 对应当前逻辑 Session 的本机实例，再把输入与该实例的配置、原仓库、工作区和已知句柄组合成 Dispatch，沿正常接纳路径处理。是否复用原实例由实际配置和适配器能力决定。[执行消息目录](../execution-protocol.md#3-消息目录) · [Input 入口](../../../services/amadeusd/internal/runtime/cancellation.go)
+正常派发和修正均使用 Dispatch，接续活动同时携带原生会话句柄。Runtime 根据实际配置和适配器能力决定是否复用原实例。 [执行消息目录](../execution-protocol.md#3-消息目录) · [引擎接纳契约](../engine-adapter-contract.md#3-身份与持久句柄)
 
 首次无 Resume 的派发逐条核对同一逻辑 Session 的历史。来源及阶段明确证明尚未构造、没有开始、实例、句柄或结果且原派发也无 Resume 的拒绝，可以在故障修复后重试首次启动。一般工厂失败、Unknown 或较早已有真实历史仍要求恢复或核实。会话工厂、实例和原生历史的职责见 [引擎适配契约](../engine-adapter-contract.md#3-身份与持久句柄)。
 

@@ -225,7 +225,8 @@ func TestCachedActivityReceivesNewToolScopeWithoutRevivingOldScope(t *testing.T)
 	}
 	waitRecord(t, r, func(rec record) bool { return rec.Result != nil })
 	waitCommand(t, r, "cancel", func(rec record) bool { return rec.Receipt.Admission == p.Accepted })
-	next := p.Input{CommandID: "next", Execution: d.Execution, InstanceID: started.Receipt.InstanceID, Text: "next activity"}
+	next := d
+	next.CommandID, next.Input, next.Resume = "next", "next activity", started.Handle
 	next.Execution.RunID = "next-run"
 	next.Execution.ActivityID = "next-activity"
 	if err := r.Handle(ctx, &next); err != nil {
@@ -252,7 +253,7 @@ func TestCachedActivityReceivesNewToolScopeWithoutRevivingOldScope(t *testing.T)
 	replies := make(chan toolReply, 1)
 	go func() { replies <- toolCall(ctx, newFile, "new-operation", "current actor") }()
 	operation := waitPostOperation(t, r)
-	if operation.Request.Execution != next.Execution || operation.Request.InstanceID != next.InstanceID {
+	if operation.Request.Execution != next.Execution || operation.Request.InstanceID != current.Receipt.InstanceID {
 		t.Fatal("current tool identity is stale", operation)
 	}
 	decision := postDecision(operation.Request)
@@ -312,7 +313,8 @@ func TestUnrefreshableNonresumableCacheIsPreservedWhenNewToolIdentityCannotBeIns
 		t.Fatal(err)
 	}
 	waitCommand(t, r, "cancel", func(rec record) bool { return rec.Receipt.Admission == p.Accepted })
-	next := p.Input{CommandID: "next", Execution: d.Execution, InstanceID: started.Receipt.InstanceID, Text: "next activity"}
+	next := d
+	next.CommandID, next.Input, next.Resume = "next", "next activity", started.Handle
 	next.Execution.RunID = "next-run"
 	next.Execution.ActivityID = "next-activity"
 	if err := r.Handle(ctx, &next); err != nil {
