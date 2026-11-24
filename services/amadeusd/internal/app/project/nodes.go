@@ -48,14 +48,3 @@ func nodeIdentities(ctx context.Context, q queryer, query string, args ...any) (
 	}
 	return values, rows.Err()
 }
-
-func (s *Service) onlyOwnedNode(ctx context.Context) (string, error) {
-	nodes, err := s.OwnedNodeIdentities(ctx)
-	if err != nil {
-		return "", err
-	}
-	if len(nodes) == 1 {
-		return nodes[0].ID, nil
-	}
-	return "", nil
-}

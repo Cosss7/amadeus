@@ -19,7 +19,7 @@ func participantTarget(id string) *project.MentionInput {
 func TestThreadAPITransactionsAndReadOnlyAuthors(t *testing.T) {
 	store, server, user := testAPI(t)
 	ctx := project.WithUser(context.Background(), user)
-	p, err := store.CreateProject(ctx, project.ProjectInput{Name: "A"})
+	p, err := store.CreateProject(ctx, project.ProjectInput{Name: "A", NodeID: LocalNodeID, Path: "/repo"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -71,7 +71,7 @@ func TestMentionAPIKeepsParticipantBindingsAndCannotForgeAgentAuthors(t *testing
 	if err != nil {
 		t.Fatal(err)
 	}
-	p, err := store.CreateProject(ctx, project.ProjectInput{Name: "A"})
+	p, err := store.CreateProject(ctx, project.ProjectInput{Name: "A", NodeID: LocalNodeID, Path: "/repo"})
 	if err != nil {
 		t.Fatal(err)
 	}

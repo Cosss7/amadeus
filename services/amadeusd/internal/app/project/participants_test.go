@@ -12,11 +12,11 @@ import (
 
 func registerThreadAgent(t *testing.T, s *projectFixture, name, model string) RegisteredAgent {
 	t.Helper()
-	nodeID, err := s.onlyOwnedNode(testUserContext())
-	if err != nil {
-		t.Fatal(err)
+	nodes, err := s.OwnedNodeIdentities(testUserContext())
+	if err != nil || len(nodes) != 1 {
+		t.Fatal(nodes, err)
 	}
-	agent, err := s.CreateAgent(testUserContext(), AgentInput{NodeID: nodeID, Name: name, EngineID: "dsh", Model: model})
+	agent, err := s.CreateAgent(testUserContext(), AgentInput{NodeID: nodes[0].ID, Name: name, EngineID: "dsh", Model: model})
 	if err != nil {
 		t.Fatal(err)
 	}

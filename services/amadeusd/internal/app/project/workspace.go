@@ -21,26 +21,19 @@ func ensureWorkspace(ctx context.Context, tx *sql.Tx, threadID, nodeID string) e
 	if exists {
 		return nil
 	}
-	project, err := one[Project](ctx, tx, "select project.body from project join thread on thread.project_id=project.id where thread.id=?", threadID)
+	var projectID, locationCommandID string
+	err := tx.QueryRowContext(ctx, `select thread.project_id, location.command_id
+ from thread join project_directory location on location.project_id=thread.project_id
+ where thread.id=? and location.node_id=?`, threadID, nodeID).Scan(&projectID, &locationCommandID)
+	if err == sql.ErrNoRows {
+		return problem("conflict", "请先为项目设置本机目录")
+	}
 	if err != nil {
 		return err
 	}
-	locations, err := many[ProjectLocation](ctx, tx, currentProjectLocation+" where location.project_id=? and location.node_id=?", project.ID, nodeID)
-	if err != nil {
-		return err
-	}
-	var location ProjectLocation
-	if len(locations) == 0 {
-		location, err = queueProjectLocation(ctx, tx, project, nodeID, ProjectLocationInput{})
-		if err != nil {
-			return err
-		}
-	} else {
-		location = locations[0]
-	}
-	workspace := Workspace{ID: id("workspace"), ThreadID: threadID, ProjectID: project.ID, NodeID: nodeID, CommandID: id("prepare"), State: "queued", CreatedAt: now()}
+	workspace := Workspace{ID: id("workspace"), ThreadID: threadID, ProjectID: projectID, NodeID: nodeID, CommandID: id("prepare"), State: "queued", CreatedAt: now()}
 	workspace.UpdatedAt = workspace.CreatedAt
-	if err := save(ctx, tx, "insert into workspace(id,thread_id,node_id,location_command_id,command_id,state,body) values(?,?,?,?,?,?,?)", workspace, workspace.ID, workspace.ThreadID, workspace.NodeID, location.CommandID, workspace.CommandID, workspace.State); err != nil {
+	if err := save(ctx, tx, "insert into workspace(id,thread_id,node_id,location_command_id,command_id,state,body) values(?,?,?,?,?,?,?)", workspace, workspace.ID, workspace.ThreadID, workspace.NodeID, locationCommandID, workspace.CommandID, workspace.State); err != nil {
 		return err
 	}
 	return addWorkspaceAttempt(ctx, tx, workspace)

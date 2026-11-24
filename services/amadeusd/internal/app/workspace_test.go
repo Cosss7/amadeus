@@ -56,7 +56,7 @@ func TestWorkspaceConnectionPersistsResultsBeforeAcknowledgement(t *testing.T) {
 	store, user := api.projects, api.local
 	ctx, cancel := context.WithTimeout(project.WithUser(context.Background(), user), 8*time.Second)
 	defer cancel()
-	created, err := store.CreateProject(ctx, project.ProjectInput{Name: "A"})
+	created, err := store.CreateProject(ctx, project.ProjectInput{Name: "A", NodeID: LocalNodeID, Path: "/repo"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -70,7 +70,7 @@ func TestWorkspaceConnectionPersistsResultsBeforeAcknowledgement(t *testing.T) {
 	registration := p.Register{NodeID: LocalNodeID, Name: "Local", Version: "test", MaxConcurrent: 1, Engines: []p.EngineRegistration{}}
 	wire := connectExecution(t, ctx, api, db, registration)
 	location, ok := wire.readFrame().Message.(*p.PrepareProject)
-	if !ok || location.NodeID != LocalNodeID || location.ProjectID != created.ID {
+	if !ok || location.NodeID != LocalNodeID || location.ProjectID != created.ID || location.Directory != "/repo" {
 		t.Fatal("did not receive the project directory preparation", location)
 	}
 	wire.send("project-prepared", p.ProjectPrepared{CommandID: location.CommandID, NodeID: location.NodeID, ProjectID: location.ProjectID, State: "ready", Directory: "/repo", Git: true})

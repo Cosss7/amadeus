@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"regexp"
 	"strings"
 
 	p "github.com/Cosss7/amadeus/packages/protocol"
@@ -12,15 +13,17 @@ import (
 const currentProjectLocation = `select attempt.body from project_directory location
  join project_directory_attempt attempt on attempt.command_id=location.command_id`
 
-func normalizeLocation(input ProjectLocationInput) (ProjectLocationInput, error) {
-	input.Path = strings.TrimSpace(input.Path)
-	if input.UseExistingRepository && input.Path == "" {
-		return input, problem("invalid_argument", "复用已有仓库时必须填写本地路径")
+var drivePath = regexp.MustCompile(`^[A-Za-z]:[/\\]`)
+
+func normalizeProjectPath(path string) (string, error) {
+	path = strings.TrimSpace(path)
+	if path == "" {
+		return "", problem("invalid_argument", "请选择已有的本地项目目录")
 	}
-	if input.Path != "" && !(strings.HasPrefix(input.Path, "/") || drivePath.MatchString(input.Path) || strings.HasPrefix(input.Path, `\\`)) {
-		return input, problem("invalid_argument", "请填写执行节点上的绝对路径")
+	if !(strings.HasPrefix(path, "/") || drivePath.MatchString(path) || strings.HasPrefix(path, `\\`)) {
+		return "", problem("invalid_argument", "请填写执行节点上的绝对路径")
 	}
-	return input, nil
+	return path, nil
 }
 
 func requireOwnedNode(ctx context.Context, q queryer, userID, nodeID string) error {
@@ -45,30 +48,29 @@ func (s *Service) ProjectLocation(ctx context.Context, projectID, nodeID string)
  where location.project_id=? and location.node_id=? and project.creator_id=?`, projectID, nodeID, user.ID)
 }
 
-func (s *Service) SetProjectLocation(ctx context.Context, projectID, nodeID string, input ProjectLocationInput) (ProjectLocation, error) {
-	input, err := normalizeLocation(input)
+func (s *Service) SetProjectLocation(ctx context.Context, projectID, nodeID, path string) (ProjectLocation, error) {
+	path, err := normalizeProjectPath(path)
 	if err != nil {
 		return ProjectLocation{}, err
 	}
-	return s.changeProjectLocation(ctx, projectID, nodeID, input, "")
+	return s.changeProjectLocation(ctx, projectID, nodeID, path, "")
 }
 
 func (s *Service) RetryProjectLocation(ctx context.Context, projectID, nodeID, commandID string) (ProjectLocation, error) {
 	if strings.TrimSpace(commandID) == "" {
 		return ProjectLocation{}, problem("invalid_argument", "重试必须指定当前准备请求")
 	}
-	return s.changeProjectLocation(ctx, projectID, nodeID, ProjectLocationInput{}, commandID)
+	return s.changeProjectLocation(ctx, projectID, nodeID, "", commandID)
 }
 
-func (s *Service) changeProjectLocation(ctx context.Context, projectID, nodeID string, input ProjectLocationInput, retryID string) (ProjectLocation, error) {
+func (s *Service) changeProjectLocation(ctx context.Context, projectID, nodeID, path, retryID string) (ProjectLocation, error) {
 	var location ProjectLocation
 	user, err := requestUser(ctx)
 	if err != nil {
 		return location, err
 	}
 	err = s.change(ctx, func(tx *sql.Tx) error {
-		project, err := ownedProject(ctx, tx, projectID, user.ID)
-		if err != nil {
+		if _, err := ownedProject(ctx, tx, projectID, user.ID); err != nil {
 			return err
 		}
 		if err := requireOwnedNode(ctx, tx, user.ID, nodeID); err != nil {
@@ -92,11 +94,14 @@ func (s *Service) changeProjectLocation(ctx context.Context, projectID, nodeID s
 			if location.CommandID != retryID || location.State != "failed" {
 				return nil
 			}
-			input = location.ProjectLocationInput
-		} else if location.CommandID != "" && location.ProjectLocationInput == input {
+			path, err = normalizeProjectPath(location.Path)
+			if err != nil {
+				return err
+			}
+		} else if location.CommandID != "" && location.Path == path {
 			return nil
 		}
-		location, err = queueProjectLocation(ctx, tx, project, nodeID, input)
+		location, err = queueProjectLocation(ctx, tx, projectID, nodeID, path)
 		if err != nil {
 			return err
 		}
@@ -107,22 +112,19 @@ func (s *Service) changeProjectLocation(ctx context.Context, projectID, nodeID s
 	return location, err
 }
 
-func queueProjectLocation(ctx context.Context, tx *sql.Tx, project Project, nodeID string, input ProjectLocationInput) (ProjectLocation, error) {
-	location := ProjectLocation{ProjectID: project.ID, NodeID: nodeID, ProjectLocationInput: input, CommandID: id("directory"), State: "queued"}
-	request := p.PrepareProject{
-		CommandID: location.CommandID, NodeID: nodeID, ProjectID: project.ID, ProjectName: project.Name,
-		Directory: input.Path, RemoteURL: project.RemoteRepository, UseLocal: input.UseExistingRepository,
-	}
+func queueProjectLocation(ctx context.Context, tx *sql.Tx, projectID, nodeID, path string) (ProjectLocation, error) {
+	location := ProjectLocation{ProjectID: projectID, NodeID: nodeID, Path: path, CommandID: id("directory"), State: "queued"}
+	request := p.PrepareProject{CommandID: location.CommandID, NodeID: nodeID, ProjectID: projectID, Directory: path}
 	body, err := json.Marshal(request)
 	if err != nil {
 		return location, err
 	}
 	if err := save(ctx, tx, "insert into project_directory_attempt(command_id,project_id,node_id,state,request,body) values(?,?,?,?,?,?)",
-		location, location.CommandID, project.ID, nodeID, location.State, string(body)); err != nil {
+		location, location.CommandID, projectID, nodeID, location.State, string(body)); err != nil {
 		return location, err
 	}
 	_, err = tx.ExecContext(ctx, `insert into project_directory(project_id,node_id,command_id) values(?,?,?)
- on conflict(project_id,node_id) do update set command_id=excluded.command_id`, project.ID, nodeID, location.CommandID)
+ on conflict(project_id,node_id) do update set command_id=excluded.command_id`, projectID, nodeID, location.CommandID)
 	return location, err
 }
 

@@ -3,23 +3,14 @@ package protocol
 import "fmt"
 
 type PrepareProject struct {
-	CommandID   string `json:"commandId"`
-	NodeID      string `json:"nodeId"`
-	ProjectID   string `json:"projectId"`
-	ProjectName string `json:"projectName"`
-	Directory   string `json:"directory,omitempty"`
-	RemoteURL   string `json:"remoteUrl,omitempty"`
-	UseLocal    bool   `json:"useLocal,omitempty"`
+	CommandID string `json:"commandId"`
+	NodeID    string `json:"nodeId"`
+	ProjectID string `json:"projectId"`
+	Directory string `json:"directory"`
 }
 
 func (m PrepareProject) Validate() error {
-	if err := required("commandId", m.CommandID, "nodeId", m.NodeID, "projectId", m.ProjectID, "projectName", m.ProjectName); err != nil {
-		return err
-	}
-	if m.UseLocal {
-		return required("directory", m.Directory)
-	}
-	return nil
+	return required("commandId", m.CommandID, "nodeId", m.NodeID, "projectId", m.ProjectID, "directory", m.Directory)
 }
 
 type ProjectPrepared struct {

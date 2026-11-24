@@ -18,7 +18,7 @@ func TestStopReceiptNeedsProofAndSurvivesLostAckWithoutInventingResult(t *testin
 	if err != nil {
 		t.Fatal(err)
 	}
-	configured, err := store.CreateProject(ctx, project.ProjectInput{Name: "A"})
+	configured, err := store.CreateProject(ctx, project.ProjectInput{Name: "A", NodeID: LocalNodeID, Path: "/repo"})
 	if err != nil {
 		t.Fatal(err)
 	}

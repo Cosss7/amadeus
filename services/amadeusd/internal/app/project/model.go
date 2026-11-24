@@ -7,11 +7,10 @@ import (
 )
 
 type Project struct {
-	ID               string `json:"id"`
-	Name             string `json:"name"`
-	CreatorID        string `json:"creatorId"`
-	RemoteRepository string `json:"remoteRepository,omitempty"`
-	CreatedAt        string `json:"createdAt"`
+	ID        string `json:"id"`
+	Name      string `json:"name"`
+	CreatorID string `json:"creatorId"`
+	CreatedAt string `json:"createdAt"`
 }
 
 type RegisteredAgent struct {
@@ -34,25 +33,13 @@ type AgentInput struct {
 }
 
 type ProjectInput struct {
-	Name             string                 `json:"name"`
-	RemoteRepository string                 `json:"remoteRepository,omitempty"`
-	Location         *CreateProjectLocation `json:"location,omitempty"`
-}
-
-type ProjectLocationInput struct {
-	Path                  string `json:"path,omitempty"`
-	UseExistingRepository bool   `json:"useExistingRepository,omitempty"`
-}
-
-type CreateProjectLocation struct {
-	NodeID string `json:"nodeId"`
-	ProjectLocationInput
+	Name, NodeID, Path string
 }
 
 type ProjectLocation struct {
-	ProjectID string `json:"projectId"`
-	NodeID    string `json:"nodeId"`
-	ProjectLocationInput
+	ProjectID    string     `json:"projectId"`
+	NodeID       string     `json:"nodeId"`
+	Path         string     `json:"path"`
 	CommandID    string     `json:"commandId"`
 	State        string     `json:"state"`
 	ResolvedPath string     `json:"resolvedPath,omitempty"`

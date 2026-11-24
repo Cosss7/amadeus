@@ -4,14 +4,12 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
-	"net/url"
 	"regexp"
 	"strings"
 	"unicode/utf8"
 )
 
 var agentName = regexp.MustCompile(`^[\p{L}\p{N}_-]+$`)
-var drivePath = regexp.MustCompile(`^[A-Za-z]:[/\\]`)
 
 func (s *Service) CreateAgent(ctx context.Context, input AgentInput) (RegisteredAgent, error) {
 	user, err := requestUser(ctx)
@@ -80,54 +78,27 @@ func (s *Service) CreateProject(ctx context.Context, input ProjectInput) (Projec
 	if err != nil {
 		return Project{}, err
 	}
-	p := Project{
-		ID: id("project"), Name: strings.TrimSpace(input.Name), CreatorID: user.ID,
-		RemoteRepository: strings.TrimSpace(input.RemoteRepository), CreatedAt: now(),
-	}
+	p := Project{ID: id("project"), Name: strings.TrimSpace(input.Name), CreatorID: user.ID, CreatedAt: now()}
 	if p.Name == "" {
 		return p, problem("invalid_argument", "项目名称不能为空")
 	}
-	if strings.Contains(p.RemoteRepository, "://") {
-		remote, err := url.Parse(p.RemoteRepository)
-		if err != nil {
-			return p, problem("invalid_argument", "远程仓库地址格式无效")
-		}
-		if remote.User != nil {
-			_, hasPassword := remote.User.Password()
-			if hasPassword || remote.Scheme != "ssh" {
-				return p, problem("invalid_argument", "请在执行节点配置远程仓库凭据")
-			}
-		}
+	path, err := normalizeProjectPath(input.Path)
+	if err != nil {
+		return p, err
 	}
-	var nodeID string
-	var location ProjectLocationInput
-	if input.Location != nil {
-		nodeID = strings.TrimSpace(input.Location.NodeID)
-		location, err = normalizeLocation(input.Location.ProjectLocationInput)
-		if err != nil {
-			return p, err
-		}
-		if nodeID == "" {
-			return p, problem("invalid_argument", "请选择自己的执行节点")
-		}
-	} else if p.RemoteRepository != "" {
-		nodeID, err = s.onlyOwnedNode(ctx)
-		if err != nil {
-			return p, err
-		}
+	nodeID := strings.TrimSpace(input.NodeID)
+	if nodeID == "" {
+		return p, problem("invalid_argument", "请选择自己的执行节点")
 	}
 	err = s.change(ctx, func(tx *sql.Tx) error {
+		if err := requireOwnedNode(ctx, tx, user.ID, nodeID); err != nil {
+			return err
+		}
 		if err := save(ctx, tx, "insert into project(id,name,creator_id,body) values(?,?,?,?)", p, p.ID, p.Name, p.CreatorID); err != nil {
 			return err
 		}
-		if nodeID != "" {
-			if err := requireOwnedNode(ctx, tx, user.ID, nodeID); err != nil {
-				return err
-			}
-			_, err := queueProjectLocation(ctx, tx, p, nodeID, location)
-			return err
-		}
-		return nil
+		_, err := queueProjectLocation(ctx, tx, p.ID, nodeID, path)
+		return err
 	})
 	return p, err
 }

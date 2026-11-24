@@ -11,7 +11,6 @@ import (
 
 	p "github.com/Cosss7/amadeus/packages/protocol"
 	"github.com/Cosss7/amadeus/services/amadeusd/internal/engine"
-	"github.com/Cosss7/amadeus/services/amadeusd/internal/workspace"
 )
 
 func waitProjectDirectory(t *testing.T, r *runtimeFixture, request p.PrepareProject) projectCommand {
@@ -39,12 +38,17 @@ func TestPersonalDirectoryBindingAndExistingThreadAfterChange(t *testing.T) {
 	config := testConfig(t)
 	config.Projects = nil
 	r := noEngineRuntime(t, config)
-	alice := p.PrepareProject{CommandID: "alice-dir", NodeID: config.NodeID, ProjectID: "alice", ProjectName: "Same project name"}
-	bob := p.PrepareProject{CommandID: "bob-dir", NodeID: config.NodeID, ProjectID: "bob", ProjectName: alice.ProjectName}
+	alice := p.PrepareProject{CommandID: "alice-dir", NodeID: config.NodeID, ProjectID: "alice", Directory: filepath.Join(config.Roots[0], "Alice")}
+	bob := p.PrepareProject{CommandID: "bob-dir", NodeID: config.NodeID, ProjectID: "bob", Directory: filepath.Join(config.Roots[0], "Bob")}
+	for _, directory := range []string{alice.Directory, bob.Directory} {
+		if err := os.Mkdir(directory, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
 	first := waitProjectDirectory(t, r, alice)
 	second := waitProjectDirectory(t, r, bob)
-	if first.Result.State != "ready" || first.Result.Git || filepath.Base(first.Result.Directory) != alice.ProjectName ||
-		second.Result.State != "ready" || first.Result.Directory == second.Result.Directory {
+	if first.Result.State != "ready" || first.Result.Git || first.Result.Directory != alice.Directory ||
+		second.Result.State != "ready" || second.Result.Directory != bob.Directory {
 		t.Fatal(first.Result, second.Result)
 	}
 	alias := bob
@@ -71,6 +75,9 @@ func TestPersonalDirectoryBindingAndExistingThreadAfterChange(t *testing.T) {
 	}
 	moved := alice
 	moved.CommandID, moved.Directory = "alice-moved", filepath.Join(config.Roots[0], "New setting")
+	if err := os.Mkdir(moved.Directory, 0700); err != nil {
+		t.Fatal(err)
+	}
 	if got := waitProjectDirectory(t, r, moved).Result; got.State != "ready" {
 		t.Fatal(got)
 	}
@@ -106,40 +113,27 @@ func TestPersonalDirectoryBindingAndExistingThreadAfterChange(t *testing.T) {
 	}
 }
 
-func TestClonePreservesTargetAndRecoversPromotion(t *testing.T) {
+func TestLocalDirectoryPreparationReplaysPendingCommandAndRejectsChanges(t *testing.T) {
 	config := testConfig(t)
 	config.Projects = nil
-	remote := t.TempDir()
-	gitFixture(t, remote)
 	r := noEngineRuntime(t, config)
-	target := filepath.Join(config.Roots[0], "destination")
+	target := filepath.Join(config.Roots[0], "repository")
+	request := p.PrepareProject{CommandID: "check-local-directory", NodeID: config.NodeID, ProjectID: "project", Directory: target}
+
+	missing := request
+	missing.CommandID = "missing-directory"
+	if got := waitProjectDirectory(t, r, missing).Result; got.State != "failed" || !strings.Contains(got.Failure.Message, "已经存在") {
+		t.Fatal(got)
+	}
+	if _, err := os.Stat(target); !os.IsNotExist(err) {
+		t.Fatal("preparing a missing project directory created it", err)
+	}
 	if err := os.Mkdir(target, 0700); err != nil {
 		t.Fatal(err)
 	}
-	marker := filepath.Join(target, "keep.txt")
-	if err := os.WriteFile(marker, []byte("do not overwrite"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	request := p.PrepareProject{CommandID: "clone", NodeID: config.NodeID, ProjectID: "project", ProjectName: "Destination", Directory: target, RemoteURL: remote}
-	if got := waitProjectDirectory(t, r, request).Result; got.State != "failed" || !strings.Contains(got.Failure.Message, "空目录") {
-		t.Fatal(got)
-	}
-	if contents, err := os.ReadFile(marker); err != nil || string(contents) != "do not overwrite" {
-		t.Fatal(string(contents), err)
-	}
-	if err := os.Remove(marker); err != nil {
-		t.Fatal(err)
-	}
-	request.CommandID = "clone-retry"
-	git := workspace.Git(config.GitBin)
-	ctx := context.Background()
-	stage := workspace.CloneStage(target, "preparing")
-	// Reproduce a crash between successful promotion and outbox publication.
-	reserved := projectCommand{Request: request, MessageID: "reserved-clone-result", Directory: target, CloneStage: stage}
+	gitFixture(t, target)
+	reserved := projectCommand{Request: request, MessageID: "reserved-project-result"}
 	if err := r.journal.putProjectCommand(reserved); err != nil {
-		t.Fatal(err)
-	}
-	if err := git.CloneProject(ctx, config.Roots[0], target, remote, stage); err != nil {
 		t.Fatal(err)
 	}
 	if err := r.Close(); err != nil {
@@ -150,19 +144,16 @@ func TestClonePreservesTargetAndRecoversPromotion(t *testing.T) {
 	if got.Result.State != "ready" || !got.Result.Git || got.Result.Directory != target || got.MessageID != reserved.MessageID {
 		t.Fatal(got)
 	}
-	if _, err := os.Stat(filepath.Join(target, "main.txt")); err != nil {
-		t.Fatal(err)
-	}
 	if got := waitProjectDirectory(t, r, request); got.MessageID != reserved.MessageID {
 		t.Fatal("replay changed the result identity", got)
 	}
 	conflict := request
-	conflict.Directory = filepath.Join(config.Roots[0], "different")
-	if err := r.Handle(ctx, &conflict); !errors.Is(err, engine.ErrConflict) {
+	conflict.Directory = config.Roots[0]
+	if err := r.Handle(context.Background(), &conflict); !errors.Is(err, engine.ErrConflict) {
 		t.Fatal("accepted changes to a known command", err)
 	}
 	bindings, err := r.journal.projectDirectories(request.ProjectID)
-	if err != nil || len(bindings) != 1 || bindings[0].directory != target {
+	if err != nil || len(bindings) != 1 || bindings[0].directory != target || !bindings[0].git {
 		t.Fatal(bindings, err)
 	}
 }

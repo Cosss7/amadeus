@@ -233,7 +233,7 @@ func TestWorkspaceWritesAreAtomicWithCreationAndResult(t *testing.T) {
 	if _, err := s.CreateThread(ctx, input); err == nil {
 		t.Fatal("workspace insert failure was ignored")
 	}
-	for _, table := range []string{"thread", "post", "participant", "session", "work", "workspace", "workspace_attempt", "project_directory", "project_directory_attempt"} {
+	for _, table := range []string{"thread", "post", "participant", "session", "work", "workspace", "workspace_attempt"} {
 		var count int
 		if err := s.db.QueryRow("select count(*) from " + table).Scan(&count); err != nil || count != 0 {
 			t.Fatal("creation committed partially", table, count, err)
@@ -291,7 +291,7 @@ func TestFirstReplyWorkAndPreparationCommitTogether(t *testing.T) {
 	if err != nil || !reflect.DeepEqual(unchanged, detail) {
 		t.Fatal("failed reply changed Thread", unchanged, err)
 	}
-	for _, table := range []string{"participant", "session", "work", "workspace", "workspace_attempt", "project_directory", "project_directory_attempt"} {
+	for _, table := range []string{"participant", "session", "work", "workspace", "workspace_attempt"} {
 		var count int
 		if err := s.db.QueryRow("select count(*) from " + table).Scan(&count); err != nil || count != 0 {
 			t.Fatal("reply committed partially", table, count, err)

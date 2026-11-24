@@ -91,7 +91,7 @@ func NewWithDatabase(config Config, registry *engine.Registry, engines []p.Engin
 			return nil, fmt.Errorf("workspace commands belong to another node")
 		}
 	}
-	projectCommands, err := j.projectCommands(false)
+	projectCommands, err := j.projectCommands()
 	if err != nil {
 		return nil, err
 	}
@@ -179,7 +179,7 @@ func (r *Runtime) allowRepository(nodeID, projectID, repository string) error {
 	if nodeID != r.config.NodeID {
 		return &workspace.PreparationError{Message: "请求指向其他执行节点，请核对项目的执行位置", Cause: fmt.Errorf("dispatch belongs to another node")}
 	}
-	absolute, _, err := workspace.ProjectPath(r.config.Roots, repository)
+	absolute, err := workspace.ProjectPath(r.config.Roots, repository)
 	if err != nil {
 		return err
 	}

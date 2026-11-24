@@ -20,7 +20,7 @@ func TestExecutionConnectionPublishesOnceAndAdvancesFIFOAfterStop(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	configuredProject, err := store.CreateProject(ctx, project.ProjectInput{Name: "A"})
+	configuredProject, err := store.CreateProject(ctx, project.ProjectInput{Name: "A", NodeID: LocalNodeID, Path: "/repo"})
 	if err != nil {
 		t.Fatal(err)
 	}

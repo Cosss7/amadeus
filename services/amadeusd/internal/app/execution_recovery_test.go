@@ -232,7 +232,7 @@ func TestConnectionRecoveryRejectsStaleSnapshotsAndReplaysCommittedResults(t *te
 	store, user := api.projects, api.local
 	ctx, cancel := context.WithTimeout(project.WithUser(context.Background(), user), 12*time.Second)
 	defer cancel()
-	created, err := store.CreateProject(ctx, project.ProjectInput{Name: "A"})
+	created, err := store.CreateProject(ctx, project.ProjectInput{Name: "A", NodeID: LocalNodeID, Path: "/repo"})
 	if err != nil {
 		t.Fatal(err)
 	}

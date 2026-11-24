@@ -31,7 +31,7 @@ CLI 通过 `/health` 确认本次启动的 Web 服务，Web 通过 `/api/state` 
 
 重试提交当前失败的 commandId。同一项目、执行身份和失败命令只创建一次后继尝试，重放返回当前尝试。修改目录配置会建立新尝试，仍为 queued 且尚未写入仓库路径的工作区改等新目录。已经准备的工作区继续使用原目录。目录就绪后，`amadeusd` 才能向 Runtime 发送关联的工作区准备命令。[Runtime 项目目录核对](../amadeusd/workspace.md#项目目录准备) · [Thread 工作区准备状态](workspace.md#请求与结果)
 
-`amadeusd` 发送目录准备请求，Runtime 按生效的 `execution.roots` 核对真实路径。允许目录热重载会更新后续目录准备和执行接纳的校验范围。[节点配置与授权](../amadeusd/configuration.md#节点配置与授权)
+`amadeusd` 将用户配置的路径交给 Runtime。Runtime 按生效的 `execution.roots` 核对真实路径。首次发起 Work 时，Thread 工作区关联已选的目录准备命令。允许目录热重载会更新后续目录准备和执行接纳的校验范围。[节点配置与授权](../amadeusd/configuration.md#节点配置与授权)
 
 ## 接口
 

@@ -17,7 +17,7 @@ import (
 func threadProject(t *testing.T, s *projectFixture) Project {
 	t.Helper()
 	ensureTestNode(t, s, "offline")
-	project, err := s.CreateProject(testUserContext(), ProjectInput{Name: "Project A"})
+	project, err := s.CreateProject(testUserContext(), ProjectInput{Name: "Project A", NodeID: "offline", Path: "/repo"})
 	if err != nil {
 		t.Fatal(err)
 	}

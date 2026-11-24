@@ -27,7 +27,7 @@ Runtime 与适配器如何使用句柄与运行时实例，见 [适配器身份�
 | 消息或事实 | 方向或位置 | 内容 |
 |---|---|---|
 | `register` | Runtime → `amadeusd` | `nodeId/name/version/maxConcurrent`，`engines[]` 的 `id/version?/capabilities/available/diagnostic?` |
-| `project.prepare` | `amadeusd` → Runtime | `commandId/nodeId/projectId/projectName/directory?/remoteUrl?/useLocal?`，准备或核实项目目录 |
+| `project.prepare` | `amadeusd` → Runtime | `commandId/nodeId/projectId/directory`，核对已有本机目录 |
 | `project.prepared` | Runtime → `amadeusd` | `commandId/nodeId/projectId/state`，ready 携带 `directory` 及可选 `git`，failed 携带 `failure` |
 | `workspace.prepare` | `amadeusd` → Runtime | `commandId/nodeId/projectId/workspaceId/repository/threadId?`，在已准备的项目目录准备 Thread 工作区 |
 | `workspace.prepared` | Runtime → `amadeusd` | `commandId/nodeId/projectId/workspaceId/repository/state`，ready 携带 `cwd` 和 `baseRevision` 或 `nonGit`，failed 携带 `failure` |
@@ -111,7 +111,7 @@ Runtime 将最终 `Result` 写入命令账本，并在同一事务中写入指�
 
 ### 项目目录准备
 
-`amadeusd` 发送 `project.prepare` 核对已有本地目录时提供明确的 directory 和 `useLocal: true`。结果回显命令、执行端和项目身份，ready 提供规范路径及 Git 类型。准备消息独立于引擎执行。重启恢复时沿用原 commandId 和结果消息 ID，`amadeusd` 持久确认后移除待传消息。[项目目录准备请求](app/project-node-binding.md#项目目录准备) · [Runtime 目录准备](amadeusd/workspace.md#项目目录准备)
+`amadeusd` 发送 `project.prepare` 时，`directory` 是用户选择的本机绝对路径。结果回显命令、执行端和项目身份，ready 提供规范路径及 Git 类型。准备消息独立于引擎执行。重启恢复时沿用原 commandId 和结果消息 ID，`amadeusd` 持久确认后移除待传消息。[项目目录准备请求](app/project-node-binding.md#项目目录准备) · [Runtime 目录准备](amadeusd/workspace.md#项目目录准备)
 
 ### 工作区准备
 

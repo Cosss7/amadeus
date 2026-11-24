@@ -54,7 +54,7 @@ func TestRegistrationsRemainIndependentAcrossProjectsNodesAndRestart(t *testing.
 	if _, err := s.CreateAgent(ctx, AgentInput{NodeID: "node", Name: "dsh", EngineID: "fake"}); err == nil {
 		t.Fatal("duplicate name overwrote registration")
 	}
-	project, err := s.CreateProject(ctx, ProjectInput{Name: "A", RemoteRepository: "https://example.test/remote/repo.git"})
+	project, err := s.CreateProject(ctx, ProjectInput{Name: "A", NodeID: "node", Path: "C:/code/repo"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -117,7 +117,7 @@ func TestProjectDirectoryCannotBePreparedByAnotherNode(t *testing.T) {
 	s := testStore(t, ":memory:")
 	ensureTestNode(t, s, "node")
 	ensureTestNode(t, s, "other")
-	project, err := s.CreateProject(ctx, ProjectInput{Name: "A", Location: &CreateProjectLocation{NodeID: "node", ProjectLocationInput: ProjectLocationInput{Path: "C:/code/repo"}}})
+	project, err := s.CreateProject(ctx, ProjectInput{Name: "A", NodeID: "node", Path: "C:/code/repo"})
 	if err != nil {
 		t.Fatal(err)
 	}

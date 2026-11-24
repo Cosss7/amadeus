@@ -13,7 +13,6 @@ import (
 	"mime"
 	"net/http"
 	"os"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -76,17 +75,7 @@ func (a *API) handler(static fs.FS) http.Handler {
 		if !decodeBody(w, r, &input, "name", "path") {
 			return
 		}
-		if strings.TrimSpace(input.Path) == "" {
-			writeError(w, 400, "invalid_argument", "请选择已有的本地项目目录")
-			return
-		}
-		v, err := projects.CreateProject(r.Context(), project.ProjectInput{
-			Name: input.Name,
-			Location: &project.CreateProjectLocation{
-				NodeID:               LocalNodeID,
-				ProjectLocationInput: project.ProjectLocationInput{Path: input.Path, UseExistingRepository: true},
-			},
-		})
+		v, err := projects.CreateProject(r.Context(), project.ProjectInput{Name: input.Name, NodeID: LocalNodeID, Path: input.Path})
 		a.reply(w, v, err, 201)
 	})
 	userRoute("GET /api/projects/{id}/directory", func(w http.ResponseWriter, r *http.Request) {
@@ -100,13 +89,7 @@ func (a *API) handler(static fs.FS) http.Handler {
 		if !decodeBody(w, r, &input, "path") {
 			return
 		}
-		if strings.TrimSpace(input.Path) == "" {
-			writeError(w, 400, "invalid_argument", "请选择已有的本地项目目录")
-			return
-		}
-		v, err := projects.SetProjectLocation(r.Context(), r.PathValue("id"), LocalNodeID, project.ProjectLocationInput{
-			Path: input.Path, UseExistingRepository: true,
-		})
+		v, err := projects.SetProjectLocation(r.Context(), r.PathValue("id"), LocalNodeID, input.Path)
 		a.reply(w, v.Directory(), err, 200)
 	})
 	jsonUserRoute("POST /api/projects/{id}/directory/retry", func(w http.ResponseWriter, r *http.Request) {
