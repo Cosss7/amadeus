@@ -14,7 +14,7 @@ import (
 
 func TestMain(m *testing.M) {
 	// A test-only real helper process whose stdout stays pending, like a CLI
-	// awaiting a publication decision while the control plane is offline.
+	// awaiting a publication decision that has yet to arrive.
 	if len(os.Args) > 1 && os.Args[1] == "post" && os.Getenv("AMADEUS_TEST_PENDING_POST") != "" {
 		if os.WriteFile(os.Getenv("AMADEUS_TEST_PENDING_POST"), []byte("helper-started"), 0600) != nil {
 			os.Exit(3)

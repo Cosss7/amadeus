@@ -1,4 +1,4 @@
-package collaboration
+package app
 
 import (
 	"encoding/json"
@@ -9,7 +9,7 @@ import (
 	"testing"
 	"testing/fstest"
 
-	"github.com/Cosss7/amadeus/services/amadeusd/internal/collaboration/project"
+	"github.com/Cosss7/amadeus/services/amadeusd/internal/app/project"
 )
 
 func testAPI(t *testing.T) (*project.Service, *httptest.Server, project.User) {

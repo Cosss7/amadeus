@@ -1,11 +1,11 @@
-package collaboration
+package app
 
 import (
 	"context"
 	"encoding/json"
 	"testing"
 
-	"github.com/Cosss7/amadeus/services/amadeusd/internal/collaboration/project"
+	"github.com/Cosss7/amadeus/services/amadeusd/internal/app/project"
 )
 
 func registeredAgentTarget(id string) *project.MentionInput {

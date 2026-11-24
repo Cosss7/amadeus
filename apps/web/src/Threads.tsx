@@ -42,7 +42,7 @@ function mentionInput(draft: PostDraft) {
 }
 
 function newerWorkspace(current: WorkspaceView, incoming: WorkspaceView, retriedCommandId?: string) {
-  // 控制面使用 UTC RFC3339Nano；补齐小数位，保留同一毫秒内的状态顺序。
+  // amadeusd 使用 UTC RFC3339Nano；补齐小数位，保留同一毫秒内的状态顺序。
   const updatedAt = (workspace: WorkspaceView) =>
     workspace.updatedAt.replace(
       /(?:\.(\d+))?Z$/,

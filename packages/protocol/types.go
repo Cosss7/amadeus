@@ -1,4 +1,4 @@
-// Package protocol defines the versioned control-plane/amadeusd execution contract.
+// Package protocol defines the versioned execution messages exchanged within amadeusd.
 package protocol
 
 import (

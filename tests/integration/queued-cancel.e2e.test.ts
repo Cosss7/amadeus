@@ -21,7 +21,7 @@ test('只取消 B 排队项，保留 A/C，原 B 名字之后沿原 Session 首�
   assert.equal(cancelled.state, 'cancelled');
   assert.deepEqual(await json<Work>(env.app.base, endpoint, {}), cancelled);
   const rejected = await response(env.app.base, `/api/threads/${created.thread.id}/works/${original.id}/cancel`, {});
-  assert.equal(rejected.status, 409, '已领取的工作不能伪装成控制面本地取消');
+  assert.equal(rejected.status, 409, '已领取的工作不再允许从队列取消');
   const during = await env.detail(created.thread.id);
   assert.equal(work(during.posts[0]!).state, 'running');
   assert.equal(work(during.posts.find((post) => post.id === b.id)!).state, 'cancelled');

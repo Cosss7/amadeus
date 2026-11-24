@@ -1,38 +1,38 @@
-# 节点执行生命周期
+# Runtime 执行生命周期
 
-修改本机命令接纳、原生会话复用、停止、容量或故障恢复时读本文。控制面决定 Work 是否可以派发与结算，节点决定命令是否可以在本机执行，以及哪些已观察的事实足以释放本机占用。[控制面工作派发与结算](../control-plane/execution.md)
+修改本机命令接纳、原生会话复用、停止、容量或故障恢复时读本文。`amadeusd` 决定 Work 是否可以派发与结算，Runtime 决定命令是否可以在本机执行，以及哪些已观察的事实足以释放本机占用。[工作派发与结算](../app/execution.md)
 
 ## 接纳与提交
 
-节点以 `commandId` 和命令内容去重。新命令经本机授权、剩余容量及工作区和会话占用检查后，将接纳决定和回执写入账本。接纳后记录本机占用，再核实工作区、准备活动工具环境、创建或恢复引擎实例。已知的原生句柄随实例身份在提交前保存，首次提交后获得的句柄由适配器随执行事实提供。节点将控制面冻结的输入原样交给 `Submit`。 [控制面领取与派发](../control-plane/execution.md#领取与派发) · [节点配置与授权](configuration.md#节点配置与授权) · [实际执行目录](workspace.md#执行与快照) · [活动发帖的工具环境](agent-post.md#活动作用域) · [接纳与提交实现](../../../services/amadeusd/internal/runtime/runtime.go)
+Runtime 以 `commandId` 和命令内容去重。新命令经本机授权、剩余容量及工作区和会话占用检查后，将接纳决定和回执写入账本。接纳后记录本机占用，再核实工作区、准备活动工具环境、创建或恢复引擎实例。已知的原生句柄随实例身份在提交前保存，首次提交后获得的句柄由适配器随执行事实提供。Runtime 将派发时冻结的输入原样交给 `Submit`。 [领取与派发](../app/execution.md#领取与派发) · [节点配置与授权](configuration.md#节点配置与授权) · [实际执行目录](workspace.md#执行与快照) · [活动发帖的工具环境](agent-post.md#活动作用域) · [接纳与提交实现](../../../services/amadeusd/internal/runtime/runtime.go)
 
-控制面的正常派发和修正使用 Dispatch。节点收到协议的 Input 时，先核对目标 instanceId 对应当前逻辑 Session 的本机实例，再把输入与该实例的配置、原仓库、工作区和已知句柄组合成 Dispatch，沿正常接纳路径处理。是否复用原实例由实际配置和适配器能力决定。[执行消息目录](../execution-protocol.md#3-消息目录) · [Input 入口](../../../services/amadeusd/internal/runtime/cancellation.go)
+正常派发和修正均使用 Dispatch。Runtime 收到协议的 Input 时，先核对目标 instanceId 对应当前逻辑 Session 的本机实例，再把输入与该实例的配置、原仓库、工作区和已知句柄组合成 Dispatch，沿正常接纳路径处理。是否复用原实例由实际配置和适配器能力决定。[执行消息目录](../execution-protocol.md#3-消息目录) · [Input 入口](../../../services/amadeusd/internal/runtime/cancellation.go)
 
 首次无 Resume 的派发逐条核对同一逻辑 Session 的历史。来源及阶段明确证明尚未构造、没有开始、实例、句柄或结果且原派发也无 Resume 的拒绝，可以在故障修复后重试首次启动。一般工厂失败、Unknown 或较早已有真实历史仍要求恢复或核实。会话工厂、实例和原生历史的职责见 [引擎适配契约](../engine-adapter-contract.md#3-身份与持久句柄)。
 
-节点将明确未构造的 BeforeOpen 工厂错误回传为 engine_not_opened。构造后失败时保留已知的实例、句柄和停止证据。无工作区的活动可复用空闲实例，但需要原生句柄与配置匹配，并成功更换本机工具环境。实例既无法更新工具环境又不具备恢复能力时，节点保留原实例并拒绝该输入。需要沿原句柄打开新实例时，先确认已有实例已被释放。[可选工具环境接口](../engine-adapter-contract.md#4-最小操作与可选能力) · [具体引擎的启动与恢复](engines.md)
+Runtime 将明确未构造的 BeforeOpen 工厂错误回传为 engine_not_opened。构造后失败时保留已知的实例、句柄和停止证据。无工作区的活动可复用空闲实例，但需要原生句柄与配置匹配，并成功更换本机工具环境。实例既无法更新工具环境又不具备恢复能力时，Runtime 保留原实例并拒绝该输入。需要沿原句柄打开新实例时，先确认已有实例已被释放。[可选工具环境接口](../engine-adapter-contract.md#4-最小操作与可选能力) · [具体引擎的启动与恢复](engines.md)
 
 ## 持久执行与连接恢复
 
-执行账本默认位于 `.amadeus/execution.db`，与协作数据库分别持久化。启动时核对 `application_id=AMAJ` 和 `user_version=6`。账本保存命令、待确认消息、项目目录、工作区及活动发帖操作。文件账本由执行端独占加锁。 [执行账本配置](configuration.md#节点配置与授权) · [账本存储](../../../services/amadeusd/internal/runtime/journal.go)
+执行账本默认位于 `.amadeus/execution.db`，与项目数据库分别持久化。启动时核对 `application_id=AMAJ` 和 `user_version=6`。账本保存命令、待确认消息、项目目录、工作区及活动发帖操作。文件账本由 Runtime 独占加锁。 [执行账本配置](configuration.md#节点配置与授权) · [账本存储](../../../services/amadeusd/internal/runtime/journal.go)
 
-执行回执、事件和结果与账本同事务写入 outbox，收到控制面的持久确认后移除，命令账本继续用于去重。构造失败时也保存已知句柄和停止证明。重启补传保留原消息封装，重复命令可以用新的封装发送已保存回执。活动发帖请求由匹配的发布决定结束重传。 [消息封装](../execution-protocol.md#2-消息封装) · [控制面持久确认](../control-plane/execution.md#接收执行事实) · [活动发帖的确认条件](agent-post.md#发布与重放)
+执行回执、事件和结果与账本同事务写入 outbox，收到持久确认后移除，命令账本继续用于去重。构造失败时也保存已知句柄和停止证明。重启补传保留原消息封装，重复命令可以用新的封装发送已保存回执。活动发帖请求由匹配的发布决定结束重传。 [消息封装](../execution-protocol.md#2-消息封装) · [执行事实的持久确认](../app/execution.md#接收执行事实) · [活动发帖的确认条件](agent-post.md#发布与重放)
 
-进程内链路在服务启动时建立，任一端异常退出都会触发服务关闭。下次启动时，执行端从账本补传未确认事实，并回答新链路上的对账查询。对账响应保留 `requestId`，分帧时保留原结果身份。`running` 需要本进程仍持有已开始、状态明确的实例，`queued` 需要本进程已接纳且尚处在打开会话前。服务重启后，仍无可靠结果或停止证据的未决命令保持占用并报告 `unknown`，查无记录也返回 `unknown`。若账本已有终态但缺少可靠的清理证据，且仍持有匹配实例，执行端会重试 `Close` 并保存新观察。控制面根据原命令的身份和证据核实输入状态。 [重放与对账协议](../execution-protocol.md#5-重复断连与恢复规则) · [控制面应用对账结果](../control-plane/execution.md#断连与对账) · [执行端对账](../../../services/amadeusd/internal/runtime/runtime.go)
+进程内链路在服务启动时建立，任一端异常退出都会触发服务关闭。下次启动时，Runtime 从账本补传未确认事实，并回答新链路上的对账查询。对账响应保留 `requestId`，分帧时保留原结果身份。`running` 需要本进程仍持有已开始、状态明确的实例，`queued` 需要本进程已接纳且尚处在打开会话前。服务重启后，仍无可靠结果或停止证据的未决命令保持占用并报告 `unknown`，查无记录也返回 `unknown`。若账本已有终态但缺少可靠的清理证据，且仍持有匹配实例，Runtime 会重试 `Close` 并保存新观察。`amadeusd` 根据原命令的身份和证据核实输入状态。 [重放与对账协议](../execution-protocol.md#5-重复断连与恢复规则) · [应用对账结果](../app/execution.md#断连与对账) · [Runtime 对账](../../../services/amadeusd/internal/runtime/runtime.go)
 
 ## 终态、停止与容量释放
 
-采集流程依次保存原生终态的 `ObservedResult` 检查点、清理证据和最终事实。保存重试时释放全局锁、重读账本并保留并发写入的可靠停止证明，已完成的 `Close` 和快照只执行一次。尚未落盘的终态在本进程对账中保持待核实。重启遇到已保存的检查点时沿用原终态和输出，并标明未完成的交付。持久停止证明决定何时释放本机容量。 [终态采集](../../../services/amadeusd/internal/runtime/terminal.go) · [工作区快照条件](workspace.md#执行与快照) · [控制面工作结算](../control-plane/execution.md#最终回复与工作结算)
+采集流程依次保存原生终态的 `ObservedResult` 检查点、清理证据和最终事实。保存重试时释放全局锁、重读账本并保留并发写入的可靠停止证明，已完成的 `Close` 和快照只执行一次。尚未落盘的终态在本进程对账中保持待核实。重启遇到已保存的检查点时沿用原终态和输出，并标明未完成的交付。持久停止证明决定何时释放本机容量。 [终态采集](../../../services/amadeusd/internal/runtime/terminal.go) · [工作区快照条件](workspace.md#执行与快照) · [工作结算](../app/execution.md#最终回复与工作结算)
 
 ### 执行停止
 
-节点独立持久保存 Cancel 命令和目标命令的取消意图，以原 Execution 和已知实例定位目标。构造会话期间收到取消会阻止后续提交输入。对已有实例，节点可收集正在进行的清理证据，或按实际能力发起活动中断。实例缺少中断入口时调用 Close。旧取消只处理原活动和实例。
+Runtime 独立持久保存 Cancel 命令和目标命令的取消意图，以原 Execution 和已知实例定位目标。构造会话期间收到取消会阻止后续提交输入。对已有实例，Runtime 可收集正在进行的清理证据，或按实际能力发起活动中断。实例缺少中断入口时调用 Close。旧取消只处理原活动和实例。
 
-取消早于原 Dispatch 到达时，节点保存意图，后续收到该 Dispatch 时跳过原生会话构造和输入。若取消带有节点未观察到的实例 ID，原命令记为 unknown 并保留占用。只有明确处于构造前且无已有恢复绑定或实例时，才可报告 SessionNotCreated。
+取消早于原 Dispatch 到达时，Runtime 保存意图，后续收到该 Dispatch 时跳过原生会话构造和输入。若取消带有 Runtime 未观察到的实例 ID，原命令记为 unknown 并保留占用。只有明确处于构造前且无已有恢复绑定或实例时，才可报告 SessionNotCreated。
 
-获得可靠停止证据后，节点同事务保存目标的 stopped 和 cleanup、取消命令与回执 outbox，然后释放本机执行容量。保存失败或证据不明时保持占用，重启时从账本恢复。独立取消回执可先于原 Result 回传，并为控制面提供核实原 Work 停止的依据。[执行停止协议](../execution-protocol.md#执行停止) · [控制面工作停止](../control-plane/execution.md#单项取消与当前工作停止) · [节点取消事务](../../../services/amadeusd/internal/runtime/cancellation.go)
+获得可靠停止证据后，Runtime 同事务保存目标的 stopped 和 cleanup、取消命令与回执 outbox，然后释放本机执行容量。保存失败或证据不明时保持占用，重启时从账本恢复。独立取消回执可先于原 Result 回传，并为原 Work 的停止结算提供依据。[执行停止协议](../execution-protocol.md#执行停止) · [Work 停止与结算](../app/execution.md#单项取消与当前工作停止) · [Runtime 取消事务](../../../services/amadeusd/internal/runtime/cancellation.go)
 
-工作区派发在前一活动释放后沿原生句柄打开新实例。已经开始采集的工作区先完成原结果。独立停止证明先放行时，迟到结果仍归原实例，交付记录说明工作区已交给后续活动。工作区路径和快照内容见 [节点工作区与交付](workspace.md)。
+工作区派发在前一活动释放后沿原生句柄打开新实例。已经开始采集的工作区先完成原结果。独立停止证明先放行时，迟到结果仍归原实例，交付记录说明工作区已交给后续活动。工作区路径和快照内容见 [Runtime 工作区与交付](workspace.md)。
 
 不带工作区的 turn 取消会话可在中断后保留有限数量的空闲实例，后续输入继续使用原实例。配置变化、空闲实例已释放或工作区派发需要隔离旧采集时，使用原生句柄恢复新实例。关闭运行时与删除历史的区别见 [适配契约](../engine-adapter-contract.md#6-取消与资源释放)。
 
@@ -40,6 +40,6 @@
 
 ## 服务退出
 
-进程退出信号触发关闭。托管运行还接收私有控制管道中的 `stop`，管道关闭也触发退出。服务开始关闭时暂停控制面的派发，已经开始的 SQLite 操作继续完成。Web 优雅关闭的等待窗口为 5 秒，超时后主动关闭。随后执行端停止本机活动并保存事实。 [CLI 停止与确认](../cli.md#停止与确认) · [控制面停止派发与事实确认](../control-plane/execution.md#服务退出) · [服务退出实现](../../../services/amadeusd/local_daemon.go)
+进程退出信号触发关闭。托管运行还接收私有控制管道中的 `stop`，管道关闭也触发退出。服务开始关闭时暂停工作派发，已经开始的 SQLite 操作继续完成。Web 优雅关闭的等待窗口为 5 秒，超时后主动关闭。随后 Runtime 停止本机活动并保存事实。 [CLI 停止与确认](../cli.md#停止与确认) · [暂停派发与确认事实](../app/execution.md#服务退出) · [服务退出实现](../../../services/amadeusd/local_daemon.go)
 
-待存终态和关闭时新取得的清理证据使用独立于活动取消的保存预算。超出预算仍无法保存时，执行端返回 `ErrUnpersistedFacts`，服务以非零状态退出。进入关闭流程时若两端尚在运行，服务在本机活动收尾后最多等待 3 秒确认待传事实。随后取消链路，等待两端退出，再关闭执行账本和协作数据库。仍未确认的已保存事实留待下次启动补传。强制结束时，只有已经保存的检查点和可靠证据可用于恢复。 [链路生命周期与重放](../execution-protocol.md#5-重复断连与恢复规则) · [本机退出与补传](../../../services/amadeusd/internal/runtime/runtime.go) · [事实保存预算](../../../services/amadeusd/internal/runtime/terminal.go)
+待存终态和关闭时新取得的清理证据使用独立于活动取消的保存预算。超出预算仍无法保存时，Runtime 返回 `ErrUnpersistedFacts`，服务以非零状态退出。进入关闭流程时若两端尚在运行，服务在本机活动收尾后最多等待 3 秒确认待传事实。随后取消链路，等待两端退出，再关闭执行账本和项目数据库。仍未确认的已保存事实留待下次启动补传。强制结束时，只有已经保存的检查点和可靠证据可用于恢复。 [链路生命周期与重放](../execution-protocol.md#5-重复断连与恢复规则) · [本机退出与补传](../../../services/amadeusd/internal/runtime/runtime.go) · [事实保存预算](../../../services/amadeusd/internal/runtime/terminal.go)

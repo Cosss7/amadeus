@@ -13,7 +13,7 @@ CLI 管理自己启动的 `amadeusd` 子进程，解析启动配置，重新加�
 
 ## 启动与实例归属
 
-`amadeus up` 让 `amadeusd -resolve-config` 解析配置和覆盖项，并要求使用本机环回地址。CLI 发布私有停止记录后，启动一个 `amadeusd -managed`，通过 stdin 发送解析后的配置。`/health` 成功响应中的 `pid` 与直属子进程一致时，CLI 报告 Web 可用。执行端另经进程内登记进入就绪状态，Web 通过 `/api/state` 读取。 [启动入口](../../apps/cli/src/main.ts) · [本机 HTTP 接口](control-plane.md#http-api) · [执行端就绪](control-plane/project-node-binding.md#连接登记与就绪) · [amadeusd 配置](amadeusd/configuration.md#节点配置与授权)
+`amadeus up` 让 `amadeusd -resolve-config` 解析配置和覆盖项，并要求使用本机环回地址。CLI 发布私有停止记录后，启动一个 `amadeusd -managed`，通过 stdin 发送解析后的配置。`/health` 成功响应中的 `pid` 与直属子进程一致时，CLI 报告 Web 可用。执行端另经进程内登记进入就绪状态，Web 通过 `/api/state` 读取。 [启动入口](../../apps/cli/src/main.ts) · [本机 HTTP 接口](app.md#http-api) · [执行端就绪](app/project-node-binding.md#连接登记与就绪) · [amadeusd 配置](amadeusd/configuration.md#节点配置与授权)
 
 同一仓库和地址的实例记录由本机锁串行创建、回收和清理。仍存活的启动器保有记录，已退出的启动器留下的记录可由下一次启动回收。遇到遗留锁时会报告路径。 [实例记录](../../apps/cli/src/instance-control.ts)
 

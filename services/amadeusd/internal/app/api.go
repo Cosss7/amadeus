@@ -1,4 +1,4 @@
-package collaboration
+package app
 
 import (
 	"bytes"
@@ -18,7 +18,7 @@ import (
 	"time"
 
 	p "github.com/Cosss7/amadeus/packages/protocol"
-	"github.com/Cosss7/amadeus/services/amadeusd/internal/collaboration/project"
+	"github.com/Cosss7/amadeus/services/amadeusd/internal/app/project"
 )
 
 const version = "0.1.0"

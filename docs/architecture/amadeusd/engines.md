@@ -6,7 +6,7 @@
 
 服务在内存注册表中安装 fake 和 dsh 两个驱动，启动时探测两者。`execution.engine` 默认为 `fake`。设置为 `dsh` 时，服务将本机 dsh 启动配置传给该驱动，fake 仍可用。默认模式下 dsh 驱动以空启动配置探测并报告不可用，即使 YAML 中保存了 `execution.dsh.command`。 [本机配置归属](configuration.md#节点配置与授权) · [驱动初始化](../../../services/amadeusd/local_daemon.go)
 
-执行端将启动时的 `available`、`version`、`capabilities` 和 `diagnostic` 放入进程内登记。控制面使用当前连接的探测记录支撑 Agent 注册界面和派发检查。注册表在创建或恢复会话时按本轮配置再次探测。 [执行端登记消息](../execution-protocol.md#3-消息目录) · [控制面连接登记](../control-plane/project-node-binding.md#连接登记与就绪) · [注册配置可用性](../agent-registration.md#注册如何进入执行) · [驱动的探测契约](../engine-adapter-contract.md#2-注册与复用)
+Runtime 将启动时的 `available`、`version`、`capabilities` 和 `diagnostic` 放入进程内登记。`amadeusd` 使用当前连接的探测记录支撑 Agent 注册界面和派发检查。注册表在创建或恢复会话时按本轮配置再次探测。 [执行端登记消息](../execution-protocol.md#3-消息目录) · [执行端登记](../app/project-node-binding.md#连接登记与就绪) · [注册配置可用性](../agent-registration.md#注册如何进入执行) · [驱动的探测契约](../engine-adapter-contract.md#2-注册与复用)
 
 ## fake
 
@@ -18,7 +18,7 @@ fake 提供可人工控制的会话和 scripted 演示模式，默认返回普�
 
 ## dsh
 
-dsh 适配模块直接驱动原生 stdio JSON-RPC，每个会话使用独立引擎进程。本机配置的 `execution.dsh.command` 是可执行文件与独立参数数组，可设置 profile/provider/model/home。控制面请求不能替换可执行文件或凭据。
+dsh 适配模块直接驱动原生 stdio JSON-RPC，每个会话使用独立引擎进程。本机配置的 `execution.dsh.command` 是可执行文件与独立参数数组，可设置 profile/provider/model/home。派发请求不能替换可执行文件或凭据。
 
 启用 `dsh` 启动模式时，配置校验要求解析出启动命令和历史目录。历史目录可以沿用默认值。驱动找不到已配置的启动程序时，探测报告不可用。探测成功只证明启动程序等基本条件，认证与模型访问在实际执行时验证。 [启动配置校验](../../../packages/startup/config.go)
 

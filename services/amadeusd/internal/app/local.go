@@ -1,4 +1,4 @@
-package collaboration
+package app
 
 import (
 	"context"
@@ -7,7 +7,7 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/Cosss7/amadeus/services/amadeusd/internal/collaboration/project"
+	"github.com/Cosss7/amadeus/services/amadeusd/internal/app/project"
 )
 
 const LocalNodeID = "local-node"

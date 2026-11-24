@@ -4,7 +4,7 @@ import "context"
 
 type userContextKey struct{}
 
-// WithUser carries an identity already verified by the control plane.
+// WithUser sets the caller identity for project operations.
 func WithUser(ctx context.Context, user User) context.Context {
 	return context.WithValue(ctx, userContextKey{}, user)
 }

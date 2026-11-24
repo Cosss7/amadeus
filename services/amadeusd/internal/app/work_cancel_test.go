@@ -1,10 +1,10 @@
-package collaboration
+package app
 
 import (
 	"context"
 	"testing"
 
-	"github.com/Cosss7/amadeus/services/amadeusd/internal/collaboration/project"
+	"github.com/Cosss7/amadeus/services/amadeusd/internal/app/project"
 )
 
 func TestQueuedCancellationAPIKeepsPostAndParticipantAddress(t *testing.T) {

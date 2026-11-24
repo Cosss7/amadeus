@@ -1,4 +1,4 @@
-package collaboration
+package app
 
 import (
 	"context"
@@ -6,7 +6,7 @@ import (
 	"time"
 
 	p "github.com/Cosss7/amadeus/packages/protocol"
-	"github.com/Cosss7/amadeus/services/amadeusd/internal/collaboration/project"
+	"github.com/Cosss7/amadeus/services/amadeusd/internal/app/project"
 )
 
 func prepareThreadFixture(t *testing.T, ctx context.Context, store *project.Service, detail project.ThreadDetail, cwd string) {

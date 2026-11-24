@@ -1,6 +1,6 @@
-# amadeusd 执行管理
+# Runtime
 
-执行管理与协作模块运行在同一个 `amadeusd` 进程中。执行管理准备项目目录和 Thread 工作区，接纳执行请求，并持久回传可核实的事实。控制面据此更新 Thread、Post、Work 和逻辑 Session。[架构入口](../architecture.md) · [控制面](../control-plane.md)
+`amadeusd` 的 Runtime 准备项目目录和 Thread 工作区，接纳执行请求，并持久记录可核实的事实。`amadeusd` 根据这些事实更新 Thread、Post、Work 和逻辑 Session。 [架构入口](../architecture.md) · [本机 HTTP 与存储](../app.md)
 
 ## 状态归属
 
@@ -9,14 +9,14 @@
 | 允许目录、引擎启动配置和容量上限 | 本机配置，生效值在内存 | 本机操作者 |
 | 允许目录热更新 | amadeusd 内存 | 直接启动时读取文件变更，托管模式由 CLI 经私有管道交接 |
 | 服务退出请求 | amadeusd 内存 | 进程退出信号、托管控制管道或服务内部错误触发 |
-| 项目目录、工作区、Git 基准提交、准备命令及结果 | 本机文件系统和执行账本 | 执行管理核实真实路径后准备或复用 |
-| 命令接纳、原生句柄关联、执行结果、清理证明、待回传消息 | 执行账本 | 执行管理按命令、适配器回报及本机观察推进 |
-| 活动发帖请求及发布决定的副本 | 执行账本 | 执行管理接纳操作，控制面决定发布，执行管理保存匹配结果 |
-| 活跃命令占用、运行实例、发帖调用作用域 | amadeusd 内存 | 执行管理维护，重启从持久证据重建未决命令占用 |
-| 原生会话历史 | 引擎自己的持久目录 | 引擎写入，执行管理使用真实原生句柄打开历史 |
-| 注册配置、Thread 参与者、逻辑 Session 绑定、队列和正式 Post | 协作数据库 | 控制面执行业务事务和派发决策 |
+| 项目目录、工作区、Git 基准提交、准备命令及结果 | 本机文件系统和执行账本 | Runtime 核实真实路径后准备或复用 |
+| 命令接纳、原生句柄关联、执行结果、清理证明、待回传消息 | 执行账本 | Runtime 按命令、适配器回报及本机观察推进 |
+| 活动发帖请求及发布决定的副本 | 执行账本 | Runtime 接纳操作，`amadeusd` 决定发布，Runtime 保存匹配结果 |
+| 活跃命令占用、运行实例、发帖调用作用域 | Runtime 内存 | Runtime 维护，重启从持久证据重建未决命令占用 |
+| 原生会话历史 | 引擎自己的持久目录 | 引擎写入，Runtime 使用真实原生句柄打开历史 |
+| 注册配置、Thread 参与者、逻辑 Session 绑定、队列和正式 Post | 项目数据库 | `amadeusd` 执行业务事务和派发决策 |
 
-控制面领取 Work 时，将参与者 ID 放入 `execution.agentId`，将逻辑 Session ID 及已有原生句柄分别放入 `execution.sessionId` 和 `resume`，并从注册记录取出 Engine、Model 和 Options。执行端据此创建或恢复引擎实例，并回传观察到的句柄。[Agent 注册](../agent-registration.md) · [Thread 参与者与会话](../control-plane/thread-posts.md#thread-参与者与会话)
+`amadeusd` 领取 Work 时，将参与者 ID 放入 `execution.agentId`，将逻辑 Session ID 及已有原生句柄分别放入 `execution.sessionId` 和 `resume`，并从注册记录取出 Engine、Model 和 Options。Runtime 据此创建或恢复引擎实例，并回传观察到的句柄。[Agent 注册](../agent-registration.md) · [Thread 参与者与会话](../app/thread-posts.md#thread-参与者与会话)
 
 ## 内部结构
 
@@ -24,7 +24,7 @@
 flowchart LR
   CLI["本机启动器"] -->|"启动配置、目录更新与停止"| Daemon
   subgraph Daemon["amadeusd"]
-    CP["控制面"] <-->|"进程内执行消息"| RT["执行管理"]
+    RT["Runtime"]
     RT --> E["引擎工厂与会话实例"]
     G["本机发帖网关"] --> RT
   end
@@ -34,9 +34,9 @@ flowchart LR
   P -->|"活动发帖"| G
 ```
 
-CLI 托管时，配置交给服务入口，由服务打开 Web、协作数据库和执行账本。目录热更新只交给执行管理，停止请求由服务统一处理。 [CLI 启动](../cli.md#启动与实例归属) · [目录授权](configuration.md#节点配置与授权) · [服务退出](execution.md#服务退出) · [服务入口](../../../services/amadeusd/local_daemon.go)
+CLI 托管时，配置交给服务入口，由服务打开 Web、项目数据库和执行账本。目录热更新只交给 Runtime，停止请求由服务统一处理。 [CLI 启动](../cli.md#启动与实例归属) · [目录授权](configuration.md#节点配置与授权) · [服务退出](execution.md#服务退出) · [服务入口](../../../services/amadeusd/local_daemon.go)
 
-进程内链路先交接本机执行身份、引擎探测结果和容量。控制面收到已提交的项目目录与工作区证据后派发工作。重启时重新建立链路，两侧从各自数据库恢复未决工作，并核对未确认事实。 [执行消息目录](../execution-protocol.md#3-消息目录) · [本机执行端就绪](../control-plane/project-node-binding.md#连接登记与就绪) · [执行账本与连接恢复](execution.md#持久执行与连接恢复)
+Runtime 通过进程内链路提供本机执行身份、引擎探测结果和容量。`amadeusd` 收到已提交的项目目录与工作区证据后派发工作。重启时重新建立链路，根据项目数据库和执行账本恢复未决工作并核对未确认事实。 [执行消息目录](../execution-protocol.md#3-消息目录) · [本机执行端就绪](../app/project-node-binding.md#连接登记与就绪) · [执行账本与连接恢复](execution.md#持久执行与连接恢复)
 
 ## 按任务阅读
 

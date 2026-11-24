@@ -1,4 +1,4 @@
-package collaboration
+package app
 
 import (
 	"context"
@@ -78,7 +78,7 @@ func (a *API) RunLocal(lifetime, dispatchLifetime context.Context, nodeID string
 		return fmt.Errorf("expected registration for node %s", nodeID)
 	}
 	if err := a.projects.RegisterNode(ctx, *registration); err != nil {
-		return fmt.Errorf("%w: %v", executionPolicyError("Node registration does not match control plane"), err)
+		return fmt.Errorf("%w: %v", executionPolicyError("Node registration rejected"), err)
 	}
 	peer := &executionPeer{registration: *registration, link: link, cancel: cancel}
 	if err := a.attachNodeExecution(ctx, peer); err != nil {
