@@ -12,7 +12,7 @@ for (const fault of ['checkpoint-and-result', 'result-outbox'] as const) {
     await env.agent('runner', 'test/slow');
     await env.agent('helper');
     const node = env.app;
-    const database = new DatabaseSync(env.nodeDatabase);
+    const database = new DatabaseSync(env.database);
     database.exec('pragma busy_timeout=5000');
     let injected = true;
     const restoreStorage = () => {
@@ -31,7 +31,7 @@ for (const fault of ['checkpoint-and-result', 'result-outbox'] as const) {
       } else {
         database.exec(`
           create trigger reject_result_outbox before insert on outbox
-          when json_extract(cast(new.frame as text), '$.type') = 'result'
+          when new.result_command_id is not null
           begin select raise(fail, '${persistenceFailure}'); end;
         `);
       }
@@ -124,12 +124,88 @@ for (const fault of ['checkpoint-and-result', 'result-outbox'] as const) {
   });
 }
 
+test('清除待处理结果失败时回滚发布，重启后沿用已保存的交付并只发布一次', async (t) => {
+  const env = await executionFixture(t, 'result-publication-restart');
+  await env.agent('runner');
+  const database = new DatabaseSync(env.database);
+  database.exec('pragma busy_timeout=5000');
+  const failure = 'injected pending result consumption failure';
+  try {
+    database.exec(`
+      create trigger reject_result_consumption before delete on outbox
+      when old.result_command_id is not null
+      begin select raise(abort, '${failure}'); end;
+    `);
+    const created = await env.createThread('结果发布事务失败后恢复', '@runner 完成本轮。', env.invite('runner'));
+    const original = work(created.posts[0]!);
+    const node = env.app;
+    await waitFor(
+      async () => (node.child.exitCode !== null || node.child.signalCode !== null ? true : undefined),
+      () => 'publication failure did not stop the service: ' + node.log(),
+      10000,
+    );
+    await node.closed;
+    assert.equal(node.child.signalCode, null);
+    assert.ok(node.child.exitCode !== null && node.child.exitCode !== 0, node.log());
+    assert.ok(node.log().includes(failure), node.log());
+
+    const [uncertain] = env.runs();
+    assert.equal(uncertain?.workId, original.id);
+    assert.equal(uncertain.result, undefined);
+    assert.equal(uncertain.finalPostId, undefined);
+    const [saved] = env.commands();
+    const result = saved?.result;
+    assert.ok(result, '原执行结果必须在发布事务失败前落盘');
+    assert.equal(result.state, 'completed');
+    assert.ok(result.output?.trim());
+    assert.ok('delivery' in result && result.delivery, '原执行结果应包含采集完成的交付');
+    assert.equal(result.commandId, uncertain.dispatch.commandId);
+
+    const resultMarker = database.prepare('select id, frame from outbox where result_command_id=?');
+    const marker = resultMarker.get(result.commandId);
+    assert.ok(marker);
+    assert.equal(marker.frame, null);
+    const threadPosts = database.prepare('select id from post where thread_id=? order by sequence');
+    assert.deepEqual(
+      threadPosts.all(created.thread.id).map((row) => row.id),
+      [original.postId],
+    );
+
+    database.exec('drop trigger reject_result_consumption');
+    const restarted = await env.startApp();
+    const completed = await env.waitRun(
+      original.id,
+      (run) => run.state === 'completed' && !run.nodeHeld && !run.threadHeld,
+      restarted,
+    );
+    assert.equal(completed.id, uncertain.id);
+    assert.deepEqual(completed.result, result, '恢复应采用账本中同一次执行的完整结果');
+    assert.deepEqual(
+      env.runs().map((run) => run.id),
+      [uncertain.id],
+    );
+    assert.deepEqual(
+      env.commands().map((command) => command.commandId),
+      [result.commandId],
+    );
+    assert.equal(resultMarker.get(result.commandId), undefined);
+    const detail = await env.detail(created.thread.id);
+    const replies = detail.posts.filter((post) => post.author.kind === 'agent');
+    assert.equal(replies.length, 1);
+    assert.equal(replies[0]!.id, completed.finalPostId);
+    assert.equal(replies[0]!.body, result.output);
+  } finally {
+    database.exec('drop trigger if exists reject_result_consumption');
+    database.close();
+  }
+});
+
 test('终态持续无法保存时有界关闭并报错，不将未保存事实伪装为正常完成', async (t) => {
   const env = await executionFixture(t, 'fact-persistence-shutdown');
   await env.agent('runner', 'test/slow');
   await env.agent('helper');
   const node = env.app;
-  const database = new DatabaseSync(env.nodeDatabase);
+  const database = new DatabaseSync(env.database);
   database.exec('pragma busy_timeout=5000');
   try {
     database.exec(`

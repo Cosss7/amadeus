@@ -111,20 +111,19 @@ export class Harness {
     Object.assign(this, { root, directory, config, scenario, git, signal });
     mkdirSync(directory, { recursive: true, mode: 0o700 });
     this.repository = path.join(directory, 'repository');
-    this.projectDatabase = path.join(directory, 'projects.db');
-    this.executionDatabase = path.join(directory, 'execution.db');
+    this.database = path.join(directory, 'projects.db');
     this.processes = [];
     this.threads = new Set();
     this.nativeInputs = undefined;
   }
 
-  bodies(table, node = false) {
+  bodies(table) {
     assert.ok(
       ['execution_run', 'session', 'post', 'agent_post_operation', 'work_stop', 'command', 'agent_post'].includes(
         table,
       ),
     );
-    const database = new DatabaseSync(node ? this.executionDatabase : this.projectDatabase, { readOnly: true });
+    const database = new DatabaseSync(this.database, { readOnly: true });
     try {
       return database
         .prepare(`select body from ${table} order by rowid`)
@@ -139,7 +138,7 @@ export class Harness {
     return this.bodies('execution_run');
   }
   commands() {
-    return this.bodies('command', true).filter((command) => command.kind === 'dispatch');
+    return this.bodies('command').filter((command) => command.kind === 'dispatch');
   }
   nonce() {
     return randomBytes(16).toString('hex');
@@ -256,9 +255,8 @@ export class Harness {
     this.base = `http://127.0.0.1:${this.port}`;
     this.localConfig = {
       addr: `127.0.0.1:${this.port}`,
-      database: this.projectDatabase,
+      database: this.database,
       execution: {
-        database: this.executionDatabase,
         maxConcurrent: 1,
         roots: [this.directory],
         engine: 'dsh',
@@ -410,7 +408,7 @@ export class Harness {
       ['agent_post', true],
     ]) {
       try {
-        this.write((node ? 'node-' : '') + table + '.json', this.bodies(table, node));
+        this.write((node ? 'node-' : '') + table + '.json', this.bodies(table));
       } catch {
         /* Startup can fail before a database exists. */
       }

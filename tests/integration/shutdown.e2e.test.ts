@@ -19,7 +19,7 @@ interface Owner {
   child: ChildProcess;
   base: string;
   config: string;
-  journal: string;
+  database: string;
   log: () => string;
   failure: () => Error | undefined;
   exited: Promise<number | null>;
@@ -85,26 +85,12 @@ function fixture(t: TestContext) {
 function launch(directory: string, port: number): Owner {
   const base = `http://127.0.0.1:${port}`;
   const config = path.join(directory, 'deployment config.yaml');
-  const journal = path.join(directory, 'node ledger.db');
-  const db = path.join(directory, 'project data.db');
+  const database = path.join(directory, 'project data.db');
   mkdirSync(directory, { recursive: true });
-  writeFileSync(config, JSON.stringify({ execution: { database: 'node ledger.db', roots: [ROOT] } }), { mode: 0o600 });
+  writeFileSync(config, JSON.stringify({ execution: { roots: [ROOT] } }), { mode: 0o600 });
   const child = spawn(
     process.execPath,
-    [
-      CLI,
-      'up',
-      '--addr',
-      `127.0.0.1:${port}`,
-      '--db',
-      db,
-      '--config',
-      config,
-      '--node-db',
-      journal,
-      '--engine',
-      'fake',
-    ],
+    [CLI, 'up', '--addr', `127.0.0.1:${port}`, '--db', database, '--config', config, '--engine', 'fake'],
     {
       cwd: ROOT,
       windowsHide: true,
@@ -127,7 +113,7 @@ function launch(directory: string, port: number): Owner {
     child,
     base,
     config,
-    journal,
+    database,
     log: () => log,
     failure: () => failure,
     exited,
@@ -294,7 +280,7 @@ test('down rejects foreign requests and is idempotent for a local instance', { t
   const owner = env.launch(await freePort());
   await ready(owner);
   const metadata = await record(owner);
-  assert.ok(existsSync(owner.journal));
+  assert.ok(existsSync(owner.database));
   const noCredentials = await fetch(metadata.address + '/stop', { method: 'POST' });
   assert.ok([401, 403].includes(noCredentials.status), 'stop requires the private instance credentials');
   const wrongInstance = await fetch(metadata.address + '/stop', {

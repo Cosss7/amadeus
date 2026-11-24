@@ -229,7 +229,7 @@ func (r *Runtime) collectTerminal(session engine.Session, result *p.Result) erro
 			if result.Handle != nil && current.Handle == nil {
 				current.Handle, current.Receipt.Handle = result.Handle, result.Handle
 			}
-			messages := []p.Message{final}
+			messages := []p.Message{&final}
 			if !keepSession && current.Cleanup != nil {
 				current.LastSeq++
 				messages = append(messages, p.Event{Execution: result.Execution, InstanceID: result.InstanceID, CommandID: result.CommandID, Seq: current.LastSeq, OccurredAt: time.Now().UTC(), Kind: p.StopReported, Stop: current.Cleanup})

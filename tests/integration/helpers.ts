@@ -163,7 +163,6 @@ export function fixture(t: TestContext, label: string) {
     port: number,
     filename = path.join(directory, 'projects.db'),
     options: {
-      nodeDatabase?: string;
       maxConcurrent?: number;
       roots?: string[];
       env?: NodeJS.ProcessEnv | undefined;
@@ -178,7 +177,6 @@ export function fixture(t: TestContext, label: string) {
         addr,
         database: filename,
         execution: {
-          database: options.nodeDatabase ?? path.join(directory, 'execution.db'),
           maxConcurrent: options.maxConcurrent ?? 1,
           roots: options.roots ?? [directory],
           engine: 'fake',

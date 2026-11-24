@@ -44,11 +44,7 @@ func TestEarlyNativeHandleSurvivesUnknownRestartAndKeepsRequestAssociation(t *te
 		t.Fatal(err)
 	}
 	admitted, snapshot := false, false
-	for _, data := range frames {
-		frame, err := p.Decode(data)
-		if err != nil {
-			t.Fatal(err)
-		}
+	for _, frame := range frames {
 		switch message := frame.Message.(type) {
 		case *p.Receipt:
 			admitted = admitted || message.Admission == p.Admitted && message.Handle != nil && message.Handle.NativeID == opened.Handle.NativeID
@@ -79,11 +75,7 @@ func TestEarlyNativeHandleSurvivesUnknownRestartAndKeepsRequestAssociation(t *te
 		t.Fatal(err)
 	}
 	requests := map[string]bool{}
-	for _, data := range frames {
-		frame, err := p.Decode(data)
-		if err != nil {
-			t.Fatal(err)
-		}
+	for _, frame := range frames {
 		if response, ok := frame.Message.(*p.ReconcileResponse); ok {
 			requests[response.RequestID] = true
 			if len(response.Observations) != 1 || response.Observations[0].State != "unknown" || response.Observations[0].Handle == nil || response.Observations[0].Handle.NativeID != opened.Handle.NativeID {

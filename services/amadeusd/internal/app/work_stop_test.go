@@ -10,7 +10,7 @@ import (
 )
 
 func TestStopReceiptNeedsProofAndSurvivesLostAckWithoutInventingResult(t *testing.T) {
-	api, server := testExecutionAPI(t)
+	api, server, db := testExecutionAPI(t)
 	store, user := api.projects, api.local
 	ctx, cancel := context.WithTimeout(project.WithUser(context.Background(), user), 12*time.Second)
 	defer cancel()
@@ -29,7 +29,7 @@ func TestStopReceiptNeedsProofAndSurvivesLostAckWithoutInventingResult(t *testin
 	prepareThreadFixture(t, ctx, store, thread, "/repo/worktree")
 	registration := p.Register{NodeID: LocalNodeID, Name: "Local", Version: "test", MaxConcurrent: 1, Engines: []p.EngineRegistration{{ID: "fake", Available: true, Capabilities: p.Capabilities{Resume: true, Interrupt: p.InterruptTurn}}}}
 	connect := func() *recoveryWire {
-		return connectExecution(t, ctx, api, registration)
+		return connectExecution(t, ctx, api, db, registration)
 	}
 	wire := connect()
 	dispatch, ok := wire.read().(*p.Dispatch)
@@ -142,8 +142,7 @@ func TestStopReceiptNeedsProofAndSurvivesLostAckWithoutInventingResult(t *testin
 	}
 	// A real completed result can arrive after the independent stop receipt.
 	late := p.Result{Execution: dispatch.Execution, CommandID: dispatch.CommandID, InstanceID: "instance", Seq: 2, OccurredAt: time.Now().UTC(), State: p.Completed, Output: "原活动的完整结果", Handle: handle}
-	wire.send("late-native-result", late)
-	ack("late-native-result")
+	wire.publishResult("late-native-result", late)
 	current, err = store.Thread(ctx, thread.Thread.ID)
 	if err != nil || len(current.Posts) != 4 || current.Posts[0].Work.State != "completed" || current.Posts[3].Body != late.Output || current.Posts[2].Work.State != "dispatching" {
 		t.Fatal("late original result changed later work or was lost", current, err)

@@ -27,7 +27,6 @@ type Config struct {
 }
 
 type Execution struct {
-	Database      string   `json:"database" yaml:"database"`
 	MaxConcurrent int      `json:"maxConcurrent" yaml:"maxConcurrent"`
 	Roots         []string `json:"roots" yaml:"roots"`
 	Engine        string   `json:"engine" yaml:"engine"`
@@ -50,7 +49,6 @@ type Options struct {
 	AuthorizationOnly bool
 	Addr              string
 	DB                string
-	NodeDatabase      string
 	WorkDir           string
 	Engine            string
 	NodeExecutable    string
@@ -96,9 +94,6 @@ func Load(options Options) (Config, error) {
 		return Config{}, err
 	}
 	applyRootOverride(&config.Execution, cwd, options.WorkDir)
-	if options.NodeDatabase != "" {
-		config.Execution.Database = resolveDatabase(cwd, options.NodeDatabase)
-	}
 	if options.Engine != "" {
 		config.Execution.Engine = options.Engine
 	}
@@ -122,7 +117,6 @@ func defaults(cwd string) Config {
 		Addr:     "127.0.0.1:7801",
 		Database: filepath.Join(cwd, ".amadeus", "projects.db"),
 		Execution: Execution{
-			Database:      filepath.Join(cwd, ".amadeus", "execution.db"),
 			MaxConcurrent: 4,
 			Roots:         roots,
 			Engine:        "fake",
@@ -174,7 +168,6 @@ func yamlDiagnostic(err error) error {
 func (config *Config) resolveFilePaths(dir string) {
 	config.Database = resolveDatabase(dir, config.Database)
 	execution := &config.Execution
-	execution.Database = resolveDatabase(dir, execution.Database)
 	for i, root := range execution.Roots {
 		execution.Roots[i] = resolvePath(dir, root)
 	}
@@ -198,9 +191,6 @@ func applyExecutionEnvironment(execution *Execution, cwd, nodeExecutable string)
 		if value := os.Getenv(entry.name); value != "" {
 			*entry.target = value
 		}
-	}
-	if value := os.Getenv("AMADEUS_EXECUTION_DB"); value != "" {
-		execution.Database = resolveDatabase(cwd, value)
 	}
 	if value := os.Getenv("AMADEUS_MAX_CONCURRENT"); value != "" {
 		capacity, err := strconv.Atoi(value)
@@ -290,26 +280,11 @@ func (config Config) Validate() error {
 	if config.Database == "" {
 		return errors.New("database is required")
 	}
-	if config.Database != ":memory:" && sameDatabase(config.Database, config.Execution.Database) {
-		return errors.New("database and execution.database must use different files")
-	}
 	return config.Execution.validate()
-}
-
-func sameDatabase(first, second string) bool {
-	first, second = filepath.Clean(first), filepath.Clean(second)
-	if first == second || runtime.GOOS == "windows" && strings.EqualFold(first, second) {
-		return true
-	}
-	firstFile, firstErr := os.Stat(first)
-	secondFile, secondErr := os.Stat(second)
-	return firstErr == nil && secondErr == nil && os.SameFile(firstFile, secondFile)
 }
 
 func (execution Execution) validate() error {
 	switch {
-	case execution.Database == "":
-		return errors.New("execution.database is required")
 	case execution.MaxConcurrent < 1:
 		return errors.New("execution.maxConcurrent requires a positive integer")
 	case execution.Engine != "fake" && execution.Engine != "dsh":

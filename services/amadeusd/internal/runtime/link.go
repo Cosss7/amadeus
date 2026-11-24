@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	p "github.com/Cosss7/amadeus/packages/protocol"
@@ -15,18 +16,20 @@ import (
 func (r *Runtime) RunLocal(lifetime context.Context, link p.Link) (linkErr error) {
 	ctx, cancel := context.WithCancel(lifetime)
 	defer cancel()
-	write := func(frame []byte) error {
+	write := func(frame p.Frame) error {
 		callCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
 		defer cancel()
 		return link.Write(callCtx, frame)
 	}
 	r.mu.Lock()
-	registration, err := p.Encode(newID(), r.registration)
+	registration := r.registration
+	registration.Engines = slices.Clone(registration.Engines)
 	r.mu.Unlock()
+	frame, err := p.NewFrame(newID(), registration)
 	if err != nil {
 		return err
 	}
-	if err := write(registration); err != nil {
+	if err := write(frame); err != nil {
 		return err
 	}
 
@@ -60,7 +63,7 @@ func (r *Runtime) RunLocal(lifetime context.Context, link p.Link) (linkErr error
 			return ctx.Err()
 		case <-r.wake:
 		case <-ticker.C:
-			heartbeat, err := p.Encode(newID(), p.Heartbeat{NodeID: r.config.NodeID})
+			heartbeat, err := p.NewFrame(newID(), p.Heartbeat{NodeID: r.config.NodeID})
 			if err != nil {
 				return err
 			}
@@ -73,11 +76,7 @@ func (r *Runtime) RunLocal(lifetime context.Context, link p.Link) (linkErr error
 
 func (r *Runtime) readExecutionLink(ctx context.Context, link p.Link) error {
 	for {
-		data, err := link.Read(ctx)
-		if err != nil {
-			return err
-		}
-		frame, err := p.Decode(data)
+		frame, err := link.Read(ctx)
 		if err != nil {
 			return err
 		}

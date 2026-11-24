@@ -9,35 +9,35 @@ import (
 type LocalLink struct {
 	done  <-chan struct{}
 	close context.CancelFunc
-	read  <-chan []byte
-	write chan<- []byte
+	read  <-chan Frame
+	write chan<- Frame
 }
 
 func NewLocalLink() (*LocalLink, *LocalLink) {
 	ctx, closeLink := context.WithCancel(context.Background())
-	first, second := make(chan []byte), make(chan []byte)
+	first, second := make(chan Frame), make(chan Frame)
 	return &LocalLink{ctx.Done(), closeLink, first, second},
 		&LocalLink{ctx.Done(), closeLink, second, first}
 }
 
-func (link *LocalLink) Read(ctx context.Context) ([]byte, error) {
+func (link *LocalLink) Read(ctx context.Context) (Frame, error) {
 	select {
 	case <-ctx.Done():
-		return nil, ctx.Err()
+		return Frame{}, ctx.Err()
 	case <-link.done:
-		return nil, io.EOF
-	case data := <-link.read:
-		return data, nil
+		return Frame{}, io.EOF
+	case frame := <-link.read:
+		return frame, nil
 	}
 }
 
-func (link *LocalLink) Write(ctx context.Context, data []byte) error {
+func (link *LocalLink) Write(ctx context.Context, frame Frame) error {
 	select {
 	case <-ctx.Done():
 		return ctx.Err()
 	case <-link.done:
 		return io.ErrClosedPipe
-	case link.write <- data:
+	case link.write <- frame:
 		return nil
 	}
 }

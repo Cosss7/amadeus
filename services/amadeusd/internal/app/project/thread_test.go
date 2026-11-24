@@ -330,7 +330,7 @@ func TestPreviousSchemaIsRejectedWithoutMigration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.Exec("pragma application_id=1095582020; pragma user_version=3; create table previous(value text); insert into previous values('old')"); err != nil {
+	if _, err := db.Exec("pragma application_id=1095584836; pragma user_version=1; create table previous(value text); insert into previous values('old')"); err != nil {
 		t.Fatal(err)
 	}
 	db.Close()
@@ -343,9 +343,12 @@ func TestPreviousSchemaIsRejectedWithoutMigration(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	var version, count int
-	if err := db.QueryRow("pragma user_version").Scan(&version); err != nil || version != 3 {
-		t.Fatal(version, err)
+	var application, version, count int
+	if err := db.QueryRow("pragma application_id").Scan(&application); err != nil || application != 0x414d4c44 {
+		t.Fatal("old application ID was modified", application, err)
+	}
+	if err := db.QueryRow("pragma user_version").Scan(&version); err != nil || version != 1 {
+		t.Fatal("old schema version was modified", version, err)
 	}
 	if err := db.QueryRow("select count(*) from sqlite_master where type='table'").Scan(&count); err != nil || count != 1 {
 		t.Fatal("old schema was modified", count, err)

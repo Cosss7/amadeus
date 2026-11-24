@@ -190,11 +190,7 @@ func TestClosedUnknownStreamStopsWithoutResultAndProofSurvivesAtomicFailureAndRe
 		t.Fatal(err)
 	}
 	for _, frame := range frames {
-		decoded, err := p.Decode(frame)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if event, ok := decoded.Message.(*p.Event); ok && event.Execution == d.Execution {
+		if event, ok := frame.Message.(*p.Event); ok && event.Execution == d.Execution {
 			t.Fatal("runtime invented native sequence evidence", event)
 		}
 	}

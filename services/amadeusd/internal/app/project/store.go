@@ -6,18 +6,11 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"fmt"
-	"net/url"
-	"os"
-	"path/filepath"
 	"time"
 
-	_ "modernc.org/sqlite"
+	"github.com/Cosss7/amadeus/services/amadeusd/internal/localdb"
 )
 
-// Keep the initial version until a release decision. Recreate development databases after schema changes.
-const schemaVersion = 1
-const applicationID = 0x414d4c44
 const schema = `
 create table if not exists local_identity (
  id text primary key not null, display_name text not null);
@@ -86,69 +79,31 @@ create table if not exists work_stop (
 `
 
 type Service struct {
-	db *sql.DB
+	db    *sql.DB
+	owned *localdb.Database
 }
 
+func InitSchema(tx *sql.Tx) error {
+	_, err := tx.Exec(schema)
+	return err
+}
+
+func New(db *sql.DB) *Service { return &Service{db: db} }
+
 func Open(filename string) (*Service, error) {
-	if filename == "" {
-		return nil, fmt.Errorf("database path is required")
-	}
-	dsn := ":memory:?_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)"
-	if filename != ":memory:" {
-		absolute, err := filepath.Abs(filename)
-		if err != nil {
-			return nil, err
-		}
-		if err := os.MkdirAll(filepath.Dir(absolute), 0700); err != nil {
-			return nil, err
-		}
-		u := url.URL{Scheme: "file", Path: filepath.ToSlash(absolute), RawQuery: "_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)"}
-		if len(u.Path) > 1 && u.Path[1] == ':' {
-			u.Path = "/" + u.Path
-		}
-		dsn = u.String()
-	}
-	db, err := sql.Open("sqlite", dsn)
+	owned, err := localdb.Open(filename, InitSchema)
 	if err != nil {
 		return nil, err
 	}
-	db.SetMaxOpenConns(1)
-	db.SetMaxIdleConns(1)
-	fail := func(err error) (*Service, error) { db.Close(); return nil, err }
-	var application, version, tables int
-	if err := db.QueryRow("pragma application_id").Scan(&application); err != nil {
-		return fail(err)
-	}
-	if err := db.QueryRow("pragma user_version").Scan(&version); err != nil {
-		return fail(err)
-	}
-	if err := db.QueryRow("select count(*) from sqlite_master where type='table' and name not like 'sqlite_%'").Scan(&tables); err != nil {
-		return fail(err)
-	}
-	if !((application == 0 && version == 0 && tables == 0) || (application == applicationID && version == schemaVersion)) {
-		return fail(fmt.Errorf("database is not a current Amadeus configuration store; create a new database"))
-	}
-	if _, err := db.Exec("pragma journal_mode=WAL"); err != nil {
-		return fail(err)
-	}
-	tx, err := db.Begin()
-	if err != nil {
-		return fail(err)
-	}
-	defer tx.Rollback()
-	if _, err := tx.Exec(schema); err != nil {
-		return fail(err)
-	}
-	if _, err := tx.Exec(fmt.Sprintf("pragma application_id=%d; pragma user_version=%d;", applicationID, schemaVersion)); err != nil {
-		return fail(err)
-	}
-	if err := tx.Commit(); err != nil {
-		return fail(err)
-	}
-	return &Service{db: db}, nil
+	return &Service{db: owned.DB, owned: owned}, nil
 }
 
-func (s *Service) Close() error { return s.db.Close() }
+func (s *Service) Close() error {
+	if s.owned != nil {
+		return s.owned.Close()
+	}
+	return nil
+}
 
 func id(prefix string) string { return prefix + "-" + rand.Text() }
 func now() string             { return time.Now().UTC().Format(time.RFC3339Nano) }

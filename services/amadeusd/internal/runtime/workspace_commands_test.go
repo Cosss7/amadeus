@@ -75,9 +75,9 @@ func TestWorkspacePreparationReplayUsesStableResultWithoutEngine(t *testing.T) {
 	if err != nil || len(frames) != 1 {
 		t.Fatal(frames, err)
 	}
-	frame, err := p.Decode(frames[0])
-	if err != nil || frame.ID != first.MessageID {
-		t.Fatal(frame, err)
+	frame := frames[0]
+	if frame.ID != first.MessageID {
+		t.Fatal(frame)
 	}
 	if err := r.Handle(context.Background(), &p.Ack{NodeID: config.NodeID, MessageID: first.MessageID}); err != nil {
 		t.Fatal(err)
@@ -96,9 +96,9 @@ func TestWorkspacePreparationReplayUsesStableResultWithoutEngine(t *testing.T) {
 	if err != nil || len(frames) != 1 {
 		t.Fatal(frames, err)
 	}
-	frame, err = p.Decode(frames[0])
-	if err != nil || frame.ID != first.MessageID {
-		t.Fatal("replay changed the fact identity", frame, err)
+	frame = frames[0]
+	if frame.ID != first.MessageID {
+		t.Fatal("replay changed the fact identity", frame)
 	}
 	conflict := request
 	conflict.WorkspaceID = "other"
@@ -275,8 +275,12 @@ func TestUnbornRepositoryHasActionableReasonAndDurableDiagnostic(t *testing.T) {
 	if err != nil || len(frames) != 1 {
 		t.Fatal(frames, err)
 	}
-	if strings.Contains(string(frames[0]), "rev-parse HEAD") || strings.Contains(string(frames[0]), `"diagnostic"`) {
-		t.Fatal("workspace result leaked the private diagnostic", string(frames[0]))
+	encoded, err := p.Encode(frames[0].ID, frames[0].Message)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(encoded), "rev-parse HEAD") || strings.Contains(string(encoded), `"diagnostic"`) {
+		t.Fatal("workspace result leaked the private diagnostic", string(encoded))
 	}
 	if err := r.Close(); err != nil {
 		t.Fatal(err)
@@ -384,7 +388,7 @@ func TestConcurrentWorkspacePreparationsReuseOneResource(t *testing.T) {
 		t.Fatal("duplicate command produced duplicate facts", len(frames), err)
 	}
 	var resources int
-	if err := r.journal.db.QueryRow("select count(*) from workspace").Scan(&resources); err != nil || resources != 1 {
+	if err := r.journal.db.QueryRow("select count(*) from runtime_workspace").Scan(&resources); err != nil || resources != 1 {
 		t.Fatal(resources, err)
 	}
 }

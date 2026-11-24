@@ -324,15 +324,15 @@ func (s *Service) AcceptExecutionFact(ctx context.Context, nodeID, messageID str
 }
 
 func acceptExecutionFactTx(ctx context.Context, tx *sql.Tx, nodeID, messageID string, message p.Message) error {
-	encoded, err := p.Encode("fact", message)
-	if err != nil {
-		return err
-	}
-	frame, err := p.Decode(encoded)
+	frame, err := p.NewFrame("fact", message)
 	if err != nil {
 		return err
 	}
 	message = frame.Message
+	encoded, err := json.Marshal(message)
+	if err != nil {
+		return err
+	}
 	key, execution, commandID, seq := semanticFact(message, encoded)
 	if key == "" || execution.NodeID != nodeID {
 		return problem("conflict", "执行事实类型或节点不匹配")

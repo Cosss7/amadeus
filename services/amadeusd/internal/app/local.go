@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"database/sql"
 	"io/fs"
 	"net"
 	"net/http"
@@ -17,6 +18,14 @@ func OpenLocal(ctx context.Context, database string) (*API, error) {
 	if err != nil {
 		return nil, err
 	}
+	return newLocal(ctx, projects)
+}
+
+func NewLocal(ctx context.Context, db *sql.DB) (*API, error) {
+	return newLocal(ctx, project.New(db))
+}
+
+func newLocal(ctx context.Context, projects *project.Service) (*API, error) {
 	user, err := projects.LocalIdentity(ctx, LocalNodeID)
 	if err != nil {
 		projects.Close()

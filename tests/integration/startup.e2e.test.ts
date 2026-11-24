@@ -30,7 +30,7 @@ test('直接启动本地项目，保持配置只读并在重启后恢复项目�
   const port = await freePort();
   const base = `http://127.0.0.1:${port}`;
   const configPath = path.join(env.directory, 'deployment config.yaml');
-  const nodeDatabase = path.join(env.directory, 'node data.db');
+  const database = path.join(env.directory, 'project data.db');
   const root = path.join(env.directory, 'allowed');
   const repository = path.join(root, 'repository');
   initializeRepository(repository);
@@ -38,14 +38,13 @@ test('直接启动本地项目，保持配置只读并在重启后恢复项目�
 addr: 127.0.0.1:${port}
 database: "project data.db"
 execution:
-  database: "node data.db"
   roots: ${JSON.stringify(roots)}
 `;
   const originalConfig = config([root]);
   writeFileSync(configPath, originalConfig, { mode: 0o600 });
   const start = () =>
     env.launch(process.execPath, ['apps/cli/src/main.ts', 'up', '--config', configPath, '--engine', 'fake'], {
-      env: { ...process.env, AMADEUS_ADDR: undefined, AMADEUS_DB: undefined, AMADEUS_EXECUTION_DB: undefined },
+      env: { ...process.env, AMADEUS_ADDR: undefined, AMADEUS_DB: undefined },
     });
   let child = start();
   const stopCli = () => stopLauncher(env, child, port);
@@ -66,7 +65,7 @@ execution:
     const initial = await ready();
     const nodeId = initial.defaultNodeId;
     assert.ok(nodeId);
-    assert.ok(existsSync(nodeDatabase));
+    assert.ok(existsSync(database));
     assert.deepEqual(initial.projects, []);
     assert.deepEqual(await json(base, '/api/agents'), []);
     assert.equal(readFileSync(configPath, 'utf8'), originalConfig);
@@ -193,7 +192,6 @@ for await (const line of createInterface({ input: process.stdin })) {
 addr: 127.0.0.1:${port}
 database: projects.db
 execution:
-  database: node.db
   roots: [${JSON.stringify(repository)}]
   dsh:
     command: [${JSON.stringify(process.execPath)}, ${JSON.stringify(firstBin)}, "file argument"]
@@ -212,7 +210,6 @@ execution:
           ...process.env,
           AMADEUS_ADDR: undefined,
           AMADEUS_DB: undefined,
-          AMADEUS_EXECUTION_DB: undefined,
           ...overlay,
         },
       },

@@ -43,15 +43,26 @@ type envelope struct {
 	Payload json.RawMessage `json:"payload"`
 }
 
-func Encode(id string, message Message) ([]byte, error) {
+func validateFrame(id string, message Message) error {
 	if err := required("id", id); err != nil {
-		return nil, err
+		return err
 	}
 	if message == nil || (reflect.ValueOf(message).Kind() == reflect.Pointer && reflect.ValueOf(message).IsNil()) {
-		return nil, fmt.Errorf("message is required")
+		return fmt.Errorf("message is required")
 	}
 	if err := message.Validate(); err != nil {
-		return nil, fmt.Errorf("%s: %w", message.messageType(), err)
+		return fmt.Errorf("%s: %w", message.messageType(), err)
+	}
+	return nil
+}
+
+func Encode(id string, message Message) ([]byte, error) {
+	if err := validateFrame(id, message); err != nil {
+		return nil, err
+	}
+	switch message.(type) {
+	case LocalResultReady, *LocalResultReady:
+		return nil, fmt.Errorf("pending result notifications are local only")
 	}
 	payload, err := json.Marshal(message)
 	if err != nil {

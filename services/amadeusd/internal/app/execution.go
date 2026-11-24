@@ -64,12 +64,8 @@ func (a *API) RunLocal(lifetime, dispatchLifetime context.Context, nodeID string
 	ctx, cancel := context.WithCancel(lifetime)
 	defer cancel()
 	firstCtx, firstCancel := context.WithTimeout(ctx, 5*time.Second)
-	data, err := link.Read(firstCtx)
+	frame, err := link.Read(firstCtx)
 	firstCancel()
-	if err != nil {
-		return err
-	}
-	frame, err := p.Decode(data)
 	if err != nil {
 		return err
 	}
@@ -107,11 +103,7 @@ func (a *API) RunLocal(lifetime, dispatchLifetime context.Context, nodeID string
 	}()
 
 	for {
-		data, err := link.Read(ctx)
-		if err != nil {
-			return err
-		}
-		frame, err := p.Decode(data)
+		frame, err := link.Read(ctx)
 		if err != nil {
 			return err
 		}
@@ -142,7 +134,12 @@ func (a *API) receiveExecution(ctx context.Context, peer *executionPeer, frame p
 		if err := a.projects.AcceptProjectLocationResult(ctx, nodeID, frame.ID, *message); err != nil {
 			return fmt.Errorf("%w: %v", executionPolicyError("Project directory result does not match a persisted request"), err)
 		}
-	case *p.Receipt, *p.Event, *p.Result:
+	case *p.LocalResultReady:
+		if err := a.projects.AcceptPendingResult(ctx, nodeID, frame.ID, *message); err != nil {
+			return fmt.Errorf("apply pending execution result: %w", err)
+		}
+		return nil
+	case *p.Receipt, *p.Event:
 		if err := a.projects.AcceptExecutionFact(ctx, nodeID, frame.ID, message); err != nil {
 			return fmt.Errorf("%w: %v", executionPolicyError("Execution fact does not match a persisted command"), err)
 		}
@@ -168,13 +165,13 @@ func writeExecution(ctx context.Context, link p.Link, id string, message p.Messa
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	data, err := p.Encode(id, message)
+	frame, err := p.NewFrame(id, message)
 	if err != nil {
 		return err
 	}
 	writeCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
-	return link.Write(writeCtx, data)
+	return link.Write(writeCtx, frame)
 }
 
 func (a *API) dispatchRequests(ctx context.Context, peer *executionPeer) error {

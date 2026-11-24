@@ -12,7 +12,7 @@ import (
 )
 
 func TestExecutionConnectionPublishesOnceAndAdvancesFIFOAfterStop(t *testing.T) {
-	api, server := testExecutionAPI(t)
+	api, server, db := testExecutionAPI(t)
 	store, user := api.projects, api.local
 	ctx, cancel := context.WithTimeout(project.WithUser(context.Background(), user), 8*time.Second)
 	defer cancel()
@@ -38,7 +38,7 @@ func TestExecutionConnectionPublishesOnceAndAdvancesFIFOAfterStop(t *testing.T) 
 		t.Fatal(err)
 	}
 	registration := p.Register{NodeID: LocalNodeID, Name: "Local", Version: "test", MaxConcurrent: 1, Engines: []p.EngineRegistration{{ID: "fake", Available: true, Capabilities: p.Capabilities{Resume: true, Interrupt: p.InterruptTurn}}}}
-	wire := connectExecution(t, ctx, api, registration)
+	wire := connectExecution(t, ctx, api, db, registration)
 	write := wire.send
 	read := func() p.Message {
 		t.Helper()
@@ -57,11 +57,7 @@ func TestExecutionConnectionPublishesOnceAndAdvancesFIFOAfterStop(t *testing.T) 
 		t.Fatal(err)
 	}
 	result := p.Result{Execution: dispatch.Execution, CommandID: dispatch.CommandID, InstanceID: "instance", Seq: 3, OccurredAt: time.Now().UTC(), State: p.Completed, Output: "分析结果", Handle: &p.SessionHandle{EngineID: "fake", SessionID: dispatch.Execution.SessionID, NativeID: "native"}}
-	write("result", result)
-	ack, ok := read().(*p.Ack)
-	if !ok || ack.MessageID != "result" {
-		t.Fatal("missing committed-result ack", ack)
-	}
+	wire.publishResult("result", result)
 	saved, err := store.Run(ctx, dispatch.Execution.RunID)
 	if err != nil || saved.Result == nil || saved.State != "awaiting_post" || !saved.ThreadHeld || !saved.NodeHeld {
 		t.Fatal(saved, err)
@@ -72,10 +68,7 @@ func TestExecutionConnectionPublishesOnceAndAdvancesFIFOAfterStop(t *testing.T) 
 		encoded, _ := json.Marshal(detail)
 		t.Fatal("publication did not preserve the result author or wait for stop", string(encoded))
 	}
-	write("same-result-new-envelope", result)
-	if ack := read().(*p.Ack); ack.MessageID != "same-result-new-envelope" {
-		t.Fatal(ack)
-	}
+	wire.publishResult("same-result-new-notification", result)
 	stop := p.Event{Execution: dispatch.Execution, CommandID: dispatch.CommandID, InstanceID: "instance", Seq: 4, OccurredAt: time.Now().UTC(), Kind: p.StopReported, Stop: &p.StopEvidence{Mode: p.InterruptProcess, ActivityStopped: true, Root: p.ExitNotApplicable, Workload: p.ExitNotApplicable}}
 	write("stop", stop)
 	var next *p.Dispatch
@@ -102,14 +95,8 @@ func TestExecutionConnectionPublishesOnceAndAdvancesFIFOAfterStop(t *testing.T) 
 	}
 	// The same text from a different Work is a distinct publication.
 	secondResult := p.Result{Execution: next.Execution, CommandID: next.CommandID, InstanceID: "instance-next", Seq: 1, OccurredAt: time.Now().UTC(), State: p.Completed, Output: result.Output, Stop: stop.Stop}
-	write("next-result", secondResult)
-	if ack, ok := read().(*p.Ack); !ok || ack.MessageID != "next-result" {
-		t.Fatal("missing second result acknowledgement", ack)
-	}
-	write("late-original-result", result)
-	if ack, ok := read().(*p.Ack); !ok || ack.MessageID != "late-original-result" {
-		t.Fatal("missing replay acknowledgement", ack)
-	}
+	wire.publishResult("next-result", secondResult)
+	wire.publishResult("late-original-result", result)
 	call(t, server, "GET", "/api/threads/"+thread.Thread.ID, "", 200, &detail)
 	if len(detail.Posts) != 5 || len(detail.Participants) != 1 || detail.Posts[0].Work.State != "completed" || detail.Posts[2].Work.State != "completed" || detail.Posts[3].Body != detail.Posts[4].Body || detail.Posts[3].ID == detail.Posts[4].ID || detail.Posts[4].Author.ID != next.Execution.AgentID {
 		encoded, _ := json.Marshal(detail)

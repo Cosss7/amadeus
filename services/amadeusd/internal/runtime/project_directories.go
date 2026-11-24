@@ -265,7 +265,7 @@ func (j *journal) projectCommands(onlyPending bool) ([]projectCommand, error) {
 }
 
 func (j *journal) projectDirectories(projectID string) ([]projectDirectory, error) {
-	query := "select project_id, path, git, default_directory, cloned_from from project_directory"
+	query := "select project_id, path, git, default_directory, cloned_from from runtime_project_directory"
 	var args []any
 	if projectID != "" {
 		query += " where project_id=?"
@@ -321,7 +321,7 @@ on conflict(id) do update set body=excluded.body, completed=excluded.completed w
 		if !command.Request.UseLocal {
 			clonedFrom = command.Request.RemoteURL
 		}
-		if _, err := tx.Exec(`insert into project_directory(path, project_id, git, default_directory, cloned_from) values(?,?,?,?,?)
+		if _, err := tx.Exec(`insert into runtime_project_directory(path, project_id, git, default_directory, cloned_from) values(?,?,?,?,?)
 on conflict(path) do update set git=excluded.git, default_directory=max(default_directory,excluded.default_directory),
 cloned_from=case when excluded.git=0 or excluded.cloned_from<>'' then excluded.cloned_from else cloned_from end
 where project_id=excluded.project_id`, command.Result.Directory, command.Request.ProjectID,

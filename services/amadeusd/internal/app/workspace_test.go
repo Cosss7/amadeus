@@ -52,7 +52,7 @@ func prepareThreadFixture(t *testing.T, ctx context.Context, store *project.Serv
 }
 
 func TestWorkspaceConnectionPersistsResultsBeforeAcknowledgement(t *testing.T) {
-	api, server := testExecutionAPI(t)
+	api, server, db := testExecutionAPI(t)
 	store, user := api.projects, api.local
 	ctx, cancel := context.WithTimeout(project.WithUser(context.Background(), user), 8*time.Second)
 	defer cancel()
@@ -68,7 +68,7 @@ func TestWorkspaceConnectionPersistsResultsBeforeAcknowledgement(t *testing.T) {
 		t.Fatal(detail.Workspaces)
 	}
 	registration := p.Register{NodeID: LocalNodeID, Name: "Local", Version: "test", MaxConcurrent: 1, Engines: []p.EngineRegistration{}}
-	wire := connectExecution(t, ctx, api, registration)
+	wire := connectExecution(t, ctx, api, db, registration)
 	location, ok := wire.readFrame().Message.(*p.PrepareProject)
 	if !ok || location.NodeID != LocalNodeID || location.ProjectID != created.ID {
 		t.Fatal("did not receive the project directory preparation", location)
@@ -92,7 +92,7 @@ func TestWorkspaceConnectionPersistsResultsBeforeAcknowledgement(t *testing.T) {
 	wrong.NodeID = "other-node"
 	wire.send("wrong-node", wrong)
 	wire.expectRejection()
-	wire = connectExecution(t, ctx, api, registration)
+	wire = connectExecution(t, ctx, api, db, registration)
 	repeated := wire.readFrame().Message.(*p.PrepareWorkspace)
 	if *repeated != *request {
 		t.Fatal("reconnection changed preparation identity", repeated, request)

@@ -4,6 +4,7 @@ package runtime
 import (
 	"context"
 	"crypto/rand"
+	"database/sql"
 	"errors"
 	"fmt"
 	"log"
@@ -65,6 +66,14 @@ type Runtime struct {
 }
 
 func New(config Config, registry *engine.Registry, engines []p.EngineRegistration) (*Runtime, error) {
+	return newRuntime(config, registry, engines, nil)
+}
+
+func NewWithDatabase(config Config, registry *engine.Registry, engines []p.EngineRegistration, db *sql.DB) (*Runtime, error) {
+	return newRuntime(config, registry, engines, db)
+}
+
+func newRuntime(config Config, registry *engine.Registry, engines []p.EngineRegistration, db *sql.DB) (*Runtime, error) {
 	config.Projects = append([]p.ProjectAuthorization{}, config.Projects...)
 	registration := p.Register{NodeID: config.NodeID, Name: config.Name, Version: "dev", MaxConcurrent: config.MaxConcurrent, Engines: engines}
 	if err := registration.Validate(); err != nil {
@@ -73,17 +82,17 @@ func New(config Config, registry *engine.Registry, engines []p.EngineRegistratio
 	if err := validateLocalProjects(config.Projects); err != nil {
 		return nil, err
 	}
-	if config.Database == "" {
-		return nil, fmt.Errorf("database is required")
-	}
 	canonical, err := canonicalAuthorizationRoots(config.Roots)
 	if err != nil {
 		return nil, err
 	}
 	config.Roots = canonical
-	j, err := openJournal(config.Database)
-	if err != nil {
-		return nil, err
+	j := &journal{db: db}
+	if db == nil {
+		j, err = openJournal(config.Database)
+		if err != nil {
+			return nil, err
+		}
 	}
 	records, err := j.all()
 	if err != nil {
@@ -801,11 +810,11 @@ func (r *Runtime) Flush(ctx context.Context) error {
 	ticker := time.NewTicker(20 * time.Millisecond)
 	defer ticker.Stop()
 	for {
-		frames, err := r.journal.pending()
+		pending, err := r.journal.hasPending()
 		if err != nil {
 			return err
 		}
-		if len(frames) == 0 {
+		if !pending {
 			return nil
 		}
 		r.notify()

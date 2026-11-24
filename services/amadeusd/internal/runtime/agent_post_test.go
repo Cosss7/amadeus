@@ -75,11 +75,7 @@ func assertPostPending(t *testing.T, r *Runtime, requestID string, want bool) {
 		t.Fatal(err)
 	}
 	found := false
-	for _, data := range frames {
-		frame, err := p.Decode(data)
-		if err != nil {
-			t.Fatal(err)
-		}
+	for _, frame := range frames {
 		if request, ok := frame.Message.(*p.AgentPostRequest); ok && request.RequestID == requestID {
 			found = true
 		}

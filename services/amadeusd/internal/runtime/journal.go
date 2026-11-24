@@ -5,17 +5,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net/url"
-	"os"
-	"path/filepath"
 	"sync"
 	"time"
 
-	"github.com/Cosss7/amadeus/services/amadeusd/internal/filelock"
-	"github.com/Cosss7/amadeus/services/amadeusd/internal/workspace"
-
 	p "github.com/Cosss7/amadeus/packages/protocol"
-	_ "modernc.org/sqlite"
+	"github.com/Cosss7/amadeus/services/amadeusd/internal/localdb"
+	"github.com/Cosss7/amadeus/services/amadeusd/internal/workspace"
 )
 
 type record struct {
@@ -35,99 +30,39 @@ type record struct {
 	Workspace       *workspace.Resource `json:"workspace,omitempty"`
 }
 type journal struct {
-	mu   sync.Mutex
-	db   *sql.DB
-	lock *filelock.Lock
+	mu    sync.Mutex
+	db    *sql.DB
+	owned *localdb.Database
 }
 
 func openJournal(filename string) (*journal, error) {
-	var ownership *filelock.Lock
-	dsn := filename + "?_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)"
-	if filename != ":memory:" {
-		absolute, err := filepath.Abs(filename)
-		if err != nil {
-			return nil, err
-		}
-		if err := os.MkdirAll(filepath.Dir(absolute), 0700); err != nil {
-			return nil, err
-		}
-		ownership, err = filelock.Acquire(absolute + ".lock")
-		if err != nil {
-			return nil, fmt.Errorf("execution journal is already owned or unavailable: %w", err)
-		}
-		u := url.URL{Scheme: "file", Path: filepath.ToSlash(absolute), RawQuery: "_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)"}
-		if len(u.Path) > 1 && u.Path[1] == ':' {
-			u.Path = "/" + u.Path
-		}
-		dsn = u.String()
-	}
-	db, err := sql.Open("sqlite", dsn)
+	owned, err := localdb.Open(filename, InitSchema)
 	if err != nil {
-		if ownership != nil {
-			ownership.Close()
-		}
 		return nil, err
 	}
-	db.SetMaxOpenConns(1)
-	success := false
-	defer func() {
-		if !success && ownership != nil {
-			ownership.Close()
-		}
-	}()
-	var application, version, tables int
-	if err := db.QueryRow("pragma application_id").Scan(&application); err != nil {
-		db.Close()
-		return nil, err
-	}
-	if err := db.QueryRow("pragma user_version").Scan(&version); err != nil {
-		db.Close()
-		return nil, err
-	}
-	if err := db.QueryRow("select count(*) from sqlite_master where type='table' and name not like 'sqlite_%'").Scan(&tables); err != nil {
-		db.Close()
-		return nil, err
-	}
-	if !((application == 0 && version == 0 && tables == 0) || (application == 0x414d414a && version == 6)) {
-		db.Close()
-		return nil, fmt.Errorf("database does not belong to amadeusd")
-	}
-	if _, err := db.Exec("pragma journal_mode=WAL"); err != nil {
-		db.Close()
-		return nil, err
-	}
-	tx, err := db.Begin()
-	if err != nil {
-		db.Close()
-		return nil, err
-	}
-	if _, err := tx.Exec(`
+	return &journal{db: owned.DB, owned: owned}, nil
+}
+
+func InitSchema(tx *sql.Tx) error {
+	_, err := tx.Exec(`
 create table if not exists command (id text primary key,body text not null);
-create table if not exists outbox (id text primary key,frame blob not null);
-create table if not exists workspace (id text primary key,body text not null);
+create table if not exists outbox (
+ id text primary key,frame blob,result_command_id text unique references command(id),
+ check ((frame is null) <> (result_command_id is null)));
+create table if not exists runtime_workspace (id text primary key,body text not null);
 create table if not exists workspace_command (id text primary key,body text not null);
 create table if not exists project_directory_command (id text primary key,body text not null,completed integer not null);
-create table if not exists project_directory (path text primary key,project_id text not null,git integer not null,default_directory integer not null,cloned_from text not null);
-create index if not exists project_directory_project on project_directory(project_id);
+create table if not exists runtime_project_directory (path text primary key,project_id text not null,git integer not null,default_directory integer not null,cloned_from text not null);
+create index if not exists runtime_project_directory_project on runtime_project_directory(project_id);
 create table if not exists agent_post (id text primary key,frame_id text not null unique,body text not null);
-pragma application_id=1095582026;
-pragma user_version=6;`); err != nil {
-		tx.Rollback()
-		db.Close()
-		return nil, err
-	}
-	if err := tx.Commit(); err != nil {
-		db.Close()
-		return nil, err
-	}
-	success = true
-	return &journal{db: db, lock: ownership}, nil
+`)
+	return err
 }
 
 func (j *journal) getWorkspace(key string) (workspace.Resource, bool, error) {
 	var resource workspace.Resource
 	var body []byte
-	err := j.db.QueryRow("select body from workspace where id=?", key).Scan(&body)
+	err := j.db.QueryRow("select body from runtime_workspace where id=?", key).Scan(&body)
 	if errors.Is(err, sql.ErrNoRows) {
 		return resource, false, nil
 	}
@@ -143,15 +78,14 @@ func (j *journal) putWorkspace(resource workspace.Resource) error {
 	if err != nil {
 		return err
 	}
-	_, err = j.db.Exec("insert into workspace(id,body) values(?,?) on conflict(id) do update set body=excluded.body", resource.Key, body)
+	_, err = j.db.Exec("insert into runtime_workspace(id,body) values(?,?) on conflict(id) do update set body=excluded.body", resource.Key, body)
 	return err
 }
 func (j *journal) close() error {
-	err := j.db.Close()
-	if j.lock != nil {
-		return errors.Join(err, j.lock.Close())
+	if j.owned != nil {
+		return j.owned.Close()
 	}
-	return err
+	return nil
 }
 func (j *journal) get(commandID string) (record, bool, error) {
 	var r record
@@ -190,6 +124,29 @@ func (j *journal) put(r record, messages ...p.Message) error {
 	return j.putRecords([]record{r}, messages...)
 }
 
+type delivery struct {
+	id              string
+	body            []byte
+	resultCommandID sql.NullString
+}
+
+func prepareDelivery(message p.Message) (delivery, error) {
+	entry := delivery{id: newID()}
+	if result, ok := message.(p.Result); ok {
+		message = &result
+	}
+	if result, ok := message.(*p.Result); ok {
+		if _, err := p.NewFrame(entry.id, result); err != nil {
+			return delivery{}, err
+		}
+		entry.resultCommandID = sql.NullString{String: result.CommandID, Valid: true}
+		return entry, nil
+	}
+	body, err := p.Encode(entry.id, message)
+	entry.body = body
+	return entry, err
+}
+
 func (j *journal) putRecords(records []record, messages ...p.Message) error {
 	bodies := make([][]byte, len(records))
 	for i, record := range records {
@@ -199,13 +156,13 @@ func (j *journal) putRecords(records []record, messages ...p.Message) error {
 		}
 		bodies[i] = body
 	}
-	frames := make([][]byte, 0, len(messages))
+	entries := make([]delivery, 0, len(messages))
 	for _, message := range messages {
-		frame, err := p.Encode(newID(), message)
+		entry, err := prepareDelivery(message)
 		if err != nil {
 			return err
 		}
-		frames = append(frames, frame)
+		entries = append(entries, entry)
 	}
 	j.mu.Lock()
 	defer j.mu.Unlock()
@@ -219,56 +176,67 @@ func (j *journal) putRecords(records []record, messages ...p.Message) error {
 			return err
 		}
 	}
-	for _, frame := range frames {
-		if err := insertFrame(tx, frame); err != nil {
+	for _, entry := range entries {
+		var err error
+		if entry.resultCommandID.Valid {
+			_, err = tx.Exec("insert into outbox(id,result_command_id) values(?,?)", entry.id, entry.resultCommandID.String)
+		} else {
+			_, err = tx.Exec("insert into outbox(id,frame) values(?,?)", entry.id, entry.body)
+		}
+		if err != nil {
 			return err
 		}
 	}
 	return tx.Commit()
 }
-func insertFrame(tx *sql.Tx, frame []byte) error {
-	f, err := p.Decode(frame)
-	if err != nil {
-		return err
-	}
-	_, err = tx.Exec("insert into outbox(id,frame) values(?,?)", f.ID, frame)
-	return err
-}
 func (j *journal) enqueue(message p.Message) error {
-	frame, err := p.Encode(newID(), message)
-	if err != nil {
-		return err
-	}
-	j.mu.Lock()
-	defer j.mu.Unlock()
-	tx, err := j.db.Begin()
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	if err := insertFrame(tx, frame); err != nil {
-		return err
-	}
-	return tx.Commit()
+	return j.putRecords(nil, message)
 }
-func (j *journal) pending() ([][]byte, error) {
-	rows, err := j.db.Query("select frame from outbox order by rowid limit 256")
+
+func (j *journal) pending() ([]p.Frame, error) {
+	rows, err := j.db.Query("select id,frame,result_command_id from outbox order by rowid limit 256")
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	result := [][]byte{}
+	var entries []delivery
 	for rows.Next() {
-		var frame []byte
-		if err := rows.Scan(&frame); err != nil {
+		var entry delivery
+		if err := rows.Scan(&entry.id, &entry.body, &entry.resultCommandID); err != nil {
 			return nil, err
 		}
-		result = append(result, frame)
+		entries = append(entries, entry)
 	}
-	return result, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	frames := make([]p.Frame, 0, len(entries))
+	for _, entry := range entries {
+		var frame p.Frame
+		var err error
+		if entry.resultCommandID.Valid {
+			frame, err = p.NewFrame(entry.id, &p.LocalResultReady{CommandID: entry.resultCommandID.String})
+		} else {
+			frame, err = p.Decode(entry.body)
+		}
+		if err != nil {
+			return nil, err
+		}
+		frames = append(frames, frame)
+	}
+	return frames, nil
+}
+
+func (j *journal) hasPending() (bool, error) {
+	var pending bool
+	err := j.db.QueryRow("select exists(select 1 from outbox)").Scan(&pending)
+	return pending, err
 }
 func (j *journal) ack(messageID string) error {
-	_, err := j.db.Exec("delete from outbox where id=? and not exists(select 1 from agent_post where frame_id=?)", messageID, messageID)
+	_, err := j.db.Exec("delete from outbox where id=? and result_command_id is null and not exists(select 1 from agent_post where frame_id=?)", messageID, messageID)
 	return err
 }
 func (j *journal) recover() error {

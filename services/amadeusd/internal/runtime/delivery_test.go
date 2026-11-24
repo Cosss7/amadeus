@@ -65,13 +65,9 @@ func TestObservedTerminalSurvivesRestartDuringDeliveryCollection(t *testing.T) {
 		t.Fatal(err)
 	}
 	terminal, unknownStop := false, false
-	for _, encoded := range frames {
-		frame, err := p.Decode(encoded)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if m, ok := frame.Message.(*p.Result); ok && m.CommandID == d.CommandID {
-			terminal = m.State == p.Completed && m.Output == result.Output
+	for _, frame := range frames {
+		if m, ok := frame.Message.(*p.LocalResultReady); ok && m.CommandID == d.CommandID {
+			terminal = true
 		}
 		if m, ok := frame.Message.(*p.Event); ok && m.CommandID == d.CommandID && m.Kind == p.StopReported {
 			unknownStop = !m.Stop.ConfirmsStop()
@@ -114,15 +110,12 @@ func TestReconciliationSplitsLargeDeliverySnapshotsIntoBoundedFrames(t *testing.
 	}
 	count, total := 0, 0
 	seen := map[string]bool{}
-	for _, encoded := range frames {
-		if len(encoded) > 4<<20 {
-			t.Fatal("execution frame exceeded WebSocket limit", len(encoded))
-		}
-		frame, err := p.Decode(encoded)
-		if err != nil {
-			t.Fatal(err)
-		}
+	for _, frame := range frames {
 		if response, ok := frame.Message.(*p.ReconcileResponse); ok {
+			encoded, err := p.Encode(frame.ID, response)
+			if err != nil || len(encoded) > 4<<20 {
+				t.Fatal("reconciliation response exceeded its encoding budget", len(encoded), err)
+			}
 			if response.RequestID != request.RequestID {
 				t.Fatal("response frame lost its reconciliation request identity", response)
 			}

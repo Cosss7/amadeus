@@ -11,7 +11,7 @@ import { checkRuntimeNode, runtimeExecutables } from './runtime.ts';
 const ROOT = fileURLToPath(new URL('../../..', import.meta.url));
 const EXE = process.platform === 'win32' ? '.exe' : '';
 const AMADEUSD = path.join(ROOT, '.build', `amadeusd${EXE}`);
-const USAGE = `Usage: amadeus up [--config FILE] [--addr IP:PORT] [--db FILE] [--node-db FILE] [--engine fake|dsh] [--work-dir DIR]
+const USAGE = `Usage: amadeus up [--config FILE] [--addr IP:PORT] [--db FILE] [--engine fake|dsh] [--work-dir DIR]
        amadeus down [--addr IP:PORT]`;
 
 function serviceBase(addr: string): string {
@@ -139,7 +139,7 @@ async function up(args: string[]): Promise<void> {
       const status = health.ok ? ((await health.json()) as { pid?: number }) : undefined;
       if (!health.ok) await health.body?.cancel();
       if (!stopping && status?.pid !== undefined && status.pid === daemon.pid) {
-        console.log(`\nAmadeus: ${base}\nProject database: ${effective.database}\nConfiguration: ${filename}\n`);
+        console.log(`\nAmadeus: ${base}\nLocal database: ${effective.database}\nConfiguration: ${filename}\n`);
         return;
       }
     } catch {

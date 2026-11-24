@@ -228,21 +228,20 @@ export async function executionFixture(t: TestContext, label: string, maxConcurr
   const repository = path.join(env.directory, 'repository');
   const head = initializeRepository(repository);
   const port = await freePort();
-  const controlDatabase = path.join(env.directory, 'projects.db');
-  const nodeDatabase = path.join(env.directory, 'amadeusd.db');
-  const startApp = () => env.startApp(port, controlDatabase, { nodeDatabase, maxConcurrent });
+  const database = path.join(env.directory, 'projects.db');
+  const startApp = () => env.startApp(port, database, { maxConcurrent });
   const app = await startApp();
   const { base, nodeId } = app;
   const project = await json<{ id: string }>(base, '/api/projects', {
     name: '执行验收项目',
     location: { nodeId, path: repository, useExistingRepository: true },
   });
-  const runs = () => readBodies<Run>(controlDatabase, 'execution_run');
-  const sessions = () => readBodies<Session>(controlDatabase, 'session');
-  const commands = () => readBodies<NodeCommand>(nodeDatabase, 'command');
-  const postOperations = () => readBodies<AgentPostOperation>(controlDatabase, 'agent_post_operation');
-  const nodePosts = () => readBodies<NodeAgentPost>(nodeDatabase, 'agent_post');
-  const stops = () => readBodies<WorkStop>(controlDatabase, 'work_stop');
+  const runs = () => readBodies<Run>(database, 'execution_run');
+  const sessions = () => readBodies<Session>(database, 'session');
+  const commands = () => readBodies<NodeCommand>(database, 'command');
+  const postOperations = () => readBodies<AgentPostOperation>(database, 'agent_post_operation');
+  const nodePosts = () => readBodies<NodeAgentPost>(database, 'agent_post');
+  const stops = () => readBodies<WorkStop>(database, 'work_stop');
   const registrations = new Map<string, { id: string; name: string }>();
   const agent = async (name: string, model?: string, engineId = 'fake') => {
     const registration = await json<{ id: string; name: string }>(base, '/api/agents', {
@@ -281,8 +280,7 @@ export async function executionFixture(t: TestContext, label: string, maxConcurr
     app,
     project,
     nodeId,
-    controlDatabase,
-    nodeDatabase,
+    database,
     startApp,
     agent,
     invite,

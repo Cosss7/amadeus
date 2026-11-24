@@ -155,8 +155,6 @@ export async function runBrowserRegression(check) {
       config,
       '--db',
       database,
-      '--node-db',
-      path.join(directory, 'execution.db'),
       '--work-dir',
       directory,
       '--engine',

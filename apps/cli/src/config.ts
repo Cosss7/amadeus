@@ -6,7 +6,6 @@ interface LaunchConfiguration {
   addr: string;
   database: string;
   execution: {
-    database: string;
     roots: string[];
     engine: 'dsh' | 'fake';
     gitBin: string;
@@ -15,7 +14,7 @@ interface LaunchConfiguration {
   };
 }
 
-const valueOptions = new Set(['--config', '--addr', '--db', '--node-db', '--engine', '--work-dir']);
+const valueOptions = new Set(['--config', '--addr', '--db', '--engine', '--work-dir']);
 
 export function launchConfiguration(binary: string, argv: string[]) {
   const args = ['-node-executable', process.execPath];

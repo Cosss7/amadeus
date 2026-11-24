@@ -2,6 +2,8 @@ package app
 
 import (
 	"context"
+	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -13,6 +15,8 @@ import (
 
 	p "github.com/Cosss7/amadeus/packages/protocol"
 	"github.com/Cosss7/amadeus/services/amadeusd/internal/app/project"
+	"github.com/Cosss7/amadeus/services/amadeusd/internal/localdb"
+	"github.com/Cosss7/amadeus/services/amadeusd/internal/runtime"
 )
 
 func TestSlowReconciliationKeepsOutstandingRequestsUntilAnswered(t *testing.T) {
@@ -34,28 +38,33 @@ func TestSlowReconciliationKeepsOutstandingRequestsUntilAnswered(t *testing.T) {
 type recoveryWire struct {
 	t       *testing.T
 	ctx     context.Context
+	db      *sql.DB
 	link    *p.LocalLink
 	done    chan struct{}
 	err     error
 	queries []*p.ReconcileRequest
 }
 
-func testExecutionAPI(t *testing.T) (*API, *httptest.Server) {
+func testExecutionAPI(t *testing.T) (*API, *httptest.Server, *sql.DB) {
 	t.Helper()
-	api, err := OpenLocal(t.Context(), filepath.Join(t.TempDir(), "projects.db"))
+	db, err := localdb.Open(filepath.Join(t.TempDir(), "amadeus.db"), project.InitSchema, runtime.InitSchema)
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { api.Close() })
+	t.Cleanup(func() { db.Close() })
+	api, err := NewLocal(t.Context(), db.DB)
+	if err != nil {
+		t.Fatal(err)
+	}
 	server := httptest.NewServer(api.Handler(fstest.MapFS{"index.html": {Data: []byte("test")}}))
 	t.Cleanup(server.Close)
-	return api, server
+	return api, server, db.DB
 }
 
-func connectExecution(t *testing.T, ctx context.Context, api *API, registration p.Register) *recoveryWire {
+func connectExecution(t *testing.T, ctx context.Context, api *API, db *sql.DB, registration p.Register) *recoveryWire {
 	t.Helper()
 	executor, scheduler := p.NewLocalLink()
-	wire := &recoveryWire{t: t, ctx: ctx, link: executor, done: make(chan struct{})}
+	wire := &recoveryWire{t: t, ctx: ctx, db: db, link: executor, done: make(chan struct{})}
 	go func() {
 		defer close(wire.done)
 		defer scheduler.Close()
@@ -90,13 +99,66 @@ func (wire *recoveryWire) expectRejection() {
 
 func (wire *recoveryWire) send(id string, message p.Message) {
 	wire.t.Helper()
-	data, err := p.Encode(id, message)
+	frame, err := p.NewFrame(id, message)
 	if err != nil {
 		wire.t.Fatal(err)
 	}
-	if err := wire.link.Write(wire.ctx, data); err != nil {
+	if err := wire.link.Write(wire.ctx, frame); err != nil {
 		wire.t.Fatal(err)
 	}
+}
+
+func (wire *recoveryWire) persistResult(id string, result p.Result) {
+	wire.t.Helper()
+	body, err := json.Marshal(struct {
+		Result p.Result `json:"result"`
+	}{Result: result})
+	if err != nil {
+		wire.t.Fatal(err)
+	}
+	tx, err := wire.db.BeginTx(wire.ctx, nil)
+	if err != nil {
+		wire.t.Fatal(err)
+	}
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(wire.ctx, "insert into command(id,body) values(?,?) on conflict(id) do nothing", result.CommandID, string(body)); err != nil {
+		wire.t.Fatal(err)
+	}
+	if _, err := tx.ExecContext(wire.ctx, "insert into outbox(id,result_command_id) values(?,?)", id, result.CommandID); err != nil {
+		wire.t.Fatal(err)
+	}
+	if err := tx.Commit(); err != nil {
+		wire.t.Fatal(err)
+	}
+}
+
+func (wire *recoveryWire) notifyResult(id, commandID string) {
+	wire.t.Helper()
+	wire.send(id, p.LocalResultReady{CommandID: commandID})
+	ticker := time.NewTicker(time.Millisecond)
+	defer ticker.Stop()
+	for {
+		var pending bool
+		if err := wire.db.QueryRowContext(wire.ctx, "select exists(select 1 from outbox where id=?)", id).Scan(&pending); err != nil {
+			wire.t.Fatal(err)
+		}
+		if !pending {
+			return
+		}
+		select {
+		case <-wire.ctx.Done():
+			wire.t.Fatal(wire.ctx.Err())
+		case <-wire.done:
+			wire.t.Fatal("execution link closed before publishing result", wire.err)
+		case <-ticker.C:
+		}
+	}
+}
+
+func (wire *recoveryWire) publishResult(id string, result p.Result) {
+	wire.t.Helper()
+	wire.persistResult(id, result)
+	wire.notifyResult(id, result.CommandID)
 }
 
 func (wire *recoveryWire) read() p.Message {
@@ -106,11 +168,7 @@ func (wire *recoveryWire) read() p.Message {
 
 func (wire *recoveryWire) readFrame() p.Frame {
 	wire.t.Helper()
-	data, err := wire.link.Read(wire.ctx)
-	if err != nil {
-		wire.t.Fatal(err)
-	}
-	frame, err := p.Decode(data)
+	frame, err := wire.link.Read(wire.ctx)
 	if err != nil {
 		wire.t.Fatal(err)
 	}
@@ -150,7 +208,7 @@ func (wire *recoveryWire) query() *p.ReconcileRequest {
 }
 
 func TestConnectionRecoveryRejectsStaleSnapshotsAndReplaysCommittedResults(t *testing.T) {
-	api, _ := testExecutionAPI(t)
+	api, _, db := testExecutionAPI(t)
 	store, user := api.projects, api.local
 	ctx, cancel := context.WithTimeout(project.WithUser(context.Background(), user), 12*time.Second)
 	defer cancel()
@@ -169,7 +227,7 @@ func TestConnectionRecoveryRejectsStaleSnapshotsAndReplaysCommittedResults(t *te
 	prepareThreadFixture(t, ctx, store, thread, "/repo/.amadeus/worktree")
 	registration := p.Register{NodeID: LocalNodeID, Name: "Local", Version: "test", MaxConcurrent: 1, Engines: []p.EngineRegistration{{ID: "fake", Available: true, Capabilities: p.Capabilities{Resume: true, Interrupt: p.InterruptTurn}}}}
 	connect := func() *recoveryWire {
-		return connectExecution(t, ctx, api, registration)
+		return connectExecution(t, ctx, api, db, registration)
 	}
 	wire := connect()
 	dispatch, ok := wire.read().(*p.Dispatch)
@@ -217,31 +275,16 @@ func TestConnectionRecoveryRejectsStaleSnapshotsAndReplaysCommittedResults(t *te
 		t.Fatal("fresh running evidence did not restore the existing run", run, err)
 	}
 	result := p.Result{Execution: dispatch.Execution, CommandID: dispatch.CommandID, InstanceID: "instance", Seq: 2, OccurredAt: time.Now().UTC(), State: p.Completed, Output: "原结果", Handle: handle, Stop: &p.StopEvidence{Mode: p.InterruptProcess, ActivityStopped: true, Root: p.ExitNotApplicable, Workload: p.ExitNotApplicable}}
-	wire.send("lost-ack", result)
-	// Deliberately do not read the result ack. Prove it committed, disconnect,
-	// then resend the original outbox fact on the next authenticated connection.
-	for {
-		run, err = store.Run(ctx, dispatch.Execution.RunID)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if run.Result != nil {
-			break
-		}
-		select {
-		case <-ctx.Done():
-			t.Fatal(ctx.Err())
-		case <-time.After(time.Millisecond):
-		}
-	}
+	// The Runtime commits before notifying the app. The next connection
+	// can consume the original pending result and replay its notification.
+	wire.persistResult("pending-result", result)
 	wire.close()
 	wire = connect()
-	wire.send("lost-ack", result)
-	wire.ack("lost-ack")
-	wire.send("same-fact-new-envelope", result)
-	wire.ack("same-fact-new-envelope")
+	wire.notifyResult("pending-result", result.CommandID)
+	wire.send("pending-result", p.LocalResultReady{CommandID: result.CommandID})
+	wire.publishResult("same-fact-new-notification", result)
 	run, err = store.Run(ctx, dispatch.Execution.RunID)
-	if err != nil || run.Result.Output != "原结果" || run.State != "completed" || run.NodeHeld || run.ThreadHeld {
+	if err != nil || run.Result == nil || run.Result.Output != "原结果" || run.State != "completed" || run.NodeHeld || run.ThreadHeld {
 		t.Fatal(run, err)
 	}
 	detail, err := store.Thread(ctx, thread.Thread.ID)

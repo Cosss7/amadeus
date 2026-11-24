@@ -240,17 +240,17 @@ func TestDurableReplayAndRequestContextDoNotRepeatExecution(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, data := range frames {
-		frame, err := p.Decode(data)
-		if err != nil {
-			t.Fatal(err)
-		}
+	for _, frame := range frames {
 		if err := r.Handle(context.Background(), &p.Ack{NodeID: config.NodeID, MessageID: frame.ID}); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if frames, err := r.journal.pending(); err != nil || len(frames) != 0 {
-		t.Fatal(frames, err)
+	frames, err = r.journal.pending()
+	if err != nil || len(frames) != 1 {
+		t.Fatal("only the durable result should remain pending after ordinary acknowledgments", frames, err)
+	}
+	if pending, ok := frames[0].Message.(*p.LocalResultReady); !ok || pending.CommandID != d.CommandID {
+		t.Fatal(frames[0])
 	}
 }
 func TestInterruptedAdmissionBecomesUnknownInsteadOfBeingExecuted(t *testing.T) {
@@ -332,7 +332,7 @@ func TestProjectAuthorizationAllowsIndependentRegisteredAgents(t *testing.T) {
 		}
 	}
 }
-func TestUnacknowledgedResultIsReplayedAfterRestart(t *testing.T) {
+func TestPendingResultIsReplayedAfterRestart(t *testing.T) {
 	config := testConfig(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
@@ -355,11 +355,7 @@ func TestUnacknowledgedResultIsReplayedAfterRestart(t *testing.T) {
 
 		read := func() p.Frame {
 			t.Helper()
-			data, err := scheduler.Read(ctx)
-			if err != nil {
-				t.Fatal(err)
-			}
-			frame, err := p.Decode(data)
+			frame, err := scheduler.Read(ctx)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -367,11 +363,11 @@ func TestUnacknowledgedResultIsReplayedAfterRestart(t *testing.T) {
 		}
 		write := func(id string, message p.Message) {
 			t.Helper()
-			data, err := p.Encode(id, message)
+			frame, err := p.NewFrame(id, message)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err := scheduler.Write(ctx, data); err != nil {
+			if err := scheduler.Write(ctx, frame); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -384,12 +380,12 @@ func TestUnacknowledgedResultIsReplayedAfterRestart(t *testing.T) {
 		}
 		for {
 			frame := read()
-			switch frame.Message.(type) {
+			switch notice := frame.Message.(type) {
 			case *p.Heartbeat:
 				continue
-			case *p.Result:
-				if !initial {
-					write("ack-result", p.Ack{NodeID: config.NodeID, MessageID: frame.ID})
+			case *p.LocalResultReady:
+				if notice.CommandID != testDispatch(config).CommandID {
+					t.Fatalf("result notice belongs to %q", notice.CommandID)
 				}
 				return frame
 			default:

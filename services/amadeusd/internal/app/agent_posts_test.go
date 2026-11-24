@@ -10,7 +10,7 @@ import (
 )
 
 func TestAgentPostDecisionSurvivesLostResponseAndActivityEnd(t *testing.T) {
-	api, _ := testExecutionAPI(t)
+	api, _, db := testExecutionAPI(t)
 	store, user := api.projects, api.local
 	ctx, cancel := context.WithTimeout(project.WithUser(context.Background(), user), 12*time.Second)
 	defer cancel()
@@ -29,7 +29,7 @@ func TestAgentPostDecisionSurvivesLostResponseAndActivityEnd(t *testing.T) {
 	prepareThreadFixture(t, ctx, store, thread, "/repo/worktree")
 	registration := p.Register{NodeID: LocalNodeID, Name: "Local", Version: "test", MaxConcurrent: 1, Engines: []p.EngineRegistration{{ID: "fake", Available: true, Capabilities: p.Capabilities{Resume: true, Interrupt: p.InterruptTurn}}}}
 	connect := func() *recoveryWire {
-		return connectExecution(t, ctx, api, registration)
+		return connectExecution(t, ctx, api, db, registration)
 	}
 	wire := connect()
 	dispatch, ok := wire.read().(*p.Dispatch)
@@ -100,8 +100,7 @@ func TestAgentPostDecisionSurvivesLostResponseAndActivityEnd(t *testing.T) {
 		t.Fatal("original run accepted a newly registered target", frozen)
 	}
 	result := p.Result{Execution: dispatch.Execution, CommandID: dispatch.CommandID, InstanceID: "instance", Seq: 2, OccurredAt: time.Now().UTC(), State: p.Completed, Output: "最终回复。", Handle: handle, Stop: &p.StopEvidence{Mode: p.InterruptProcess, ActivityStopped: true, Root: p.ExitNotApplicable, Workload: p.ExitNotApplicable}}
-	wire.send("terminal", result)
-	wire.ack("terminal")
+	wire.publishResult("terminal", result)
 	late := postRequest
 	late.RequestID, late.Body = "offline-progress", "离线时已经提交的进展。"
 	wire.send("late-original-activity", late)

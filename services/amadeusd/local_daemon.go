@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"database/sql"
 	"embed"
 	"errors"
 	"fmt"
@@ -9,17 +10,16 @@ import (
 	"log"
 	"net"
 	"net/http"
-	"os"
-	"path/filepath"
 	"time"
 
 	p "github.com/Cosss7/amadeus/packages/protocol"
 	"github.com/Cosss7/amadeus/packages/startup"
 	"github.com/Cosss7/amadeus/services/amadeusd/internal/app"
+	"github.com/Cosss7/amadeus/services/amadeusd/internal/app/project"
 	"github.com/Cosss7/amadeus/services/amadeusd/internal/engine"
 	"github.com/Cosss7/amadeus/services/amadeusd/internal/engine/dsh"
 	"github.com/Cosss7/amadeus/services/amadeusd/internal/engine/fake"
-	"github.com/Cosss7/amadeus/services/amadeusd/internal/filelock"
+	"github.com/Cosss7/amadeus/services/amadeusd/internal/localdb"
 	"github.com/Cosss7/amadeus/services/amadeusd/internal/process"
 	"github.com/Cosss7/amadeus/services/amadeusd/internal/runtime"
 )
@@ -28,31 +28,25 @@ import (
 var webFS embed.FS
 
 func runLocal(ctx context.Context, config startup.Config, control <-chan error, roots <-chan []string) (result error) {
-	if config.Database != ":memory:" {
-		if err := os.MkdirAll(filepath.Dir(config.Database), 0700); err != nil {
-			return err
-		}
-		lock, err := filelock.Acquire(config.Database + ".lock")
-		if err != nil {
-			return fmt.Errorf("lock project database %q: %w", config.Database, err)
-		}
-		defer lock.Close()
+	database, err := localdb.Open(config.Database, project.InitSchema, runtime.InitSchema)
+	if err != nil {
+		return fmt.Errorf("open Amadeus local database: %w", err)
 	}
+	defer func() { result = errors.Join(result, database.Close()) }()
 	static, err := fs.Sub(webFS, "web")
 	if err != nil {
 		return err
 	}
-	api, err := app.OpenLocal(ctx, config.Database)
+	api, err := app.NewLocal(ctx, database.DB)
 	if err != nil {
 		return fmt.Errorf("open local project store: %w", err)
 	}
-	defer func() { result = errors.Join(result, api.Close()) }()
 	listener, err := net.Listen("tcp", config.Addr)
 	if err != nil {
 		return err
 	}
 	defer listener.Close()
-	node, err := newExecutor(ctx, config.Execution)
+	node, err := newExecutor(ctx, config.Execution, database.DB)
 	if err != nil {
 		return err
 	}
@@ -70,7 +64,7 @@ func runLocal(ctx context.Context, config startup.Config, control <-chan error, 
 	server := &http.Server{Handler: api.Handler(static), ReadHeaderTimeout: 5 * time.Second}
 	serverDone := make(chan error, 1)
 	go func() { serverDone <- server.Serve(listener) }()
-	log.Printf("Amadeus listening on http://%s; project database: %s", listener.Addr(), config.Database)
+	log.Printf("Amadeus listening on http://%s; local database: %s", listener.Addr(), config.Database)
 
 	for stopping, exited := false, 0; ; {
 		select {
@@ -120,7 +114,7 @@ func runLocal(ctx context.Context, config startup.Config, control <-chan error, 
 	}
 }
 
-func newExecutor(ctx context.Context, config startup.Execution) (*runtime.Runtime, error) {
+func newExecutor(ctx context.Context, config startup.Execution, db *sql.DB) (*runtime.Runtime, error) {
 	var dshOptions dsh.Options
 	if config.Engine == "dsh" {
 		if err := process.CheckExecutionIdentity(); err != nil {
@@ -136,8 +130,8 @@ func newExecutor(ctx context.Context, config startup.Execution) (*runtime.Runtim
 		}
 		engines = append(engines, probeEngine(ctx, driver))
 	}
-	return runtime.New(runtime.Config{
-		NodeID: app.LocalNodeID, Name: "本机", Database: config.Database,
+	return runtime.NewWithDatabase(runtime.Config{
+		NodeID: app.LocalNodeID, Name: "本机",
 		MaxConcurrent: config.MaxConcurrent, GitBin: config.GitBin, Roots: config.Roots,
-	}, registry, engines)
+	}, registry, engines, db)
 }

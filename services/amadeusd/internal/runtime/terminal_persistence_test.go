@@ -127,7 +127,7 @@ func terminalFault(t *testing.T, r *Runtime, checkpoint bool) *terminalFactLog {
 	previous := log.Writer()
 	log.SetOutput(&capture)
 	t.Cleanup(func() { log.SetOutput(previous) })
-	statement := `create trigger terminal_fault before insert on outbox when instr(cast(new.frame as text), '"type":"result"')>0 begin select raise(abort,'terminal storage unavailable'); end`
+	statement := `create trigger terminal_fault before insert on outbox when new.result_command_id is not null begin select raise(abort,'terminal storage unavailable'); end`
 	if checkpoint {
 		statement = `create trigger terminal_fault before update on command when instr(new.body, 'terminal-retention-token')>0 begin select raise(abort,'terminal storage unavailable'); end`
 	}
@@ -209,12 +209,8 @@ func TestTerminalPersistenceRecoversWithoutRestartOrRepeatingSideEffects(t *test
 				t.Fatal(err)
 			}
 			results := 0
-			for _, data := range frames {
-				frame, err := p.Decode(data)
-				if err != nil {
-					t.Fatal(err)
-				}
-				if result, ok := frame.Message.(*p.Result); ok && result.CommandID == dispatch.CommandID {
+			for _, frame := range frames {
+				if result, ok := frame.Message.(*p.LocalResultReady); ok && result.CommandID == dispatch.CommandID {
 					results++
 				}
 			}
@@ -240,11 +236,7 @@ func TestTerminalCheckpointFailureReportsUnknownAndDrainsDuringShutdown(t *testi
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, data := range frames {
-		frame, err := p.Decode(data)
-		if err != nil {
-			t.Fatal(err)
-		}
+	for _, frame := range frames {
 		if response, ok := frame.Message.(*p.ReconcileResponse); ok && response.RequestID == "pending-terminal" && response.Observations[0].State != "unknown" {
 			t.Fatal("an observed terminal was reported as running", response)
 		}

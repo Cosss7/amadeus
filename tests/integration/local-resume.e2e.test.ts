@@ -80,7 +80,6 @@ test('重启单机应用后，原参与者用本机历史和原工作区接续',
         addr,
         database: path.join(env.directory, 'projects.db'),
         execution: {
-          database: path.join(env.directory, 'execution.db'),
           roots: [repository],
           maxConcurrent: 1,
           gitBin: gitExecutable(),

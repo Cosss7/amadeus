@@ -41,8 +41,8 @@ async function environment(t: TestContext, name: string, initialize = true) {
   if (!initialize) git(repository, 'init', '-q', '--template=');
   const head = initialize ? initializeRepository(repository) : undefined;
   const port = await freePort();
-  const journal = path.join(env.directory, 'amadeusd.db');
-  const startApp = () => env.startApp(port, undefined, { nodeDatabase: journal, maxConcurrent: 2 });
+  const database = path.join(env.directory, 'projects.db');
+  const startApp = () => env.startApp(port, database, { maxConcurrent: 2 });
   const app = await startApp();
   const { nodeId } = app;
   const project = await json<{ id: string }>(app.base, '/api/projects', {
@@ -58,7 +58,7 @@ async function environment(t: TestContext, name: string, initialize = true) {
     app,
     nodeId,
     project,
-    journal,
+    database,
     startApp,
     mention: registeredMention(dsh),
   };
@@ -94,8 +94,8 @@ function assertPrepared(detail: PreparedDetail, repository: string, head: string
   return detail.workspace.cwd;
 }
 
-function engineCommandCount(journal: string): number {
-  const database = new DatabaseSync(journal, { readOnly: true });
+function engineCommandCount(filename: string): number {
+  const database = new DatabaseSync(filename, { readOnly: true });
   try {
     return Number(database.prepare('select count(*) as count from command').get()!.count);
   } finally {
@@ -159,7 +159,7 @@ test('普通 Thread 延迟准备，首帖或回复首次邀请各准备一个 wo
   assert.equal(repeated.workspaces[0]?.cwd, cwd);
   assert.deepEqual(repeated.posts, [...ordinary.posts, reply, firstWork]);
   assert.equal(worktreeCount(env.repository), 3, '仅主仓库与两条 Thread 的 worktree');
-  assert.equal(engineCommandCount(env.journal), 0, '工作区准备不能提交引擎命令');
+  assert.equal(engineCommandCount(env.database), 0, '工作区准备不能提交引擎命令');
 });
 
 test('准备失败保留 Post 与排队工作，修复仓库后重试及旧命令重放复用同一工作区', async (t) => {
@@ -196,7 +196,7 @@ test('准备失败保留 Post 与排队工作，修复仓库后重试及旧命�
   assert.deepEqual(prepared.posts, created.posts);
   assert.deepEqual(prepared.participants, created.participants);
   assert.equal(worktreeCount(env.repository), 2);
-  assert.equal(engineCommandCount(env.journal), 0);
+  assert.equal(engineCommandCount(env.database), 0);
 });
 
 test('应用重启后保留 Thread 工作区基线和未提交改动', async (t) => {
@@ -241,5 +241,5 @@ test('应用重启后保留 Thread 工作区基线和未提交改动', async (t)
   assert.equal(repeated.workspaces[0]?.cwd, cwd);
   assert.equal(repeated.workspaces[0]?.commandId, prepared.workspace.commandId);
   assert.equal(worktreeCount(env.repository), 2);
-  assert.equal(engineCommandCount(env.journal), 0);
+  assert.equal(engineCommandCount(env.database), 0);
 });

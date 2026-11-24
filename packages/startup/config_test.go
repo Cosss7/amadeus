@@ -35,7 +35,6 @@ func TestLoadMergesFieldsAndResolvesPathsAtTheirSource(t *testing.T) {
 addr: '127.0.0.1:7802'
 database: 'data/projects.db'
 execution:
-  database: 'data/ledger.db'
   engine: dsh
   gitBin: './tools/my git'
   roots: ['stored repo']
@@ -53,9 +52,8 @@ execution:
 		t.Fatal(err)
 	}
 	base := filepath.Dir(filename)
-	if config.Addr != "127.0.0.1:7804" || config.Database != filepath.Join(base, "data", "projects.db") ||
-		config.Execution.Database != filepath.Join(base, "data", "ledger.db") {
-		t.Fatalf("address or databases: %s %s %s", config.Addr, config.Database, config.Execution.Database)
+	if config.Addr != "127.0.0.1:7804" || config.Database != filepath.Join(base, "data", "projects.db") {
+		t.Fatalf("address or database: %s %s", config.Addr, config.Database)
 	}
 	if config.Execution.GitBin != filepath.Join(base, "tools", "my git") || !reflect.DeepEqual(config.Execution.Roots, []string{filepath.Join(cwd, "cli repo")}) {
 		t.Fatalf("workspace configuration: git %q, roots %q", config.Execution.GitBin, config.Execution.Roots)
@@ -96,8 +94,8 @@ func TestLoadOptionalDefaultAndExplicitPath(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if config.Execution.Engine != "fake" || config.Execution.Database != filepath.Join(cwd, ".amadeus", "execution.db") || config.Execution.Roots[0] != cwd {
-		t.Fatalf("default execution: %+v", config.Execution)
+	if config.Execution.Engine != "fake" || config.Database != filepath.Join(cwd, ".amadeus", "projects.db") || config.Execution.Roots[0] != cwd {
+		t.Fatalf("default configuration: %+v", config)
 	}
 	if _, err := Load(Options{File: DefaultFile}); err == nil {
 		t.Fatal("explicitly requested missing config loaded successfully")
@@ -134,12 +132,15 @@ func TestLocalAddressAndDatabaseValidation(t *testing.T) {
 			t.Fatalf("non-local address %q: %v", address, err)
 		}
 	}
-	if _, err := Load(Options{Addr: "[::1]:7801", DB: ":memory:", NodeDatabase: ":memory:"}); err != nil {
+	config, err := Load(Options{Addr: "[::1]:7801", DB: ":memory:"})
+	if err != nil {
 		t.Fatal(err)
 	}
-	database := filepath.Join(t.TempDir(), "same.db")
-	if _, err := Load(Options{DB: database, NodeDatabase: database}); err == nil || !strings.Contains(err.Error(), "different files") {
-		t.Fatalf("shared database: %v", err)
+	if config.Database != ":memory:" {
+		t.Fatalf("in-memory database path changed: %q", config.Database)
+	}
+	if _, err := Load(Options{File: writeConfiguration(t, "database: ''\n")}); err == nil || !strings.Contains(err.Error(), "database is required") {
+		t.Fatalf("empty database: %v", err)
 	}
 }
 
@@ -150,10 +151,11 @@ func TestConfigErrorsDoNotExposeInputValues(t *testing.T) {
 		yaml string
 		want string
 	}{
-		{"execution:\n  database: [" + secret + "]\n", "wrong type"},
+		{"database: [" + secret + "]\n", "wrong type"},
+		{"execution:\n  database: " + secret + "\n", "unknown configuration field"},
 		{"execution:\n  " + secret + ": 25\n", "unknown configuration field"},
-		{"execution:\n  database: " + secret + "\n  database: duplicate\n", "duplicate configuration field"},
-		{"execution:\n  database: " + secret + "\n---\nexecution: {}\n", "one YAML document"},
+		{"database: " + secret + "\ndatabase: duplicate\n", "duplicate configuration field"},
+		{"database: " + secret + "\n---\nexecution: {}\n", "one YAML document"},
 	} {
 		_, err := Load(Options{File: writeConfiguration(t, test.yaml)})
 		if err == nil || !strings.Contains(err.Error(), test.want) || strings.Contains(err.Error(), secret) {

@@ -27,8 +27,7 @@ func main() {
 	var options startup.Options
 	flag.StringVar(&options.File, "config", "", "Amadeus configuration (default .amadeus/config.yaml)")
 	flag.StringVar(&options.Addr, "addr", "", "Local Web address")
-	flag.StringVar(&options.DB, "db", "", "Project database path")
-	flag.StringVar(&options.NodeDatabase, "node-db", "", "Execution database path")
+	flag.StringVar(&options.DB, "db", "", "Local database path")
 	flag.StringVar(&options.WorkDir, "work-dir", "", "Override the local work directory root")
 	flag.StringVar(&options.Engine, "engine", "", "Override the startup engine (fake or dsh)")
 	flag.StringVar(&options.NodeExecutable, "node-executable", "", "Node.js executable for the dsh entry point")

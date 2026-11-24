@@ -72,8 +72,6 @@ const child = spawn(
     db,
     '--config',
     configPath,
-    '--node-db',
-    path.join(directory, 'amadeusd.db'),
     '--work-dir',
     repository,
     '--engine',
