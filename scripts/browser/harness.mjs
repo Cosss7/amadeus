@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from 'node:fs';
-import { createServer } from 'node:net';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { freePort } from '../loopback-port.ts';
 import { offlineEnvironment } from '../offline-environment.mjs';
 
 const root = fileURLToPath(new URL('../..', import.meta.url));
@@ -32,18 +32,6 @@ function chromeExecutable() {
   const executable = candidates.find((candidate) => existsSync(candidate) && statSync(candidate).isFile());
   if (!executable) throw new Error('Chrome was not found. Set AMADEUS_CHROME_BIN to its absolute executable path.');
   return executable;
-}
-
-async function freePort() {
-  const server = createServer();
-  await new Promise((resolve, reject) => {
-    server.once('error', reject);
-    server.listen(0, '127.0.0.1', resolve);
-  });
-  const address = server.address();
-  assert.ok(address && typeof address === 'object');
-  await new Promise((resolve) => server.close(resolve));
-  return address.port;
 }
 
 export async function runBrowserRegression(check) {

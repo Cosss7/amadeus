@@ -2,10 +2,10 @@ import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { createServer } from 'node:net';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { checkRuntimeNode, runtimeExecutables } from '../../apps/cli/src/runtime.ts';
+import { freePort } from '../loopback-port.ts';
 import { resolveExecutable } from './config.mjs';
 import { readNativeHistory, verifyNativeInputs, verifyNativeRun } from './native.mjs';
 
@@ -245,13 +245,7 @@ export class Harness {
     const extension = process.platform === 'win32' ? '.exe' : '';
     this.executable = runtimeExecutables(this.root, [path.join(this.root, '.build', 'amadeusd' + extension)])[0];
     checkRuntimeNode(this.executable);
-    const server = createServer();
-    await new Promise((resolve, reject) => {
-      server.once('error', reject);
-      server.listen(0, '127.0.0.1', resolve);
-    });
-    this.port = server.address().port;
-    await new Promise((resolve) => server.close(resolve));
+    this.port = await freePort();
     this.base = `http://127.0.0.1:${this.port}`;
     this.localConfig = {
       addr: `127.0.0.1:${this.port}`,

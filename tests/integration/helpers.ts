@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
-import { createServer } from 'node:net';
 import path from 'node:path';
 import type { TestContext } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { checkRuntimeNode, runtimeExecutables } from '../../apps/cli/src/runtime.ts';
 import { gitExecutable } from './git.ts';
+
+export { freePort } from '../../scripts/loopback-port.ts';
 
 export const ROOT = fileURLToPath(new URL('../..', import.meta.url));
 const EXE = process.platform === 'win32' ? '.exe' : '';
@@ -56,16 +57,6 @@ export async function stop(process: RunningProcess): Promise<void> {
   } finally {
     clearTimeout(timeout);
   }
-}
-
-export async function freePort(): Promise<number> {
-  const server = createServer();
-  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
-  const address = server.address();
-  assert.ok(address && typeof address === 'object');
-  const port = address.port;
-  await new Promise<void>((resolve) => server.close(() => resolve()));
-  return port;
 }
 
 export async function waitFor<T>(
