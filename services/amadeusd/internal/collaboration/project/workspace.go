@@ -77,12 +77,8 @@ func (s *Service) RetryWorkspace(ctx context.Context, threadID string, input Ret
 		return workspace, problem("invalid_argument", "重试必须指定当前准备请求")
 	}
 	err = s.change(ctx, func(tx *sql.Tx) error {
-		thread, err := memberThread(ctx, tx, threadID, user.ID)
-		if err != nil {
+		if _, err := ownedThread(ctx, tx, threadID, user.ID); err != nil {
 			return err
-		}
-		if thread.CreatorID != user.ID {
-			return problem("forbidden", "只有工作区所属成员可以重试准备")
 		}
 		if input.NodeID == "" {
 			return problem("invalid_argument", "重试必须指定准备请求的执行节点")
@@ -90,10 +86,11 @@ func (s *Service) RetryWorkspace(ctx context.Context, threadID string, input Ret
 		if err := requireOwnedNode(ctx, tx, user.ID, input.NodeID); err != nil {
 			return err
 		}
-		workspace, err = one[Workspace](ctx, tx, "select body from workspace where thread_id=? and node_id=?", threadID, input.NodeID)
+		stored, err := one[Workspace](ctx, tx, "select body from workspace where thread_id=? and node_id=?", threadID, input.NodeID)
 		if err != nil {
 			return err
 		}
+		workspace = stored
 		var count int
 		if err := tx.QueryRowContext(ctx, "select count(*) from workspace_attempt where command_id=? and workspace_id=?", input.CommandID, workspace.ID).Scan(&count); err != nil {
 			return err
@@ -117,8 +114,6 @@ func (s *Service) RetryWorkspace(ctx context.Context, threadID string, input Ret
 func (s *Service) PendingWorkspaceRequests(ctx context.Context, registration p.Register) ([]p.PrepareWorkspace, error) {
 	workspaces, err := many[Workspace](ctx, s.db, `select json_set(workspace.body,'$.repository',json_extract(location.body,'$.resolvedPath')) from workspace
  join project_directory_attempt location on location.command_id=workspace.location_command_id and location.state='ready'
- join thread on thread.id=workspace.thread_id join project_member
- on project_member.project_id=thread.project_id and project_member.user_id=thread.owner_id
  where workspace.node_id=? and workspace.state in ('queued','preparing') order by workspace.rowid`, registration.NodeID)
 	if err != nil {
 		return nil, err
@@ -142,15 +137,6 @@ func (s *Service) MarkWorkspaceDispatched(ctx context.Context, request p.Prepare
 			return err
 		}
 		if workspaceRequest(workspace) != request || (workspace.State != "queued" && workspace.State != "preparing") {
-			return nil
-		}
-		var allowed bool
-		if err := tx.QueryRowContext(ctx, `select exists(select 1 from thread join project_member
- on project_member.project_id=thread.project_id and project_member.user_id=thread.owner_id where thread.id=?)`,
-			workspace.ThreadID).Scan(&allowed); err != nil {
-			return err
-		}
-		if !allowed {
 			return nil
 		}
 		stored, err := json.Marshal(request)

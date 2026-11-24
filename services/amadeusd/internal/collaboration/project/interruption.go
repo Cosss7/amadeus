@@ -40,7 +40,7 @@ func workForInitiator(ctx context.Context, tx *sql.Tx, threadID, workID string) 
 	if err != nil {
 		return Work{}, err
 	}
-	if _, err := memberThread(ctx, tx, threadID, user.ID); err != nil {
+	if _, err := ownedThread(ctx, tx, threadID, user.ID); err != nil {
 		return Work{}, err
 	}
 	work, err := one[Work](ctx, tx, "select body from work where id=? and thread_id=?", workID, threadID)

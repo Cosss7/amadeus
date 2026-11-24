@@ -30,10 +30,6 @@ create index if not exists project_directory_attempt_node on project_directory_a
 create table if not exists project_directory (
  project_id text not null references project(id), node_id text not null references node_identity(id),
  command_id text not null references project_directory_attempt(command_id), primary key(project_id,node_id));
-create table if not exists project_member (
- project_id text not null references project(id), user_id text not null references local_identity(id),
- primary key(project_id,user_id));
-create index if not exists project_member_user on project_member(user_id,project_id);
 create table if not exists registered_agent (
  id text primary key, owner_id text not null, node_id text not null references node_identity(id), name text not null, body text not null,
  unique(owner_id,name));

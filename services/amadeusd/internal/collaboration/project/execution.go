@@ -80,8 +80,6 @@ func (s *Service) ClaimNextRun(ctx context.Context, registration p.Register, onl
 			return nil
 		}
 		works, err := many[Work](ctx, tx, `select work.body from work join workspace on workspace.thread_id=work.thread_id and workspace.node_id=work.node_id
- join thread on thread.id=work.thread_id join project_member
- on project_member.project_id=thread.project_id and project_member.user_id=thread.owner_id
  where workspace.state='ready' and workspace.node_id=? and work.stop_id='' and (
  (work.state='queued' and not exists(select 1 from execution_run where execution_run.thread_id=work.thread_id and thread_held=1)
  and not exists(select 1 from work earlier where earlier.thread_id=work.thread_id and earlier.sequence<work.sequence and earlier.state='queued'

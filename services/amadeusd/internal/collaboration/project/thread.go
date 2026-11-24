@@ -24,7 +24,7 @@ func (s *Service) CreateThread(ctx context.Context, input CreateThreadInput) (Th
 		return detail, problem("invalid_argument", "标题和所属项目不能为空")
 	}
 	err = s.change(ctx, func(tx *sql.Tx) error {
-		project, err := memberProject(ctx, tx, input.ProjectID, user.ID)
+		project, err := ownedProject(ctx, tx, input.ProjectID, user.ID)
 		if err != nil {
 			return err
 		}
@@ -73,12 +73,8 @@ func (s *Service) CreatePost(ctx context.Context, threadID string, input CreateP
 		return post, problem("invalid_argument", "提交身份 clientId 不能为空")
 	}
 	err = s.change(ctx, func(tx *sql.Tx) error {
-		thread, err := memberThread(ctx, tx, threadID, user.ID)
-		if err != nil {
+		if _, err := ownedThread(ctx, tx, threadID, user.ID); err != nil {
 			return err
-		}
-		if input.Mention != nil && thread.CreatorID != user.ID {
-			return problem("forbidden", "只有 Thread 创建者可以调用 Agent")
 		}
 		prior, err := many[Post](ctx, tx, "select body from post where thread_id=? and author_kind='user' and author_id=? and client_id=?", threadID, user.ID, input.ClientID)
 		if err != nil {
@@ -186,14 +182,13 @@ func (s *Service) Thread(ctx context.Context, threadID string) (ThreadDetail, er
 	return detail, tx.Commit()
 }
 
-func memberThread(ctx context.Context, q queryer, threadID, userID string) (Thread, error) {
-	return one[Thread](ctx, q, `select thread.body from thread join project_member
- on project_member.project_id=thread.project_id where thread.id=? and project_member.user_id=?`, threadID, userID)
+func ownedThread(ctx context.Context, q queryer, threadID, userID string) (Thread, error) {
+	return one[Thread](ctx, q, "select body from thread where id=? and owner_id=?", threadID, userID)
 }
 
 func threadDetail(ctx context.Context, q queryer, threadID, userID string) (ThreadDetail, error) {
 	var detail ThreadDetail
-	thread, err := memberThread(ctx, q, threadID, userID)
+	thread, err := ownedThread(ctx, q, threadID, userID)
 	if err != nil {
 		return detail, err
 	}
@@ -214,10 +209,6 @@ func threadDetail(ctx context.Context, q queryer, threadID, userID string) (Thre
 		if err := setCanStop(ctx, q, &work); err != nil {
 			return detail, err
 		}
-		if userID != work.InitiatorID {
-			work.Failure = nil
-			work.NodeID = ""
-		}
 		byPost[work.PostID] = work
 	}
 	for index := range posts {
@@ -229,17 +220,13 @@ func threadDetail(ctx context.Context, q queryer, threadID, userID string) (Thre
 	if err != nil {
 		return detail, err
 	}
-	detail = ThreadDetail{Thread: thread, Project: project, Posts: posts, Participants: participants, Workspaces: []Workspace{}}
-	if thread.CreatorID == userID {
-		workspaces, err := many[Workspace](ctx, q, `select json_patch(workspace.body,json_object('locationFailure',json_extract(location.body,'$.failure')))
+	workspaces, err := many[Workspace](ctx, q, `select json_patch(workspace.body,json_object('locationFailure',json_extract(location.body,'$.failure')))
  from workspace join project_directory_attempt location on location.command_id=workspace.location_command_id
  where workspace.thread_id=? order by workspace.rowid`, threadID)
-		if err != nil {
-			return ThreadDetail{}, err
-		}
-		detail.Workspaces = workspaces
+	if err != nil {
+		return detail, err
 	}
-	return detail, nil
+	return ThreadDetail{Thread: thread, Project: project, Posts: posts, Participants: participants, Workspaces: workspaces}, nil
 }
 
 func (s *Service) Threads(ctx context.Context) ([]ThreadSummary, error) {
@@ -249,9 +236,8 @@ func (s *Service) Threads(ctx context.Context) ([]ThreadSummary, error) {
 	}
 	rows, err := s.db.QueryContext(ctx, `select thread.body,project.body,latest.body
  from thread join project on project.id=thread.project_id
- join project_member on project_member.project_id=thread.project_id
  join post latest on latest.thread_id=thread.id
- where project_member.user_id=? and latest.sequence=(select max(sequence) from post where thread_id=thread.id)
+ where thread.owner_id=? and latest.sequence=(select max(sequence) from post where thread_id=thread.id)
  order by latest.publication_order desc`, user.ID)
 	if err != nil {
 		return nil, err

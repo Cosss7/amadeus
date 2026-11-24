@@ -39,11 +39,11 @@ func (s *Service) ProjectLocations(ctx context.Context, projectID string) ([]Pro
 	if err != nil {
 		return nil, err
 	}
-	if _, err := memberProject(ctx, s.db, projectID, user.ID); err != nil {
+	if _, err := ownedProject(ctx, s.db, projectID, user.ID); err != nil {
 		return nil, err
 	}
 	return many[ProjectLocation](ctx, s.db, currentProjectLocation+`
- join node_identity node on node.id=location.node_id join project_member member on member.project_id=location.project_id and member.user_id=node.owner_id
+ join node_identity node on node.id=location.node_id
  where location.project_id=? and node.owner_id=? order by location.rowid`, projectID, user.ID)
 }
 
@@ -69,7 +69,7 @@ func (s *Service) changeProjectLocation(ctx context.Context, projectID, nodeID s
 		return location, err
 	}
 	err = s.change(ctx, func(tx *sql.Tx) error {
-		project, err := memberProject(ctx, tx, projectID, user.ID)
+		project, err := ownedProject(ctx, tx, projectID, user.ID)
 		if err != nil {
 			return err
 		}
@@ -130,7 +130,8 @@ func queueProjectLocation(ctx context.Context, tx *sql.Tx, project Project, node
 
 func (s *Service) PendingProjectLocations(ctx context.Context, nodeID string) ([]p.PrepareProject, error) {
 	return many[p.PrepareProject](ctx, s.db, `select attempt.request from project_directory_attempt attempt
- join node_identity node on node.id=attempt.node_id join project_member member on member.project_id=attempt.project_id and member.user_id=node.owner_id
+ join node_identity node on node.id=attempt.node_id
+ join project on project.id=attempt.project_id and project.creator_id=node.owner_id
  where attempt.node_id=? and (attempt.state='preparing' or (attempt.state='queued' and exists
  (select 1 from project_directory location where location.command_id=attempt.command_id)))
  order by attempt.rowid`, nodeID)
@@ -140,7 +141,8 @@ func (s *Service) MarkProjectLocationDispatched(ctx context.Context, request p.P
 	dispatched := false
 	err := s.change(ctx, func(tx *sql.Tx) error {
 		rows, err := many[ProjectLocation](ctx, tx, `select attempt.body from project_directory_attempt attempt
- join node_identity node on node.id=attempt.node_id join project_member member on member.project_id=attempt.project_id and member.user_id=node.owner_id
+ join node_identity node on node.id=attempt.node_id
+ join project on project.id=attempt.project_id and project.creator_id=node.owner_id
  where attempt.command_id=? and attempt.node_id=? and (attempt.state='preparing' or (attempt.state='queued' and exists
  (select 1 from project_directory location where location.command_id=attempt.command_id)))`, request.CommandID, request.NodeID)
 		if err != nil || len(rows) == 0 {

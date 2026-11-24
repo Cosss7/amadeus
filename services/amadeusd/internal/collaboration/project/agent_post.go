@@ -51,7 +51,6 @@ func agentMentionTargets(ctx context.Context, tx *sql.Tx, threadID, ownerID stri
 func publishRunPost(ctx context.Context, tx *sql.Tx, run Run, author Author, initiatorID, clientID, body string) (Post, error) {
 	var allowed bool
 	if err := tx.QueryRowContext(ctx, `select exists(select 1 from thread
- join project_member member on member.project_id=thread.project_id and member.user_id=thread.owner_id
  join participant on participant.thread_id=thread.id and participant.id=? and participant.session_id=?
  join registered_agent agent on agent.id=participant.registered_agent_id
  where thread.id=? and thread.owner_id=? and agent.owner_id=thread.owner_id and agent.id=? and agent.node_id=?)`,

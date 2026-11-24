@@ -124,9 +124,6 @@ func (s *Service) CreateProject(ctx context.Context, input ProjectInput) (Projec
 		if err := save(ctx, tx, "insert into project(id,name,creator_id,body) values(?,?,?,?)", p, p.ID, p.Name, p.CreatorID); err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, "insert into project_member(project_id,user_id) values(?,?)", p.ID, user.ID); err != nil {
-			return err
-		}
 		if nodeID != "" {
 			if err := requireOwnedNode(ctx, tx, user.ID, nodeID); err != nil {
 				return err
@@ -144,9 +141,7 @@ func (s *Service) Projects(ctx context.Context) ([]Project, error) {
 	if err != nil {
 		return nil, err
 	}
-	return many[Project](ctx, s.db, `select project.body from project
- join project_member on project_member.project_id=project.id
- where project_member.user_id=? order by project.rowid`, user.ID)
+	return many[Project](ctx, s.db, "select body from project where creator_id=? order by rowid", user.ID)
 }
 
 func (s *Service) Project(ctx context.Context, projectID string) (Project, error) {
@@ -155,4 +150,8 @@ func (s *Service) Project(ctx context.Context, projectID string) (Project, error
 
 func loadProject(ctx context.Context, q queryer, projectID string) (Project, error) {
 	return one[Project](ctx, q, "select body from project where id=?", projectID)
+}
+
+func ownedProject(ctx context.Context, q queryer, projectID, userID string) (Project, error) {
+	return one[Project](ctx, q, "select body from project where id=? and creator_id=?", projectID, userID)
 }
