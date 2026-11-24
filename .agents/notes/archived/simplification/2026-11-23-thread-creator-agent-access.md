@@ -2,7 +2,7 @@
 
 ## 归档原因
 
-这条规则属于独立控制面的多人协作。单机阶段由本机用户发起 Agent 工作，旧版规则的授权范围留作历史参考。云项目的共享 Agent 权限按云端协作场景重新设计。 [单机与云端决策](../../proposed/architecture/2026-11-24-local-first-deployment.md)
+这条规则属于独立控制面的多人协作。单机阶段由本机用户发起 Agent 工作，旧版规则的授权范围留作历史参考。云项目的共享 Agent 权限按云端协作场景重新设计。 [单机与云端决策](../../implemented/architecture/2026-11-24-local-first-deployment.md)
 
 ## 问题
 

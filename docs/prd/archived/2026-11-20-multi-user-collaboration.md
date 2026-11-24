@@ -5,7 +5,7 @@
 
 ## 归档原因
 
-本轮交付改为单机应用。这里保留同一独立实例内双账号协作的范围与验收条件，云端项目继续由产品愿景描述。 [单机与云端决策](../../../.agents/notes/proposed/architecture/2026-11-24-local-first-deployment.md)
+本轮交付改为单机应用。这里保留同一独立实例内双账号协作的范围与验收条件，云端项目继续由产品愿景描述。 [单机与云端决策](../../../.agents/notes/implemented/architecture/2026-11-24-local-first-deployment.md)
 
 ## 解决的问题
 

@@ -4,7 +4,7 @@
 
 ## 归档原因
 
-原需求描述控制面与执行节点分别加载配置及启动器协调两者的流程。单机阶段采用一个本机进程，继续验收引擎配置的实际生效和配置文件的只读加载。 [单机与云端决策](../../../.agents/notes/proposed/architecture/2026-11-24-local-first-deployment.md)
+原需求描述控制面与执行节点分别加载配置及启动器协调两者的流程。单机阶段采用一个本机进程，继续验收引擎配置的实际生效和配置文件的只读加载。 [单机与云端决策](../../../.agents/notes/implemented/architecture/2026-11-24-local-first-deployment.md)
 
 ## 解决的问题
 

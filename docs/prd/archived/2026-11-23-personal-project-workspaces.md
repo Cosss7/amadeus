@@ -5,7 +5,7 @@
 
 ## 归档原因
 
-原需求的目录和工作区按项目成员的多个节点配置。单机阶段继续提供本机目录选择与 Thread 工作区，旧多人目录模型及验收条件留作云端参考。 [单机与云端决策](../../../.agents/notes/proposed/architecture/2026-11-24-local-first-deployment.md)
+原需求的目录和工作区按项目成员的多个节点配置。单机阶段继续提供本机目录选择与 Thread 工作区，旧多人目录模型及验收条件留作云端参考。 [单机与云端决策](../../../.agents/notes/implemented/architecture/2026-11-24-local-first-deployment.md)
 
 本需求属于[同一实例中的两人协作](2026-11-20-multi-user-collaboration.md)，依赖[项目访问隔离](2026-11-20-multi-user-project-access.md)和[个人执行节点](2026-11-23-personal-execution-nodes.md)。
 

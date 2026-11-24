@@ -4,7 +4,7 @@
 
 ## 归档原因
 
-原需求记录启动器协调两个子进程退出的方案。单机阶段按新的退出流程验收目标实例停止、执行收尾和重启接续。 [单机与云端决策](../../../.agents/notes/proposed/architecture/2026-11-24-local-first-deployment.md)
+原需求记录启动器协调两个子进程退出的方案。单机阶段按新的退出流程验收目标实例停止、执行收尾和重启接续。 [单机与云端决策](../../../.agents/notes/implemented/architecture/2026-11-24-local-first-deployment.md)
 
 ## 解决的问题
 

@@ -4,7 +4,7 @@
 
 ## 归档原因
 
-单机阶段直接使用本机身份。这里保留独立控制面开户、登录与会话的设计和验收条件，供云端账号设计参考。 [单机与云端决策](../../../.agents/notes/proposed/architecture/2026-11-24-local-first-deployment.md)
+单机阶段直接使用本机身份。这里保留独立控制面开户、登录与会话的设计和验收条件，供云端账号设计参考。 [单机与云端决策](../../../.agents/notes/implemented/architecture/2026-11-24-local-first-deployment.md)
 
 支持[同一实例中的两人协作](2026-11-20-multi-user-collaboration.md)。
 

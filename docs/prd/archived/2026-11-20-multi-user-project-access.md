@@ -4,7 +4,7 @@
 
 ## 归档原因
 
-单机阶段采用本机身份，旧实例内的成员隔离和撤权处理作为云端权限设计的历史依据。 [单机与云端决策](../../../.agents/notes/proposed/architecture/2026-11-24-local-first-deployment.md)
+单机阶段采用本机身份，旧实例内的成员隔离和撤权处理作为云端权限设计的历史依据。 [单机与云端决策](../../../.agents/notes/implemented/architecture/2026-11-24-local-first-deployment.md)
 
 支持[同一实例中的两人协作](2026-11-20-multi-user-collaboration.md)，依赖[账号与登录](2026-11-20-multi-user-accounts.md)提供请求用户身份。
 
