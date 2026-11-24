@@ -14,7 +14,7 @@ import (
 	"github.com/Cosss7/amadeus/services/amadeusd/internal/localdb"
 )
 
-func threadProject(t *testing.T, s *Service) Project {
+func threadProject(t *testing.T, s *projectFixture) Project {
 	t.Helper()
 	ensureTestNode(t, s, "offline")
 	project, err := s.CreateProject(testUserContext(), ProjectInput{Name: "Project A"})
@@ -24,7 +24,7 @@ func threadProject(t *testing.T, s *Service) Project {
 	return project
 }
 
-func ensureTestNode(t *testing.T, s *Service, id string) {
+func ensureTestNode(t *testing.T, s *projectFixture, id string) {
 	t.Helper()
 	ctx := testUserContext()
 	if err := requireOwnedNode(ctx, s.db, testUser.ID, id); err == nil {
@@ -336,7 +336,7 @@ func TestPreviousSchemaIsRejectedWithoutMigration(t *testing.T) {
 		t.Fatal(err)
 	}
 	db.Close()
-	if s, err := Open(filename); err == nil {
+	if s, err := localdb.Open(filename, InitSchema); err == nil {
 		s.Close()
 		t.Fatal("opened a previous configuration schema")
 	}
@@ -374,7 +374,7 @@ insert into execution_fact values('fact','node','original body');`)
 	if err := old.Close(); err != nil {
 		t.Fatal(err)
 	}
-	store, err := Open(filename)
+	store, err := localdb.Open(filename, InitSchema)
 	if err == nil {
 		store.Close()
 		t.Fatal("opened a previous fact schema")

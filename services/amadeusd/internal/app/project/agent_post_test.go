@@ -15,7 +15,7 @@ func activePost(run Run, requestID, body string) p.AgentPostRequest {
 	return p.AgentPostRequest{RequestID: requestID, CommandID: run.Dispatch.CommandID, Execution: run.Dispatch.Execution, InstanceID: "instance-" + run.ID, Body: body}
 }
 
-func receivePost(t *testing.T, s *Service, messageID string, request p.AgentPostRequest) p.AgentPostResult {
+func receivePost(t *testing.T, s *projectFixture, messageID string, request p.AgentPostRequest) p.AgentPostResult {
 	t.Helper()
 	result, err := s.AcceptPostRequest(testUserContext(), "node", messageID, request)
 	if err != nil {

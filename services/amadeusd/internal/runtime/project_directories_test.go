@@ -14,7 +14,7 @@ import (
 	"github.com/Cosss7/amadeus/services/amadeusd/internal/workspace"
 )
 
-func waitProjectDirectory(t *testing.T, r *Runtime, request p.PrepareProject) projectCommand {
+func waitProjectDirectory(t *testing.T, r *runtimeFixture, request p.PrepareProject) projectCommand {
 	t.Helper()
 	if err := r.Handle(context.Background(), &request); err != nil {
 		t.Fatal(err)

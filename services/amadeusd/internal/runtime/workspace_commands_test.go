@@ -18,9 +18,9 @@ import (
 	"github.com/Cosss7/amadeus/services/amadeusd/internal/workspace"
 )
 
-func noEngineRuntime(t *testing.T, config Config) *Runtime {
+func noEngineRuntime(t *testing.T, config runtimeFixtureConfig) *runtimeFixture {
 	t.Helper()
-	r, err := New(config, &engine.Registry{}, []p.EngineRegistration{})
+	r, err := newRuntimeFixture(config, &engine.Registry{}, []p.EngineRegistration{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -28,11 +28,11 @@ func noEngineRuntime(t *testing.T, config Config) *Runtime {
 	return r
 }
 
-func workspaceRequest(config Config, id string) p.PrepareWorkspace {
+func workspaceRequest(config runtimeFixtureConfig, id string) p.PrepareWorkspace {
 	return p.PrepareWorkspace{CommandID: "prepare-" + id, NodeID: config.NodeID, ProjectID: config.Projects[0].ID, WorkspaceID: id, ThreadID: "thread-" + id, Repository: config.Projects[0].Repository}
 }
 
-func waitWorkspaceCommand(t *testing.T, r *Runtime, id string) workspaceCommand {
+func waitWorkspaceCommand(t *testing.T, r *runtimeFixture, id string) workspaceCommand {
 	t.Helper()
 	deadline := time.Now().Add(6 * time.Second)
 	for {

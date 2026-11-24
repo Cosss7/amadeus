@@ -7,8 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"time"
-
-	"github.com/Cosss7/amadeus/services/amadeusd/internal/localdb"
 )
 
 const schema = `
@@ -78,8 +76,7 @@ create table if not exists work_stop (
 `
 
 type Service struct {
-	db    *sql.DB
-	owned *localdb.Database
+	db *sql.DB
 }
 
 func InitSchema(tx *sql.Tx) error {
@@ -97,21 +94,6 @@ func InitSchema(tx *sql.Tx) error {
 }
 
 func New(db *sql.DB) *Service { return &Service{db: db} }
-
-func Open(filename string) (*Service, error) {
-	owned, err := localdb.Open(filename, InitSchema)
-	if err != nil {
-		return nil, err
-	}
-	return &Service{db: owned.DB, owned: owned}, nil
-}
-
-func (s *Service) Close() error {
-	if s.owned != nil {
-		return s.owned.Close()
-	}
-	return nil
-}
 
 func id(prefix string) string { return prefix + "-" + rand.Text() }
 func now() string             { return time.Now().UTC().Format(time.RFC3339Nano) }

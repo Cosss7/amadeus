@@ -14,32 +14,61 @@ import (
 	p "github.com/Cosss7/amadeus/packages/protocol"
 	"github.com/Cosss7/amadeus/services/amadeusd/internal/engine"
 	"github.com/Cosss7/amadeus/services/amadeusd/internal/engine/fake"
+	"github.com/Cosss7/amadeus/services/amadeusd/internal/localdb"
 )
 
-func testConfig(t *testing.T) Config {
-	directory := t.TempDir()
-	return Config{NodeID: "node", Name: "local", Database: filepath.Join(directory, "journal.db"), MaxConcurrent: 2, GitBin: os.Getenv("AMADEUS_GIT_BIN"), Roots: []string{directory}, Projects: []p.ProjectAuthorization{{ID: "project", Repository: directory}}}
+type runtimeFixtureConfig struct {
+	Config
+	databasePath string
 }
-func testRuntime(t *testing.T, config Config) *Runtime {
+
+type runtimeFixture struct {
+	*Runtime
+	database     *localdb.Database
+	databasePath string
+}
+
+func newRuntimeFixture(config runtimeFixtureConfig, registry *engine.Registry, engines []p.EngineRegistration) (*runtimeFixture, error) {
+	database, err := localdb.Open(config.databasePath, InitSchema)
+	if err != nil {
+		return nil, err
+	}
+	instance, err := NewWithDatabase(config.Config, registry, engines, database.DB)
+	if err != nil {
+		return nil, errors.Join(err, database.Close())
+	}
+	return &runtimeFixture{Runtime: instance, database: database, databasePath: config.databasePath}, nil
+}
+
+func (r *runtimeFixture) Close() error {
+	return errors.Join(r.Runtime.Close(), r.database.Close())
+}
+
+func testConfig(t *testing.T) runtimeFixtureConfig {
+	directory := t.TempDir()
+	config := Config{NodeID: "node", Name: "local", MaxConcurrent: 2, GitBin: os.Getenv("AMADEUS_GIT_BIN"), Roots: []string{directory}, Projects: []p.ProjectAuthorization{{ID: "project", Repository: directory}}}
+	return runtimeFixtureConfig{Config: config, databasePath: filepath.Join(directory, "journal.db")}
+}
+func testRuntime(t *testing.T, config runtimeFixtureConfig) *runtimeFixture {
 	t.Helper()
 	registry := &engine.Registry{}
 	driver := fake.NewScripted()
 	if err := registry.Register(driver); err != nil {
 		t.Fatal(err)
 	}
-	r, err := New(config, registry, []p.EngineRegistration{{ID: "fake", Available: true, Capabilities: driver.Definition().Capabilities}})
+	r, err := newRuntimeFixture(config, registry, []p.EngineRegistration{{ID: "fake", Available: true, Capabilities: driver.Definition().Capabilities}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	return r
 }
-func testDispatch(config Config) p.Dispatch {
+func testDispatch(config runtimeFixtureConfig) p.Dispatch {
 	return p.Dispatch{CommandID: "command", Execution: p.Execution{ProjectID: "project", RunID: "run", AgentID: "agent", NodeID: config.NodeID, SessionID: "session", ActivityID: "activity"}, Config: p.SessionConfig{EngineID: "fake", Cwd: config.Roots[0]}, Input: "[AMADEUS:REPORT]"}
 }
-func waitRecord(t *testing.T, r *Runtime, predicate func(record) bool) record {
+func waitRecord(t *testing.T, r *runtimeFixture, predicate func(record) bool) record {
 	return waitCommand(t, r, "command", predicate)
 }
-func waitCommand(t *testing.T, r *Runtime, commandID string, predicate func(record) bool) record {
+func waitCommand(t *testing.T, r *runtimeFixture, commandID string, predicate func(record) bool) record {
 	t.Helper()
 	deadline := time.Now().Add(4 * time.Second)
 	for {
@@ -135,7 +164,7 @@ func TestCancellationDuringOpenNeverSubmitsInput(t *testing.T) {
 	if err := registry.Register(driver); err != nil {
 		t.Fatal(err)
 	}
-	r, err := New(config, registry, []p.EngineRegistration{{ID: "fake", Available: true, Capabilities: driver.Definition().Capabilities}})
+	r, err := newRuntimeFixture(config, registry, []p.EngineRegistration{{ID: "fake", Available: true, Capabilities: driver.Definition().Capabilities}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -182,7 +211,7 @@ func TestUnprovenStopRemainsUnknownInsteadOfSynthesizingCancellation(t *testing.
 	if err := registry.Register(driver); err != nil {
 		t.Fatal(err)
 	}
-	r, err := New(config, registry, []p.EngineRegistration{{ID: "fake", Available: true, Capabilities: driver.Definition().Capabilities}})
+	r, err := newRuntimeFixture(config, registry, []p.EngineRegistration{{ID: "fake", Available: true, Capabilities: driver.Definition().Capabilities}})
 	if err != nil {
 		t.Fatal(err)
 	}

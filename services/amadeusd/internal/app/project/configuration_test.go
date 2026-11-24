@@ -9,15 +9,24 @@ import (
 	"testing"
 
 	p "github.com/Cosss7/amadeus/packages/protocol"
+	"github.com/Cosss7/amadeus/services/amadeusd/internal/localdb"
 )
 
-func testStore(t *testing.T, filename string) *Service {
+type projectFixture struct {
+	*Service
+	database *localdb.Database
+}
+
+func (s *projectFixture) Close() error { return s.database.Close() }
+
+func testStore(t *testing.T, filename string) *projectFixture {
 	t.Helper()
-	s, err := Open(filename)
+	database, err := localdb.Open(filename, InitSchema)
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { s.Close() })
+	t.Cleanup(func() { database.Close() })
+	s := &projectFixture{Service: New(database.DB), database: database}
 	if _, err := s.db.Exec(`insert into local_identity(id,display_name)
  values(?,?) on conflict(id) do nothing`, testUser.ID, testUser.DisplayName); err != nil {
 		t.Fatal(err)
@@ -144,7 +153,7 @@ func TestForeignDatabaseIsUnchangedWhenRejected(t *testing.T) {
 		t.Fatal(err)
 	}
 	db.Close()
-	if s, err := Open(filename); err == nil {
+	if s, err := localdb.Open(filename, InitSchema); err == nil {
 		s.Close()
 		t.Fatal("opened a foreign database")
 	}

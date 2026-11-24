@@ -30,7 +30,7 @@ func TestLateOriginalDispatchInheritsExactCancellationBeforeAnyFactoryCall(t *te
 	if err := registry.Register(driver); err != nil {
 		t.Fatal(err)
 	}
-	r, err := New(config, registry, []p.EngineRegistration{{ID: "fake", Available: true, Capabilities: driver.Definition().Capabilities}})
+	r, err := newRuntimeFixture(config, registry, []p.EngineRegistration{{ID: "fake", Available: true, Capabilities: driver.Definition().Capabilities}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -124,7 +124,7 @@ func TestClosedUnknownStreamStopsWithoutResultAndProofSurvivesAtomicFailureAndRe
 	if err := registry.Register(driver); err != nil {
 		t.Fatal(err)
 	}
-	r, err := New(config, registry, []p.EngineRegistration{{ID: "fake", Available: true, Capabilities: driver.Definition().Capabilities}})
+	r, err := newRuntimeFixture(config, registry, []p.EngineRegistration{{ID: "fake", Available: true, Capabilities: driver.Definition().Capabilities}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -285,7 +285,7 @@ func TestWorkspaceLateCancelledResultCannotCloseNextNativeInstance(t *testing.T)
 	if err := registry.Register(driver); err != nil {
 		t.Fatal(err)
 	}
-	r, err := New(config, registry, []p.EngineRegistration{{ID: "fake", Available: true, Capabilities: driver.Definition().Capabilities}})
+	r, err := newRuntimeFixture(config, registry, []p.EngineRegistration{{ID: "fake", Available: true, Capabilities: driver.Definition().Capabilities}})
 	if err != nil {
 		t.Fatal(err)
 	}

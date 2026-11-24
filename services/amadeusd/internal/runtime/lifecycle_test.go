@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	p "github.com/Cosss7/amadeus/packages/protocol"
+	"github.com/Cosss7/amadeus/services/amadeusd/internal/localdb"
 )
 
 func TestAuthorizationUpdatesRejectInvalidPoliciesAndApplyNarrowingImmediately(t *testing.T) {
@@ -78,8 +79,8 @@ func TestLocalAuthorizationUpdatesDoNotRefreshNodeRegistration(t *testing.T) {
 func TestJournalOwnershipAndAuthorizationReloadDoNotRestartWork(t *testing.T) {
 	config := testConfig(t)
 	r := testRuntime(t, config)
-	if duplicate, err := openJournal(config.Database); err == nil {
-		duplicate.close()
+	if duplicate, err := localdb.Open(config.databasePath, InitSchema); err == nil {
+		duplicate.Close()
 		t.Fatal("two daemons own the same ledger")
 	}
 	dispatch := testDispatch(config)
@@ -120,9 +121,9 @@ func TestJournalOwnershipAndAuthorizationReloadDoNotRestartWork(t *testing.T) {
 	if err := r.Close(); err != nil {
 		t.Fatal(err)
 	}
-	journal, err := openJournal(config.Database)
+	database, err := localdb.Open(config.databasePath, InitSchema)
 	if err != nil {
 		t.Fatal(err)
 	}
-	journal.close()
+	database.Close()
 }

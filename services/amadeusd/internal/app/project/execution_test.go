@@ -10,7 +10,7 @@ import (
 	p "github.com/Cosss7/amadeus/packages/protocol"
 )
 
-func executionProject(t *testing.T, s *Service) (Project, p.Register) {
+func executionProject(t *testing.T, s *projectFixture) (Project, p.Register) {
 	t.Helper()
 	ensureTestNode(t, s, "node")
 	project, err := s.CreateProject(testUserContext(), ProjectInput{Name: "A"})
@@ -24,7 +24,7 @@ func executionProject(t *testing.T, s *Service) (Project, p.Register) {
 	return project, p.Register{NodeID: "node", Name: "Local", Version: "test", MaxConcurrent: 1, Engines: []p.EngineRegistration{{ID: "fake", Available: true, Capabilities: p.Capabilities{Resume: true, Interrupt: p.InterruptTurn}}}}
 }
 
-func executionThread(t *testing.T, s *Service, project Project, clientID string) ThreadDetail {
+func executionThread(t *testing.T, s *projectFixture, project Project, clientID string) ThreadDetail {
 	t.Helper()
 	detail, err := s.CreateThread(testUserContext(), CreateThreadInput{ClientID: clientID, ProjectID: project.ID, Title: clientID, Mention: registeredMention(t, s, "helper"), Body: "第一项"})
 	if err != nil {
@@ -42,7 +42,7 @@ func executionThread(t *testing.T, s *Service, project Project, clientID string)
 	return detail
 }
 
-func claim(t *testing.T, s *Service, registration p.Register) Run {
+func claim(t *testing.T, s *projectFixture, registration p.Register) Run {
 	t.Helper()
 	run, err := s.ClaimNextRun(testUserContext(), registration)
 	if err != nil || run == nil {
@@ -51,7 +51,7 @@ func claim(t *testing.T, s *Service, registration p.Register) Run {
 	return *run
 }
 
-func sent(t *testing.T, s *Service, run Run) {
+func sent(t *testing.T, s *projectFixture, run Run) {
 	t.Helper()
 	if ok, err := s.MarkRunDispatched(testUserContext(), run.ID); err != nil || !ok {
 		t.Fatal(ok, err)
@@ -77,7 +77,7 @@ func terminal(run Run, seq uint64, state p.TerminalState) p.Result {
 	return value
 }
 
-func accept(t *testing.T, s *Service, id string, message p.Message) {
+func accept(t *testing.T, s *projectFixture, id string, message p.Message) {
 	t.Helper()
 	if err := s.AcceptExecutionFact(testUserContext(), "node", id, message); err != nil {
 		t.Fatal(err)

@@ -17,14 +17,14 @@ import (
 	"github.com/Cosss7/amadeus/services/amadeusd/internal/workspace"
 )
 
-func deliveryRuntime(t *testing.T, config Config) (*Runtime, *fake.Driver) {
+func deliveryRuntime(t *testing.T, config runtimeFixtureConfig) (*runtimeFixture, *fake.Driver) {
 	t.Helper()
 	driver := fake.New()
 	registry := &engine.Registry{}
 	if err := registry.Register(driver); err != nil {
 		t.Fatal(err)
 	}
-	r, err := New(config, registry, []p.EngineRegistration{{ID: "fake", Available: true, Capabilities: driver.Definition().Capabilities}})
+	r, err := newRuntimeFixture(config, registry, []p.EngineRegistration{{ID: "fake", Available: true, Capabilities: driver.Definition().Capabilities}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -159,7 +159,7 @@ func TestUnprovenCleanupKeepsTerminalFactAndBlocksWorkspaceReuse(t *testing.T) {
 			if err := registry.Register(driver); err != nil {
 				t.Fatal(err)
 			}
-			r, err := New(config, registry, []p.EngineRegistration{{ID: "fake", Available: true, Capabilities: driver.Definition().Capabilities}})
+			r, err := newRuntimeFixture(config, registry, []p.EngineRegistration{{ID: "fake", Available: true, Capabilities: driver.Definition().Capabilities}})
 			if err != nil {
 				t.Fatal(err)
 			}

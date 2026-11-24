@@ -9,7 +9,7 @@ import (
 	p "github.com/Cosss7/amadeus/packages/protocol"
 )
 
-func stopWork(t *testing.T, s *Service, run Run) WorkStop {
+func stopWork(t *testing.T, s *projectFixture, run Run) WorkStop {
 	t.Helper()
 	work, err := s.StopWork(testUserContext(), run.ThreadID, run.WorkID)
 	if err != nil || work.StopID == "" || work.CanStop {
@@ -22,7 +22,7 @@ func stopWork(t *testing.T, s *Service, run Run) WorkStop {
 	return stop
 }
 
-func sendStop(t *testing.T, s *Service, stop WorkStop) {
+func sendStop(t *testing.T, s *projectFixture, stop WorkStop) {
 	t.Helper()
 	if ready, err := s.MarkStopDispatched(testUserContext(), stop.ID); err != nil || !ready {
 		t.Fatal(ready, err)

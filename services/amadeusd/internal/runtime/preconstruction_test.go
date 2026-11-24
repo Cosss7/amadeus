@@ -64,13 +64,13 @@ func (d *preconstructionDriver) Create(ctx context.Context, options engine.OpenO
 	return nil, engine.FailedOpen(errors.Join(errors.New("factory failed after native creation"), closeErr), session.Info(), proof)
 }
 
-func preconstructionRuntime(t *testing.T, config Config, driver *preconstructionDriver) *Runtime {
+func preconstructionRuntime(t *testing.T, config runtimeFixtureConfig, driver *preconstructionDriver) *runtimeFixture {
 	t.Helper()
 	registry := &engine.Registry{}
 	if err := registry.Register(driver); err != nil {
 		t.Fatal(err)
 	}
-	r, err := New(config, registry, []p.EngineRegistration{{ID: "fake", Available: true, Capabilities: driver.Definition().Capabilities}})
+	r, err := newRuntimeFixture(config, registry, []p.EngineRegistration{{ID: "fake", Available: true, Capabilities: driver.Definition().Capabilities}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -83,7 +83,7 @@ func nextPreconstructionDispatch(original p.Dispatch, commandID string) p.Dispat
 	return next
 }
 
-func requirePreconstructionRefusal(t *testing.T, r *Runtime, commandID, code string) record {
+func requirePreconstructionRefusal(t *testing.T, r *runtimeFixture, commandID, code string) record {
 	t.Helper()
 	rec := waitCommand(t, r, commandID, func(rec record) bool { return rec.Receipt.Admission == p.Rejected || rec.Started })
 	if rec.Receipt.Admission != p.Rejected || rec.Receipt.Failure == nil || rec.Receipt.Failure.Code != code || rec.Started || rec.Handle != nil || rec.Receipt.Handle != nil || rec.Receipt.InstanceID != "" || rec.Result != nil || rec.ObservedResult != nil {
@@ -92,7 +92,7 @@ func requirePreconstructionRefusal(t *testing.T, r *Runtime, commandID, code str
 	return rec
 }
 
-func requireFirstNativeStart(t *testing.T, r *Runtime, driver *preconstructionDriver, dispatch p.Dispatch, wantFactories int32) record {
+func requireFirstNativeStart(t *testing.T, r *runtimeFixture, driver *preconstructionDriver, dispatch p.Dispatch, wantFactories int32) record {
 	t.Helper()
 	if err := r.Handle(context.Background(), &dispatch); err != nil {
 		t.Fatal(err)
@@ -107,7 +107,7 @@ func requireFirstNativeStart(t *testing.T, r *Runtime, driver *preconstructionDr
 	return rec
 }
 
-func failPreconstructionToolEnvironment(r *Runtime) func() {
+func failPreconstructionToolEnvironment(r *runtimeFixture) func() {
 	r.mu.Lock()
 	originalDirectory := r.postGateway.directory
 	r.postGateway.directory = filepath.Join(originalDirectory, "missing-scope-directory")

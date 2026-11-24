@@ -9,7 +9,6 @@ import (
 	"time"
 
 	p "github.com/Cosss7/amadeus/packages/protocol"
-	"github.com/Cosss7/amadeus/services/amadeusd/internal/localdb"
 	"github.com/Cosss7/amadeus/services/amadeusd/internal/workspace"
 )
 
@@ -30,17 +29,8 @@ type record struct {
 	Workspace       *workspace.Resource `json:"workspace,omitempty"`
 }
 type journal struct {
-	mu    sync.Mutex
-	db    *sql.DB
-	owned *localdb.Database
-}
-
-func openJournal(filename string) (*journal, error) {
-	owned, err := localdb.Open(filename, InitSchema)
-	if err != nil {
-		return nil, err
-	}
-	return &journal{db: owned.DB, owned: owned}, nil
+	mu sync.Mutex
+	db *sql.DB
 }
 
 func InitSchema(tx *sql.Tx) error {
@@ -80,12 +70,6 @@ func (j *journal) putWorkspace(resource workspace.Resource) error {
 	}
 	_, err = j.db.Exec("insert into runtime_workspace(id,body) values(?,?) on conflict(id) do update set body=excluded.body", resource.Key, body)
 	return err
-}
-func (j *journal) close() error {
-	if j.owned != nil {
-		return j.owned.Close()
-	}
-	return nil
 }
 func (j *journal) get(commandID string) (record, bool, error) {
 	var r record

@@ -27,7 +27,7 @@ func TestDshLaunchFailureRejectsWithoutHoldingCapacity(t *testing.T) {
 	if err := registry.Register(driver); err != nil {
 		t.Fatal(err)
 	}
-	r, err := New(config, registry, []p.EngineRegistration{{ID: "dsh", Available: probe.Available, Capabilities: probe.Capabilities}})
+	r, err := newRuntimeFixture(config, registry, []p.EngineRegistration{{ID: "dsh", Available: probe.Available, Capabilities: probe.Capabilities}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -69,7 +69,7 @@ func TestDshLaunchFailureRejectsWithoutHoldingCapacity(t *testing.T) {
 	if err := r.Close(); err != nil {
 		t.Fatal(err)
 	}
-	recovered, err := New(config, registry, []p.EngineRegistration{{ID: "dsh", Available: probe.Available, Capabilities: probe.Capabilities}})
+	recovered, err := newRuntimeFixture(config, registry, []p.EngineRegistration{{ID: "dsh", Available: probe.Available, Capabilities: probe.Capabilities}})
 	if err != nil {
 		t.Fatal(err)
 	}

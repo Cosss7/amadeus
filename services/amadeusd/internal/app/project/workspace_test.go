@@ -19,7 +19,7 @@ func workspaceResult(request p.PrepareWorkspace, state string) p.WorkspacePrepar
 	return result
 }
 
-func readyTestDirectory(t *testing.T, s *Service, nodeID, projectID string) {
+func readyTestDirectory(t *testing.T, s *projectFixture, nodeID, projectID string) {
 	t.Helper()
 	ctx := testUserContext()
 	requests, err := s.PendingProjectLocations(ctx, nodeID)
@@ -40,7 +40,7 @@ func readyTestDirectory(t *testing.T, s *Service, nodeID, projectID string) {
 	}
 }
 
-func pendingTestWorkspace(t *testing.T, s *Service, detail ThreadDetail) p.PrepareWorkspace {
+func pendingTestWorkspace(t *testing.T, s *projectFixture, detail ThreadDetail) p.PrepareWorkspace {
 	t.Helper()
 	workspace := detail.Workspaces[0]
 	readyTestDirectory(t, s, workspace.NodeID, workspace.ProjectID)

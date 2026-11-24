@@ -29,7 +29,7 @@ func toolCall(ctx context.Context, file, id, body string) toolReply {
 	return toolReply{code, result, output.String()}
 }
 
-func postingRuntime(t *testing.T, config Config) (*Runtime, p.Dispatch, string) {
+func postingRuntime(t *testing.T, config runtimeFixtureConfig) (*runtimeFixture, p.Dispatch, string) {
 	t.Helper()
 	r := testRuntime(t, config)
 	d := testDispatch(config)
@@ -49,7 +49,7 @@ func postingRuntime(t *testing.T, config Config) (*Runtime, p.Dispatch, string) 
 	return nil, p.Dispatch{}, ""
 }
 
-func waitPostOperation(t *testing.T, r *Runtime) postOperation {
+func waitPostOperation(t *testing.T, r *runtimeFixture) postOperation {
 	t.Helper()
 	deadline := time.Now().Add(3 * time.Second)
 	for {
@@ -68,7 +68,7 @@ func waitPostOperation(t *testing.T, r *Runtime) postOperation {
 	}
 }
 
-func assertPostPending(t *testing.T, r *Runtime, requestID string, want bool) {
+func assertPostPending(t *testing.T, r *runtimeFixture, requestID string, want bool) {
 	t.Helper()
 	frames, err := r.journal.pending()
 	if err != nil {
@@ -298,7 +298,7 @@ func TestUnrefreshableNonresumableCacheIsPreservedWhenNewToolIdentityCannotBeIns
 	if err := registry.Register(driver); err != nil {
 		t.Fatal(err)
 	}
-	r, err := New(config, registry, []p.EngineRegistration{{ID: "fake", Available: true, Capabilities: driver.Definition().Capabilities}})
+	r, err := newRuntimeFixture(config, registry, []p.EngineRegistration{{ID: "fake", Available: true, Capabilities: driver.Definition().Capabilities}})
 	if err != nil {
 		t.Fatal(err)
 	}

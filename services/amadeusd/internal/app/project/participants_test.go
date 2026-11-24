@@ -10,7 +10,7 @@ import (
 	"testing"
 )
 
-func registerThreadAgent(t *testing.T, s *Service, name, model string) RegisteredAgent {
+func registerThreadAgent(t *testing.T, s *projectFixture, name, model string) RegisteredAgent {
 	t.Helper()
 	nodeID, err := s.onlyOwnedNode(testUserContext())
 	if err != nil {
@@ -23,7 +23,7 @@ func registerThreadAgent(t *testing.T, s *Service, name, model string) Registere
 	return agent
 }
 
-func registeredMention(t *testing.T, s *Service, name string) *MentionInput {
+func registeredMention(t *testing.T, s *projectFixture, name string) *MentionInput {
 	t.Helper()
 	agents, err := s.Agents(testUserContext())
 	if err != nil {
@@ -42,7 +42,7 @@ func participantMention(id string) *MentionInput {
 	return &MentionInput{Kind: "participant", ID: id}
 }
 
-func tableCount(t *testing.T, s *Service, table string) int {
+func tableCount(t *testing.T, s *projectFixture, table string) int {
 	t.Helper()
 	var count int
 	if err := s.db.QueryRow("select count(*) from " + table).Scan(&count); err != nil {

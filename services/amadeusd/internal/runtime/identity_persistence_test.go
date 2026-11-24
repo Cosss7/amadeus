@@ -30,7 +30,7 @@ func (l *identityFaultLog) contains(text string) bool {
 	return strings.Contains(l.text.String(), text)
 }
 
-func identityRuntime(t *testing.T, driver engine.Driver) *Runtime {
+func identityRuntime(t *testing.T, driver engine.Driver) *runtimeFixture {
 	t.Helper()
 	config := testConfig(t)
 	config.MaxConcurrent = 1
@@ -38,7 +38,7 @@ func identityRuntime(t *testing.T, driver engine.Driver) *Runtime {
 	if err := registry.Register(driver); err != nil {
 		t.Fatal(err)
 	}
-	r, err := New(config, registry, []p.EngineRegistration{{ID: driver.Definition().ID, Available: true, Capabilities: driver.Definition().Capabilities}})
+	r, err := newRuntimeFixture(config, registry, []p.EngineRegistration{{ID: driver.Definition().ID, Available: true, Capabilities: driver.Definition().Capabilities}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -49,7 +49,7 @@ func identityRuntime(t *testing.T, driver engine.Driver) *Runtime {
 	return r
 }
 
-func failIdentityWrites(t *testing.T, r *Runtime) {
+func failIdentityWrites(t *testing.T, r *runtimeFixture) {
 	t.Helper()
 	if _, err := r.journal.db.Exec(`create trigger identity_fault before update on command when instr(new.body, '"stage":"submitting"')>0 begin select raise(abort,'identity storage unavailable'); end`); err != nil {
 		t.Fatal(err)
@@ -81,7 +81,7 @@ func TestUnpersistedIdentityRetriesAndSubmitsOnce(t *testing.T) {
 	r := identityRuntime(t, driver)
 	failIdentityWrites(t, r)
 	capture := captureIdentityFault(t)
-	d := testDispatch(r.config)
+	d := testDispatch(runtimeFixtureConfig{Config: r.config})
 	if err := r.Handle(context.Background(), &d); err != nil {
 		t.Fatal(err)
 	}
@@ -111,7 +111,7 @@ func TestUnpersistedIdentityCancelClosesWithoutSubmit(t *testing.T) {
 	r := identityRuntime(t, driver)
 	failIdentityWrites(t, r)
 	capture := captureIdentityFault(t)
-	d := testDispatch(r.config)
+	d := testDispatch(runtimeFixtureConfig{Config: r.config})
 	if err := r.Handle(context.Background(), &d); err != nil {
 		t.Fatal(err)
 	}

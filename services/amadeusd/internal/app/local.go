@@ -13,28 +13,14 @@ import (
 
 const LocalNodeID = "local-node"
 
-func OpenLocal(ctx context.Context, database string) (*API, error) {
-	projects, err := project.Open(database)
-	if err != nil {
-		return nil, err
-	}
-	return newLocal(ctx, projects)
-}
-
 func NewLocal(ctx context.Context, db *sql.DB) (*API, error) {
-	return newLocal(ctx, project.New(db))
-}
-
-func newLocal(ctx context.Context, projects *project.Service) (*API, error) {
+	projects := project.New(db)
 	user, err := projects.LocalIdentity(ctx, LocalNodeID)
 	if err != nil {
-		projects.Close()
 		return nil, err
 	}
 	return &API{projects: projects, local: user}, nil
 }
-
-func (a *API) Close() error { return a.projects.Close() }
 
 func (a *API) Handler(static fs.FS) http.Handler {
 	handler := http.NewCrossOriginProtection().Handler(a.handler(static))

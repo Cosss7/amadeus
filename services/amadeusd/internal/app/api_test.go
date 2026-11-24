@@ -10,15 +10,20 @@ import (
 	"testing/fstest"
 
 	"github.com/Cosss7/amadeus/services/amadeusd/internal/app/project"
+	"github.com/Cosss7/amadeus/services/amadeusd/internal/localdb"
 )
 
 func testAPI(t *testing.T) (*project.Service, *httptest.Server, project.User) {
 	t.Helper()
-	api, err := OpenLocal(t.Context(), ":memory:")
+	database, err := localdb.Open(":memory:", project.InitSchema)
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { api.Close() })
+	t.Cleanup(func() { database.Close() })
+	api, err := NewLocal(t.Context(), database.DB)
+	if err != nil {
+		t.Fatal(err)
+	}
 	server := httptest.NewServer(api.Handler(fstest.MapFS{"index.html": {Data: []byte("test")}}))
 	t.Cleanup(server.Close)
 	return api.projects, server, api.local

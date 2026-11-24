@@ -25,7 +25,6 @@ func newID() string { return rand.Text() }
 type Config struct {
 	NodeID        string                   `json:"nodeId"`
 	Name          string                   `json:"name"`
-	Database      string                   `json:"database"`
 	MaxConcurrent int                      `json:"maxConcurrent"`
 	GitBin        string                   `json:"gitBin"`
 	Roots         []string                 `json:"roots"`
@@ -59,15 +58,7 @@ type Runtime struct {
 	terminals          map[string]*terminalProgress
 }
 
-func New(config Config, registry *engine.Registry, engines []p.EngineRegistration) (*Runtime, error) {
-	return newRuntime(config, registry, engines, nil)
-}
-
 func NewWithDatabase(config Config, registry *engine.Registry, engines []p.EngineRegistration, db *sql.DB) (*Runtime, error) {
-	return newRuntime(config, registry, engines, db)
-}
-
-func newRuntime(config Config, registry *engine.Registry, engines []p.EngineRegistration, db *sql.DB) (*Runtime, error) {
 	config.Projects = append([]p.ProjectAuthorization{}, config.Projects...)
 	registration := p.Register{NodeID: config.NodeID, Name: config.Name, Version: "dev", MaxConcurrent: config.MaxConcurrent, Engines: engines}
 	if err := registration.Validate(); err != nil {
@@ -82,52 +73,38 @@ func newRuntime(config Config, registry *engine.Registry, engines []p.EngineRegi
 	}
 	config.Roots = canonical
 	j := &journal{db: db}
-	if db == nil {
-		j, err = openJournal(config.Database)
-		if err != nil {
-			return nil, err
-		}
-	}
 	records, err := j.all()
 	if err != nil {
-		j.close()
 		return nil, err
 	}
 	for _, record := range records {
 		if record.Execution.NodeID != config.NodeID {
-			j.close()
 			return nil, fmt.Errorf("execution database belongs to another node")
 		}
 	}
 	workspaceCommands, err := j.workspaceCommands()
 	if err != nil {
-		j.close()
 		return nil, err
 	}
 	for _, command := range workspaceCommands {
 		if command.Request.NodeID != config.NodeID {
-			j.close()
 			return nil, fmt.Errorf("workspace commands belong to another node")
 		}
 	}
 	projectCommands, err := j.projectCommands(false)
 	if err != nil {
-		j.close()
 		return nil, err
 	}
 	for _, command := range projectCommands {
 		if command.Request.NodeID != config.NodeID {
-			j.close()
 			return nil, fmt.Errorf("project directory commands belong to another node")
 		}
 	}
 	if err := j.recover(); err != nil {
-		j.close()
 		return nil, err
 	}
 	records, err = j.all()
 	if err != nil {
-		j.close()
 		return nil, err
 	}
 	lifetime, cancel := context.WithCancel(context.Background())
@@ -147,7 +124,6 @@ func newRuntime(config Config, registry *engine.Registry, engines []p.EngineRegi
 	if err := r.startPostGateway(); err != nil {
 		cancel()
 		stopFacts()
-		j.close()
 		return nil, err
 	}
 	return r, nil
@@ -795,7 +771,7 @@ func (r *Runtime) Close() error {
 	if r.postGateway != nil {
 		err = errors.Join(err, r.postGateway.close())
 	}
-	return errors.Join(err, r.journal.close())
+	return err
 }
 func (r *Runtime) Flush(ctx context.Context) error {
 	ticker := time.NewTicker(20 * time.Millisecond)
