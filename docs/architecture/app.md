@@ -1,16 +1,6 @@
 # 本机 HTTP 与存储
 
-`amadeusd` 为本机 Web 提供 HTTP 接口，保存项目配置、协作记录和工作状态。HTTP 处理、项目存储和派发逻辑位于 `internal/app`。应用侧通过进程内链路向 Runtime 派发工作，再根据持久执行事实更新协作状态。 [架构入口](architecture.md) · [Runtime 内部结构](amadeusd/README.md#内部结构) · [执行协议](execution-protocol.md)
-
-## 按任务阅读
-
-| 维护任务 | 阅读入口 |
-|---|---|
-| 修改注册配置、命名约束或引擎可用性 | [Agent 注册](agent-registration.md) |
-| 修改 Thread 创建、发帖、提及或参与者绑定 | [Thread、Post 与参与者](app/thread-posts.md) |
-| 修改本机项目目录、执行身份或就绪状态 | [本机项目目录与执行端](app/project-node-binding.md) |
-| 修改准备请求、结果确认、重试或状态显示 | [Thread 工作区准备状态](app/workspace.md) |
-| 修改 Work 领取、派发、最终回复、停止或对账 | [工作派发与结算](app/execution.md) |
+`amadeusd` 为本机 Web 提供 HTTP 接口，保存项目配置、协作记录和工作状态。HTTP 处理、项目存储和派发逻辑位于 `internal/app`。应用侧通过进程内链路向 Runtime 派发工作，再根据持久执行事实更新协作状态。 [按任务阅读](architecture.md#按任务阅读) · [Runtime 内部结构](amadeusd/README.md#内部结构) · [执行协议](execution-protocol.md)
 
 ## 数据与事务
 
