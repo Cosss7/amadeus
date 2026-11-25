@@ -1,15 +1,15 @@
 # 引擎适配器
 
-Runtime 通过适配器打开引擎实例、提交输入并取得运行或停止的证据。驱动声明支持的能力，实际可用范围由当前引擎环境和已打开的实例确定。Runtime 按这个范围判断实例能否接续历史、能否停止当前活动，以及停止后是否还占用资源。[驱动接口](../../../services/amadeusd/internal/engine/engine.go) · [能力与实例校验](../../../services/amadeusd/internal/engine/registry.go)
+Runtime 通过适配器打开或接续原生会话，向指定实例提交本轮输入，接收运行结果和停止证据。各驱动按共同的执行契约标明每项事实属于哪次活动、哪个实例。[适配器接口](../../../services/amadeusd/internal/engine/engine.go) · [执行契约](../interfaces/execution.md)
 
 ## 驱动装配与可用性
 
-服务启动时在同一实例装配 `fake` 和 `dsh` 驱动，并分别报告可用状态。内置 `fake` 驱动可直接运行。`dsh` 使用执行环境配置的启动命令，命令未配置或找不到启动程序时报告不可用。启动探测用于确认启动程序可用，认证和模型访问在执行时验证。[驱动装配](../../../services/amadeusd/local_daemon.go) · [dsh 探测](../../../services/amadeusd/internal/engine/dsh/dsh.go)
+同一执行端可以装配多个引擎。协作服务使用该端报告的可用性派发工作，Runtime 按 Agent 选定的引擎打开或接续会话，并依据本次配置探测驱动。Runtime 只在驱动声明、当前环境的探测结果和实例实际支持的范围内调用操作。[驱动装配](../../../services/amadeusd/local_daemon.go) · [能力校验](../../../services/amadeusd/internal/engine/registry.go) · [能力与实际操作不一致的用例](../../../services/amadeusd/internal/engine/registry_test.go)
 
-协作服务把 Agent 注册时选定的引擎随执行命令传给 Runtime。Runtime 按命令中的引擎标识选择驱动，并在打开或接续会话前用本次会话配置再次探测。[Agent 注册](../collaboration/README.md#注册与会话) · [工作派发](../../../services/amadeusd/internal/app/project/execution.go) · [驱动选择与探测](../../../services/amadeusd/internal/engine/registry.go)
+当前内置 fake 引擎可离线运行。dsh 的可用性探测检查会话配置和本机能否找到启动程序，认证和模型访问要到执行时才能验证。[fake 驱动](../../../services/amadeusd/internal/engine/fake/fake.go) · [dsh 探测](../../../services/amadeusd/internal/engine/dsh/dsh.go)
 
 ## 原生历史与实例
 
-逻辑 Session 归协作服务，原生会话历史归引擎，当前可操作的实例归 Runtime。接续同一份历史可以使用新的实例。适配器须确认打开的是原生句柄所指的那份历史。[会话身份](../collaboration/README.md#注册与会话) · [恢复校验](../../../services/amadeusd/internal/engine/registry.go)
+逻辑 Session 归协作服务，原生会话历史归引擎，当前可操作的实例归 Runtime。接续可以打开新实例，但必须核对句柄确实属于原引擎、逻辑 Session 和原生历史。fake 的历史随服务进程存续。dsh 可以在进程重启后接续，前提是驱动支持恢复，原历史和工作目录仍可用。[历史身份校验](../../../services/amadeusd/internal/engine/registry.go) · [fake 的历史保存](../../../services/amadeusd/internal/engine/fake/fake.go) · [dsh 的恢复判断](../../../services/amadeusd/internal/engine/dsh/dsh.go)
 
-两种引擎的历史有不同的存续期限。fake 在驱动内存中保存历史，可以跨实例接续，服务重启后历史随进程消失。dsh 管理持久的原生历史，可在重启后通过原句柄恢复仍可访问的会话。[fake 驱动](../../../services/amadeusd/internal/engine/fake/fake.go) · [dsh 驱动](../../../services/amadeusd/internal/engine/dsh/dsh.go)
+打开实例失败时，驱动应说明失败发生时是否可能已有原生资源，交回已知的实例身份、历史句柄和清理证据。Runtime 据此区分可以直接归还名额的失败和仍须核实的执行。只有能够确认此前从未建成原生会话时，才可以为同一个逻辑 Session 重新尝试首次创建。[打开失败的处理](../../../services/amadeusd/internal/runtime/runtime.go) · [首次创建失败后的重试条件](../../../services/amadeusd/internal/runtime/preconstruction_test.go)

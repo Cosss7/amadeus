@@ -1,11 +1,15 @@
 # 执行账本与恢复
 
-执行账本保存 Runtime 对本机执行已经确认的事实，包括接纳了哪条命令、取得了什么结果、哪些资源已经释放。这些记录跨服务重启保留。活的引擎实例属于运行中的进程，可接续的会话历史由引擎持有。[账本](../../../services/amadeusd/internal/runtime/journal.go) · [引擎适配器](engines.md)
+执行账本保留 Runtime 对原命令的接纳决定、观察到的执行结果和资源释放证据。协作服务据此补收事实，Runtime 据此恢复占用。活的引擎实例属于正在运行的服务进程，能够跨实例接续的历史由引擎持有。[执行记录](../../../services/amadeusd/internal/runtime/journal.go) · [引擎适配器](engines.md)
 
 ## 持久记录与外部执行
 
-Runtime 先持久登记接纳决定，再调用外部引擎。数据库事务覆盖不到引擎进程，因此即使账本中已有一条命令，也可能无法确定引擎是否收到了输入。模型终态和输出单独入账，采集文件快照中断时，已保存的模型结果仍可恢复。[命令接纳](../../../services/amadeusd/internal/runtime/runtime.go) · [终态持久化](../../../services/amadeusd/internal/runtime/terminal.go)
+Runtime 先持久登记派发，再打开引擎，并在提交输入前保存原生实例的身份。记录写入失败时可以重试保存，重复派发也能认出同一命令。若服务在接纳后中断，恢复时仍无法确认输入是否已提交，Runtime 保留原有占用并报告待核实。[派发与提交](../../../services/amadeusd/internal/runtime/runtime.go) · [实例身份持久化的用例](../../../services/amadeusd/internal/runtime/identity_persistence_test.go) · [命令重放的用例](../../../services/amadeusd/internal/runtime/runtime_test.go)
+
+收到模型终态后，Runtime 先保存本轮结果，再完成资源清理和文件交付。如果服务在采集快照时重启，仍可交付已保存的原始输出，并注明文件采集未完成。[终态保存](../../../services/amadeusd/internal/runtime/terminal.go) · [文件采集中断的恢复用例](../../../services/amadeusd/internal/runtime/delivery_test.go)
 
 ## 重启后的占用
 
-Runtime 根据账本重建未决命令的占用，并按原身份补交尚未确认的执行事实。仅凭重启前的记录无法确认某个实例此刻仍在运行。原命令缺少释放证据时，对应名额和工作区继续保留，直到可以核实。[资源占用恢复](../../../services/amadeusd/internal/runtime/runtime.go) · [运行观察](../../../services/amadeusd/internal/runtime/observations.go) · [与协作服务的交付保证](../interfaces/execution.md#重放与恢复)
+Runtime 根据已保存的结果和释放证据重建未决命令的占用。要报告活动仍在运行，还须在本进程中找到与原执行匹配的活实例。缺少当前观察时保留待核实状态，并按原身份补交已确认的事实。[占用恢复](../../../services/amadeusd/internal/runtime/runtime.go) · [运行观察](../../../services/amadeusd/internal/runtime/observations.go) · [执行契约](../interfaces/execution.md#重放与恢复)
+
+本机服务重启后，协作服务在已取得持久记录的独占权、尚未派发新工作时核对原命令。若执行账本里没有该命令，协作侧也没有回执、原生活动或停止回执等相反证据，则可确认当时没有接纳这次派发，解除先前占用。仍需执行的 Work 可以排队并建立新的 Run。运行中一次查询缺少观察时，原 Run 继续等待核实。[派发前恢复](../../../services/amadeusd/internal/app/execution_runs.go) · [未接纳命令的判断](../../../services/amadeusd/internal/app/project/reconcile.go) · [未派发与已观察实例的恢复用例](../../../services/amadeusd/internal/app/project/reconcile_test.go)
