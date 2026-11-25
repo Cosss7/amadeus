@@ -339,8 +339,12 @@ export async function collaborationRegression(browser) {
     return work?.state === 'failed' && !work.canStop ? value : undefined;
   }, 'failed Work and cleanup settled');
   const failedWork = settled.posts.find((item) => item.id === failed.id).work;
-  await wait(() => articleContains(failed, '工作失败'), 'failed Work feedback retained');
-  assert.ok(await articleContains(failed, failedWork.failure.message));
+  assert.equal(failedWork.diagnostic?.phase, 'execute');
+  assert.ok(failedWork.diagnostic.message);
+  await wait(
+    () => articleContains(failed, `工作失败：${failedWork.diagnostic.message}`),
+    'failed Work shows the execution diagnosis',
+  );
   assert.equal(settled.posts.filter((item) => item.author.id === failed.work.threadAgentId).length, 0);
   assert.equal(await value('#post-body'), workDraft);
   await layout('stopped-completed-and-failed');

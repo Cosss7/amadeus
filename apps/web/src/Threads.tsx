@@ -127,12 +127,15 @@ function queuedWorkLabels(detail: ThreadDetail | null) {
   const queued: WorkView[] = [];
   let firstQueuedSequence = Infinity;
   let blockingWork = false;
+  let cleanupPending = false;
   for (const { work } of detail.posts) {
     if (!work) continue;
     if (work.state === 'queued') {
       queued.push(work);
       firstQueuedSequence = Math.min(firstQueuedSequence, work.sequence);
-    } else if (work.state !== 'completed' && work.state !== 'cancelled' && (work.state !== 'failed' || work.canStop)) {
+    } else if (work.cleanupPending) {
+      cleanupPending = true;
+    } else if (work.canStop || !['completed', 'cancelled', 'failed', 'interrupted'].includes(work.state)) {
       blockingWork = true;
     }
   }
@@ -145,6 +148,8 @@ function queuedWorkLabels(detail: ThreadDetail | null) {
     let label = '等待处理';
     if (work.nodeId && unreadyNodes.has(work.nodeId)) {
       label = '等待工作区准备';
+    } else if (cleanupPending) {
+      label = '等待工作区释放';
     } else if (blockingWork || work.sequence > firstQueuedSequence) {
       label = '等待前一项工作结束';
     }
@@ -173,13 +178,18 @@ function WorkFeedback({
     running: '正在处理',
     correcting: '正在处理',
     awaiting_post: '正在处理',
-    unknown: '执行状态待核实',
+    unknown: work.inputAccepted ? '结果待核实' : '提交待核实',
     failed: '工作失败',
+    interrupted: '执行已中断，结果未确认',
     stopping: '停止待确认',
     cancelled: work.stopId ? '已停止' : '已取消',
   };
-  const label = labels[work.state];
+  const label = [labels[work.state], work.cleanupPending && work.state !== 'stopping' && '清理待确认']
+    .filter(Boolean)
+    .join('，');
   if (!label) return null;
+  const failed = work.state === 'failed' || work.state === 'interrupted';
+  const diagnostic = work.diagnostic?.message;
   const act = async (action: 'cancel' | 'stop') => {
     if (submitting.current) return;
     submitting.current = true;
@@ -196,12 +206,9 @@ function WorkFeedback({
   };
   return (
     <div className="post-work work-feedback">
-      <span
-        className={work.state === 'failed' ? 'error' : 'status'}
-        role={work.state === 'failed' ? 'alert' : undefined}
-      >
+      <span className={failed ? 'error' : 'status'} role={failed ? 'alert' : undefined}>
         {work.threadAgentName} {label}
-        {work.state === 'failed' && work.failure?.message ? `：${work.failure.message}` : ''}
+        {diagnostic && diagnostic !== label ? `：${diagnostic}` : ''}
       </span>
       {work.state === 'queued' && (
         <button

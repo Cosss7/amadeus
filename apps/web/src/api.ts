@@ -97,8 +97,14 @@ export interface WorkView {
     | 'awaiting_post'
     | 'completed'
     | 'failed'
+    | 'interrupted'
     | 'cancelled';
-  failure?: { code: string; message: string };
+  diagnostic?: {
+    phase: 'prepare' | 'submit' | 'observe' | 'cleanup' | 'stop' | 'publish' | 'execute';
+    message: string;
+  };
+  inputAccepted?: boolean;
+  cleanupPending?: boolean;
   stopId?: string;
   canStop?: boolean;
   createdAt: string;
