@@ -7,6 +7,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -29,6 +30,10 @@ func TestSDKFixture(t *testing.T) {
 	scanner := bufio.NewScanner(os.Stdin)
 	encoder := json.NewEncoder(os.Stdout)
 	current := ""
+	waits := 0
+	emit := func(sessionID, kind string, body any) {
+		encoder.Encode(map[string]any{"method": "session.event", "params": map[string]any{"sessionId": sessionID, "event": map[string]any{"type": kind, "data": body}}})
+	}
 	for scanner.Scan() {
 		var request struct {
 			ID     int    `json:"id"`
@@ -66,17 +71,35 @@ func TestSDKFixture(t *testing.T) {
 				delete(response, "result")
 				response["error"] = map[string]any{"message": "history not found"}
 			}
+		case "session/working-directory/get":
+			if stringsContain(os.Args, "--prepare-fails") {
+				delete(response, "result")
+				response["error"] = map[string]any{"code": -32603, "message": "fixture session store rejected creation"}
+				break
+			}
+			os.WriteFile(nativePath, []byte("durable native history"), 0600)
+			response["result"] = map[string]any{"cwd": fixture}
 		case "session/prompt":
 			os.WriteFile(nativePath, []byte("durable native history"), 0600)
-			response["result"] = map[string]any{"messageId": "accepted-native-message"}
-			encoder.Encode(response)
-			data := func(kind string, body any) {
-				encoder.Encode(map[string]any{"method": "session.event", "params": map[string]any{"sessionId": request.Params.SessionID, "event": map[string]any{"type": kind, "data": body}}})
-			}
-			data("turn/start", map[string]any{})
+			waits = 0
 			if len(request.Params.ContentBlocks) > 0 {
 				current = request.Params.ContentBlocks[0].Text
 			}
+			if current == "prompt-error" || current == "unknown-and-exit" {
+				delete(response, "result")
+				response["error"] = map[string]any{"code": -32603, "message": "fixture prompt error after dispatch"}
+				encoder.Encode(response)
+				if current == "unknown-and-exit" {
+					os.Exit(0)
+				}
+				continue
+			}
+			response["result"] = map[string]any{"messageId": "accepted-native-message"}
+			encoder.Encode(response)
+			data := func(kind string, body any) {
+				emit(request.Params.SessionID, kind, body)
+			}
+			data("turn/start", map[string]any{})
 			if len(request.Params.ContentBlocks) > 0 && request.Params.ContentBlocks[0].Text == "crash" {
 				os.Exit(42)
 			}
@@ -87,17 +110,26 @@ func TestSDKFixture(t *testing.T) {
 			if current == "empty-last" {
 				data("assistant/message", map[string]any{"message": map[string]any{"content": []any{}}})
 			}
-			if current != "no-terminal" {
+			if current != "no-terminal" && current != "wait-recovers" {
 				data("turn/end", map[string]any{"reason": map[string]string{"kind": "completed"}})
 			}
 			continue
 		case "session/wait":
+			waits++
 			if current == "hang" {
 				continue
 			}
 			if current == "wait-rejected" {
 				delete(response, "result")
 				response["error"] = map[string]any{"message": "native work could not be observed"}
+			}
+			if current == "wait-recovers" && waits == 1 {
+				delete(response, "result")
+				response["error"] = map[string]any{"code": -32603, "message": "native work could not be observed"}
+				encoder.Encode(response)
+				emit(request.Params.SessionID, "assistant/message", map[string]any{"message": map[string]any{"content": []map[string]string{{"type": "text", "text": "recovered answer"}}}})
+				emit(request.Params.SessionID, "turn/end", map[string]any{"reason": map[string]string{"kind": "completed"}})
+				continue
 			}
 			if current == "multiple-turns" {
 				data := func(sessionID, kind string, body any) {
@@ -229,17 +261,10 @@ func TestNativeSessionIdentityResumeAndProcessCancel(t *testing.T) {
 	if err != nil || !proof.ConfirmsStop() || proof.SessionUsable {
 		t.Fatal(proof, err)
 	}
-	terminal = nil
-	for terminal == nil {
-		select {
-		case update := <-resumed.Updates():
-			terminal = update.Result
-		case <-ctx.Done():
-			t.Fatal(ctx.Err())
+	for update := range resumed.Updates() {
+		if update.Result != nil {
+			t.Fatalf("closing a process invented a model result: %+v", update.Result)
 		}
-	}
-	if terminal.State != p.Cancelled {
-		t.Fatalf("process cancel became %+v", terminal)
 	}
 	missing := handle
 	missing.NativeID = "missing-history"
@@ -277,5 +302,43 @@ func TestFailedProcessLaunchIsExplicitlyUnconstructed(t *testing.T) {
 	var opened *engine.OpenError
 	if !errors.As(err, &opened) || !opened.BeforeConstruction || opened.Stop == nil || !opened.Stop.ConfirmsStop() || opened.InstanceID != "" || opened.Handle != nil {
 		t.Fatalf("failed process launch lost its not-created evidence: %T %v", err, err)
+	}
+}
+
+func TestPreparationFailureNeverSendsPrompt(t *testing.T) {
+	directory := t.TempDir()
+	driver := &Driver{Options: Options{Command: []string{os.Args[0], "-test.run=TestSDKFixture", "--", "--sdk-fixture", directory, "--prepare-fails"}, Home: directory}}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	opened, err := driver.Create(ctx, engine.OpenOptions{SessionID: "prepare-failed", Config: p.SessionConfig{EngineID: "dsh", Cwd: directory}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	session := opened.(*Session)
+	defer session.Close(ctx)
+	input := p.Input{CommandID: "prepare", Execution: p.Execution{ProjectID: "p", RunID: "r", AgentID: "a", NodeID: "n", SessionID: "prepare-failed", ActivityID: "a"}, InstanceID: session.Info().InstanceID, Text: "should not be sent"}
+	receipt, err := session.Submit(ctx, input)
+	if err != nil || receipt.Admission != p.Rejected || receipt.Phase != p.PhasePrepare || receipt.SessionNotCreated || receipt.Failure == nil || !strings.Contains(receipt.Failure.Message, "fixture session store rejected creation") {
+		t.Fatal(receipt, err)
+	}
+	if _, err := os.Stat(filepath.Join(directory, session.nativeID+".history")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("prompt was sent after failed preparation: %v", err)
+	}
+}
+
+func TestGenericRemotePromptErrorCannotProveRejection(t *testing.T) {
+	directory := t.TempDir()
+	driver := &Driver{Options: Options{Command: []string{os.Args[0], "-test.run=TestSDKFixture", "--", "--sdk-fixture", directory}, Home: directory}}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	session, err := driver.Create(ctx, engine.OpenOptions{SessionID: "logical", Config: p.SessionConfig{EngineID: "dsh", Cwd: directory}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer session.Close(ctx)
+	input := p.Input{CommandID: "prompt", Execution: p.Execution{ProjectID: "p", RunID: "r", AgentID: "a", NodeID: "n", SessionID: "logical", ActivityID: "a"}, InstanceID: session.Info().InstanceID, Text: "prompt-error"}
+	receipt, err := session.Submit(ctx, input)
+	if err != nil || receipt.Admission != p.Unknown || receipt.Phase != p.PhaseSubmit || receipt.Handle == nil || receipt.Failure == nil || !strings.Contains(receipt.Failure.Message, "fixture prompt error after dispatch") {
+		t.Fatal(receipt, err)
 	}
 }

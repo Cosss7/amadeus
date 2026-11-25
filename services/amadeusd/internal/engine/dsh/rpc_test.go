@@ -1,9 +1,11 @@
 package dsh
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"strings"
 	"testing"
@@ -38,7 +40,7 @@ func TestResponseObserverRunsBeforeFollowingNotification(t *testing.T) {
 	go func() {
 		completed <- rpc.callObserved(ctx, "session/wait", map[string]string{"sessionId": "root"}, nil, func(rpcReply) {
 			order = append(order, "response")
-		})
+		}, false)
 	}()
 	var request struct{ ID int }
 	if err := json.NewDecoder(nativeInput).Decode(&request); err != nil {
@@ -61,5 +63,72 @@ func TestResponseObserverRunsBeforeFollowingNotification(t *testing.T) {
 	}
 	if err := <-completed; err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestRemoteRPCErrorRetainsWireDetails(t *testing.T) {
+	output := strings.NewReader(`{"jsonrpc":"2.0","id":1,"error":{"code":-32603,"message":"native error","data":{"phase":"native"}}}` + "\n")
+	nativeInput, clientInput := io.Pipe()
+	nativeOutput, clientOutput := io.Pipe()
+	defer nativeInput.Close()
+	defer clientInput.Close()
+	defer clientOutput.Close()
+	defer nativeOutput.Close()
+	transport := newRPC(clientInput, nativeOutput, strings.NewReader(""), func(json.RawMessage) {})
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	// A response is only written after the request is sent.
+	go func() {
+		defer nativeInput.Close()
+		if bufio.NewScanner(nativeInput).Scan() {
+			io.Copy(clientOutput, output)
+		}
+	}()
+	err := transport.call(ctx, "session/prompt", nil, nil)
+	var response *rpcResponseError
+	if !errors.As(err, &response) || response.Code == nil || *response.Code != -32603 || response.Message != "native error" || string(response.Data) != `{"phase":"native"}` || rpcNotSent(err) {
+		t.Fatalf("remote error lost its identity: %T %v", err, err)
+	}
+}
+
+type blockedRPCWriter struct {
+	started chan struct{}
+	release chan struct{}
+}
+
+func (w blockedRPCWriter) Write([]byte) (int, error) {
+	close(w.started)
+	<-w.release
+	return 0, io.ErrClosedPipe
+}
+
+func TestBlockedRPCWriteLeavesAcceptanceUnknownAndAllowsStopTimeout(t *testing.T) {
+	writer := blockedRPCWriter{started: make(chan struct{}), release: make(chan struct{})}
+	defer close(writer.release)
+	stdout, peer := io.Pipe()
+	defer peer.Close()
+	transport := newRPC(writer, stdout, strings.NewReader(""), func(json.RawMessage) {})
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	submission := make(chan error, 1)
+	go func() { submission <- transport.call(ctx, "session/prompt", nil, nil) }()
+	select {
+	case <-writer.started:
+	case <-time.After(time.Second):
+		t.Fatal("write never started")
+	}
+	cancel()
+	select {
+	case err := <-submission:
+		if !errors.Is(err, context.Canceled) || rpcNotSent(err) {
+			t.Fatalf("blocked write was not acknowledged as uncertain: %v", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("pipe prevented the caller from observing its timeout")
+	}
+	stopCtx, stopCancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer stopCancel()
+	if err := transport.call(stopCtx, "shutdown", nil, nil); !errors.Is(err, context.DeadlineExceeded) || !rpcNotSent(err) {
+		t.Fatalf("shutdown could not time out while queued behind the blocked write: %v", err)
 	}
 }

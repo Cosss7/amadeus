@@ -8,6 +8,8 @@ Runtime 通过适配器打开或接续原生会话，向指定实例提交本轮
 
 当前内置 fake 引擎可离线运行。dsh 的可用性探测检查会话配置和本机能否找到启动程序，认证和模型访问要到执行时才能验证。[fake 驱动](../../../services/amadeusd/internal/engine/fake/fake.go) · [dsh 探测](../../../services/amadeusd/internal/engine/dsh/dsh.go)
 
+dsh 在提交 prompt 前准备原生会话。准备调用失败时，本轮输入可以确认为未提交。prompt 发送后的通用 JSON-RPC 错误保留为提交待核实，带有原生消息身份的回执可补充接收证据。等待执行结果出错时，驱动单独报告观测错误，并继续处理原会话能提供的事实。[提交和观测](../../../services/amadeusd/internal/engine/dsh/dsh.go) · [RPC 传输](../../../services/amadeusd/internal/engine/dsh/rpc.go)
+
 ## 原生历史与实例
 
 逻辑 Session 归协作服务，原生会话历史归引擎，当前可操作的实例归 Runtime。接续可以打开新实例，但必须核对句柄确实属于原引擎、逻辑 Session 和原生历史。fake 的历史随服务进程存续。dsh 可以在进程重启后接续，前提是驱动支持恢复，原历史和工作目录仍可用。[历史身份校验](../../../services/amadeusd/internal/engine/registry.go) · [fake 的历史保存](../../../services/amadeusd/internal/engine/fake/fake.go) · [dsh 的恢复判断](../../../services/amadeusd/internal/engine/dsh/dsh.go)

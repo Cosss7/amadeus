@@ -197,6 +197,10 @@ for await (const line of createInterface({ input: process.stdin })) {
     send({ id, error: { code: -32602, message: 'session/resume requires a non-empty sessionId string' } });
     continue;
   }
+  if (method === 'session/working-directory/get') {
+    send({ id, result: { cwd: process.cwd() } });
+    continue;
+  }
   if (method === 'session/prompt') {
     send({ id, result: { messageId: 'accepted' } });
     const event = (type, data) => send({ method: 'session.event', params: { sessionId: params.sessionId, event: { type, data } } });

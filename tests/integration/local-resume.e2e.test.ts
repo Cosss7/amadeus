@@ -34,6 +34,10 @@ for await (const line of createInterface({ input: process.stdin })) {
     assert.equal(process.cwd(), history.cwd);
     history.resumedSessionId = params.sessionId;
   }
+  if (method === 'session/working-directory/get') {
+    send({ id, result: { cwd: process.cwd() } });
+    continue;
+  }
   if (method === 'session/prompt') {
     const { triggerPost } = JSON.parse(params.contentBlocks[0].text);
     const resuming = history?.resumedSessionId !== undefined;

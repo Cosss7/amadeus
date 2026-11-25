@@ -135,7 +135,7 @@ func (d *Driver) open(ctx context.Context, o engine.OpenOptions, resume *p.Sessi
 		cleanupCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 		defer cancel()
 		proof, closeErr := s.Close(cleanupCtx)
-		return nil, engine.FailedOpen(errors.Join(cause, closeErr), s.Info(), proof)
+		return nil, engine.FailedOpenSession(errors.Join(cause, closeErr), s, proof)
 	}
 	model := o.Config.Model
 	if model == "" {
@@ -183,6 +183,7 @@ func (d *Driver) open(ctx context.Context, o engine.OpenOptions, resume *p.Sessi
 
 type Session struct {
 	mu              sync.Mutex
+	infoMu          sync.RWMutex
 	info            engine.SessionInfo
 	nativeID, home  string
 	cwd             string
@@ -190,11 +191,14 @@ type Session struct {
 	rpc             *rpc
 	updates         chan engine.Update
 	active          *p.Input
+	prepareSent     bool
+	observeWake     chan struct{}
 	output          string
 	terminal        *nativeTerminal
 	usage           p.Usage
 	seq             uint64
 	closed          bool
+	stopProof       p.StopEvidence
 	stopping        bool
 	resumeSupported bool
 	opened          bool
@@ -210,8 +214,8 @@ type nativeTerminal struct {
 }
 
 func (s *Session) Info() engine.SessionInfo {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.infoMu.RLock()
+	defer s.infoMu.RUnlock()
 	info := s.info
 	select {
 	case <-s.rpc.done:
@@ -226,47 +230,52 @@ func (s *Session) Info() engine.SessionInfo {
 	return info
 }
 func (s *Session) setHandle(home string) {
+	s.infoMu.Lock()
+	defer s.infoMu.Unlock()
 	s.info.Handle = &p.SessionHandle{EngineID: "dsh", SessionID: s.info.SessionID, NativeID: s.nativeID, Metadata: map[string]string{"home": home, "cwd": s.cwd, "resume": fmt.Sprint(s.resumeSupported)}}
 	s.info.Capabilities.Resume = s.resumeSupported
 }
+func (s *Session) setUncertain(value bool) {
+	s.infoMu.Lock()
+	s.info.Uncertain = value
+	s.infoMu.Unlock()
+}
 func (s *Session) Updates() <-chan engine.Update { return s.updates }
 func (s *Session) Submit(ctx context.Context, in p.Input) (p.Receipt, error) {
-	if err := ctx.Err(); err != nil {
-		return p.Receipt{}, err
-	}
 	if err := in.Validate(); err != nil {
-		return p.Receipt{}, err
+		return p.Receipt{}, engine.BeforeSubmit(err)
 	}
 	fingerprint, err := json.Marshal(in)
 	if err != nil {
-		return p.Receipt{}, err
+		return p.Receipt{}, engine.BeforeSubmit(err)
 	}
 	s.mu.Lock()
 	if s.closed || s.stopping {
 		s.mu.Unlock()
-		return p.Receipt{}, engine.ErrClosed
-	}
-	if s.info.Uncertain {
-		s.mu.Unlock()
-		return p.Receipt{}, engine.ErrUncertain
+		return p.Receipt{}, engine.BeforeSubmit(engine.ErrClosed)
 	}
 	if in.Execution.SessionID != s.info.SessionID || in.InstanceID != s.info.InstanceID {
 		s.mu.Unlock()
-		return p.Receipt{}, engine.ErrConflict
+		return p.Receipt{}, engine.BeforeSubmit(engine.ErrConflict)
 	}
 	if prior, ok := s.commands[in.CommandID]; ok {
 		if s.fingerprints[in.CommandID] != string(fingerprint) {
 			s.mu.Unlock()
-			return p.Receipt{}, engine.ErrConflict
+			return p.Receipt{}, engine.BeforeSubmit(engine.ErrConflict)
 		}
 		s.mu.Unlock()
 		return prior, nil
 	}
+	if s.info.Uncertain {
+		s.mu.Unlock()
+		return p.Receipt{}, engine.BeforeSubmit(engine.ErrUncertain)
+	}
 	if s.active != nil {
 		s.mu.Unlock()
-		return p.Receipt{}, engine.ErrConflict
+		return p.Receipt{}, engine.BeforeSubmit(engine.ErrConflict)
 	}
 	s.active = &in
+	s.observeWake = make(chan struct{}, 1)
 	s.output = ""
 	s.terminal = nil
 	s.usage = p.Usage{}
@@ -276,81 +285,190 @@ func (s *Session) Submit(ctx context.Context, in p.Input) (p.Receipt, error) {
 		s.publishOpened()
 	}
 	s.mu.Unlock()
-	var reply struct {
-		MessageID string `json:"messageId"`
-	}
-	err = s.rpc.call(ctx, "session/prompt", map[string]any{"sessionId": s.nativeID, "contentBlocks": []map[string]string{{"type": "text", "text": in.Text}}}, &reply)
-	receipt := p.Receipt{CommandID: in.CommandID, Execution: in.Execution, InstanceID: in.InstanceID, Admission: p.Unknown}
-	if err != nil || reply.MessageID == "" {
-		receipt.Failure = &p.Failure{Code: "native_acceptance_unknown", Message: "native prompt acceptance requires reconciliation"}
-		if err != nil {
-			receipt.Failure.Message += ": " + err.Error()
-		}
-	} else {
-		receipt.Admission = p.Accepted
+	callCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	if err := s.prepare(callCtx, &in); err != nil {
+		return s.reject(&in, p.PhasePrepare, "native_session_prepare_failed", "dsh 无法准备会话，请检查引擎和会话存储配置。", err), nil
 	}
 	s.mu.Lock()
-	if receipt.Admission == p.Accepted {
-		// A queued message confirms that the SDK created this exact session even
-		// when its first turn has not started yet.
-		s.setHandle(s.home)
-		if s.active == &in && !s.closed && !s.streamClosed && !s.opened {
-			s.publishOpened()
-		}
-		receipt.Handle = s.info.Handle
+	canSubmit := s.active == &in && !s.stopping && !s.streamClosed
+	s.mu.Unlock()
+	if !canSubmit {
+		return s.reject(&in, p.PhaseSubmit, "native_prompt_not_sent", "dsh 会话已停止，本轮输入未发送。", engine.ErrClosed), nil
 	}
-	s.commands[in.CommandID] = receipt
+	params := map[string]any{"sessionId": s.nativeID, "contentBlocks": []map[string]string{{"type": "text", "text": in.Text}}}
+	err = s.rpc.callObserved(callCtx, "session/prompt", params, nil, func(reply rpcReply) { s.acceptPrompt(&in, reply) }, true)
+	if rpcNotSent(err) {
+		return s.reject(&in, p.PhaseSubmit, "native_prompt_not_sent", "本轮输入未发送给 dsh。", err), nil
+	}
+
+	s.mu.Lock()
+	receipt := s.commands[in.CommandID]
+	if receipt.Admission != p.Accepted {
+		if err == nil {
+			err = errors.New("session/prompt returned no valid messageId")
+		}
+		receipt.Admission = p.Unknown
+		receipt.Phase = p.PhaseSubmit
+		receipt.Handle = s.info.Handle
+		receipt.Failure = &p.Failure{Code: "native_acceptance_unknown", Message: err.Error(), UserMessage: "无法确认 dsh 是否收到了本轮输入。"}
+		s.commands[in.CommandID] = receipt
+	}
+	wake := s.observeWake
+	canObserve := s.active == &in && !s.stopping && !s.streamClosed
 	s.mu.Unlock()
 	// The call context only limits admission. Work, including managed native
 	// descendants and later root turns, continues until the SDK proves idle.
-	go s.wait(&in)
+	if canObserve {
+		go s.wait(&in, wake)
+	}
 	return receipt, nil
 }
 
-func (s *Session) wait(input *p.Input) {
-	var once sync.Once
-	complete := func(failed bool) {
-		once.Do(func() { s.completeWait(input, failed) })
+func (s *Session) prepare(ctx context.Context, input *p.Input) error {
+	s.mu.Lock()
+	prepared := s.info.Handle != nil
+	s.mu.Unlock()
+	if prepared {
+		return nil
 	}
-	err := s.rpc.callObserved(context.Background(), "session/wait", map[string]any{"sessionId": s.nativeID}, nil, func(reply rpcReply) {
-		// Freeze at the response boundary before the read loop admits any later
-		// notifications. No native call is made from this callback.
-		complete(reply.Error != nil)
-	})
-	if err == nil {
-		return
+	// The SDK creates the native session here without queuing model input.
+	var directory struct {
+		Cwd string `json:"cwd"`
 	}
-	select {
-	case <-s.rpc.done:
-		// The process watcher owns actual exit evidence. A broken transport
-		// alone remains uncertain until that evidence becomes available.
-		return
-	default:
-	}
-	complete(true)
-}
-
-func (s *Session) completeWait(input *p.Input, failed bool) {
+	err := s.rpc.call(ctx, "session/working-directory/get", map[string]string{"sessionId": s.nativeID}, &directory)
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.closed || s.stopping || s.streamClosed || s.active != input {
+	s.prepareSent = s.prepareSent || !rpcNotSent(err)
+	if err != nil {
+		return err
+	}
+	if directory.Cwd == "" {
+		return errors.New("session/working-directory/get returned no working directory")
+	}
+	s.setHandle(s.home)
+	if s.active == input && !s.streamClosed && !s.opened {
+		s.publishOpened()
+	}
+	return nil
+}
+
+func (s *Session) reject(input *p.Input, phase p.ExecutionPhase, code, userMessage string, cause error) p.Receipt {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	receipt := p.Receipt{CommandID: input.CommandID, Execution: input.Execution, InstanceID: input.InstanceID, Admission: p.Rejected,
+		Phase: phase, Failure: &p.Failure{Code: code, Message: cause.Error(), UserMessage: userMessage}, Handle: s.info.Handle, SessionNotCreated: !s.prepareSent && s.info.Handle == nil}
+	if s.active == input {
+		s.active = nil
+	}
+	s.commands[input.CommandID] = receipt
+	return receipt
+}
+
+func (s *Session) acceptPrompt(input *p.Input, reply rpcReply) {
+	var message struct {
+		ID string `json:"messageId"`
+	}
+	if reply.Error != nil || json.Unmarshal(reply.Result, &message) != nil || message.ID == "" {
 		return
 	}
-	if failed || s.terminal == nil || s.terminal.reason == "" {
-		// A failed observation cannot prove that model work ended. Closing only
-		// the fact stream lets runtime persist Unknown while retaining resources.
-		s.info.Uncertain = true
-		s.closeUpdates()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.active != input || s.streamClosed {
 		return
 	}
+	receipt := p.Receipt{CommandID: input.CommandID, Execution: input.Execution, InstanceID: input.InstanceID, Admission: p.Accepted,
+		NativeMessageID: message.ID, Handle: s.info.Handle}
+	s.commands[input.CommandID] = receipt
+	// The original call may have timed out, so publish the receipt independently.
+	s.updates <- engine.Update{Receipt: &receipt}
+}
+
+func (s *Session) wait(input *p.Input, wake <-chan struct{}) {
+	var lastFailure p.Failure
+	for attempt := 0; ; attempt++ {
+		select {
+		case <-wake:
+		default:
+		}
+		var settled bool
+		err := s.rpc.callObserved(context.Background(), "session/wait", map[string]string{"sessionId": s.nativeID}, nil, func(reply rpcReply) {
+			// Freeze at the response boundary before processing later notifications.
+			var idle map[string]json.RawMessage
+			if reply.Error == nil && json.Unmarshal(reply.Result, &idle) == nil && idle != nil {
+				settled = s.completeWait(input)
+			}
+		}, false)
+		if settled {
+			return
+		}
+		failure := p.Failure{Code: "native_terminal_missing", Message: "session/wait returned without a valid terminal event", UserMessage: "暂时无法确认 dsh 是否已完成本轮。"}
+		if err != nil {
+			failure.Code, failure.Message = "native_wait_failed", err.Error()
+		}
+		if !s.reportWaitIssue(input, failure, failure != lastFailure) {
+			return
+		}
+		lastFailure = failure
+		if attempt < 2 {
+			timer := time.NewTimer(time.Duration(attempt+1) * 100 * time.Millisecond)
+			select {
+			case <-s.rpc.done:
+				timer.Stop()
+				return
+			case <-timer.C:
+			}
+			continue
+		}
+		// Once these retries are exhausted, a later turn/end can trigger a new
+		// observation without resubmitting work or polling an idle process.
+		select {
+		case <-s.rpc.done:
+			return
+		case <-wake:
+			attempt = -1
+		}
+	}
+}
+
+func (s *Session) reportWaitIssue(input *p.Input, failure p.Failure, publish bool) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.active != input || s.stopping || s.streamClosed {
+		return false
+	}
+	s.setUncertain(true)
+	if publish {
+		s.publishObservationIssue(input, failure, nil)
+	}
+	return true
+}
+
+// Called with s.mu held.
+func (s *Session) publishObservationIssue(input *p.Input, failure p.Failure, stop *p.StopEvidence) {
+	s.updates <- engine.Update{Issue: &p.ExecutionIssue{CommandID: input.CommandID, Execution: input.Execution,
+		InstanceID: input.InstanceID, Phase: p.PhaseObserve, Failure: failure, Stop: stop}}
+}
+
+func (s *Session) completeWait(input *p.Input) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed || s.streamClosed || s.active != input {
+		return true
+	}
+	if s.terminal == nil || s.terminal.reason == "" {
+		return false
+	}
+	s.setUncertain(false)
 	if s.terminal.reason == "completed" {
 		s.finish(p.Completed, nil, nil)
 	} else {
 		s.finish(p.Failed, s.terminal.failure, nil)
 	}
+	return true
 }
 
-// Called only with s.mu held. Native notifications may outlive a failed wait.
+// Called only with s.mu held, when the native stream is finished.
 func (s *Session) closeUpdates() {
 	if !s.streamClosed {
 		s.streamClosed = true
@@ -456,11 +574,18 @@ func (s *Session) onEvent(params json.RawMessage) {
 			s.updates <- engine.Update{Event: event}
 		}
 	case "turn/end":
-		failure := &p.Failure{Code: "native_" + data.Reason.Kind, Message: "dsh turn ended with reason " + data.Reason.Kind}
+		if data.Reason.Kind == "" {
+			return
+		}
+		failure := &p.Failure{Code: "native_" + data.Reason.Kind, Message: "dsh turn ended with reason " + data.Reason.Kind, UserMessage: "dsh 本轮执行失败。"}
 		if data.Reason.Error != nil && data.Reason.Error.Message != "" {
 			failure.Message += ": " + data.Reason.Error.Message
 		}
 		s.terminal = &nativeTerminal{reason: data.Reason.Kind, failure: failure}
+		select {
+		case s.observeWake <- struct{}{}:
+		default:
+		}
 	}
 }
 func (s *Session) watch() {
@@ -472,10 +597,25 @@ func (s *Session) watch() {
 	if s.closed || s.stopping || s.streamClosed {
 		return
 	}
+	proof := s.scope.Evidence()
 	if s.active != nil {
-		proof := s.scope.Evidence()
-		s.finish(p.Failed, &p.Failure{Code: "engine_exited", Message: "dsh exited before a native terminal result"}, &proof)
+		failure := p.Failure{Code: "engine_exited", Message: "dsh exited before a native terminal result", UserMessage: "dsh 已退出，本轮没有可确认的执行结果。"}
+		if err := s.scope.WaitError(); err != nil {
+			failure.Message += ": " + err.Error()
+			failure.UserMessage = "dsh 意外退出，本轮没有可确认的执行结果。"
+		}
+		s.publishObservationIssue(s.active, failure, &proof)
 	}
+	if proof.ConfirmsStop() {
+		// The workload is already gone. Close the transport and release the
+		// process scope before Runtime drops its reference to this instance.
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		s.scope.Stop(ctx)
+		cancel()
+		s.stdin.Close()
+		s.stopProof, s.closed = proof, true
+	}
+	s.closeUpdates()
 }
 func (s *Session) Interrupt(ctx context.Context, activityID string) (p.StopEvidence, error) {
 	s.mu.Lock()
@@ -491,6 +631,11 @@ func (s *Session) Close(ctx context.Context) (p.StopEvidence, error) {
 	// Stop is deliberately process-scoped. No session-cancel claim is made for
 	// dsh versions whose public SDK has no activity interrupt method.
 	s.mu.Lock()
+	if s.closed {
+		proof := s.stopProof
+		s.mu.Unlock()
+		return proof, nil
+	}
 	s.stopping = true
 	s.mu.Unlock()
 	select {
@@ -502,13 +647,17 @@ func (s *Session) Close(ctx context.Context) (p.StopEvidence, error) {
 	}
 	proof, err := s.scope.Stop(ctx)
 	s.stdin.Close()
+	if proof.ConfirmsStop() {
+		// A final reply may already be in stdout when the workload exits.
+		select {
+		case <-s.rpc.done:
+		case <-ctx.Done():
+		}
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if !s.closed && proof.ConfirmsStop() {
-		if s.active != nil {
-			s.finish(p.Cancelled, nil, &proof)
-		}
-		s.closed = true
+		s.stopProof, s.closed = proof, true
 		s.closeUpdates()
 	}
 	return proof, err

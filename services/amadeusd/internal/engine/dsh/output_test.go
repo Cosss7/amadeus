@@ -44,6 +44,9 @@ func TestSDKWaitOwnsFinalRootOutput(t *testing.T) {
 						continue
 					}
 					result := update.Result
+					if result == nil {
+						continue
+					}
 					if result.Execution != input.Execution || result.Seq <= seq || result.State != p.Completed || result.Output != test.output {
 						t.Fatalf("wrong final root output: %+v", result)
 					}
@@ -62,45 +65,68 @@ func TestUnprovenSDKWaitRetainsUnknownWithoutInventingTerminal(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
 			session, input := outputFixture(t, ctx, text)
-			for {
+			var issue *p.ExecutionIssue
+			for issue == nil {
 				select {
 				case update, ok := <-session.Updates():
 					if !ok {
-						goto closed
+						t.Fatal("observation failure closed the native stream")
 					}
 					if update.Result != nil {
 						t.Fatalf("unproven wait became a terminal: %+v", update.Result)
 					}
+					issue = update.Issue
 				case <-ctx.Done():
 					t.Fatal(ctx.Err())
 				}
 			}
-		closed:
+			if issue.Phase != p.PhaseObserve || issue.CommandID != input.CommandID || issue.Failure.Message == "" {
+				t.Fatal(issue)
+			}
 			if !session.Info().Uncertain {
 				t.Fatal("failed observation claimed certainty")
 			}
-			if _, err := session.Submit(ctx, input); !errors.Is(err, engine.ErrUncertain) {
+			next := input
+			next.CommandID = "next"
+			if _, err := session.Submit(ctx, next); !errors.Is(err, engine.ErrUncertain) {
 				t.Fatal("uncertain session accepted more input", err)
-			}
-			for _, kind := range []string{"turn/start", "assistant/message", "tool/call", "tool/result", "turn/end"} {
-				data, _ := json.Marshal(map[string]any{
-					"sessionId": session.nativeID,
-					"event": map[string]any{"type": kind, "data": map[string]any{
-						"reason":  map[string]any{"kind": "completed"},
-						"message": map[string]any{"content": []map[string]any{{"type": "text", "text": "late"}}, "toolCallId": "call"},
-						"usage":   map[string]any{"inputTokens": 1, "outputTokens": 1}, "callId": "call", "name": "tool",
-					}},
-				})
-				session.onEvent(data)
 			}
 			proof, err := session.Interrupt(ctx, input.Execution.ActivityID)
 			if err != nil || !proof.ConfirmsStop() {
 				t.Fatal("uncertain native resources were not released", proof, err)
 			}
-			if update, ok := <-session.Updates(); ok {
-				t.Fatalf("close invented another fact: %+v", update)
+			for update := range session.Updates() {
+				if update.Result != nil {
+					t.Fatalf("stop became a model result: %+v", update.Result)
+				}
 			}
 		})
+	}
+}
+
+func TestFailedWaitRecoversWithLaterNativeTerminal(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	session, _ := outputFixture(t, ctx, "wait-recovers")
+	var observedIssue bool
+	for {
+		select {
+		case update, open := <-session.Updates():
+			if !open {
+				t.Fatal("stream closed before observation recovered")
+			}
+			if update.Issue != nil {
+				observedIssue = update.Issue.Failure.Code == "native_wait_failed"
+			}
+			if update.Result != nil {
+				if !observedIssue || update.Result.State != p.Completed || update.Result.Output != "recovered answer" || session.Info().Uncertain {
+					t.Fatal(observedIssue, update.Result, session.Info())
+				}
+				return
+			}
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
+		}
 	}
 }
 
@@ -116,7 +142,7 @@ func TestLateSDKWaitCannotCompleteAnotherActivity(t *testing.T) {
 	session.rpc = newRPC(clientInput, clientOutput, strings.NewReader(""), session.onEvent)
 	done := make(chan struct{})
 	go func() {
-		session.wait(old)
+		session.wait(old, nil)
 		close(done)
 	}()
 	var request struct{ ID int }
@@ -141,6 +167,59 @@ func TestLateSDKWaitCannotCompleteAnotherActivity(t *testing.T) {
 	case update := <-session.updates:
 		t.Fatalf("late wait emitted a fact for the current activity: %+v", update)
 	default:
+	}
+}
+
+func TestLatePromptReceiptConfirmsTheOriginalInput(t *testing.T) {
+	nativeInput, clientInput := io.Pipe()
+	clientOutput, nativeOutput := io.Pipe()
+	defer nativeInput.Close()
+	defer clientInput.Close()
+	defer nativeOutput.Close()
+	info := engine.SessionInfo{SessionID: "logical", InstanceID: "instance"}
+	session := &Session{nativeID: "native", info: info, updates: make(chan engine.Update, 8), commands: map[string]p.Receipt{}, fingerprints: map[string]string{}}
+	session.setHandle("history")
+	session.rpc = newRPC(clientInput, clientOutput, strings.NewReader(""), session.onEvent)
+	input := p.Input{CommandID: "command", Execution: p.Execution{ProjectID: "p", RunID: "r", AgentID: "a", NodeID: "n", SessionID: "logical", ActivityID: "turn"}, InstanceID: info.InstanceID, Text: "prompt"}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	submitted := make(chan p.Receipt, 1)
+	go func() {
+		receipt, _ := session.Submit(ctx, input)
+		submitted <- receipt
+	}()
+	var request struct {
+		ID     int
+		Method string
+	}
+	if err := json.NewDecoder(nativeInput).Decode(&request); err != nil || request.Method != "session/prompt" {
+		t.Fatal(request, err)
+	}
+	cancel()
+	select {
+	case receipt := <-submitted:
+		if receipt.Admission != p.Unknown || receipt.Failure == nil || !strings.Contains(receipt.Failure.Message, "context canceled") {
+			t.Fatal(receipt)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("submit did not report the missing receipt")
+	}
+	if err := json.NewEncoder(nativeOutput).Encode(map[string]any{"id": request.ID, "result": map[string]string{"messageId": "native-message"}}); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.After(3 * time.Second)
+	for {
+		select {
+		case update := <-session.Updates():
+			if receipt := update.Receipt; receipt != nil {
+				if receipt.Admission != p.Accepted || receipt.CommandID != input.CommandID || receipt.Execution != input.Execution || receipt.NativeMessageID != "native-message" {
+					t.Fatal(receipt)
+				}
+				return
+			}
+		case <-deadline:
+			t.Fatal("late positive receipt was discarded")
+		}
 	}
 }
 
