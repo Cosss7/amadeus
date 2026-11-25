@@ -52,13 +52,13 @@ async function setup({ base }: { base: string }, directory: string) {
     name: 'dsh',
     engineId: 'dsh',
     model: 'primary-model',
-    options: { maxTokens: 4096 },
+    options: { reasoningEffort: 'off' },
   });
   const helper = await json<Agent>(base, '/api/agents', {
     name: 'helper',
     engineId: 'dsh',
     model: 'review-model',
-    options: { maxTokens: 8192 },
+    options: { reasoningEffort: 'high' },
   });
   const project = await json<{ id: string }>(base, '/api/projects', {
     name: '多 Agent 协作项目',

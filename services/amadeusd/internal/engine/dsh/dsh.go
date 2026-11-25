@@ -142,15 +142,13 @@ func (d *Driver) open(ctx context.Context, o engine.OpenOptions, resume *p.Sessi
 	if model == "" {
 		model = d.Options.Model
 	}
-	init := map[string]any{"cwd": o.Config.Cwd, "provider": d.Options.Provider, "model": model, "reasoningEffort": "off", "maxTokens": 8192}
-	for _, key := range []string{"reasoningEffort", "maxTokens"} {
-		if raw, ok := o.Config.Options[key]; ok {
-			var value any
-			if err := json.Unmarshal(raw, &value); err != nil {
-				return cleanup(err)
-			}
-			init[key] = value
+	init := map[string]any{"cwd": o.Config.Cwd, "provider": d.Options.Provider, "model": model, "reasoningEffort": "off"}
+	if raw, ok := o.Config.Options["reasoningEffort"]; ok {
+		var value string
+		if err := json.Unmarshal(raw, &value); err != nil {
+			return cleanup(err)
 		}
+		init["reasoningEffort"] = value
 	}
 	callCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
@@ -681,7 +679,9 @@ func (d *Driver) validateConfig(config p.SessionConfig) (string, error) {
 				return "", err
 			}
 			profile = selected
-		case "reasoningEffort", "maxTokens":
+		case "reasoningEffort":
+		case "maxTokens":
+			// Frozen dispatches may still carry the retired setting.
 		default:
 			return "", fmt.Errorf("%w: dsh option %q", engine.ErrUnsupported, key)
 		}

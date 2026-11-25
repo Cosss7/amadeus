@@ -62,7 +62,7 @@ func TestRegistryAPIRejectsInvalidWritesWithoutChangingRecords(t *testing.T) {
 	for _, body := range []string{
 		`{"name":"helper","engineId":"dsh","nodeId":"` + LocalNodeID + `"}`,
 		`{"name":"helper","engineId":"dsh","ownerId":"other"}`,
-		`{"name":"helper","engineId":"dsh","options":{"maxTokens":-1}}`,
+		`{"name":"helper","engineId":"dsh","options":{"maxTokens":4096}}`,
 		`{"name":"helper","engineId":"dsh"} {}`,
 		`{"name":"helper","engineId":"dsh","options":[]}`,
 	} {

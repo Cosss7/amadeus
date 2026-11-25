@@ -91,13 +91,13 @@ execution:
       name: 'dsh',
       engineId: 'dsh',
       model: 'first-model',
-      options: { maxTokens: 4096 },
+      options: { reasoningEffort: 'off' },
     });
     await json(base, '/api/agents', {
       name: 'helper',
       engineId: 'dsh',
       model: 'second-model',
-      options: { maxTokens: 8192 },
+      options: { reasoningEffort: 'high' },
     });
     const registered = await json(base, '/api/agents');
     const stateOf = (project: { id: string }) => json<ProjectDirectory>(base, `/api/projects/${project.id}/directory`);
@@ -295,7 +295,7 @@ execution:
     agent: string,
     engineId: 'fake' | 'dsh',
     reply: string,
-    config: { model?: string; options?: { profile: string; reasoningEffort?: string; maxTokens?: number } } = {},
+    config: { model?: string; options?: { profile: string; reasoningEffort?: string } } = {},
   ) => {
     const registration = await json<{ id: string }>(base, '/api/agents', {
       name: agent,
@@ -315,7 +315,7 @@ execution:
     }, `${engineId} fixture final Post`);
   };
   const dshReply = 'Offline configuration observed.';
-  const defaults = { home, provider: 'file-provider', reasoningEffort: 'off', maxTokens: 8192 };
+  const defaults = { home, provider: 'file-provider', reasoningEffort: 'off' };
   await run('offline-agent', 'fake', '已读取 Thread 背景并完成本轮离线执行。');
   await run('registered-model', 'dsh', dshReply, { model: 'registered-choice' });
   assert.deepEqual(JSON.parse(readFileSync(observation, 'utf8')), {
@@ -325,7 +325,7 @@ execution:
     model: 'registered-choice',
   });
   await run('registered-profile', 'dsh', dshReply, {
-    options: { profile: 'review-sdk', reasoningEffort: 'high', maxTokens: 4096 },
+    options: { profile: 'review-sdk', reasoningEffort: 'high' },
   });
   assert.deepEqual(JSON.parse(readFileSync(observation, 'utf8')), {
     ...defaults,
@@ -333,7 +333,6 @@ execution:
     args: ['file argument', '--profile', 'review-sdk'],
     model: 'node-model',
     reasoningEffort: 'high',
-    maxTokens: 4096,
   });
   await run('standard-profile', 'dsh', dshReply, { options: { profile: 'sdk' } });
   assert.deepEqual(JSON.parse(readFileSync(observation, 'utf8')), {

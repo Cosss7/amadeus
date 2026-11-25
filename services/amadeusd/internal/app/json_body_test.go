@@ -120,7 +120,7 @@ func TestJSONBodyStrictFields(t *testing.T) {
 		{"missing required field", "/api/projects", `{}`},
 		{"null directory path", "/api/projects", `{"name":"Project","path":null}`},
 		{"wrong directory field case", "/api/projects", `{"name":"Project","Path":"/project"}`},
-		{"duplicate option keys", "/api/agents", agent + `,"options":{"maxTokens":1,"max\u0054okens":2}}`},
+		{"duplicate option keys", "/api/agents", agent + `,"options":{"reasoningEffort":"off","reasoning\u0045ffort":"high"}}`},
 		{"null optional options", "/api/agents", agent + `,"options":null}`},
 		{"null optional mention", "/api/threads", thread + `,"mention":null}`},
 	}
@@ -148,7 +148,7 @@ func TestJSONBodyStrictFields(t *testing.T) {
 	}
 
 	call(t, server, http.MethodPost, "/api/projects", `{"name":"Project directory","path":"/project"}`, http.StatusCreated, nil)
-	call(t, server, http.MethodPost, "/api/agents", agent+`,"options":{"maxTokens":1}}`, http.StatusCreated, nil)
+	call(t, server, http.MethodPost, "/api/agents", agent+`,"options":{"reasoningEffort":"off"}}`, http.StatusCreated, nil)
 }
 
 func checkJSONBodyError(t *testing.T, body io.Reader, code string) {

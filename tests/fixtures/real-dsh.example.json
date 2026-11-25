@@ -6,8 +6,8 @@
     "provider": "deepseek-official"
   },
   "agents": [
-    { "name": "dsh", "model": "deepseek-flash", "options": { "reasoningEffort": "off", "maxTokens": 1536 } },
-    { "name": "helper", "model": "deepseek-flash", "options": { "reasoningEffort": "off", "maxTokens": 2048 } }
+    { "name": "dsh", "model": "deepseek-flash", "options": { "reasoningEffort": "off" } },
+    { "name": "helper", "model": "deepseek-flash", "options": { "reasoningEffort": "high" } }
   ],
   "shell": { "kind": "bash", "executable": "/absolute/path/to/bash" },
   "timeoutMs": 120000

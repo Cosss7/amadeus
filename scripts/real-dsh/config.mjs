@@ -49,7 +49,7 @@ export function selectedScenarios(name) {
 
 // Values supplied by dsh.Driver.open to the native initialize request.
 export function effectiveEngineConfiguration(agent) {
-  return { model: agent.model.trim(), options: { reasoningEffort: 'off', maxTokens: 8192, ...agent.options } };
+  return { model: agent.model.trim(), options: { reasoningEffort: 'off', ...agent.options } };
 }
 
 export function validateConfiguration(value) {
@@ -74,13 +74,8 @@ export function validateConfiguration(value) {
       throw new Error('agent.name must be a valid registration name');
     string(agent.model, 'agent.model');
     if (agent.options !== undefined) {
-      object(agent.options, 'agent.options', ['reasoningEffort', 'maxTokens']);
+      object(agent.options, 'agent.options', ['reasoningEffort']);
       if (agent.options.reasoningEffort !== undefined) string(agent.options.reasoningEffort, 'reasoningEffort');
-      if (
-        agent.options.maxTokens !== undefined &&
-        (!Number.isSafeInteger(agent.options.maxTokens) || agent.options.maxTokens <= 0)
-      )
-        throw new Error('maxTokens must be a positive integer');
     }
   }
   if (value.agents[0].name === value.agents[1].name) throw new Error('Registration names must differ');

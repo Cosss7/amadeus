@@ -37,20 +37,20 @@ test('同引擎多份注册配置独立保存，允许保存不可用的引擎�
     name: 'dsh',
     engineId: 'dsh',
     model: 'primary-model',
-    options: { profile: 'sdk', reasoningEffort: 'off', maxTokens: 4096 },
+    options: { profile: 'sdk', reasoningEffort: 'off' },
   });
   const helper = await json<RegisteredAgent>(control.base, '/api/agents', {
     name: 'helper',
     engineId: 'dsh',
     model: 'review-model',
-    options: { profile: 'sdk-minimal', reasoningEffort: 'high', maxTokens: 8192 },
+    options: { profile: 'sdk-minimal', reasoningEffort: 'high' },
   });
   assert.notEqual(primary.id, helper.id);
   assert.equal(primary.ownerId, control.user.userId);
   assert.equal(helper.ownerId, control.user.userId);
   assert.equal(primary.nodeId, nodeId);
-  assert.deepEqual(primary.options, { profile: 'sdk', reasoningEffort: 'off', maxTokens: 4096 });
-  assert.deepEqual(helper.options, { profile: 'sdk-minimal', reasoningEffort: 'high', maxTokens: 8192 });
+  assert.deepEqual(primary.options, { profile: 'sdk', reasoningEffort: 'off' });
+  assert.deepEqual(helper.options, { profile: 'sdk-minimal', reasoningEffort: 'high' });
   const listed = await json<RegisteredAgent[]>(control.base, '/api/agents');
   const directory = await json<{ agents: RegisteredAgent[]; defaultNodeId: string; engines: typeof engines }>(
     control.base,
@@ -101,14 +101,12 @@ test('注册重名和非法配置被拒绝，不覆盖已有注册或留下失�
     { name: 'a'.repeat(65), engineId: 'dsh' },
     { name: 'helper', engineId: 'missing' },
     { name: 'helper', engineId: 'dsh', options: { unsupported: true } },
-    { name: 'helper', engineId: 'dsh', options: { maxTokens: 0 } },
-    { name: 'helper', engineId: 'dsh', options: { maxTokens: 1.5 } },
+    { name: 'helper', engineId: 'dsh', options: { maxTokens: 4096 } },
     { name: 'helper', engineId: 'dsh', options: { reasoningEffort: '' } },
     { name: 'helper', engineId: 'dsh', options: { profile: 'web' } },
     { name: 'helper', engineId: 'dsh', options: { profile: '../sdk' } },
     { name: 'helper', engineId: 'dsh', options: { profile: '..\\sdk' } },
     { name: 'helper', engineId: 'dsh', options: { profile: 42 } },
-    { name: 'helper', engineId: 'fake', options: { maxTokens: 1 } },
     { name: 'helper', engineId: 'fake', options: { profile: 'sdk' } },
   ]) {
     const result = await response(control.base, '/api/agents', body);

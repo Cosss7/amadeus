@@ -58,7 +58,7 @@ export function verifyNativeRun(records, run, post, provider) {
   assert.equal(header.provider, provider);
   assert.equal(header.model, run.dispatch.config.model);
   const effective = effectiveEngineConfiguration(run.dispatch.config);
-  for (const key of ['maxTokens', 'reasoningEffort']) assert.equal(header[key], effective.options[key]);
+  assert.equal(header.reasoningEffort, effective.options.reasoningEffort);
   if (run.result?.state === 'completed') {
     const assistant = span.filter((record) => record.type === 'assistant/message').at(-1);
     assert.ok(assistant, 'completed native work must have a final assistant message');

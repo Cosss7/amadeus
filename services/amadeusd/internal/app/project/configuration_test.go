@@ -40,11 +40,11 @@ func TestRegistrationsRemainIndependentAcrossProjectsNodesAndRestart(t *testing.
 	filename := filepath.Join(t.TempDir(), "config.db")
 	s := testStore(t, filename)
 	ensureTestNode(t, s, "node")
-	first, err := s.CreateAgent(ctx, AgentInput{NodeID: "node", Name: "dsh", EngineID: "dsh", Model: "first-model", Options: map[string]json.RawMessage{"maxTokens": json.RawMessage(`1024`)}})
+	first, err := s.CreateAgent(ctx, AgentInput{NodeID: "node", Name: "dsh", EngineID: "dsh", Model: "first-model", Options: map[string]json.RawMessage{"reasoningEffort": json.RawMessage(`"off"`)}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	second, err := s.CreateAgent(ctx, AgentInput{NodeID: "node", Name: "helper", EngineID: "dsh", Model: "second-model", Options: map[string]json.RawMessage{"maxTokens": json.RawMessage(`2048`)}})
+	second, err := s.CreateAgent(ctx, AgentInput{NodeID: "node", Name: "helper", EngineID: "dsh", Model: "second-model", Options: map[string]json.RawMessage{"reasoningEffort": json.RawMessage(`"high"`)}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -63,6 +63,9 @@ func TestRegistrationsRemainIndependentAcrossProjectsNodesAndRestart(t *testing.
 	}
 	registration := p.Register{NodeID: "node", Name: "Local", Version: "test", MaxConcurrent: 1, Engines: []p.EngineRegistration{{ID: "fake", Available: true, Capabilities: p.Capabilities{Interrupt: p.InterruptNone}}}}
 	if err := s.ValidateNodeRegistration(ctx, registration); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec(`update registered_agent set body=json_set(body, '$.options.maxTokens', 1024) where id=?`, first.ID); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.Close(); err != nil {
@@ -89,11 +92,9 @@ func TestInvalidRegistrationLeavesNoRecords(t *testing.T) {
 	cases := []AgentInput{
 		{Name: " ", EngineID: "dsh"}, {Name: "with space", EngineID: "dsh"}, {Name: "@dsh", EngineID: "dsh"},
 		{Name: "x", EngineID: "unsupported"},
-		{Name: "x", EngineID: "dsh", Options: map[string]json.RawMessage{"maxTokens": json.RawMessage(`0`)}},
-		{Name: "x", EngineID: "dsh", Options: map[string]json.RawMessage{"maxTokens": json.RawMessage(`1.5`)}},
 		{Name: "x", EngineID: "dsh", Options: map[string]json.RawMessage{"reasoningEffort": json.RawMessage(`null`)}},
 		{Name: "x", EngineID: "dsh", Options: map[string]json.RawMessage{"secret": json.RawMessage(`"hidden"`)}},
-		{Name: "x", EngineID: "fake", Options: map[string]json.RawMessage{"maxTokens": json.RawMessage(`1`)}},
+		{Name: "x", EngineID: "fake", Options: map[string]json.RawMessage{"reasoningEffort": json.RawMessage(`"off"`)}},
 	}
 	for _, input := range cases {
 		input.NodeID = "node"

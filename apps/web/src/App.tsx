@@ -24,7 +24,6 @@ function AgentForm({ api, engines, onCreated }: { api: WorkspaceAPI; engines: En
   const [selectedProfile, setSelectedProfile] = useState('');
   const [model, setModel] = useState('');
   const [reasoningEffort, setReasoningEffort] = useState('');
-  const [maxTokens, setMaxTokens] = useState('');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
@@ -49,11 +48,6 @@ function AgentForm({ api, engines, onCreated }: { api: WorkspaceAPI; engines: En
       if (isDsh) {
         options.profile = profile;
         if (reasoningEffort.trim()) options.reasoningEffort = reasoningEffort.trim();
-        if (maxTokens.trim()) {
-          const value = Number(maxTokens);
-          if (!Number.isSafeInteger(value) || value <= 0) throw new Error('最大输出 Token 必须是正整数');
-          options.maxTokens = value;
-        }
       }
       const agent = await api.createAgent({
         name: name.trim(),
@@ -66,7 +60,6 @@ function AgentForm({ api, engines, onCreated }: { api: WorkspaceAPI; engines: En
       setSelectedProfile('');
       setModel('');
       setReasoningEffort('');
-      setMaxTokens('');
       setNotice(`已注册 ${agent.name}`);
     } catch (cause) {
       setError(errorMessage(cause));
@@ -93,7 +86,6 @@ function AgentForm({ api, engines, onCreated }: { api: WorkspaceAPI; engines: En
             setSelectedProfile('');
             setModel('');
             setReasoningEffort('');
-            setMaxTokens('');
             setError('');
             setNotice('');
           }}
@@ -163,17 +155,6 @@ function AgentForm({ api, engines, onCreated }: { api: WorkspaceAPI; engines: En
                 placeholder="引擎默认"
                 autoComplete="off"
                 onChange={(event) => setReasoningEffort(event.target.value)}
-              />
-              <label htmlFor="agent-max-tokens">最大输出 Token</label>
-              <input
-                id="agent-max-tokens"
-                name="maxTokens"
-                type="number"
-                min="1"
-                step="1"
-                value={maxTokens}
-                placeholder="引擎默认"
-                onChange={(event) => setMaxTokens(event.target.value)}
               />
             </>
           )}

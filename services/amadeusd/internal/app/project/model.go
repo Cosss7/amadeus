@@ -24,6 +24,20 @@ type RegisteredAgent struct {
 	CreatedAt string                     `json:"createdAt"`
 }
 
+func (a *RegisteredAgent) UnmarshalJSON(data []byte) error {
+	type storedAgent RegisteredAgent
+	var stored storedAgent
+	if err := json.Unmarshal(data, &stored); err != nil {
+		return err
+	}
+	delete(stored.Options, "maxTokens")
+	if len(stored.Options) == 0 {
+		stored.Options = nil
+	}
+	*a = RegisteredAgent(stored)
+	return nil
+}
+
 type AgentInput struct {
 	Name     string                     `json:"name"`
 	EngineID string                     `json:"engineId"`

@@ -34,8 +34,8 @@ function fixture(t) {
   const config = {
     dsh: { command: [process.execPath, program], home, profile: 'offline-fixture', provider: 'offline-fixture' },
     agents: [
-      { name: 'dsh', model: 'offline-fixture', options: { maxTokens: 100 } },
-      { name: 'helper', model: 'offline-fixture', options: { maxTokens: 200 } },
+      { name: 'dsh', model: 'offline-fixture', options: { reasoningEffort: 'off' } },
+      { name: 'helper', model: 'offline-fixture', options: { reasoningEffort: 'high' } },
     ],
     shell: { kind: 'bash', executable: process.execPath },
   };
@@ -124,17 +124,16 @@ test('configuration accepts only explicit noncredential fields and independent r
   );
 });
 
-test('independent configuration comparison ignores option key order', (t) => {
+test('acceptance configuration rejects the retired output limit', (t) => {
   const env = fixture(t);
   env.config.agents[0].options = { maxTokens: 100, reasoningEffort: 'off' };
-  env.config.agents[1].options = { reasoningEffort: 'off', maxTokens: 100 };
-  assert.throws(() => validateConfiguration(env.config), /different model\/options/);
+  assert.throws(() => validateConfiguration(env.config), /agent.options has unsupported fields/);
 });
 
 test('independent configuration comparison normalizes actual adapter defaults', (t) => {
   const env = fixture(t);
   delete env.config.agents[0].options;
-  env.config.agents[1].options = { maxTokens: 8192, reasoningEffort: 'off' };
+  env.config.agents[1].options = { reasoningEffort: 'off' };
   assert.throws(() => validateConfiguration(env.config), /different model\/options/);
   env.config.agents[0].model = ' ' + env.config.agents[0].model + ' ';
   assert.throws(() => validateConfiguration(env.config), /different model\/options/);
@@ -304,7 +303,7 @@ function nativeFixture(t) {
     dispatch: {
       input: frozen,
       execution: { agentId: 'thread-agent-1' },
-      config: { model: 'offline-fixture', options: { maxTokens: 100, reasoningEffort: 'off' } },
+      config: { model: 'offline-fixture', options: { reasoningEffort: 'off' } },
     },
     result: { state: 'completed', output: 'raw final text' },
   };
@@ -320,7 +319,7 @@ function nativeFixture(t) {
       type: 'request/header',
       data: {
         header: {
-          config: { provider: 'offline-fixture', model: 'offline-fixture', maxTokens: 100, reasoningEffort: 'off' },
+          config: { provider: 'offline-fixture', model: 'offline-fixture', reasoningEffort: 'off' },
         },
       },
     },
@@ -355,10 +354,9 @@ test('native evidence checks actual adapter defaults when options are omitted', 
   const env = nativeFixture(t);
   delete env.run.dispatch.config.options;
   const header = env.records.find((record) => record.type === 'request/header').data.header.config;
-  header.maxTokens = 8192;
-  header.reasoningEffort = 'off';
-  verifyNativeRun(env.records, env.run, env.post, 'offline-fixture');
   header.maxTokens = 32768;
+  verifyNativeRun(env.records, env.run, env.post, 'offline-fixture');
+  header.reasoningEffort = 'high';
   assert.throws(() => verifyNativeRun(env.records, env.run, env.post, 'offline-fixture'));
 });
 

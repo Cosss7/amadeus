@@ -39,11 +39,6 @@ func (s *Service) CreateAgent(ctx context.Context, input AgentInput) (Registered
 			if json.Unmarshal(raw, &value) != nil || strings.TrimSpace(value) == "" {
 				return a, problem("invalid_argument", "reasoningEffort 必须是非空字符串")
 			}
-		case "maxTokens":
-			var value int64
-			if json.Unmarshal(raw, &value) != nil || value <= 0 {
-				return a, problem("invalid_argument", "maxTokens 必须是正整数")
-			}
 		default:
 			return a, problem("invalid_argument", "不支持的 dsh 选项："+key)
 		}
