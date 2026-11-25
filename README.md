@@ -71,7 +71,7 @@ execution:
 
 `AMADEUS_DSH_BIN` 可临时指定 JavaScript 入口，CLI 用当前 Node.js 执行该入口。`AMADEUS_DSH_PROFILE`、`AMADEUS_DSH_PROVIDER`、`AMADEUS_DSH_MODEL` 和 `AMADEUS_DSH_HOME` 分别覆盖对应字段。`home` 还可从 `DSH_HOME` 读取，默认使用 `~/.dsh`。
 
-启动时会检查 dsh 的启动命令，并在「Agent」显示它的可用状态。同一实例可以注册使用 dsh 的 Agent，也可以注册使用内置 fake 的 Agent。启动方式、认证和原生历史目录由执行环境配置。每个 Agent 注册的引擎、模型和选项独立保存在本机。 [引擎适配器与原生历史](docs/architecture/runtime/engines.md)
+启动时会检查 dsh 的启动命令，并在「Agent」显示它的可用状态。同一实例可以注册使用 dsh 的 Agent，也可以注册使用内置 fake 的 Agent。选择 dsh 后，从内置的 `sdk`、`sdk-minimal` 和已发现的 SDK profile 中选择一个。实例配置中的 `profile` 用作表单的预选值，也用于执行未指定 profile 的注册。启动方式、认证和原生历史目录由执行环境配置。 [引擎适配器与原生历史](docs/architecture/runtime/engines.md)
 
 ## 测试与验收
 

@@ -329,6 +329,25 @@ export async function runBrowserRegression(check) {
       await evaluate(`[...document.querySelector('#agent-engine').options].map(option => option.value).sort()`),
       ['dsh', 'fake'],
     );
+    assert.equal(await evaluate(`Boolean(document.querySelector('#agent-profile'))`), false);
+    await primary.select('#agent-engine', 'dsh');
+    await wait(() => evaluate(`Boolean(document.querySelector('#agent-profile option[value="sdk"]'))`), 'dsh profiles');
+    await primary.select('#agent-profile', 'sdk');
+    await primary.fill('#agent-name', 'sdk-agent');
+    await evaluate(`document.querySelector('#agent-name').form.requestSubmit()`);
+    await wait(
+      () =>
+        evaluate(
+          `[...document.querySelectorAll('.agents-table tbody tr')].some(row => row.cells[0].textContent === 'sdk-agent' && row.cells[2].textContent.includes('profile: sdk'))`,
+        ),
+      'dsh registration displays the selected profile',
+    );
+    const dshAgent = (await request('/api/agents')).find((agent) => agent.name === 'sdk-agent');
+    assert.equal(dshAgent?.options?.profile, 'sdk');
+    await primary.select('#agent-engine', 'fake');
+    assert.equal(await evaluate(`Boolean(document.querySelector('#agent-profile'))`), false);
+    record('dsh-profile-registration');
+
     await primary.fill('#agent-name', 'helper');
     await evaluate(`document.querySelector('#agent-name').form.requestSubmit()`);
     const helper = await wait(async () => {
@@ -336,6 +355,7 @@ export async function runBrowserRegression(check) {
       return agents.find((agent) => agent.name === 'helper');
     }, 'Agent registered without node selection');
     assert.equal(helper.nodeId, nodeId);
+    assert.equal(helper.options?.profile, undefined);
     const agents = { helper };
     for (const [name, model] of [
       ['failer', 'test/fail-once'],

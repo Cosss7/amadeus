@@ -21,6 +21,7 @@ function AgentForm({ api, engines, onCreated }: { api: WorkspaceAPI; engines: En
   const initialEngine = dsh?.available ? dsh : (engines.find((engine) => engine.available) ?? dsh ?? engines[0]);
   const [engineId, setEngineId] = useState(initialEngine?.id ?? '');
   const [name, setName] = useState(initialEngine?.defaultName ?? '');
+  const [selectedProfile, setSelectedProfile] = useState('');
   const [model, setModel] = useState('');
   const [reasoningEffort, setReasoningEffort] = useState('');
   const [maxTokens, setMaxTokens] = useState('');
@@ -29,17 +30,24 @@ function AgentForm({ api, engines, onCreated }: { api: WorkspaceAPI; engines: En
   const [notice, setNotice] = useState('');
   const submitting = useRef(false);
   const engine = engines.find((item) => item.id === engineId);
+  const isDsh = engineId === 'dsh';
+  const profiles = engine?.profiles ?? [];
+  const defaultProfile = profiles.find((item) => item === engine?.defaultProfile) ?? profiles[0] ?? '';
+  const profile = selectedProfile || defaultProfile;
+  const profileAvailable = profiles.includes(profile);
+  const canRegister = Boolean(engine && (!isDsh || profileAvailable));
 
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (submitting.current || !engine) return;
+    if (submitting.current || !canRegister) return;
     submitting.current = true;
     setSaving(true);
     setError('');
     setNotice('');
     try {
       const options: Record<string, unknown> = {};
-      if (engineId === 'dsh') {
+      if (isDsh) {
+        options.profile = profile;
         if (reasoningEffort.trim()) options.reasoningEffort = reasoningEffort.trim();
         if (maxTokens.trim()) {
           const value = Number(maxTokens);
@@ -55,6 +63,7 @@ function AgentForm({ api, engines, onCreated }: { api: WorkspaceAPI; engines: En
       });
       onCreated();
       setName('');
+      setSelectedProfile('');
       setModel('');
       setReasoningEffort('');
       setMaxTokens('');
@@ -81,6 +90,7 @@ function AgentForm({ api, engines, onCreated }: { api: WorkspaceAPI; engines: En
             const next = engines.find((item) => item.id === event.target.value);
             if (!name || name === engine?.defaultName) setName(next?.defaultName ?? '');
             setEngineId(event.target.value);
+            setSelectedProfile('');
             setModel('');
             setReasoningEffort('');
             setMaxTokens('');
@@ -98,6 +108,29 @@ function AgentForm({ api, engines, onCreated }: { api: WorkspaceAPI; engines: En
           <div className="field-status">
             <EngineStatus engine={engine} />
           </div>
+        )}
+        {isDsh && (
+          <>
+            <label htmlFor="agent-profile">Profile</label>
+            <select
+              id="agent-profile"
+              name="profile"
+              value={profile}
+              required
+              onChange={(event) => setSelectedProfile(event.target.value)}
+            >
+              {!profileAvailable && (
+                <option value={profile} disabled>
+                  {profile ? `${profile}（不可用）` : '暂无可选 profile'}
+                </option>
+              )}
+              {profiles.map((item) => (
+                <option key={item} value={item}>
+                  {item}
+                </option>
+              ))}
+            </select>
+          </>
         )}
         <label htmlFor="agent-name">注册名</label>
         <input
@@ -120,7 +153,7 @@ function AgentForm({ api, engines, onCreated }: { api: WorkspaceAPI; engines: En
             autoComplete="off"
             onChange={(event) => setModel(event.target.value)}
           />
-          {engineId === 'dsh' && (
+          {isDsh && (
             <>
               <label htmlFor="agent-reasoning">推理强度</label>
               <input
@@ -145,7 +178,7 @@ function AgentForm({ api, engines, onCreated }: { api: WorkspaceAPI; engines: En
             </>
           )}
         </details>
-        <button className="primary" type="submit" disabled={!engine}>
+        <button className="primary" type="submit" disabled={!canRegister}>
           {saving ? '保存中…' : '注册 Agent'}
         </button>
       </fieldset>

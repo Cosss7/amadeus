@@ -24,6 +24,8 @@ export interface EngineView {
   defaultName: string;
   available: boolean;
   reason: string;
+  profiles?: string[];
+  defaultProfile?: string;
 }
 
 export interface AgentView {
