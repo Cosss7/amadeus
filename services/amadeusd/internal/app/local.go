@@ -13,14 +13,19 @@ import (
 
 const LocalNodeID = "local-node"
 
-func NewLocal(ctx context.Context, db *sql.DB) (*API, error) {
+type LocalOptions struct {
+	DshProfiles       func() []string
+	DshDefaultProfile string
+}
+
+func NewLocal(ctx context.Context, db *sql.DB, options LocalOptions) (*API, error) {
 	events := newEventStream()
 	projects := project.New(db, events.publish)
 	user, err := projects.LocalIdentity(ctx, LocalNodeID)
 	if err != nil {
 		return nil, err
 	}
-	return &API{projects: projects, local: user, events: events}, nil
+	return &API{projects: projects, local: user, events: events, options: options}, nil
 }
 
 func (a *API) CloseEventStreams() { a.events.close() }

@@ -20,7 +20,7 @@ func testAPI(t *testing.T) (*project.Service, *httptest.Server, project.User) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { database.Close() })
-	api, err := NewLocal(t.Context(), database.DB)
+	api, err := NewLocal(t.Context(), database.DB, LocalOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}

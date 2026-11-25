@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { existsSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
 import { offlineEnvironment } from '../../scripts/offline-environment.ts';
@@ -16,7 +16,7 @@ interface ProjectDirectory {
 
 interface State {
   defaultNodeId: string;
-  engines: Array<{ id: string; available: boolean; reason: string }>;
+  engines: Array<{ id: string; available: boolean; reason: string; profiles?: string[]; defaultProfile?: string }>;
   projects: Array<{ id: string; directory?: ProjectDirectory }>;
   nodes: Array<{ id: string; ready: boolean }>;
 }
@@ -185,13 +185,36 @@ test('同一实例可使用 fake 和已配置的 dsh，dsh 子进程收到逐项
   const overrideBin = path.join(env.directory, 'override dsh.mjs');
   const home = path.join(env.directory, 'sdk data');
   const observation = path.join(env.directory, 'observed dsh.json');
+  for (const [name, bundle] of [
+    ['review-sdk', '@deepseek-ai/dsh-sdk-app'],
+    ['web', '@deepseek-ai/dsh-web-app'],
+    ['desktop', '@deepseek-ai/dsh-web-app'],
+    ['custom-web', '@deepseek-ai/dsh-web-app'],
+  ] as const) {
+    const directory = path.join(home, 'profiles', name);
+    mkdirSync(directory, { recursive: true });
+    writeFileSync(
+      path.join(directory, 'package.json'),
+      JSON.stringify({ name, private: true, dsh: { profile: { bundles: ['@deepseek-ai/dsh-base', bundle] } } }),
+    );
+  }
+  const customSDK = path.join(home, 'profiles', 'custom-sdk');
+  mkdirSync(customSDK, { recursive: true });
+  writeFileSync(
+    path.join(customSDK, 'package.json'),
+    JSON.stringify({ name: 'custom-sdk', dsh: { profile: { bundles: ['@deepseek-ai/dsh-base'] } } }),
+  );
+  writeFileSync(
+    path.join(customSDK, 'cordis.patch.yml'),
+    '- insert:\n    - id: sdk-jsonrpc-server\n      name: "@deepseek-ai/dsh-sdk-jsonrpc-server"\n',
+  );
   const stub = `import { createInterface } from 'node:readline';
 import { writeFileSync } from 'node:fs';
 const send = (message) => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...message }) + '\\n');
 for await (const line of createInterface({ input: process.stdin })) {
   const { id, method, params } = JSON.parse(line);
   if (method === 'initialize') {
-    writeFileSync(${JSON.stringify(observation)}, JSON.stringify({ bin: process.argv[1], args: process.argv.slice(2), home: process.env.DSH_HOME, model: params.model, provider: params.provider }));
+    writeFileSync(${JSON.stringify(observation)}, JSON.stringify({ bin: process.argv[1], args: process.argv.slice(2), home: process.env.DSH_HOME, model: params.model, provider: params.provider, reasoningEffort: params.reasoningEffort, maxTokens: params.maxTokens, profile: params.profile }));
   }
   if (method === 'session/resume') {
     send({ id, error: { code: -32602, message: 'session/resume requires a non-empty sessionId string' } });
@@ -258,16 +281,26 @@ execution:
   const first = await start({ AMADEUS_DSH_PROFILE: 'env-profile' });
   const { engines } = await json<State>(base, '/api/state');
   assert.equal(engines.find((engine) => engine.id === 'fake')?.available, true);
-  assert.equal(engines.find((engine) => engine.id === 'dsh')?.available, true);
+  const dsh = engines.find((engine) => engine.id === 'dsh');
+  assert.ok(dsh?.available);
+  assert.equal(dsh.defaultProfile, 'env-profile');
+  assert.deepEqual([...(dsh.profiles ?? [])].sort(), ['custom-sdk', 'env-profile', 'review-sdk', 'sdk', 'sdk-minimal']);
+  assert.equal(existsSync(path.join(home, 'profiles', 'sdk')), false);
+  assert.equal(existsSync(path.join(home, 'profiles', 'sdk-minimal')), false);
   const project = await json<{ id: string }>(base, '/api/projects', {
     name: 'dsh fixture',
     path: repository,
   });
-  const run = async (agent: string, engineId: 'fake' | 'dsh', reply: string, model?: string) => {
+  const run = async (
+    agent: string,
+    engineId: 'fake' | 'dsh',
+    reply: string,
+    config: { model?: string; options?: { profile: string; reasoningEffort?: string; maxTokens?: number } } = {},
+  ) => {
     const registration = await json<{ id: string }>(base, '/api/agents', {
       name: agent,
       engineId,
-      ...(model ? { model } : {}),
+      ...config,
     });
     const thread = await json<{ thread: { id: string } }>(base, '/api/threads', {
       clientId: randomUUID(),
@@ -282,24 +315,41 @@ execution:
     }, `${engineId} fixture final Post`);
   };
   const dshReply = 'Offline configuration observed.';
+  const defaults = { home, provider: 'file-provider', reasoningEffort: 'off', maxTokens: 8192 };
   await run('offline-agent', 'fake', '已读取 Thread 背景并完成本轮离线执行。');
-  await run('registered-model', 'dsh', dshReply, 'registered-choice');
+  await run('registered-model', 'dsh', dshReply, { model: 'registered-choice' });
   assert.deepEqual(JSON.parse(readFileSync(observation, 'utf8')), {
+    ...defaults,
     bin: firstBin,
     args: ['file argument', '--profile', 'env-profile'],
-    home,
-    provider: 'file-provider',
     model: 'registered-choice',
+  });
+  await run('registered-profile', 'dsh', dshReply, {
+    options: { profile: 'review-sdk', reasoningEffort: 'high', maxTokens: 4096 },
+  });
+  assert.deepEqual(JSON.parse(readFileSync(observation, 'utf8')), {
+    ...defaults,
+    bin: firstBin,
+    args: ['file argument', '--profile', 'review-sdk'],
+    model: 'node-model',
+    reasoningEffort: 'high',
+    maxTokens: 4096,
+  });
+  await run('standard-profile', 'dsh', dshReply, { options: { profile: 'sdk' } });
+  assert.deepEqual(JSON.parse(readFileSync(observation, 'utf8')), {
+    ...defaults,
+    bin: firstBin,
+    args: ['file argument', '--profile', 'sdk'],
+    model: 'node-model',
   });
   await stopLauncher(env, first, port);
   assert.equal(readFileSync(configPath, 'utf8'), configuration);
   const override = await start({ AMADEUS_DSH_BIN: overrideBin });
   await run('default-model', 'dsh', dshReply);
   assert.deepEqual(JSON.parse(readFileSync(observation, 'utf8')), {
+    ...defaults,
     bin: overrideBin,
     args: ['--profile', 'file-profile'],
-    home,
-    provider: 'file-provider',
     model: 'node-model',
   });
   await stopLauncher(env, override, port);

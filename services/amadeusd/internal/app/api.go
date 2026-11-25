@@ -13,12 +13,15 @@ import (
 	"mime"
 	"net/http"
 	"os"
+	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
 	p "github.com/Cosss7/amadeus/packages/protocol"
 	"github.com/Cosss7/amadeus/services/amadeusd/internal/app/project"
+	"github.com/Cosss7/amadeus/services/amadeusd/internal/engine/dsh"
 )
 
 const version = "0.1.0"
@@ -26,6 +29,7 @@ const version = "0.1.0"
 type API struct {
 	projects    *project.Service
 	local       project.User
+	options     LocalOptions
 	events      *eventStream
 	executionMu sync.Mutex
 	execution   atomic.Pointer[executionPeer]
@@ -66,6 +70,13 @@ func (a *API) handler(static fs.FS) http.Handler {
 		}
 		if !decodeBody(w, r, &input, "name", "engineId") {
 			return
+		}
+		if raw, selected := input.Options[dsh.ProfileOption]; selected && strings.TrimSpace(input.EngineID) == "dsh" && a.options.DshProfiles != nil {
+			name, err := dsh.ParseProfile(raw)
+			if err != nil || !slices.Contains(a.options.DshProfiles(), name) {
+				writeError(w, http.StatusBadRequest, "invalid_argument", "请选择可用的 dsh SDK profile")
+				return
+			}
 		}
 		v, err := projects.CreateAgent(r.Context(), project.AgentInput{
 			Name: input.Name, EngineID: input.EngineID, Model: input.Model, Options: input.Options, NodeID: LocalNodeID,
@@ -185,7 +196,7 @@ func (a *API) state(w http.ResponseWriter, r *http.Request) {
 		Agents        []project.RegisteredAgent      `json:"agents"`
 		Engines       []engineView                   `json:"engines"`
 		DefaultNodeID string                         `json:"defaultNodeId"`
-	}{snapshot, directory.Projects, directory.Agents, engineViews(snapshot.Nodes), defaultNodeID}, nil, 200)
+	}{snapshot, directory.Projects, directory.Agents, a.engineViews(snapshot.Nodes), defaultNodeID}, nil, 200)
 }
 
 type Snapshot struct {
@@ -219,16 +230,22 @@ func (a *API) nodeSnapshot(nodes []project.NodeIdentity) Snapshot {
 }
 
 type engineView struct {
-	ID          string `json:"id"`
-	DefaultName string `json:"defaultName"`
-	Available   bool   `json:"available"`
-	Reason      string `json:"reason"`
+	ID             string   `json:"id"`
+	DefaultName    string   `json:"defaultName"`
+	Available      bool     `json:"available"`
+	Reason         string   `json:"reason"`
+	Profiles       []string `json:"profiles,omitempty"`
+	DefaultProfile string   `json:"defaultProfile,omitempty"`
 }
 
-func engineViews(nodes []NodeView) []engineView {
+func (a *API) engineViews(nodes []NodeView) []engineView {
 	views := []engineView{}
 	for _, id := range []string{"dsh", "fake"} {
 		view := engineView{ID: id, DefaultName: id, Reason: "尚未连接执行节点"}
+		if id == "dsh" && a.options.DshProfiles != nil {
+			view.Profiles = a.options.DshProfiles()
+			view.DefaultProfile = a.options.DshDefaultProfile
+		}
 		for _, node := range nodes {
 			if !node.Ready {
 				continue

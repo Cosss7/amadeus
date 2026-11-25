@@ -8,6 +8,8 @@ Runtime 通过适配器打开或接续原生会话，向指定实例提交本轮
 
 当前内置 fake 引擎可离线运行。dsh 的可用性探测检查会话配置和本机能否找到启动程序，认证和模型访问要到执行时才能验证。[fake 驱动](../../../services/amadeusd/internal/engine/fake/fake.go) · [dsh 探测](../../../services/amadeusd/internal/engine/dsh/dsh.go)
 
+本机目录快照列出可用于注册的 dsh profile。内置 `sdk` 和 `sdk-minimal` 首次使用时由 dsh 初始化。Amadeus 只读检查有效 home 下的 profile 清单与补丁，识别直接声明 SDK 组合包或 JSON-RPC 服务的 profile。通过其他组合包间接提供 SDK 服务的 profile 可以通过实例配置指定。注册选中的 `options.profile` 在启动子进程时优先于实例默认值，子进程仍使用实例配置的 home。[发现 profile](../../../services/amadeusd/internal/engine/dsh/profiles.go) · [目录快照](../../../services/amadeusd/internal/app/api.go) · [dsh 启动](../../../services/amadeusd/internal/engine/dsh/dsh.go)
+
 dsh 在提交 prompt 前准备原生会话。准备调用失败时，本轮输入可以确认为未提交。prompt 发送后的通用 JSON-RPC 错误保留为提交待核实，带有原生消息身份的回执可补充接收证据。等待执行结果出错时，驱动单独报告观测错误，并继续处理原会话能提供的事实。[提交和观测](../../../services/amadeusd/internal/engine/dsh/dsh.go) · [RPC 传输](../../../services/amadeusd/internal/engine/dsh/rpc.go)
 
 ## 原生历史与实例

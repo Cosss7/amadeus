@@ -41,7 +41,7 @@ func (d *Driver) Probe(ctx context.Context, config p.SessionConfig) (engine.Prob
 		return engine.Probe{Diagnostic: "dsh command is not configured", Capabilities: caps}, nil
 	}
 	_, err := exec.LookPath(d.Options.Command[0])
-	if configErr := validateConfig(config); configErr != nil {
+	if _, configErr := d.validateConfig(config); configErr != nil {
 		return engine.Probe{Diagnostic: configErr.Error(), Capabilities: caps}, nil
 	}
 	if err != nil {
@@ -59,7 +59,8 @@ func (d *Driver) open(ctx context.Context, o engine.OpenOptions, resume *p.Sessi
 	if err := o.Validate(); err != nil {
 		return nil, engine.BeforeOpen(err)
 	}
-	if err := validateConfig(o.Config); err != nil {
+	profile, err := d.validateConfig(o.Config)
+	if err != nil {
 		return nil, engine.BeforeOpen(err)
 	}
 	cwd, err := filepath.Abs(o.Config.Cwd)
@@ -78,8 +79,8 @@ func (d *Driver) open(ctx context.Context, o engine.OpenOptions, resume *p.Sessi
 		return nil, engine.BeforeOpen(err)
 	}
 	args := append([]string(nil), d.Options.Command[1:]...)
-	if d.Options.Profile != "" {
-		args = append(args, "--profile", d.Options.Profile)
+	if profile != "" {
+		args = append(args, "--profile", profile)
 	}
 	cmd := exec.Command(d.Options.Command[0], args...)
 	cmd.Dir = o.Config.Cwd
@@ -667,14 +668,23 @@ var _ engine.Driver = (*Driver)(nil)
 var _ engine.Resumer = (*Driver)(nil)
 var _ engine.Interrupter = (*Session)(nil)
 
-func validateConfig(config p.SessionConfig) error {
+func (d *Driver) validateConfig(config p.SessionConfig) (string, error) {
 	if config.SystemPrompt != "" {
-		return fmt.Errorf("%w: native SDK does not expose a systemPrompt parameter", engine.ErrUnsupported)
+		return "", fmt.Errorf("%w: native SDK does not expose a systemPrompt parameter", engine.ErrUnsupported)
 	}
-	for key := range config.Options {
-		if key != "reasoningEffort" && key != "maxTokens" {
-			return fmt.Errorf("%w: dsh option %q", engine.ErrUnsupported, key)
+	profile := d.Options.Profile
+	for key, value := range config.Options {
+		switch key {
+		case ProfileOption:
+			selected, err := ParseProfile(value)
+			if err != nil {
+				return "", err
+			}
+			profile = selected
+		case "reasoningEffort", "maxTokens":
+		default:
+			return "", fmt.Errorf("%w: dsh option %q", engine.ErrUnsupported, key)
 		}
 	}
-	return nil
+	return profile, nil
 }

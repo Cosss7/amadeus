@@ -34,7 +34,7 @@ func testExecutionAPI(t *testing.T) (*API, *httptest.Server, *sql.DB) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { db.Close() })
-	api, err := NewLocal(t.Context(), db.DB)
+	api, err := NewLocal(t.Context(), db.DB, LocalOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}

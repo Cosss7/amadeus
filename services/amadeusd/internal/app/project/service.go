@@ -7,6 +7,8 @@ import (
 	"regexp"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/Cosss7/amadeus/services/amadeusd/internal/engine/dsh"
 )
 
 var agentName = regexp.MustCompile(`^[\p{L}\p{N}_-]+$`)
@@ -28,6 +30,10 @@ func (s *Service) CreateAgent(ctx context.Context, input AgentInput) (Registered
 			return a, problem("invalid_argument", "fake 不支持额外引擎选项")
 		}
 		switch key {
+		case dsh.ProfileOption:
+			if _, err := dsh.ParseProfile(raw); err != nil {
+				return a, problem("invalid_argument", err.Error())
+			}
 		case "reasoningEffort":
 			var value string
 			if json.Unmarshal(raw, &value) != nil || strings.TrimSpace(value) == "" {
