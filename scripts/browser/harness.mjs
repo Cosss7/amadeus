@@ -324,7 +324,11 @@ export async function runBrowserRegression(check) {
 
     await evaluate(`location.hash = 'agents'`);
     await wait(() => evaluate(`Boolean(document.querySelector('#agent-name'))`), 'local Agent form');
-    await primary.select('#agent-engine', 'fake');
+    assert.equal(await evaluate(`document.querySelector('#agent-engine').value`), 'fake');
+    assert.deepEqual(
+      await evaluate(`[...document.querySelector('#agent-engine').options].map(option => option.value).sort()`),
+      ['dsh', 'fake'],
+    );
     await primary.fill('#agent-name', 'helper');
     await evaluate(`document.querySelector('#agent-name').form.requestSubmit()`);
     const helper = await wait(async () => {

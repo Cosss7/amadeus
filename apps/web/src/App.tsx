@@ -17,7 +17,8 @@ function EngineStatus({ engine }: { engine: EngineView | undefined }) {
 }
 
 function AgentForm({ api, engines, onCreated }: { api: WorkspaceAPI; engines: EngineView[]; onCreated: () => void }) {
-  const initialEngine = engines.find((engine) => engine.id === 'dsh') ?? engines[0];
+  const dsh = engines.find((engine) => engine.id === 'dsh');
+  const initialEngine = dsh?.available ? dsh : (engines.find((engine) => engine.available) ?? dsh ?? engines[0]);
   const [engineId, setEngineId] = useState(initialEngine?.id ?? '');
   const [name, setName] = useState(initialEngine?.defaultName ?? '');
   const [model, setModel] = useState('');
