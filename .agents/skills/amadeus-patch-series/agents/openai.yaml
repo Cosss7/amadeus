@@ -1,4 +1,4 @@
 interface:
   display_name: 'Amadeus Patch Series'
-  short_description: 'Plan and organize a bisectable patch series'
-  default_prompt: 'Use $amadeus-patch-series to plan the work as a series of independently reviewable commits.'
+  short_description: 'Plan and commit a bisectable patch series'
+  default_prompt: 'Use $amadeus-patch-series to plan this change and create a Git commit as each step passes its checks.'
