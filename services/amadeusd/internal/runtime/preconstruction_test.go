@@ -225,8 +225,13 @@ func TestPreconstructionRetryStillRequiresNativeHistoryOrUncertaintyToBeRespecte
 			if failed.Receipt.Failure.Code != "engine_open" || driver.creates.Load() != 1 {
 				t.Fatal("factory failure did not preserve the original attempt", failed, driver.creates.Load())
 			}
-			if failure == "created_with_history" && (failed.Handle == nil || failed.Receipt.Admission != p.Rejected) || failure == "failed_without_identity" && (failed.Handle != nil || failed.Receipt.InstanceID != "" || failed.Receipt.Admission != p.Rejected) || failure != "created_with_history" && failure != "failed_without_identity" && failed.Receipt.Admission != p.Unknown {
+			if failed.Receipt.Admission != p.Rejected || failed.Receipt.Phase != p.PhasePrepare || failed.Receipt.SessionNotCreated {
 				t.Fatal("factory failure lost history or uncertainty", failed)
+			}
+			knownReleased := failure == "created_with_history" || failure == "failed_without_identity"
+			if failed.Receipt.Stop.ConfirmsRelease(false) != knownReleased ||
+				(failure == "created_with_history" || failure == "unknown_with_history") != (failed.Handle != nil) {
+				t.Fatal("factory cleanup or native identity lost its own evidence", failed)
 			}
 			retry := nextPreconstructionDispatch(original, "retry-uncertain")
 			if err := r.Handle(context.Background(), &retry); err != nil {

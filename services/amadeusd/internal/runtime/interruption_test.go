@@ -139,9 +139,10 @@ func TestClosedUnknownStreamStopsWithoutResultAndProofSurvivesAtomicFailureAndRe
 	}
 	accepted := waitRecord(t, r, func(rec record) bool { return rec.Receipt.Admission == p.Accepted })
 	driver.session.loseFacts()
-	waitRecord(t, r, func(rec record) bool {
-		return rec.Receipt.Failure != nil && rec.Receipt.Failure.Code == "stream_closed"
-	})
+	uncertain := waitRecord(t, r, func(rec record) bool { return rec.hasIssue(p.PhaseObserve) })
+	if uncertain.Receipt.Admission != p.Accepted || uncertain.Issues[0].Failure.Code != "stream_closed" {
+		t.Fatal("observation failure changed the input receipt", uncertain)
+	}
 	if _, err := r.journal.db.Exec("create trigger fail_stop_commit before update on command when new.id='stop' begin select raise(abort,'stop transaction failed'); end"); err != nil {
 		t.Fatal(err)
 	}
@@ -217,6 +218,46 @@ func TestClosedUnknownStreamStopsWithoutResultAndProofSurvivesAtomicFailureAndRe
 		t.Fatal(err)
 	}
 	waitCommand(t, r, "next", func(rec record) bool { return rec.Result != nil })
+}
+
+func TestShutdownReleasesUnobservedActivityWithoutChangingAcceptance(t *testing.T) {
+	config := testConfig(t)
+	driver := &lostFactsDriver{Driver: fake.New()}
+	registry := &engine.Registry{}
+	if err := registry.Register(driver); err != nil {
+		t.Fatal(err)
+	}
+	r, err := newRuntimeFixture(config, registry, []p.EngineRegistration{{ID: "fake", Available: true, Capabilities: driver.Definition().Capabilities}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := testDispatch(config)
+	if err := r.Handle(context.Background(), &d); err != nil {
+		t.Fatal(err)
+	}
+	waitRecord(t, r, func(rec record) bool { return rec.Receipt.Admission == p.Accepted })
+	observations, err := r.ObserveRuns(context.Background(), []string{d.CommandID})
+	if err != nil || len(observations) != 1 || observations[0].State != "accepted" {
+		t.Fatal("accepted input without a start event was not observable", observations, err)
+	}
+	close(driver.session.updates) // The native session still reports a healthy snapshot.
+	waitRecord(t, r, func(rec record) bool { return rec.hasIssue(p.PhaseObserve) })
+	observations, err = r.ObserveRuns(context.Background(), []string{d.CommandID})
+	if err != nil || len(observations) != 1 || observations[0].State != "unknown" {
+		t.Fatal("a closed event stream still claimed live observation", observations, err)
+	}
+	if err := r.Close(); err != nil {
+		t.Fatal(err)
+	}
+	r = testRuntime(t, config)
+	defer r.Close()
+	rec, _, err := r.journal.get(d.CommandID)
+	if err != nil || rec.Receipt.Admission != p.Accepted || rec.Result != nil || !rec.Cleanup.ConfirmsRelease(true) || len(r.active) != 0 {
+		t.Fatal("shutdown failed to save release independently of the result", rec, err)
+	}
+	if len(rec.Issues) != 2 || rec.Issues[0].Failure.Code != "stream_closed" || rec.Issues[1].Failure.Code != "result_unconfirmed" {
+		t.Fatal("shutdown lost the original diagnostic", rec.Issues)
+	}
 }
 
 func TestPreconstructionCancellationWithResumeDoesNotDenyExistingNativeSession(t *testing.T) {

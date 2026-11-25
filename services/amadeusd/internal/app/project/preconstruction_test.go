@@ -15,7 +15,8 @@ func TestBeforeConstructionRefusalsReleaseReservationAndPermitFirstNativeStart(t
 			detail := executionThread(t, s, project, "first")
 			run := claim(t, s, registration)
 			sent(t, s, run)
-			accept(t, s, "before-construction", p.Receipt{Execution: run.Dispatch.Execution, CommandID: run.Dispatch.CommandID, Admission: p.Rejected, Failure: &p.Failure{Code: code, Message: "native construction was not entered"}})
+			automatic := code == "capacity" || code == "node_shutdown"
+			accept(t, s, "before-construction", refusedBeforeConstruction(run, code, "native construction was not entered", automatic))
 			stored, err := s.Run(ctx, run.ID)
 			if err != nil {
 				t.Fatal(err)
@@ -27,7 +28,6 @@ func TestBeforeConstructionRefusalsReleaseReservationAndPermitFirstNativeStart(t
 			if stored.NodeHeld || stored.ThreadHeld || session.MayExist || session.Handle != nil || session.LastPostSequence != 0 || stored.NativeObserved || stored.InputAccepted {
 				t.Fatalf("before-construction refusal retained an uncreated native reservation: nodeHeld=%t threadHeld=%t mayExist=%t handle=%v cursor=%d", stored.NodeHeld, stored.ThreadHeld, session.MayExist, session.Handle, session.LastPostSequence)
 			}
-			automatic := code == "capacity" || code == "node_shutdown"
 			if stored.Retryable != automatic {
 				t.Fatal("first-start recovery changed automatic requeue policy", stored.Retryable, code)
 			}
@@ -67,7 +67,7 @@ func TestBeforeConstructionRefusalReleasesOnlyThisAttemptWhenNativeHistoryExists
 				t.Fatal("resume did not retain the native-history evidence")
 			}
 			sent(t, s, run)
-			accept(t, s, "refused-before-resume", p.Receipt{Execution: run.Dispatch.Execution, CommandID: run.Dispatch.CommandID, Admission: p.Rejected, Failure: &p.Failure{Code: code, Message: "resume was not entered"}})
+			accept(t, s, "refused-before-resume", refusedBeforeConstruction(run, code, "resume was not entered", false))
 			stored, _ := s.Run(ctx, run.ID)
 			session, _ := s.Session(ctx, run.Dispatch.Execution.SessionID)
 			if stored.NodeHeld || stored.ThreadHeld || stored.Retryable || !session.MayExist || session.Handle == nil || session.Handle.NativeID != "original-native" || session.LastPostSequence != first.BackgroundThrough {
@@ -85,33 +85,33 @@ func TestBeforeConstructionRefusalReleasesOnlyThisAttemptWhenNativeHistoryExists
 	}
 }
 
-func TestBeforeConstructionRefusalDoesNotEraseOlderNativeFactsThatArrivedLate(t *testing.T) {
+func TestBeforeConstructionRefusalRejectsContradictoryNativeFactsThatArriveLate(t *testing.T) {
 	ctx := testUserContext()
 	s := testStore(t, ":memory:")
 	project, registration := executionProject(t, s)
 	detail := executionThread(t, s, project, "first")
 	old := claim(t, s, registration)
 	sent(t, s, old)
-	accept(t, s, "old-capacity", p.Receipt{Execution: old.Dispatch.Execution, CommandID: old.Dispatch.CommandID, Admission: p.Rejected, Failure: &p.Failure{Code: "capacity", Message: "capacity unavailable"}})
+	accept(t, s, "old-capacity", refusedBeforeConstruction(old, "capacity", "capacity unavailable", true))
 	current := claim(t, s, registration)
 	if current.SessionMayExistBefore {
 		t.Fatal("test must start before older native evidence is known")
 	}
 	sent(t, s, current)
-	accept(t, s, "late-native-opened", event(old, 1, p.SessionOpened))
-	accept(t, s, "current-before-open", p.Receipt{Execution: current.Dispatch.Execution, CommandID: current.Dispatch.CommandID, Admission: p.Rejected, Failure: &p.Failure{Code: "tool_environment", Message: "tool invocation configuration unavailable"}})
+	requireCode(t, s.AcceptExecutionFact(ctx, "node", "late-native-opened", event(old, 1, p.SessionOpened)), "conflict")
+	accept(t, s, "current-before-open", refusedBeforeConstruction(current, "tool_environment", "tool invocation configuration unavailable", false))
 	stored, _ := s.Run(ctx, current.ID)
 	session, _ := s.Session(ctx, current.Dispatch.Execution.SessionID)
-	if stored.NodeHeld || stored.ThreadHeld || !session.MayExist || session.Handle != nil {
-		t.Fatal("latest refusal erased an older native observation", stored.NodeHeld, stored.ThreadHeld, session)
+	if stored.NodeHeld || stored.ThreadHeld || session.MayExist || session.Handle != nil {
+		t.Fatal("contradictory fact changed the logical session's history", stored.NodeHeld, stored.ThreadHeld, session)
 	}
 	_, err := s.CreatePost(ctx, detail.Thread.ID, CreatePostInput{ClientID: "retry", Mention: threadAgentMention(detail.ThreadAgents[0].ID), Body: "请继续。"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	next, err := s.ClaimNextRun(ctx, registration)
-	if err != nil || next != nil {
-		t.Fatal("unresolved native history was silently replaced by a new session", next, err)
+	next := claim(t, s, registration)
+	if next.Dispatch.Execution.SessionID != old.Dispatch.Execution.SessionID || next.Dispatch.Resume != nil {
+		t.Fatal("the first native start replaced the original logical session", next)
 	}
 }
 

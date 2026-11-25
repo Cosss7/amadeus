@@ -13,8 +13,9 @@ import (
 // has been removed from Runtime.sessions. Keep the operation with the instance.
 type liveSession struct {
 	engine.Session
-	stopMu sync.Mutex
-	stop   *sessionStop
+	updatesClosed bool // guarded by Runtime.mu
+	stopMu        sync.Mutex
+	stop          *sessionStop
 }
 
 type sessionStop struct {

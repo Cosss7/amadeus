@@ -13,12 +13,13 @@ type Message interface {
 	Validate() error
 }
 
-func (Register) messageType() string { return "register" }
-func (Dispatch) messageType() string { return "dispatch" }
-func (Cancel) messageType() string   { return "cancel" }
-func (Receipt) messageType() string  { return "receipt" }
-func (Event) messageType() string    { return "event" }
-func (Result) messageType() string   { return "result" }
+func (Register) messageType() string       { return "register" }
+func (Dispatch) messageType() string       { return "dispatch" }
+func (Cancel) messageType() string         { return "cancel" }
+func (Receipt) messageType() string        { return "receipt" }
+func (ExecutionIssue) messageType() string { return "execution.issue" }
+func (Event) messageType() string          { return "event" }
+func (Result) messageType() string         { return "result" }
 
 type Frame struct {
 	ID      string
@@ -98,6 +99,8 @@ func Decode(data []byte) (Frame, error) {
 		message = &Cancel{}
 	case "receipt":
 		message = &Receipt{}
+	case "execution.issue":
+		message = &ExecutionIssue{}
 	case "event":
 		message = &Event{}
 	case "result":

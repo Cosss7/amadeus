@@ -200,7 +200,7 @@ func (r *Runtime) collectTerminal(session *liveSession, result *p.Result) error 
 			if err != nil {
 				return err
 			}
-			stable = !(current.CancelRequested && current.Cleanup.ConfirmsRelease(true) && !r.active[current.CommandID])
+			stable = r.active[current.CommandID]
 			return nil
 		}); err != nil {
 			return err
@@ -215,9 +215,6 @@ func (r *Runtime) collectTerminal(session *liveSession, result *p.Result) error 
 			cancel()
 		default:
 			copy.Delivery = &p.Delivery{WorkspaceID: resource.ID, Repository: resource.Repository, Cwd: resource.Cwd, BaseRevision: resource.BaseRevision, NonGit: resource.NonGit, Artifacts: []p.DeliveryArtifact{}, Diagnostic: "执行或工具清理尚未确认，未采集交付快照"}
-		}
-		if closeErr != nil {
-			copy.Delivery.Diagnostic += "\n清理诊断：" + closeErr.Error()
 		}
 		if frame, err := p.Decode([]byte(rec.Fingerprint)); err == nil {
 			if dispatch, ok := frame.Message.(*p.Dispatch); ok {
@@ -245,6 +242,15 @@ func (r *Runtime) collectTerminal(session *liveSession, result *p.Result) error 
 				current.Handle, current.Receipt.Handle = result.Handle, result.Handle
 			}
 			messages := []p.Message{&final}
+			if !final.Stop.ConfirmsRelease(current.Workspace != nil) {
+				message := "execution ended before resource release could be proven"
+				if closeErr != nil {
+					message = closeErr.Error()
+				}
+				issue := executionIssue(current, p.PhaseCleanup, "cleanup_unproven", message, "执行已结束，工作区清理尚未确认", nil)
+				current.Issues = append(current.Issues, issue)
+				messages = append(messages, issue)
+			}
 			if !keepSession && current.Cleanup != nil {
 				current.LastSeq++
 				messages = append(messages, p.Event{Execution: result.Execution, InstanceID: result.InstanceID, CommandID: result.CommandID, Seq: current.LastSeq, OccurredAt: time.Now().UTC(), Kind: p.StopReported, Stop: current.Cleanup})

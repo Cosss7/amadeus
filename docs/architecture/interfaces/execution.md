@@ -12,7 +12,11 @@
 
 Runtime 接纳命令表示已为本轮预留本机执行资源。协作服务要有引擎已接收输入的证据，才能推进 Session 已读到的讨论位置。引擎确认接收、活动已经开始、执行成功完成，都能提供这项证据。每个 Run 至多有一个终态，协作服务根据终态和发布规则决定是否写入最终回复。[执行事实与会话进度](../../../services/amadeusd/internal/app/project/execution.go) · [最终回复的发布判断](../../../services/amadeusd/internal/app/project/publication.go)
 
+回执记录派发接纳和输入接收。驱动可以依据发送边界或原生协议确认本轮输入未提交或未入队。会话创建、观测失败和清理结果分别需要各自的证据。连接断开后已确认的输入接收仍然成立，匹配原命令和实例的迟到回执或终态可以补交。[共享消息](../../../packages/protocol/messages.go) · [Runtime 保存证据](../../../services/amadeusd/internal/runtime/execution_evidence.go)
+
 收到停止请求后，Runtime 须核实目标活动和工具负载都已停止。带工作区的 Run 还须确认原生实例已释放，协作服务才能将工作区交给下一项工作。因此，Thread 中已经可见最终回复时，原 Run 仍可能持有执行权。[停止与释放的判定](../../../packages/protocol/types.go) · [结果已到达而清理仍待确认的用例](../../../services/amadeusd/internal/runtime/delivery_test.go)
+
+观测或清理出错时，Runtime 交付独立诊断，按原 Run 和已知实例核对。结果不可取得但确认资源已释放时，协作服务记录执行中断并解除占用。继续执行需要新的明确交办。原输入的接收待核实期间保留原命令身份。[诊断与状态投影](../../../services/amadeusd/internal/app/project/work_diagnostic.go) · [按原活动停止](../../../services/amadeusd/internal/runtime/cancellation.go)
 
 ## 运行中发帖
 

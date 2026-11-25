@@ -116,7 +116,7 @@ func (d *failedConstructionDriver) Create(ctx context.Context, options engine.Op
 	return nil, engine.FailedOpen(errors.Join(errors.New("construction rejected"), closeErr), session.Info(), proof)
 }
 
-func TestConstructorStopEvidenceControlsAdmissionAndResourceRelease(t *testing.T) {
+func TestConstructorFailureProvesInputWasNotSubmittedBeforeResourceRelease(t *testing.T) {
 	for _, unproven := range []bool{false, true} {
 		label := "proven"
 		if unproven {
@@ -145,7 +145,7 @@ func TestConstructorStopEvidenceControlsAdmissionAndResourceRelease(t *testing.T
 			r.mu.Lock()
 			held := r.active[d.CommandID]
 			r.mu.Unlock()
-			if unproven && (rec.Receipt.Admission != p.Unknown || !held) || !unproven && (rec.Receipt.Admission != p.Rejected || held) {
+			if rec.Receipt.Admission != p.Rejected || rec.Receipt.Phase != p.PhasePrepare || held != unproven {
 				t.Fatal("unproven cleanup was released or proven cleanup leaked capacity", rec, held)
 			}
 		})

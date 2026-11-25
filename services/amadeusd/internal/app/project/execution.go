@@ -59,6 +59,7 @@ func saveRunWork(ctx context.Context, tx *sql.Tx, run Run, work Work) error {
 	if latest != run.ID {
 		return nil
 	}
+	projectWorkDiagnostic(run, &work)
 	return saveWork(ctx, tx, work)
 }
 
@@ -121,6 +122,7 @@ func (s *Service) ClaimNextRun(ctx context.Context, registration p.Register) (*R
 			}
 			if session.MayExist && session.Handle == nil {
 				work.State, work.Failure = "failed", &p.Failure{Code: "session_unavailable", Message: "原工作会话没有可恢复句柄，请通过注册名邀请新的 Thread Agent"}
+				work.Diagnostic = &WorkDiagnostic{Phase: string(p.PhasePrepare), Message: work.Failure.Message}
 				if work.PendingFeedbackFor != "" {
 					if err := failCorrection(ctx, tx, &work); err != nil {
 						return err
@@ -200,7 +202,7 @@ func (s *Service) ClaimNextRun(ctx context.Context, registration p.Register) (*R
 				work.Failure = run.Failure
 				work.PendingFeedbackFor = ""
 			}
-			if err := saveWork(ctx, tx, work); err != nil {
+			if err := saveRunWork(ctx, tx, run, work); err != nil {
 				return err
 			}
 			if run.Failure != nil {
@@ -261,7 +263,7 @@ func markNodeUncertain(ctx context.Context, tx *sql.Tx, nodeID string) error {
 		return err
 	}
 	for _, run := range runs {
-		if !run.Sent || run.Result != nil {
+		if !run.Sent || run.Result != nil || run.Rejected {
 			continue
 		}
 		run.State, run.NeedsReconcile = "unknown", true
@@ -287,7 +289,7 @@ func bindHandle(session *Session, run Run, handle *p.SessionHandle) error {
 	if handle == nil {
 		return nil
 	}
-	if run.Result != nil && run.Result.SessionNotCreated {
+	if sessionNotCreated(run) {
 		return problem("conflict", "已确认未创建的会话不能出现原生句柄")
 	}
 	if handle.SessionID != session.ID || handle.EngineID != run.Dispatch.Config.EngineID {
@@ -305,6 +307,8 @@ func semanticFact(message p.Message, encoded []byte) (string, p.Execution, strin
 	switch value := message.(type) {
 	case *p.Receipt:
 		return fmt.Sprintf("receipt:%x", sha256.Sum256(encoded)), value.Execution, value.CommandID, 0
+	case *p.ExecutionIssue:
+		return fmt.Sprintf("issue:%x", sha256.Sum256(encoded)), value.Execution, value.CommandID, 0
 	case *p.Event:
 		key, _ := json.Marshal([]any{value.Execution.NodeID, value.InstanceID, value.Seq})
 		return string(key), value.Execution, value.CommandID, value.Seq
@@ -374,25 +378,35 @@ func acceptExecutionFactTx(ctx context.Context, tx *sql.Tx, nodeID, messageID st
 	switch value := message.(type) {
 	case *p.Receipt:
 		instance = value.InstanceID
-		nativeObserved = instance != "" || value.Handle != nil || value.Admission == p.Accepted
+		nativeObserved = value.Handle != nil || value.Admission == p.Accepted
+		if value.SessionNotCreated && (run.NativeObserved || run.InputAccepted || run.Started) {
+			return problem("conflict", "已有原生会话证据，不能声明未创建")
+		}
 		if err := bindHandle(&session, run, value.Handle); err != nil {
 			return err
 		}
 		if run.Rejected && value.Admission == p.Accepted {
 			return problem("conflict", "已拒绝的输入不能变为已接受")
 		}
-		if value.Admission == p.Accepted {
+		if value.Admission == p.Accepted && !run.InputAccepted {
 			run.InputAccepted = true
+			if run.Result == nil && run.NodeHeld && !run.NeedsReconcile {
+				run.State = "accepted"
+				work.State = "dispatching"
+			}
 		}
 		if value.Admission == p.Rejected && (run.InputAccepted || run.Result != nil) {
 			return problem("conflict", "已有输入接受证据，不能再拒绝输入")
 		}
-		if run.Result == nil && !run.Rejected {
-			if value.Admission == p.Accepted && !run.Started && !run.NeedsReconcile {
-				run.State = "accepted"
-				work.State = "dispatching"
+		if value.Admission == p.Unknown && value.Failure != nil {
+			phase := value.Phase
+			if phase == "" {
+				phase = p.PhaseSubmit
 			}
-			if value.Admission == p.Unknown && !run.InputAccepted {
+			run.recordIssue(phase, *value.Failure)
+		}
+		if run.Result == nil && !run.Rejected {
+			if value.Admission == p.Unknown && !run.InputAccepted && run.NodeHeld {
 				run.State = "unknown"
 				work.State = "unknown"
 			}
@@ -400,11 +414,23 @@ func acceptExecutionFactTx(ctx context.Context, tx *sql.Tx, nodeID, messageID st
 				run.Rejected = true
 				run.Failure = value.Failure
 			}
-			if run.Receipt == nil || value.Admission != p.Admitted {
+			if run.Receipt == nil || value.Admission == p.Rejected ||
+				value.Admission == p.Unknown && run.Receipt.Admission == p.Admitted {
 				run.Receipt = value
 			}
 		}
+		if value.Admission == p.Accepted {
+			run.Receipt = value
+		}
 		run.recordCleanup(value.Stop, 0)
+	case *p.ExecutionIssue:
+		instance = value.InstanceID
+		run.recordIssue(value.Phase, value.Failure)
+		run.recordCleanup(value.Stop, 0)
+		if value.Phase == p.PhaseObserve && run.Result == nil && !run.Rejected && run.NodeHeld {
+			run.State, run.NeedsReconcile = "unknown", true
+			work.State = "unknown"
+		}
 	case *p.Event:
 		instance = value.InstanceID
 		nativeObserved = value.Kind != p.StopReported
@@ -421,7 +447,7 @@ func acceptExecutionFactTx(ctx context.Context, tx *sql.Tx, nodeID, messageID st
 		}
 		if value.Kind == p.ActivityStarted {
 			run.InputAccepted, run.Started = true, true
-			if run.Result == nil && !run.NeedsReconcile {
+			if run.Result == nil && run.NodeHeld && !run.NeedsReconcile && value.Seq > run.LastSeq {
 				run.State = "running"
 				work.State = "running"
 			}
@@ -455,7 +481,7 @@ func acceptExecutionFactTx(ctx context.Context, tx *sql.Tx, nodeID, messageID st
 		}
 	}
 	if nativeObserved {
-		if run.Result != nil && run.Result.SessionNotCreated {
+		if sessionNotCreated(run) {
 			return problem("conflict", "未创建声明与原生活动证据冲突")
 		}
 		run.NativeObserved, session.MayExist = true, true
@@ -477,16 +503,15 @@ func acceptExecutionFactTx(ctx context.Context, tx *sql.Tx, nodeID, messageID st
 			return err
 		}
 	} else if run.Rejected {
-		run.State = "failed"
+		run.State, run.NeedsReconcile = "failed", false
 		work.State = "failed"
-		work.Failure = run.Failure
-		beforeOpen := beforeOpenRejection(run)
-		run.Retryable = run.InstanceID == "" && (run.Failure.Code == "capacity" || run.Failure.Code == "node_shutdown")
-		if run.InstanceID == "" && beforeOpen || run.cleanupConfirmsRelease() {
+		work.Failure = publicExecutionFailure(run.Receipt.Phase, run.Failure)
+		run.Retryable = run.Receipt.Retryable && run.cleanupConfirmsRelease()
+		if run.cleanupConfirmsRelease() {
 			run.NodeHeld = false
 			run.ThreadHeld = false
 		}
-		if run.InstanceID == "" && beforeOpen {
+		if run.Receipt.SessionNotCreated {
 			if err := clearUnopenedSession(ctx, tx, run, &session); err != nil {
 				return err
 			}
@@ -505,6 +530,9 @@ func acceptExecutionFactTx(ctx context.Context, tx *sql.Tx, nodeID, messageID st
 				}
 			}
 		}
+	} else if run.cleanupConfirmsRelease() && work.StopID == "" {
+		run.NodeHeld, run.ThreadHeld, run.NeedsReconcile = false, false, false
+		run.State, work.State, work.Failure, work.PendingFeedbackFor = "interrupted", "interrupted", nil, ""
 	}
 	if run.Result == nil && work.StopID != "" {
 		if err := projectStoppedWork(ctx, tx, &run, &work); err != nil {
@@ -520,16 +548,8 @@ func acceptExecutionFactTx(ctx context.Context, tx *sql.Tx, nodeID, messageID st
 	return saveRunWork(ctx, tx, run, work)
 }
 
-func beforeOpenRejection(run Run) bool {
-	if !run.Rejected || run.Failure == nil {
-		return false
-	}
-	switch run.Failure.Code {
-	case "capacity", "node_shutdown", "workspace_unavailable", "local_policy", "tool_environment", "engine_not_opened":
-		return true
-	default:
-		return false
-	}
+func sessionNotCreated(run Run) bool {
+	return run.Result != nil && run.Result.SessionNotCreated || run.Receipt != nil && run.Receipt.SessionNotCreated
 }
 
 // Releasing a definitely unaccepted attempt does not erase native evidence from
@@ -543,7 +563,7 @@ func clearUnopenedSession(ctx context.Context, tx *sql.Tx, run Run, session *Ses
 		return err
 	}
 	for _, earlier := range previous {
-		if earlier.NativeObserved || earlier.InputAccepted || earlier.Started || earlier.Dispatch.Resume != nil || earlier.SessionMayExistBefore || earlier.Sent && (earlier.Result == nil || !earlier.Result.SessionNotCreated) && (!beforeOpenRejection(earlier) || earlier.InstanceID != "") {
+		if earlier.NativeObserved || earlier.InputAccepted || earlier.Started || earlier.Dispatch.Resume != nil || earlier.SessionMayExistBefore || earlier.Sent && !sessionNotCreated(earlier) {
 			return nil
 		}
 	}

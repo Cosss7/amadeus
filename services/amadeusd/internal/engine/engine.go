@@ -67,10 +67,20 @@ type SessionInfo struct {
 
 type Session interface {
 	Info() SessionInfo
+	// A rejection receipt or BeforeSubmit error proves the current input was not
+	// accepted. Other errors leave acceptance to be established by later facts.
 	Submit(context.Context, protocol.Input) (protocol.Receipt, error)
 	Updates() <-chan Update
 	Close(context.Context) (protocol.StopEvidence, error)
 }
+
+// UnsubmittedError records a failure before this call could submit input.
+type UnsubmittedError struct{ cause error }
+
+func (e *UnsubmittedError) Error() string { return e.cause.Error() }
+func (e *UnsubmittedError) Unwrap() error { return e.cause }
+
+func BeforeSubmit(cause error) error { return &UnsubmittedError{cause: cause} }
 
 type Interrupter interface {
 	Interrupt(context.Context, string) (protocol.StopEvidence, error)
@@ -88,26 +98,41 @@ type ToolEnvironmentUpdater interface {
 
 // Update carries one progress fact or terminal result, never a business mutation.
 type Update struct {
-	Event  *protocol.Event
-	Result *protocol.Result
+	Event   *protocol.Event
+	Result  *protocol.Result
+	Issue   *protocol.ExecutionIssue
+	Receipt *protocol.Receipt
 }
 
 func (u Update) Validate() error {
-	if (u.Event == nil) == (u.Result == nil) {
-		return fmt.Errorf("update requires exactly one event or result")
-	}
-	if u.Event != nil {
-		return u.Event.Validate()
-	}
-	return u.Result.Validate()
+	_, err := u.Message()
+	return err
 }
 
 func (u Update) Message() (protocol.Message, error) {
-	if err := u.Validate(); err != nil {
-		return nil, err
-	}
+	var message protocol.Message
+	var count int
 	if u.Event != nil {
-		return u.Event, nil
+		message = u.Event
+		count++
 	}
-	return u.Result, nil
+	if u.Result != nil {
+		message = u.Result
+		count++
+	}
+	if u.Issue != nil {
+		message = u.Issue
+		count++
+	}
+	if u.Receipt != nil {
+		if u.Receipt.Admission != protocol.Accepted {
+			return nil, fmt.Errorf("a late input receipt must confirm acceptance")
+		}
+		message = u.Receipt
+		count++
+	}
+	if count != 1 {
+		return nil, fmt.Errorf("update requires exactly one fact")
+	}
+	return message, message.Validate()
 }

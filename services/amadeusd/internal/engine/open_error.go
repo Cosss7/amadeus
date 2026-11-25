@@ -14,6 +14,8 @@ type OpenError struct {
 	Handle             *p.SessionHandle
 	InstanceID         string
 	BeforeConstruction bool
+	// When cleanup remains unproven, Runtime can stop this exact instance again.
+	Session Session
 }
 
 func (e *OpenError) Error() string { return e.Cause.Error() }
@@ -25,9 +27,15 @@ func BeforeOpen(cause error) error {
 	return &OpenError{Cause: cause, Stop: &p.StopEvidence{Mode: p.InterruptNone, ActivityStopped: true, Root: p.ExitNotApplicable, Workload: p.ExitNotApplicable}, BeforeConstruction: true}
 }
 
-func FailedOpen(cause error, info SessionInfo, stop p.StopEvidence) error {
+func FailedOpen(cause error, info SessionInfo, stop p.StopEvidence) *OpenError {
 	if !stop.ConfirmsStop() {
 		cause = errors.Join(ErrUncertain, cause)
 	}
 	return &OpenError{Cause: cause, Stop: &stop, Handle: info.Handle, InstanceID: info.InstanceID, BeforeConstruction: false}
+}
+
+func FailedOpenSession(cause error, session Session, stop p.StopEvidence) error {
+	failure := FailedOpen(cause, session.Info(), stop)
+	failure.Session = session
+	return failure
 }

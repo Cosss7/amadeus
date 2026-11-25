@@ -187,6 +187,7 @@ export interface NodeCommand {
   handle?: NativeHandle;
   result?: Result;
   observedResult?: Result;
+  issues?: Array<{ phase: string; failure: { code: string; message: string }; stop?: StopEvidence }>;
   workspace?: { cwd: string; id: string };
   started: boolean;
 }

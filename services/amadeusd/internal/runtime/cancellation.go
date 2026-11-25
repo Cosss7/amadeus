@@ -15,12 +15,7 @@ func (r *Runtime) sessionNotCreatedLocked(rec record) bool {
 	if rec.Stage != "admitted" || rec.Started || rec.Handle != nil || rec.Receipt.Handle != nil || rec.Receipt.InstanceID != "" || rec.Receipt.Admission != p.Admitted || r.sessions[rec.Execution.SessionID] != nil {
 		return false
 	}
-	frame, err := p.Decode([]byte(rec.Fingerprint))
-	if err != nil {
-		return false
-	}
-	dispatch, ok := frame.Message.(*p.Dispatch)
-	return ok && dispatch.Resume == nil
+	return rec.requestedFirstSession()
 }
 
 func (r *Runtime) cancelUnsubmittedLocked(rec *record, proof *p.StopEvidence) error {
@@ -76,7 +71,7 @@ func (r *Runtime) cancelCommand(command p.Cancel) error {
 	if exists && (prior.Kind != "cancel" || prior.Fingerprint != string(fingerprint)) {
 		return engine.ErrConflict
 	}
-	if exists && (prior.Receipt.Admission == p.Accepted || prior.Receipt.Admission == p.Rejected) {
+	if exists && (prior.Receipt.Admission == p.Accepted && prior.Receipt.Stop.ConfirmsRelease(false) || prior.Receipt.Admission == p.Rejected) {
 		err := r.journal.enqueue(prior.Receipt)
 		r.notify()
 		return err
@@ -165,6 +160,7 @@ func (r *Runtime) performCancel(command p.Cancel) {
 	defer ticker.Stop()
 	var proof *p.StopEvidence
 	var stoppedInfo *engine.SessionInfo
+	var stopErr error
 	for {
 		r.mu.Lock()
 		records, err := r.journal.all()
@@ -196,8 +192,7 @@ func (r *Runtime) performCancel(command p.Cancel) {
 				// An ended turn may still need its instance closed before reuse.
 				confirmed = nil
 			}
-			terminal := target.Result != nil || target.ObservedResult != nil || target.Receipt.Admission == p.Rejected
-			if confirmed != nil || terminal {
+			if confirmed != nil {
 				err = r.finishCancelLocked(command, *target, confirmed)
 				r.mu.Unlock()
 				if err != nil {
@@ -234,6 +229,7 @@ func (r *Runtime) performCancel(command p.Cancel) {
 			} else {
 				result, interruptErr = session.stopActivity(ctx, command.Execution.ActivityID)
 			}
+			stopErr = interruptErr
 			if interruptErr == nil || result.ConfirmsStop() {
 				proof = &result
 				if result.ConfirmsStop() {
@@ -254,8 +250,14 @@ func (r *Runtime) performCancel(command p.Cancel) {
 			r.mu.Lock()
 			rec, ok, err := r.journal.get(command.CommandID)
 			if err == nil && ok {
-				rec.Receipt.Admission = p.Unknown
-				rec.Receipt.Failure = &p.Failure{Code: "stop_unproven", Message: "target activity or tool workload stop is not proven; execution was not replayed"}
+				rec.Receipt.Admission, rec.Receipt.Phase = p.Unknown, p.PhaseStop
+				if rec.Receipt.Failure == nil {
+					message := "target activity or tool workload stop is not proven"
+					if stopErr != nil {
+						message = stopErr.Error()
+					}
+					rec.Receipt.Failure = &p.Failure{Code: "stop_unproven", Message: message, UserMessage: "尚未确认原执行及其工具负载已停止"}
+				}
 				if proof != nil && proof.Validate() == nil {
 					rec.Receipt.Stop = proof
 				}

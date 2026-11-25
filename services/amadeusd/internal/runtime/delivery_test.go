@@ -236,8 +236,8 @@ func TestUnprovenCleanupKeepsTerminalFactAndBlocksWorkspaceReuse(t *testing.T) {
 				if err := r.Handle(t.Context(), &stop); err != nil {
 					t.Fatal(err)
 				}
-				cancelReply := waitCommand(t, r, stop.CommandID, func(rec record) bool { return rec.Receipt.Admission == p.Accepted })
-				if cancelReply.Receipt.Stop != nil {
+				cancelReply := waitCommand(t, r, stop.CommandID, func(rec record) bool { return rec.Receipt.Admission == p.Unknown })
+				if cancelReply.Receipt.Stop.ConfirmsRelease(true) || cancelReply.Receipt.Phase != p.PhaseStop {
 					t.Fatal("late cancellation promoted a turn proof to an instance release", cancelReply)
 				}
 			}

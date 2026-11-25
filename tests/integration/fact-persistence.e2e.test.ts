@@ -298,17 +298,24 @@ test('终态持续无法保存时有界关闭并报错，不将未保存事实�
       `unsaved native facts must make shutdown fail; exitCode=${node.child.exitCode}: ${node.log()}`,
     );
     assert.match(node.log(), /execution facts remain unpersisted/);
-    await env.startApp();
+    database.exec('drop trigger reject_terminal_checkpoint');
+    const restarted = await env.startApp();
+    await env.waitRun(work(queued).id, (run) => run.state === 'completed' && !run.threadHeld, restarted);
     const afterClose = await env.detail(created.thread.id);
-    assert.ok(afterClose.posts.every((post) => post.author.kind === 'user'));
-    assert.equal(work(afterClose.posts.find((post) => post.id === queued.id)!).state, 'queued');
-    assert.equal(env.runs().length, 1);
-    assert.equal(env.runs()[0]!.id, started.id);
-    assert.equal(env.runs()[0]!.result, undefined);
-    assert.equal(env.runs()[0]!.nodeHeld, true);
-    assert.equal(env.runs()[0]!.threadHeld, true);
-    assert.equal(env.commands().length, 1);
-    assert.equal(env.commands()[0]!.result, undefined);
+    assert.ok(afterClose.posts.every((post) => post.author.id !== original.threadAgentId));
+    assert.equal(work(afterClose.posts[0]!).state, 'interrupted');
+    assert.equal(work(afterClose.posts.find((post) => post.id === queued.id)!).state, 'completed');
+    assert.equal(env.runs().length, 2);
+    const interrupted = env.runs().find((run) => run.id === started.id)!;
+    assert.equal(interrupted.result, undefined);
+    assert.equal(interrupted.inputAccepted, true);
+    assert.equal(interrupted.nodeHeld, false);
+    assert.equal(interrupted.threadHeld, false);
+    assert.equal(env.commands().length, 2);
+    const command = env.commands().find((entry) => entry.commandId === started.dispatch.commandId)!;
+    assert.equal(command.result, undefined);
+    assert.equal(command.receipt.admission, 'accepted');
+    assert.ok(command.issues?.some((issue) => issue.phase === 'cleanup' && issue.stop?.activityStopped));
   } finally {
     database.exec('drop trigger if exists reject_terminal_checkpoint');
     database.close();

@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { crash, executionFixture, work } from './execution-fixture.ts';
 import { stop, waitFor } from './helpers.ts';
 
-test('应用在活动中退出后保持 unknown，不重跑原命令或以新实例替换尚未核实的会话', async (t) => {
+test('应用在活动中退出后保留已接受事实，结果待核实且不会重跑', async (t) => {
   const env = await executionFixture(t, 'execution-node-unknown');
   await env.agent('runner', 'test/wait');
   const node = env.app;
@@ -12,6 +12,15 @@ test('应用在活动中退出后保持 unknown，不重跑原命令或以新实
   const started = await env.waitRun(firstWork.id, (run) => run.started && !run.result, node);
   const originalHandle = env.sessions().find((session) => session.id === firstWork.sessionId)!.handle;
   assert.ok(originalHandle);
+  await waitFor(
+    async () =>
+      env
+        .commands()
+        .find(
+          (command) => command.commandId === started.dispatch.commandId && command.receipt.admission === 'accepted',
+        ),
+    'runtime persisted input acceptance',
+  );
   await crash(node);
   const restarted = await env.startApp();
   const queued = await env.post(created.thread.id, `@${firstWork.threadAgentName} 核实后再处理。`, {
@@ -26,13 +35,10 @@ test('应用在活动中退出后保持 unknown，不重跑原命令或以新实
   assert.equal(unresolved.id, started.id);
   assert.equal(unresolved.dispatch.input, started.dispatch.input);
   assert.equal(unresolved.result, undefined);
-  await waitFor(
-    async () =>
-      env
-        .commands()
-        .find((command) => command.commandId === started.dispatch.commandId && command.receipt.admission === 'unknown'),
-    'node startup persists prior acceptance as unknown',
-  );
+  assert.equal(unresolved.inputAccepted, true);
+  const command = env.commands().find((entry) => entry.commandId === started.dispatch.commandId)!;
+  assert.equal(command.receipt.admission, 'accepted');
+  assert.ok(command.issues?.some((issue) => issue.phase === 'observe' && issue.failure.code === 'runtime_restarted'));
   assert.equal(env.commands().length, 1);
   assert.equal(env.runs().length, 1);
   assert.equal(

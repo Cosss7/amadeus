@@ -129,8 +129,8 @@ func TestCleanupRetryLeavesObservationResponsiveAndKeepsCapacityUntilCommit(t *t
 	if err := r.Handle(t.Context(), &stop); err != nil {
 		t.Fatal(err)
 	}
-	cancelled := waitCommand(t, r, stop.CommandID, func(rec record) bool { return rec.Receipt.Admission == p.Accepted })
-	if cancelled.Receipt.Stop != nil || native.calls.Load() != 2 || native.concurrent.Load() {
+	requested := waitCommand(t, r, stop.CommandID, func(rec record) bool { return rec.Receipt.Admission == p.Admitted })
+	if requested.Receipt.Stop != nil || native.calls.Load() != 2 || native.concurrent.Load() {
 		t.Fatal("observation or cancellation attempted another native close")
 	}
 	close(native.retryMayFinish)
@@ -161,6 +161,13 @@ func TestCleanupRetryLeavesObservationResponsiveAndKeepsCapacityUntilCommit(t *t
 		t.Fatal(err)
 	}
 	settled := waitRecord(t, r, func(rec record) bool { return rec.Cleanup != nil && rec.Cleanup.ConfirmsStop() })
+	if err := r.Handle(t.Context(), &stop); err != nil {
+		t.Fatal(err)
+	}
+	confirmed := waitCommand(t, r, stop.CommandID, func(rec record) bool { return rec.Receipt.Admission == p.Accepted })
+	if !confirmed.Receipt.Stop.ConfirmsRelease(false) {
+		t.Fatal("stop acceptance lacked release evidence", confirmed.Receipt)
+	}
 	r.mu.Lock()
 	held = r.active[original.CommandID]
 	cached := r.sessions[original.Execution.SessionID]

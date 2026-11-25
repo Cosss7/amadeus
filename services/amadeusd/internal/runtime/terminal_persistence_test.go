@@ -320,8 +320,9 @@ func TestTerminalDrainTimeoutReportsErrorAndPreservesOnlyDurableEvidence(t *test
 				t.Fatal("recovery lost the known native identity", recovered, err)
 			}
 			if checkpoint {
-				if recovered.Result != nil || recovered.ObservedResult != nil || !restarted.active[dispatch.CommandID] || recovered.Receipt.Admission != p.Unknown {
-					t.Fatal("restart fabricated a terminal that was never checkpointed", recovered)
+				if recovered.Result != nil || recovered.ObservedResult != nil || restarted.active[dispatch.CommandID] || recovered.Receipt.Admission != p.Accepted ||
+					!recovered.Cleanup.ConfirmsRelease(true) {
+					t.Fatal("restart fabricated a terminal or lost independent evidence", recovered)
 				}
 			} else if recovered.Result == nil || recovered.Result.Output != "terminal-retention-token" || restarted.active[dispatch.CommandID] {
 				t.Fatal("restart did not reuse the durable terminal and cleanup proof", recovered)

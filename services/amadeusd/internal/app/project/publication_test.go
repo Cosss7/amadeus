@@ -226,7 +226,7 @@ func TestUnadmittedAndCapacityRetryKeepPublicationFeedback(t *testing.T) {
 		t.Fatal(retry)
 	}
 	sent(t, s, retry)
-	rejected := p.Receipt{Execution: retry.Dispatch.Execution, CommandID: retry.Dispatch.CommandID, Admission: p.Rejected, Failure: &p.Failure{Code: "capacity", Message: "no capacity"}}
+	rejected := refusedBeforeConstruction(retry, "capacity", "no capacity", true)
 	accept(t, s, "capacity", rejected)
 	newRetry := claim(t, s, registration)
 	rejected.Failure = &p.Failure{Code: "capacity", Message: "late repeated capacity report"}

@@ -13,20 +13,22 @@ import (
 )
 
 type record struct {
-	Kind            string              `json:"kind,omitempty"`
-	Stage           string              `json:"stage,omitempty"`
-	CancelRequested bool                `json:"cancelRequested"`
-	CommandID       string              `json:"commandId"`
-	Execution       p.Execution         `json:"execution"`
-	Fingerprint     string              `json:"fingerprint"`
-	Receipt         p.Receipt           `json:"receipt"`
-	Handle          *p.SessionHandle    `json:"handle,omitempty"`
-	LastSeq         uint64              `json:"lastSeq"`
-	Started         bool                `json:"started"`
-	Result          *p.Result           `json:"result,omitempty"`
-	ObservedResult  *p.Result           `json:"observedResult,omitempty"`
-	Cleanup         *p.StopEvidence     `json:"cleanup,omitempty"`
-	Workspace       *workspace.Resource `json:"workspace,omitempty"`
+	Kind              string              `json:"kind,omitempty"`
+	Stage             string              `json:"stage,omitempty"`
+	CancelRequested   bool                `json:"cancelRequested"`
+	CommandID         string              `json:"commandId"`
+	Execution         p.Execution         `json:"execution"`
+	Fingerprint       string              `json:"fingerprint"`
+	Receipt           p.Receipt           `json:"receipt"`
+	Handle            *p.SessionHandle    `json:"handle,omitempty"`
+	LastSeq           uint64              `json:"lastSeq"`
+	Started           bool                `json:"started"`
+	Result            *p.Result           `json:"result,omitempty"`
+	ObservedResult    *p.Result           `json:"observedResult,omitempty"`
+	Cleanup           *p.StopEvidence     `json:"cleanup,omitempty"`
+	Workspace         *workspace.Resource `json:"workspace,omitempty"`
+	Issues            []p.ExecutionIssue  `json:"issues,omitempty"`
+	SubmissionFailure *p.Failure          `json:"submissionFailure,omitempty"`
 }
 type journal struct {
 	mu sync.Mutex
@@ -228,13 +230,13 @@ func (j *journal) recover() error {
 		return err
 	}
 	for _, r := range records {
-		if r.CancelRequested && r.Cleanup.ConfirmsRelease(r.Workspace != nil) && r.ObservedResult == nil {
+		if releaseProof(r, nil) != nil && r.ObservedResult == nil {
 			continue
 		}
 		if r.Kind == "cancel" && r.Receipt.Admission == p.Accepted {
 			continue
 		}
-		if r.Result != nil || r.Receipt.Admission == p.Rejected {
+		if r.Result != nil {
 			continue
 		}
 		if r.ObservedResult != nil {
@@ -270,11 +272,49 @@ func (j *journal) recover() error {
 			}
 			continue
 		}
-		r.Receipt.Admission = p.Unknown
-		r.Receipt.Failure = &p.Failure{Code: "runtime_restarted", Message: "prior execution acceptance or stop requires reconciliation; not replayed"}
-		if err := j.put(r, r.Receipt); err != nil {
+		if err := j.recoverCommand(r); err != nil {
 			return fmt.Errorf("recover command: %w", err)
 		}
 	}
 	return nil
+}
+
+func (j *journal) recoverCommand(rec record) error {
+	if rec.Kind == "cancel" {
+		if rec.Receipt.Admission == p.Admitted {
+			rec.Receipt.Admission, rec.Receipt.Phase = p.Unknown, p.PhaseStop
+			rec.Receipt.Failure = &p.Failure{Code: "stop_unproven", Message: "runtime restarted before confirming the stop", UserMessage: "服务已重启，停止结果待确认"}
+			return j.put(rec, rec.Receipt)
+		}
+		return nil
+	}
+	if rec.Receipt.Admission == p.Admitted && rec.Started {
+		rec.Receipt.Admission = p.Accepted
+		if err := j.put(rec, rec.Receipt); err != nil {
+			return err
+		}
+	} else if rec.Receipt.Admission == p.Admitted {
+		rec.Receipt.Phase = p.PhaseSubmit
+		if rec.Stage == "admitted" || rec.Stage == "opening" {
+			rec.Receipt.Admission, rec.Receipt.Phase = p.Rejected, p.PhasePrepare
+			rec.Receipt.Failure = &p.Failure{Code: "preparation_interrupted", Message: "runtime restarted before input submission", UserMessage: "准备执行时服务重启，本轮输入未提交"}
+			if rec.Stage == "admitted" {
+				rec.Receipt.SessionNotCreated, rec.Receipt.Stop = rec.requestedFirstSession(), noProcess()
+				rec.Receipt.Retryable = !rec.CancelRequested
+			}
+		} else {
+			rec.Receipt.Admission = p.Unknown
+			rec.Receipt.Failure = &p.Failure{Code: "submission_unconfirmed", Message: "runtime restarted before recording input acceptance", UserMessage: "服务已重启，本轮输入是否被接收需要核实"}
+		}
+		if err := j.put(rec, rec.Receipt); err != nil {
+			return err
+		}
+	}
+	if releaseProof(rec, nil) != nil {
+		return nil
+	}
+	if rec.Receipt.Admission == p.Rejected {
+		return j.saveIssue(rec, executionIssue(rec, p.PhaseCleanup, "cleanup_unconfirmed_after_restart", "runtime restarted without proof of resource release", "服务已重启，执行资源尚未确认释放", nil))
+	}
+	return j.saveIssue(rec, executionIssue(rec, p.PhaseObserve, "runtime_restarted", "runtime restarted before an execution result was recorded", "服务已重启，执行状态需要核实", nil))
 }

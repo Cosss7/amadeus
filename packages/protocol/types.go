@@ -136,11 +136,30 @@ func (c SessionConfig) Validate() error {
 }
 
 type Failure struct {
-	Code    string `json:"code"`
-	Message string `json:"message"`
+	Code        string `json:"code"`
+	Message     string `json:"message"`
+	UserMessage string `json:"userMessage,omitempty"`
 }
 
 func (f Failure) Validate() error { return required("code", f.Code, "message", f.Message) }
+
+type ExecutionPhase string
+
+const (
+	PhasePrepare ExecutionPhase = "prepare"
+	PhaseSubmit  ExecutionPhase = "submit"
+	PhaseObserve ExecutionPhase = "observe"
+	PhaseCleanup ExecutionPhase = "cleanup"
+	PhaseStop    ExecutionPhase = "stop"
+)
+
+func (p ExecutionPhase) valid() bool {
+	switch p {
+	case PhasePrepare, PhaseSubmit, PhaseObserve, PhaseCleanup, PhaseStop:
+		return true
+	}
+	return false
+}
 
 type Admission string
 

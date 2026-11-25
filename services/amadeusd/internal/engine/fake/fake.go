@@ -173,36 +173,37 @@ func (s *Session) Updates() <-chan engine.Update { return s.updates }
 
 func (s *Session) Submit(ctx context.Context, input protocol.Input) (protocol.Receipt, error) {
 	if err := ctx.Err(); err != nil {
-		return protocol.Receipt{}, err
+		return protocol.Receipt{}, engine.BeforeSubmit(err)
 	}
 	if err := input.Validate(); err != nil {
-		return protocol.Receipt{}, err
+		return protocol.Receipt{}, engine.BeforeSubmit(err)
 	}
 	if input.Execution.SessionID != s.info.SessionID || input.InstanceID != s.info.InstanceID {
-		return protocol.Receipt{}, engine.ErrConflict
+		return protocol.Receipt{}, engine.BeforeSubmit(engine.ErrConflict)
 	}
 	fingerprint, err := json.Marshal(input)
 	if err != nil {
-		return protocol.Receipt{}, err
+		return protocol.Receipt{}, engine.BeforeSubmit(err)
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.closed {
-		return protocol.Receipt{}, engine.ErrClosed
+		return protocol.Receipt{}, engine.BeforeSubmit(engine.ErrClosed)
 	}
 	if prior, exists := s.commands[input.CommandID]; exists {
 		if prior.fingerprint != string(fingerprint) {
-			return protocol.Receipt{}, engine.ErrConflict
+			return protocol.Receipt{}, engine.BeforeSubmit(engine.ErrConflict)
 		}
 		return prior.receipt, nil
 	}
 	if s.activities[input.Execution.ActivityID] {
-		return protocol.Receipt{}, engine.ErrConflict
+		return protocol.Receipt{}, engine.BeforeSubmit(engine.ErrConflict)
 	}
 	receipt := protocol.Receipt{CommandID: input.CommandID, Execution: input.Execution,
 		InstanceID: s.info.InstanceID, Admission: protocol.Accepted}
 	if s.active != nil {
 		receipt.Admission = protocol.Rejected
+		receipt.Phase = protocol.PhaseSubmit
 		receipt.Failure = &protocol.Failure{Code: "busy", Message: "another activity is running"}
 	} else {
 		needed := 1
@@ -210,7 +211,7 @@ func (s *Session) Submit(ctx context.Context, input protocol.Input) (protocol.Re
 			needed++
 		}
 		if cap(s.updates)-len(s.updates) < needed {
-			return protocol.Receipt{}, fmt.Errorf("fake update stream must be drained")
+			return protocol.Receipt{}, engine.BeforeSubmit(fmt.Errorf("fake update stream must be drained"))
 		}
 		s.active = &input
 		s.activities[input.Execution.ActivityID] = true

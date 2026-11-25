@@ -32,11 +32,16 @@ func (r *Runtime) ObserveRuns(ctx context.Context, commandIDs []string) ([]p.Obs
 			observation.LastSeq = rec.Result.Seq
 			observation.InstanceID = rec.Result.InstanceID
 		} else if rec.ObservedResult == nil && r.terminals[commandID] == nil && r.active[commandID] && !r.closed {
-			if session := r.sessions[rec.Execution.SessionID]; rec.Started && session != nil {
+			if session := r.sessions[rec.Execution.SessionID]; session != nil && !session.updatesClosed {
 				if info := session.Info(); info.InstanceID == rec.Receipt.InstanceID && !info.Uncertain {
-					observation.State = "running"
+					switch {
+					case rec.Started:
+						observation.State = "running"
+					case rec.Receipt.Admission == p.Accepted:
+						observation.State = "accepted"
+					}
 				}
-			} else if !rec.Started && rec.Stage == "admitted" && rec.Receipt.Admission == p.Admitted {
+			} else if !rec.Started && (rec.Stage == "admitted" || rec.Stage == "opening") && rec.Receipt.Admission == p.Admitted {
 				observation.State = "queued"
 			}
 		}

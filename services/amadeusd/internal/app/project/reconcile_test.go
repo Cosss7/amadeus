@@ -202,7 +202,7 @@ func TestLateFactFromPreviousRunCannotRewriteCurrentWork(t *testing.T) {
 	detail := executionThread(t, s, project, "first")
 	old := claim(t, s, registration)
 	sent(t, s, old)
-	rejected := p.Receipt{Execution: old.Dispatch.Execution, CommandID: old.Dispatch.CommandID, Admission: p.Rejected, Failure: &p.Failure{Code: "capacity", Message: "busy"}}
+	rejected := refusedBeforeConstruction(old, "capacity", "busy", true)
 	accept(t, s, "rejected", rejected)
 	next := claim(t, s, registration)
 	sent(t, s, next)
@@ -294,7 +294,7 @@ func TestLateFactOfPriorRunDoesNotOverwriteCurrentWork(t *testing.T) {
 	detail := executionThread(t, s, project, "first")
 	old := claim(t, s, registration)
 	sent(t, s, old)
-	accept(t, s, "capacity", p.Receipt{CommandID: old.Dispatch.CommandID, Execution: old.Dispatch.Execution, Admission: p.Rejected, Failure: &p.Failure{Code: "capacity", Message: "busy"}})
+	accept(t, s, "capacity", refusedBeforeConstruction(old, "capacity", "busy", true))
 	current := claim(t, s, registration)
 	sent(t, s, current)
 	stop := event(old, 1, p.StopReported)

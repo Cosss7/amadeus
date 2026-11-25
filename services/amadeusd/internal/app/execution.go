@@ -90,7 +90,7 @@ func (a *API) receiveExecution(ctx context.Context, peer *executionPeer, frame p
 		if err := a.projects.AcceptPendingResult(ctx, nodeID, frame.ID, *message); err != nil {
 			return fmt.Errorf("apply pending execution result: %w", err)
 		}
-	case *p.Receipt, *p.Event:
+	case *p.Receipt, *p.Event, *p.ExecutionIssue:
 		if err := a.projects.AcceptExecutionFact(ctx, nodeID, frame.ID, message); err != nil {
 			return fmt.Errorf("%w: %v", executionPolicyError("Execution fact does not match a persisted command"), err)
 		}

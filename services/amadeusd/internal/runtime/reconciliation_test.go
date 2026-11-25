@@ -70,8 +70,10 @@ func TestObserveRunsPreservesEarlyNativeHandleAcrossRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	r = testRuntime(t, config)
+	defer r.Close()
 	assertUnknown(r)
-	if len(r.sessions) != 0 || !r.active[d.CommandID] {
-		t.Fatal("restart replayed or released unresolved work")
+	current, _, err := r.journal.get(d.CommandID)
+	if err != nil || len(r.sessions) != 0 || r.active[d.CommandID] || !current.Cleanup.ConfirmsRelease(false) {
+		t.Fatal("restart replayed the work or lost shutdown release evidence", current, err)
 	}
 }

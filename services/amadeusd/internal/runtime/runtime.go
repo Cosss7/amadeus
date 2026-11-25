@@ -105,11 +105,7 @@ func NewWithDatabase(config Config, registry *engine.Registry, engines []p.Engin
 	factContext, stopFacts := context.WithCancel(context.Background())
 	active := map[string]bool{}
 	for _, rec := range records {
-		unresolved := rec.Result == nil || releaseProof(rec, nil) == nil
-		if rec.CancelRequested && rec.Cleanup.ConfirmsRelease(rec.Workspace != nil) {
-			unresolved = false
-		}
-		if rec.Kind != "cancel" && unresolved && rec.Receipt.Admission != p.Rejected {
+		if rec.Kind == "dispatch" && (releaseProof(rec, nil) == nil || rec.ObservedResult != nil && rec.Result == nil) {
 			active[rec.CommandID] = true
 		}
 	}
@@ -213,14 +209,15 @@ func (r *Runtime) dispatch(ctx context.Context, d p.Dispatch) error {
 	if r.closed {
 		receipt.Admission = p.Rejected
 		receipt.Failure = &p.Failure{Code: "node_shutdown", Message: "node is shutting down; no input was submitted"}
-	}
-	if err := r.allow(d); err != nil {
+		receipt.Retryable = true
+	} else if err := r.allow(d); err != nil {
 		receipt.Admission = p.Rejected
 		receipt.Failure = &p.Failure{Code: "local_policy", Message: err.Error()}
 	}
 	if receipt.Admission == p.Admitted && len(r.active) >= r.config.MaxConcurrent {
 		receipt.Admission = p.Rejected
 		receipt.Failure = &p.Failure{Code: "capacity", Message: "local capacity is exhausted"}
+		receipt.Retryable = true
 	}
 	if receipt.Admission == p.Admitted {
 		records, err := r.journal.all()
@@ -236,18 +233,22 @@ func (r *Runtime) dispatch(ctx context.Context, d p.Dispatch) error {
 				receipt.Failure = &p.Failure{Code: "workspace_busy", Message: "task workspace has an unresolved activity or cleanup"}
 				break
 			}
-			if prior.Execution.SessionID == d.Execution.SessionID && d.Resume == nil && (prior.Result == nil || !prior.Result.SessionNotCreated) && !rejectedBeforeConstruction(prior) {
+			if prior.Execution.SessionID == d.Execution.SessionID && d.Resume == nil && (prior.Result == nil || !prior.Result.SessionNotCreated) && !prior.Receipt.SessionNotCreated {
 				receipt.Admission = p.Rejected
 				receipt.Failure = &p.Failure{Code: "session_exists", Message: "existing logical session requires an explicit native resume handle"}
 				break
 			}
-			busy := prior.Result == nil && prior.Receipt.Admission != p.Rejected && !(prior.CancelRequested && prior.Cleanup.ConfirmsRelease(prior.Workspace != nil))
-			if prior.Execution.SessionID == d.Execution.SessionID && (busy || prior.Result != nil && r.active[prior.CommandID]) {
+			if prior.Execution.SessionID == d.Execution.SessionID && r.active[prior.CommandID] {
 				receipt.Admission = p.Rejected
 				receipt.Failure = &p.Failure{Code: "session_busy", Message: "session has an unresolved activity or cleanup"}
 				break
 			}
 		}
+	}
+	if receipt.Admission == p.Rejected {
+		receipt.Phase, receipt.Stop, receipt.SessionNotCreated = p.PhasePrepare, noProcess(), d.Resume == nil
+	} else {
+		receipt.NodeAdmitted = true
 	}
 	rec := record{Kind: "dispatch", Stage: "admitted", CommandID: d.CommandID, Execution: d.Execution, Fingerprint: string(fingerprint), Receipt: receipt}
 	known, err := r.journal.all()
@@ -263,8 +264,9 @@ func (r *Runtime) dispatch(ctx context.Context, d p.Dispatch) error {
 			cancel, ok := frame.Message.(*p.Cancel)
 			if ok {
 				rec.CancelRequested = true
-				if cancel.InstanceID != "" {
+				if cancel.InstanceID != "" && rec.Receipt.NodeAdmitted {
 					rec.Receipt.Admission = p.Unknown
+					rec.Receipt.Phase = p.PhaseSubmit
 					rec.Receipt.Failure = &p.Failure{Code: "cancel_target_unknown", Message: "an earlier stop targets an unobserved native instance; original input was not replayed"}
 				}
 			}
@@ -309,12 +311,13 @@ func (r *Runtime) execute(ctx context.Context, d p.Dispatch) {
 		return
 	}
 	cached := r.sessions[d.Execution.SessionID]
+	canReuse := cached != nil && !cached.updatesClosed
 	cachedConfig := r.sessionConfigs[d.Execution.SessionID]
 	r.mu.Unlock()
 	if d.Workspace != nil {
 		prepared, err := r.prepareWorkspace(ctx, d)
 		if err != nil {
-			r.refuse(d.CommandID, "workspace_unavailable", err)
+			r.refuse(d.CommandID, "workspace_unavailable", engine.BeforeOpen(err))
 			return
 		}
 		d = prepared
@@ -328,7 +331,7 @@ func (r *Runtime) execute(ctx context.Context, d p.Dispatch) {
 	options.ToolEnvironment = environment
 	var session *liveSession
 	reused := false
-	if d.Workspace == nil && d.Resume != nil && cached != nil && cached.Info().Handle != nil && cached.Info().Handle.NativeID == d.Resume.NativeID && reflect.DeepEqual(cachedConfig, d.Config) {
+	if d.Workspace == nil && d.Resume != nil && canReuse && cached.Info().Handle != nil && cached.Info().Handle.NativeID == d.Resume.NativeID && reflect.DeepEqual(cachedConfig, d.Config) {
 		if updater, ok := cached.Session.(engine.ToolEnvironmentUpdater); ok {
 			if err := updater.SetToolEnvironment(environment); err != nil {
 				r.refuse(d.CommandID, "tool_environment", engine.BeforeOpen(err))
@@ -346,7 +349,7 @@ func (r *Runtime) execute(ctx context.Context, d p.Dispatch) {
 			proof, closeErr := cached.Close(cleanup)
 			cancel()
 			if closeErr != nil || !proof.ConfirmsRelease(true) {
-				r.refuse(d.CommandID, "cleanup_unproven", engine.ErrUncertain)
+				r.refuse(d.CommandID, "cleanup_unproven", engine.FailedOpenSession(errors.Join(engine.ErrUncertain, closeErr), cached.Session, proof))
 				return
 			}
 			r.mu.Lock()
@@ -372,11 +375,12 @@ func (r *Runtime) execute(ctx context.Context, d p.Dispatch) {
 		return
 	}
 	r.mu.Lock()
-	if r.closed {
+	if r.closed || reused && session.updatesClosed {
 		r.mu.Unlock()
 		cleanup, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-		session.Close(cleanup)
+		proof, closeErr := session.Close(cleanup)
 		cancel()
+		r.refuse(d.CommandID, "engine_open_interrupted", engine.FailedOpenSession(errors.Join(errors.New("engine became unavailable before input submission"), closeErr), session.Session, proof))
 		return
 	}
 	r.sessions[d.Execution.SessionID] = session
@@ -408,28 +412,38 @@ func (r *Runtime) execute(ctx context.Context, d p.Dispatch) {
 		go func() { defer r.wg.Done(); r.collect(session) }()
 	}
 	receipt, submitErr := session.Submit(ctx, p.Input{CommandID: d.CommandID, Execution: d.Execution, InstanceID: session.Info().InstanceID, Text: d.Input})
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	rec, _, err = r.journal.get(d.CommandID)
-	if err != nil {
-		log.Printf("read execution receipt: %v", err)
+	if submitErr != nil {
+		receipt = p.Receipt{CommandID: d.CommandID, Execution: d.Execution, InstanceID: session.Info().InstanceID, Admission: p.Unknown, Phase: p.PhaseSubmit, Failure: &p.Failure{Code: "submission_unknown", Message: submitErr.Error(), UserMessage: "无法确认引擎是否收到本轮输入"}}
+		var unsubmitted *engine.UnsubmittedError
+		if errors.As(submitErr, &unsubmitted) {
+			receipt.Admission = p.Rejected
+			receipt.Failure.Code = "input_not_submitted"
+			receipt.Failure.UserMessage = "本轮输入未提交给引擎"
+		}
+	}
+	var saved bool
+	if err := r.persistTerminal("input receipt", func() error {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		current, exists, err := r.journal.get(d.CommandID)
+		if err != nil || !exists {
+			return err
+		}
+		err = r.saveSubmissionLocked(current, receipt)
+		if errors.Is(err, engine.ErrConflict) {
+			log.Printf("ignore conflicting input receipt: %v", err)
+			return nil
+		}
+		saved = err == nil
+		return err
+	}); err != nil || !saved {
 		return
 	}
-	if submitErr != nil {
-		receipt = p.Receipt{CommandID: d.CommandID, Execution: d.Execution, InstanceID: session.Info().InstanceID, Admission: p.Unknown, Failure: &p.Failure{Code: "submission_unknown", Message: submitErr.Error()}}
-		if errors.Is(submitErr, engine.ErrClosed) || errors.Is(submitErr, engine.ErrConflict) || errors.Is(submitErr, engine.ErrUnsupported) {
-			receipt.Admission = p.Rejected
+	if receipt.Admission == p.Rejected {
+		if err := r.cleanupRejected(session, d.CommandID); err != nil {
+			log.Printf("persist rejected execution cleanup: %v", err)
 		}
 	}
-	// A fast terminal event may have already settled this command.
-	if rec.Result == nil && rec.ObservedResult == nil {
-		receipt.Handle = rec.Handle
-		rec.Receipt = receipt
-		if err := r.journal.put(rec, receipt); err != nil {
-			log.Printf("persist receipt: %v", err)
-		}
-	}
-	r.notify()
 }
 
 func (r *Runtime) prepareWorkspace(ctx context.Context, d p.Dispatch) (p.Dispatch, error) {
@@ -459,43 +473,34 @@ func (r *Runtime) refuse(commandID, code string, cause error) {
 		log.Printf("read refused command: %v", err)
 		return
 	}
-	rec.Receipt.Admission = p.Rejected
-	if errors.Is(cause, engine.ErrUncertain) {
-		rec.Receipt.Admission = p.Unknown
-	}
-	if code == "engine_open" {
-		rec.Receipt.Admission = p.Unknown
-		var opened *engine.OpenError
-		if errors.As(cause, &opened) {
-			if opened.BeforeConstruction {
+	rec.Receipt.Admission, rec.Receipt.Phase = p.Rejected, p.PhasePrepare
+	var opened *engine.OpenError
+	if errors.As(cause, &opened) {
+		if opened.BeforeConstruction {
+			rec.Receipt.SessionNotCreated = rec.requestedFirstSession()
+			if code == "engine_open" {
 				code = "engine_not_opened"
 			}
-			if opened.Stop != nil && opened.Stop.Validate() == nil {
-				rec.Receipt.Stop = opened.Stop
-				if opened.Stop.ConfirmsRelease(rec.Workspace != nil) {
-					rec.Receipt.Admission = p.Rejected
-				}
-			}
-			rec.Receipt.InstanceID = opened.InstanceID
-			if opened.Handle != nil && opened.Handle.Validate() == nil && opened.Handle.SessionID == rec.Execution.SessionID {
-				rec.Handle = opened.Handle
-			}
+		}
+		if opened.Stop != nil && opened.Stop.Validate() == nil {
+			rec.Receipt.Stop = opened.Stop
+		}
+		rec.Receipt.InstanceID = opened.InstanceID
+		if opened.Handle != nil && opened.Handle.Validate() == nil && opened.Handle.SessionID == rec.Execution.SessionID {
+			rec.Handle = opened.Handle
+		}
+		if opened.Session != nil && !opened.Stop.ConfirmsRelease(rec.Workspace != nil) && r.sessions[rec.Execution.SessionID] == nil {
+			r.sessions[rec.Execution.SessionID] = &liveSession{Session: opened.Session}
 		}
 	}
 	rec.Receipt.Handle = rec.Handle
-	rec.Receipt.Failure = &p.Failure{Code: code, Message: cause.Error()}
-	if rec.CancelRequested && rec.Receipt.Admission == p.Rejected {
-		if err := r.cancelUnsubmittedLocked(&rec, rec.Receipt.Stop); err != nil {
-			log.Printf("persist refused cancellation: %v", err)
-		}
-		return
-	}
+	rec.Receipt.Failure = &p.Failure{Code: code, Message: cause.Error(), UserMessage: "执行准备失败，本轮输入未提交"}
 	if err := r.journal.put(rec, rec.Receipt); err != nil {
 		log.Printf("persist refusal: %v", err)
 		return
 	}
-	if rec.Receipt.Admission == p.Rejected {
-		delete(r.active, commandID)
+	if proof := releaseProof(rec, nil); proof != nil {
+		r.releaseLocked(rec, proof.SessionUsable)
 	}
 	r.notify()
 }
@@ -525,17 +530,19 @@ func (r *Runtime) collect(session *liveSession) {
 			log.Printf("invalid engine update: %v", err)
 			continue
 		}
-		r.mu.Lock()
-		rec, exists, err := r.journal.get(update.Event.CommandID)
-		if err == nil && !exists {
-			r.mu.Unlock()
-			log.Printf("engine update refers to an unknown command")
+		if update.Issue != nil || update.Receipt != nil {
+			r.collectEvidence(session, update)
 			continue
 		}
-		if err == nil {
+		_ = r.persistTerminal("engine event", func() error {
+			r.mu.Lock()
+			defer r.mu.Unlock()
+			rec, exists, err := r.journal.get(update.Event.CommandID)
+			if err != nil || !exists {
+				return err
+			}
 			if update.Event.Execution != rec.Execution || update.Event.InstanceID != session.Info().InstanceID || rec.Result != nil || update.Event.Seq <= rec.LastSeq {
-				r.mu.Unlock()
-				continue
+				return nil
 			}
 			rec.LastSeq = update.Event.Seq
 			if update.Event.Kind == p.SessionOpened && update.Event.Handle != nil {
@@ -544,26 +551,24 @@ func (r *Runtime) collect(session *liveSession) {
 			if update.Event.Kind == p.ActivityStarted {
 				rec.Started = true
 			}
-			err = r.journal.put(rec, message)
-		}
-		r.mu.Unlock()
-		if err != nil {
-			log.Printf("persist engine fact: %v", err)
-			continue
-		}
-		r.notify()
+			if err := r.journal.put(rec, message); err != nil {
+				return err
+			}
+			r.notify()
+			return nil
+		})
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	session.updatesClosed = true
 	records, err := r.journal.all()
 	if err != nil {
 		return
 	}
 	for _, rec := range records {
-		if rec.Kind != "cancel" && rec.Execution.SessionID == session.Info().SessionID && rec.Receipt.InstanceID == session.Info().InstanceID && rec.Result == nil && rec.Receipt.Admission != p.Rejected {
-			rec.Receipt.Admission = p.Unknown
-			rec.Receipt.Failure = &p.Failure{Code: "stream_closed", Message: "engine stream closed without a proven terminal result"}
-			if err := r.journal.put(rec, rec.Receipt); err != nil {
+		if rec.Kind == "dispatch" && rec.Execution.SessionID == session.Info().SessionID && rec.Receipt.InstanceID == session.Info().InstanceID && rec.Result == nil && rec.ObservedResult == nil && rec.Receipt.Admission != p.Rejected && !rec.hasIssue(p.PhaseObserve) && releaseProof(rec, nil) == nil {
+			issue := executionIssue(rec, p.PhaseObserve, "stream_closed", "engine stream closed without a proven terminal result", "执行连接已关闭，结果需要核实", nil)
+			if err := r.journal.saveIssue(rec, issue); err != nil {
 				log.Printf("persist unknown execution: %v", err)
 			}
 		}
@@ -698,16 +703,9 @@ func (r *Runtime) publishReleaseLocked(session engine.Session, proof p.StopEvide
 		return err
 	}
 	var latest *record
-	var maxSeq uint64
+	instance := session.Info().InstanceID
 	for _, rec := range records {
-		if rec.Kind == "cancel" || rec.Receipt.InstanceID != session.Info().InstanceID {
-			continue
-		}
-		if rec.Result == nil && rec.Receipt.Admission != p.Rejected {
-			return nil
-		}
-		if rec.LastSeq > maxSeq {
-			maxSeq = rec.LastSeq
+		if rec.Kind == "dispatch" && rec.Receipt.InstanceID == instance {
 			copy := rec
 			latest = &copy
 		}
@@ -715,5 +713,25 @@ func (r *Runtime) publishReleaseLocked(session engine.Session, proof p.StopEvide
 	if latest == nil || latest.Cleanup.ConfirmsRelease(true) {
 		return nil
 	}
-	return r.saveStopObservationLocked(*latest, proof)
+	if latest.Result == nil && latest.Receipt.Admission != p.Rejected {
+		issue := executionIssue(*latest, p.PhaseCleanup, "result_unconfirmed", "engine closed without a confirmed result", "执行已中断，结果未确认", &proof)
+		if !proof.ConfirmsRelease(latest.Workspace != nil) {
+			issue = executionIssue(*latest, p.PhaseCleanup, "cleanup_unproven", "engine shutdown did not prove resource release", "执行资源尚未确认释放", &proof)
+		}
+		if err := r.journal.saveIssue(*latest, issue); err != nil {
+			return err
+		}
+		if issue.Stop.ConfirmsRelease(latest.Workspace != nil) {
+			r.releaseLocked(*latest, false)
+		}
+		r.notify()
+		return nil
+	}
+	if err := r.saveStopObservationLocked(*latest, proof); err != nil {
+		return err
+	}
+	if proof.ConfirmsRelease(latest.Workspace != nil) {
+		r.releaseLocked(*latest, false)
+	}
+	return nil
 }

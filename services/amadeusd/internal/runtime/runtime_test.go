@@ -295,13 +295,13 @@ func TestDurableReplayAndRequestContextDoNotRepeatExecution(t *testing.T) {
 		t.Fatal("expected one durable terminal notification", frames)
 	}
 }
-func TestInterruptedAdmissionBecomesUnknownInsteadOfBeingExecuted(t *testing.T) {
+func TestRestartBeforeEngineOpenConfirmsNoInputAndReleasesReservation(t *testing.T) {
 	config := testConfig(t)
 	r := testRuntime(t, config)
 	d := testDispatch(config)
 	encoded, _ := p.Encode("command", d)
-	receipt := p.Receipt{CommandID: d.CommandID, Execution: d.Execution, Admission: p.Admitted}
-	if err := r.journal.put(record{CommandID: d.CommandID, Execution: d.Execution, Fingerprint: string(encoded), Receipt: receipt}, receipt); err != nil {
+	receipt := p.Receipt{CommandID: d.CommandID, Execution: d.Execution, NodeAdmitted: true, Admission: p.Admitted}
+	if err := r.journal.put(record{Kind: "dispatch", Stage: "admitted", CommandID: d.CommandID, Execution: d.Execution, Fingerprint: string(encoded), Receipt: receipt}, receipt); err != nil {
 		t.Fatal(err)
 	}
 	r.Close()
@@ -311,11 +311,11 @@ func TestInterruptedAdmissionBecomesUnknownInsteadOfBeingExecuted(t *testing.T) 
 		t.Fatal(err)
 	}
 	rec, _, err := r.journal.get(d.CommandID)
-	if err != nil || rec.Receipt.Admission != p.Unknown || rec.Result != nil {
-		t.Fatal("restart fabricated an outcome", rec, err)
+	if err != nil || rec.Receipt.Admission != p.Rejected || !rec.Receipt.SessionNotCreated || !rec.Receipt.Retryable || !rec.Receipt.Stop.ConfirmsRelease(true) || rec.Result != nil {
+		t.Fatal("restart lost evidence that construction never started", rec, err)
 	}
-	if len(r.sessions) != 0 {
-		t.Fatal("uncertain command executed again")
+	if len(r.sessions) != 0 || len(r.active) != 0 {
+		t.Fatal("original command ran again or kept a reservation")
 	}
 }
 func TestLocalPolicyRequiresAuthorizedProjectRepositoryAndEngine(t *testing.T) {

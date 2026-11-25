@@ -100,7 +100,7 @@ func updateResultWork(ctx context.Context, tx *sql.Tx, run *Run, work *Work) err
 	}
 	if run.Result.State != p.Completed {
 		run.State = string(run.Result.State)
-		work.State, work.Failure, work.PendingFeedbackFor = run.State, run.Result.Failure, ""
+		work.State, work.Failure, work.PendingFeedbackFor = run.State, publicExecutionFailure("execute", run.Result.Failure), ""
 		if !run.NodeHeld {
 			run.ThreadHeld = false
 		}

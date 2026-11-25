@@ -110,13 +110,18 @@ func (m Cancel) Validate() error {
 }
 
 type Receipt struct {
-	CommandID  string         `json:"commandId"`
-	Execution  Execution      `json:"execution"`
-	InstanceID string         `json:"instanceId,omitempty"`
-	Admission  Admission      `json:"admission"`
-	Failure    *Failure       `json:"failure,omitempty"`
-	Stop       *StopEvidence  `json:"stop,omitempty"`
-	Handle     *SessionHandle `json:"handle,omitempty"`
+	CommandID         string         `json:"commandId"`
+	Execution         Execution      `json:"execution"`
+	InstanceID        string         `json:"instanceId,omitempty"`
+	NodeAdmitted      bool           `json:"nodeAdmitted,omitempty"`
+	Admission         Admission      `json:"admission"`
+	Phase             ExecutionPhase `json:"phase,omitempty"`
+	Failure           *Failure       `json:"failure,omitempty"`
+	Stop              *StopEvidence  `json:"stop,omitempty"`
+	Handle            *SessionHandle `json:"handle,omitempty"`
+	SessionNotCreated bool           `json:"sessionNotCreated,omitempty"`
+	NativeMessageID   string         `json:"nativeMessageId,omitempty"`
+	Retryable         bool           `json:"retryable,omitempty"`
 }
 
 func (m Receipt) Validate() error {
@@ -144,6 +149,18 @@ func (m Receipt) Validate() error {
 			return err
 		}
 	}
+	if m.Phase != "" && (!m.Phase.valid() || m.Failure == nil) {
+		return fmt.Errorf("receipt phase requires a valid failure")
+	}
+	if m.NativeMessageID != "" && m.Admission != Accepted {
+		return fmt.Errorf("native message identity requires accepted input")
+	}
+	if m.SessionNotCreated && (m.Admission != Rejected || m.Handle != nil) {
+		return fmt.Errorf("session not created requires rejected input without a native handle")
+	}
+	if m.Retryable && (m.Admission != Rejected || !m.Stop.ConfirmsRelease(true)) {
+		return fmt.Errorf("retryable input requires a rejection and released resources")
+	}
 	if m.Stop != nil {
 		if err := m.Stop.Validate(); err != nil {
 			return err
@@ -158,6 +175,38 @@ func (m Receipt) Validate() error {
 		}
 	}
 	return nil
+}
+
+// ExecutionIssue describes an observation or cleanup failure. It has its own
+// identity and does not amend the input receipt or the engine's event sequence.
+type ExecutionIssue struct {
+	CommandID  string         `json:"commandId"`
+	Execution  Execution      `json:"execution"`
+	InstanceID string         `json:"instanceId,omitempty"`
+	Phase      ExecutionPhase `json:"phase"`
+	Failure    Failure        `json:"failure"`
+	Stop       *StopEvidence  `json:"stop,omitempty"`
+}
+
+func (m ExecutionIssue) Validate() error {
+	if err := required("commandId", m.CommandID); err != nil {
+		return err
+	}
+	if err := m.Execution.Validate(); err != nil {
+		return err
+	}
+	if m.Phase != PhaseObserve && m.Phase != PhaseCleanup {
+		return fmt.Errorf("unsupported execution issue phase %q", m.Phase)
+	}
+	if m.Stop != nil {
+		if m.InstanceID == "" {
+			return fmt.Errorf("execution issue stop requires an instanceId")
+		}
+		if err := m.Stop.Validate(); err != nil {
+			return err
+		}
+	}
+	return m.Failure.Validate()
 }
 
 type EventKind string
@@ -357,7 +406,7 @@ func (m Observation) Validate() error {
 	result := m.Result
 	if result == nil {
 		switch m.State {
-		case "unknown", "queued", "running":
+		case "unknown", "queued", "accepted", "running":
 			return nil
 		default:
 			return fmt.Errorf("terminal observation requires its result")

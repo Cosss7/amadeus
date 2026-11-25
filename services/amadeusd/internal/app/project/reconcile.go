@@ -54,7 +54,7 @@ func (s *Service) RecoverLocalRuns(ctx context.Context, nodeID string) error {
 		}
 		for _, run := range runs {
 			if run.Receipt != nil || run.InstanceID != "" || run.LastSeq != 0 || run.NativeObserved ||
-				run.InputAccepted || run.Started || run.Result != nil || run.Cleanup != nil {
+				run.InputAccepted || run.Started || run.Result != nil || run.Cleanup != nil || len(run.Issues) != 0 {
 				continue
 			}
 			work, err := one[Work](ctx, tx, "select body from work where id=?", run.WorkID)
@@ -173,17 +173,28 @@ func (s *Service) ApplyObservations(ctx context.Context, nodeID string, observat
 				run.NativeObserved = true
 				work.State, work.Failure = "running", nil
 			case "queued":
-				if run.Started {
+				if run.InputAccepted {
 					continue
 				}
 				run.State, run.NeedsReconcile = "accepted", false
 				work.State, work.Failure = "dispatching", nil
+			case "accepted":
+				if run.Started {
+					continue
+				}
+				run.State, run.NeedsReconcile, run.InputAccepted, run.NativeObserved = "accepted", false, true, true
+				work.State, work.Failure = "dispatching", nil
 			case "unknown":
-				run.State, run.NeedsReconcile = "unknown", true
+				run.State = "unknown"
+				if run.Receipt == nil || run.Receipt.Admission != p.Unknown || run.InputAccepted {
+					run.NeedsReconcile = true
+				}
 				work.State = "unknown"
 			}
 			if observation.InstanceID != "" {
 				run.InstanceID = observation.InstanceID
+			}
+			if run.NativeObserved {
 				session.MayExist = true
 			}
 			if work.StopID != "" {

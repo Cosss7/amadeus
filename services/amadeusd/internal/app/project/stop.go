@@ -109,6 +109,7 @@ func requestWorkStop(ctx context.Context, tx *sql.Tx, work *Work, reason string)
 	if err := projectStoppedWork(ctx, tx, &run, work); err != nil {
 		return false, err
 	}
+	projectWorkDiagnostic(run, work)
 	return true, saveRun(ctx, tx, run)
 }
 
@@ -139,7 +140,9 @@ func projectStoppedWork(ctx context.Context, tx *sql.Tx, run *Run, work *Work) e
 	if run.Result != nil && run.Result.State == p.Completed && run.FinalPostID != "" {
 		run.State, work.State = "completed", "completed"
 	} else if run.Result != nil && run.Result.State == p.Failed {
-		run.State, work.State, work.Failure = "failed", "failed", run.Result.Failure
+		run.State, work.State, work.Failure = "failed", "failed", publicExecutionFailure("execute", run.Result.Failure)
+	} else if run.Rejected && run.Result == nil {
+		run.State, work.State, work.Failure = "failed", "failed", publicExecutionFailure(run.Receipt.Phase, run.Failure)
 	}
 	return saveWorkStop(ctx, tx, stop)
 }
@@ -178,6 +181,9 @@ func acceptStopReceiptTx(ctx context.Context, tx *sql.Tx, nodeID, messageID, key
 	if stop.State != "confirmed" {
 		stop.Receipt, stop.Failure = receipt, receipt.Failure
 		stop.State = string(receipt.Admission)
+		if receipt.Failure != nil {
+			run.recordIssue(p.PhaseStop, *receipt.Failure)
+		}
 	}
 	run.recordCleanup(receipt.Stop, 0)
 	if err := saveWorkStop(ctx, tx, stop); err != nil {
@@ -233,7 +239,7 @@ func acceptSessionNotCreated(ctx context.Context, tx *sql.Tx, run Run, session *
 		return err
 	}
 	for _, earlier := range previous {
-		if earlier.NativeObserved || earlier.InputAccepted || earlier.Started || earlier.Dispatch.Resume != nil || earlier.SessionMayExistBefore || earlier.Sent && !earlier.Rejected && (earlier.Result == nil || !earlier.Result.SessionNotCreated) {
+		if earlier.NativeObserved || earlier.InputAccepted || earlier.Started || earlier.Dispatch.Resume != nil || earlier.SessionMayExistBefore || earlier.Sent && !sessionNotCreated(earlier) {
 			return problem("conflict", "历史工作会话仍可能存在")
 		}
 	}

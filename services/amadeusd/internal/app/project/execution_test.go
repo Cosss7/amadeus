@@ -62,6 +62,15 @@ func provenStop() *p.StopEvidence {
 	return &p.StopEvidence{Mode: p.InterruptProcess, ActivityStopped: true, Root: p.ExitExited, Workload: p.ExitExited}
 }
 
+func refusedBeforeConstruction(run Run, code, message string, retryable bool) p.Receipt {
+	return p.Receipt{
+		Execution: run.Dispatch.Execution, CommandID: run.Dispatch.CommandID, Admission: p.Rejected,
+		Phase: p.PhasePrepare, Failure: &p.Failure{Code: code, Message: message},
+		Stop:              &p.StopEvidence{Mode: p.InterruptNone, ActivityStopped: true, Root: p.ExitNotApplicable, Workload: p.ExitNotApplicable},
+		SessionNotCreated: run.Dispatch.Resume == nil, Retryable: retryable,
+	}
+}
+
 func event(run Run, seq uint64, kind p.EventKind) p.Event {
 	return p.Event{Execution: run.Dispatch.Execution, CommandID: run.Dispatch.CommandID, InstanceID: "instance-" + run.ID, Seq: seq, OccurredAt: time.Unix(1700000000, int64(seq)).UTC(), Kind: kind}
 }
@@ -445,7 +454,7 @@ func TestRejectedUnstartedInputCanWaitButCannotLaterBecomeAccepted(t *testing.T)
 	detail := executionThread(t, s, project, "first")
 	run := claim(t, s, registration)
 	sent(t, s, run)
-	rejected := p.Receipt{Execution: run.Dispatch.Execution, CommandID: run.Dispatch.CommandID, Admission: p.Rejected, Failure: &p.Failure{Code: "capacity", Message: "no capacity"}}
+	rejected := refusedBeforeConstruction(run, "capacity", "no capacity", true)
 	accept(t, s, "rejected", rejected)
 	loaded, _ := s.Run(ctx, run.ID)
 	thread, _ := s.Thread(ctx, detail.Thread.ID)
