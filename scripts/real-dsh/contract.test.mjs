@@ -327,11 +327,9 @@ function nativeFixture(t) {
     { type: 'assistant/message', data: { message: { content: [{ type: 'text', text: run.result.output }] } } },
     { type: 'turn/end', data: { reason: { kind: 'completed' } } },
   ];
-  writeFileSync(
-    path.join(directory, 'session.v4.jsonl'),
-    records.map((record) => JSON.stringify(record)).join('\n') + '\n',
-  );
-  return { ...env, nativeId, run, post, records };
+  const historyFile = path.join(directory, 'session.v4.jsonl');
+  writeFileSync(historyFile, records.map((record) => JSON.stringify(record)).join('\n') + '\n');
+  return { ...env, nativeId, run, post, records, historyFile };
 }
 
 test('native evidence isolates this session and checks actual inputs, config and final text', (t) => {
@@ -362,6 +360,27 @@ test('native evidence checks actual adapter defaults when options are omitted', 
   verifyNativeRun(env.records, env.run, env.post, 'offline-fixture');
   header.maxTokens = 32768;
   assert.throws(() => verifyNativeRun(env.records, env.run, env.post, 'offline-fixture'));
+});
+
+test('native evidence reads the final on-disk history after graceful shutdown', async (t) => {
+  const env = nativeFixture(t);
+  const completeHistory = readFileSync(env.historyFile);
+  writeFileSync(env.historyFile, '{"incomplete"');
+  env.run.result.handle = { nativeId: env.nativeId };
+  env.run.finalPostId = 'final-post';
+  const harness = new Harness(root, path.join(env.directory, 'harness'), env.config, { expectedEngineInputs: 1 });
+  harness.runs = () => [env.run];
+  harness.bodies = (table) => {
+    assert.equal(table, 'post');
+    return [{ ...env.post, id: env.run.finalPostId }];
+  };
+  harness.stopApp = async () => {
+    await Promise.resolve();
+    writeFileSync(env.historyFile, completeHistory);
+  };
+  const spans = await harness.verifyNative();
+  assert.equal(spans.get(env.run.id).at(-1).type, 'turn/end');
+  assert.equal(harness.counts().actualEngineInputs, 1);
 });
 
 test('posting evidence requires the actual tool error before the next correction call', () => {
@@ -420,6 +439,22 @@ test('native tool command keeps executable and program quoted for either shell',
     `'/tool path/node' -e '${program}'`,
   );
   assert.match(nodeToolCommand({ shell: { kind: 'pwsh' } }, "console.log('quoted')", '/node'), /''quoted''/);
+});
+
+test('the native Windows command passes JavaScript quotes through one PowerShell session', (t) => {
+  if (process.platform !== 'win32') return t.skip('requires PowerShell on Windows');
+  const env = fixture(t);
+  const script = path.join(env.directory, 'command.ps1');
+  const program = `require("node:fs").writeFileSync("retained.txt", "a 'quoted' value")`;
+  writeFileSync(script, nodeToolCommand({ shell: { kind: 'pwsh' } }, program) + '\n');
+  const result = spawnSync('pwsh.exe', ['-NoLogo', '-NoProfile', '-NonInteractive', '-File', script], {
+    cwd: env.directory,
+    encoding: 'utf8',
+    windowsHide: true,
+  });
+  if (result.error?.code === 'ENOENT') return t.skip('PowerShell 7 is unavailable');
+  assert.equal(result.status, 0, result.stderr || result.error?.message);
+  assert.equal(readFileSync(path.join(env.directory, 'retained.txt'), 'utf8'), "a 'quoted' value");
 });
 
 test('each real scenario first Post passes actual publication rules with its engine disabled', async (t) => {

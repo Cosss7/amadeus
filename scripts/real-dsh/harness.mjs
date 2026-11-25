@@ -311,7 +311,8 @@ export class Harness {
     return run;
   }
 
-  verifyNative() {
+  async verifyNative() {
+    await this.stopApp();
     const runs = this.runs();
     const posts = this.bodies('post');
     const ids = [

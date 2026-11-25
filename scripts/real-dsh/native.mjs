@@ -24,7 +24,16 @@ export function readNativeHistory(home, nativeId) {
   );
   assert.equal(candidates.length, 1, 'expected one history file for this acceptance native session');
   // Only this run's session is read; other histories and credential files stay untouched.
-  const records = readFileSync(path.join(directory, candidates[0]), 'utf8').trim().split('\n').map(JSON.parse);
+  const records = readFileSync(path.join(directory, candidates[0]), 'utf8')
+    .trim()
+    .split('\n')
+    .map((line, index) => {
+      try {
+        return JSON.parse(line);
+      } catch {
+        throw new Error(`Invalid native history JSON on line ${index + 1}`);
+      }
+    });
   assert.equal(records[0].id, nativeId, 'history header must match the real native handle');
   return records;
 }

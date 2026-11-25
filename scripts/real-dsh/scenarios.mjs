@@ -16,7 +16,7 @@ export function nodeToolCommand(config, program, executable = process.execPath) 
 
 function toolInstructions(harness, command) {
   const fence = '`'.repeat(3);
-  return `通过原生终端工具，在当前工作目录使用 ${JSON.stringify(harness.config.shell.executable)} (${harness.config.shell.kind}) 执行这条前台命令：\n\n${fence}${harness.config.shell.kind}\n${command}\n${fence}\n\n不要使用 powershell.exe，不要后台运行。`;
+  return `选择当前工作目录中的原生 ${harness.config.shell.kind} 终端工具，把下面代码块内的一行原样作为工具的前台命令参数：\n\n${fence}${harness.config.shell.kind}\n${command}\n${fence}\n\n终端工具已在 shell 内执行此命令。直接传入上面的命令，不要再套一层 shell，也不要后台运行。`;
 }
 
 function assertResume(original, resumed, nonce) {
@@ -103,7 +103,7 @@ async function collaboration(h) {
     assert.equal(run.result.output.trim(), nonce);
     resumed.push(run);
   }
-  const spans = h.verifyNative();
+  const spans = await h.verifyNative();
   assert.equal(
     calls(spans.get(first.id)).filter((call) => callArguments(call).includes('shared-marker.txt')).length,
     1,
@@ -171,7 +171,7 @@ async function posting(h) {
   const resumed = await h.complete(answer.work);
   assertResume(first, resumed, nonce);
   assert.match(resumed.result.output.trim(), new RegExp(`^RESULT:\\s*${nonce}:\\s*蓝色$`, 'u'));
-  const spans = h.verifyNative();
+  const spans = await h.verifyNative();
   verifyPostingFeedback(spans.get(first.id), decisions, rejectedText);
   assertNoTools(spans.get(resumed.id));
   h.write('posting-evidence.json', {
@@ -256,7 +256,7 @@ async function stopResume(h) {
   assert.equal(statSync(markerFile).mtimeMs, before.markerMtime);
   assert.equal(statSync(pidFile).mtimeMs, before.pidMtime);
   assert.equal(processAlive(pid), false);
-  const spans = h.verifyNative();
+  const spans = await h.verifyNative();
   assert.equal(
     calls(spans.get(first.id)).filter(
       (call) => callArguments(call).includes('stop-retained.txt') && callArguments(call).includes('process.pid'),
