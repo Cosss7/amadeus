@@ -59,14 +59,16 @@ type Author struct {
 }
 
 type Post struct {
-	ID        string   `json:"id"`
-	ThreadID  string   `json:"threadId"`
-	Sequence  int64    `json:"sequence"`
-	Author    Author   `json:"author"`
-	Body      string   `json:"body"`
-	CreatedAt string   `json:"createdAt"`
-	Mention   *Mention `json:"mention,omitempty"`
-	Work      *Work    `json:"work,omitempty"`
+	ID            string   `json:"id"`
+	ThreadID      string   `json:"threadId"`
+	Sequence      int64    `json:"sequence"`
+	Author        Author   `json:"author"`
+	Body          string   `json:"body"`
+	CreatedAt     string   `json:"createdAt"`
+	Mention       *Mention `json:"mention,omitempty"`
+	ReplyToPostID string   `json:"replyToPostId,omitempty"`
+	NeedsReply    bool     `json:"needsReply,omitempty"`
+	Work          *Work    `json:"work,omitempty"`
 }
 
 type Mention struct {
@@ -182,8 +184,9 @@ type PostPreview struct {
 
 type ThreadSummary struct {
 	Thread
-	ProjectName string      `json:"projectName"`
-	LastPost    PostPreview `json:"lastPost"`
+	ProjectName     string       `json:"projectName"`
+	LastPost        PostPreview  `json:"lastPost"`
+	PendingQuestion *PostPreview `json:"pendingQuestion,omitempty"`
 }
 
 type ThreadDetail struct {
@@ -224,9 +227,10 @@ type CreateThreadInput struct {
 }
 
 type CreatePostInput struct {
-	ClientID string        `json:"clientId"`
-	Body     string        `json:"body"`
-	Mention  *MentionInput `json:"mention,omitempty"`
+	ClientID      string        `json:"clientId"`
+	Body          string        `json:"body"`
+	Mention       *MentionInput `json:"mention,omitempty"`
+	ReplyToPostID string        `json:"replyToPostId,omitempty"`
 }
 
 type Error struct{ Code, Message string }

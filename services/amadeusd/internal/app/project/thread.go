@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"strings"
 	"unicode/utf8"
 )
@@ -52,7 +53,7 @@ func (s *Service) CreateThread(ctx context.Context, input CreateThreadInput) (Th
 		if err != nil {
 			return err
 		}
-		_, err = publishPost(ctx, tx, thread.ID, Author{Kind: "user", ID: user.ID, Name: user.DisplayName}, user.ID, nil, input.Body, binding)
+		_, err = publishPost(ctx, tx, thread.ID, Author{Kind: "user", ID: user.ID, Name: user.DisplayName}, user.ID, nil, input.Body, binding, "")
 		if err != nil {
 			return err
 		}
@@ -72,6 +73,9 @@ func (s *Service) CreatePost(ctx context.Context, threadID string, input CreateP
 	if input.ClientID == "" {
 		return post, problem("invalid_argument", "提交身份 clientId 不能为空")
 	}
+	if input.ReplyToPostID != "" && input.Mention != nil {
+		return post, problem("invalid_argument", "回答问题时会自动提及原参与者")
+	}
 	err = s.change(ctx, func(tx *sql.Tx) error {
 		if _, err := ownedThread(ctx, tx, threadID, user.ID); err != nil {
 			return err
@@ -80,15 +84,15 @@ func (s *Service) CreatePost(ctx context.Context, threadID string, input CreateP
 		if err != nil {
 			return err
 		}
-		if len(prior) != 0 && (prior[0].Body != input.Body || !sameMention(prior[0].Mention, input.Mention)) {
-			return problem("conflict", "同一提交身份不能用于不同的 Post 内容或提及对象")
-		}
-		binding, err := selectMention(ctx, tx, threadID, user.ID, input.Mention, false)
-		if err != nil {
-			return err
-		}
 		if len(prior) != 0 {
 			post = prior[0]
+			if post.Body != input.Body || post.ReplyToPostID != input.ReplyToPostID ||
+				(input.ReplyToPostID == "" && !sameMention(post.Mention, input.Mention)) {
+				return problem("conflict", "同一提交身份不能用于不同的 Post 内容、提及对象或回复目标")
+			}
+			if _, err := selectMention(ctx, tx, threadID, user.ID, input.Mention, false); err != nil {
+				return err
+			}
 			works, err := many[Work](ctx, tx, "select body from work where post_id=?", post.ID)
 			if err != nil {
 				return err
@@ -99,7 +103,29 @@ func (s *Service) CreatePost(ctx context.Context, threadID string, input CreateP
 			}
 			return nil
 		}
-		post, err = publishPost(ctx, tx, threadID, Author{Kind: "user", ID: user.ID, Name: user.DisplayName}, user.ID, input.ClientID, input.Body, binding)
+		if input.ReplyToPostID != "" {
+			var participantID string
+			err := tx.QueryRowContext(ctx, `select post.author_id from pending_question
+ join post on post.id=pending_question.post_id
+ where pending_question.post_id=? and pending_question.thread_id=? and pending_question.user_id=?`,
+				input.ReplyToPostID, threadID, user.ID).Scan(&participantID)
+			if errors.Is(err, sql.ErrNoRows) {
+				return problem("conflict", "待回答的问题不存在或已处理")
+			}
+			if err != nil {
+				return err
+			}
+			input.Mention = &MentionInput{Kind: "participant", ID: participantID}
+		}
+		binding, err := selectMention(ctx, tx, threadID, user.ID, input.Mention, false)
+		if err != nil {
+			return err
+		}
+		post, err = publishPost(ctx, tx, threadID, Author{Kind: "user", ID: user.ID, Name: user.DisplayName}, user.ID, input.ClientID, input.Body, binding, input.ReplyToPostID)
+		if err != nil || input.ReplyToPostID == "" {
+			return err
+		}
+		_, err = tx.ExecContext(ctx, "delete from pending_question where post_id=?", input.ReplyToPostID)
 		return err
 	})
 	return post, err
@@ -123,17 +149,19 @@ func selectMention(ctx context.Context, tx *sql.Tx, threadID, ownerID string, in
 	return &binding, err
 }
 
-func publishPost(ctx context.Context, tx *sql.Tx, threadID string, author Author, initiatorID string, clientID any, body string, binding *mentionBinding) (Post, error) {
-	post := Post{ID: id("post"), ThreadID: threadID, Author: author, Body: body, CreatedAt: now()}
+func publishPost(ctx context.Context, tx *sql.Tx, threadID string, author Author, initiatorID string, clientID any, body string, binding *mentionBinding, replyToPostID string) (Post, error) {
+	post := Post{ID: id("post"), ThreadID: threadID, Author: author, Body: body, CreatedAt: now(), ReplyToPostID: replyToPostID}
 	if err := validatePostBody(body); err != nil {
 		return post, err
 	}
 	if binding != nil {
+		post.Mention = &binding.Mention
+	}
+	if binding != nil && binding.Kind != "user" {
 		participant, err := binding.participantForWork(ctx, tx, threadID)
 		if err != nil {
 			return post, err
 		}
-		post.Mention = &binding.Mention
 		session, err := one[Session](ctx, tx, "select body from session where id=?", participant.SessionID)
 		if err != nil {
 			return post, err
@@ -150,6 +178,10 @@ func publishPost(ctx context.Context, tx *sql.Tx, threadID string, author Author
 	stored := post
 	stored.Work = nil
 	if err := save(ctx, tx, "insert into post(id,thread_id,sequence,author_kind,author_id,client_id,body) values(?,?,?,?,?,?,?)", stored, post.ID, threadID, post.Sequence, author.Kind, author.ID, clientID); err != nil {
+		return post, err
+	}
+	if post.Mention != nil && post.Mention.Kind == "user" {
+		_, err := tx.ExecContext(ctx, "insert into pending_question(post_id,thread_id,user_id) values(?,?,?)", post.ID, threadID, post.Mention.ID)
 		return post, err
 	}
 	if post.Work != nil {
@@ -196,7 +228,10 @@ func threadDetail(ctx context.Context, q queryer, threadID, userID string) (Thre
 	if err != nil {
 		return detail, err
 	}
-	posts, err := many[Post](ctx, q, "select body from post where thread_id=? order by sequence", threadID)
+	posts, err := many[Post](ctx, q, `select
+ case when pending_question.post_id is null then post.body else json_patch(post.body,'{"needsReply":true}') end
+ from post left join pending_question on pending_question.post_id=post.id and pending_question.user_id=?
+ where post.thread_id=? order by post.sequence`, userID, threadID)
 	if err != nil {
 		return detail, err
 	}
@@ -234,11 +269,15 @@ func (s *Service) Threads(ctx context.Context) ([]ThreadSummary, error) {
 	if err != nil {
 		return nil, err
 	}
-	rows, err := s.db.QueryContext(ctx, `select thread.body,project.body,latest.body
+	rows, err := s.db.QueryContext(ctx, `select thread.body,project.body,latest.body,question.body
  from thread join project on project.id=thread.project_id
  join post latest on latest.thread_id=thread.id
+ left join post question on question.publication_order=(
+   select min(question_post.publication_order) from pending_question
+   join post question_post on question_post.id=pending_question.post_id
+   where pending_question.thread_id=thread.id and pending_question.user_id=thread.owner_id)
  where thread.owner_id=? and latest.sequence=(select max(sequence) from post where thread_id=thread.id)
- order by latest.publication_order desc`, user.ID)
+ order by question.publication_order is null, question.publication_order, latest.publication_order desc`, user.ID)
 	if err != nil {
 		return nil, err
 	}
@@ -248,8 +287,8 @@ func (s *Service) Threads(ctx context.Context) ([]ThreadSummary, error) {
 		var thread Thread
 		var project Project
 		var post Post
-		var threadBody, projectBody, postBody []byte
-		if err := rows.Scan(&threadBody, &projectBody, &postBody); err != nil {
+		var threadBody, projectBody, postBody, questionBody []byte
+		if err := rows.Scan(&threadBody, &projectBody, &postBody, &questionBody); err != nil {
 			return nil, err
 		}
 		for _, field := range []struct {
@@ -260,11 +299,24 @@ func (s *Service) Threads(ctx context.Context) ([]ThreadSummary, error) {
 				return nil, err
 			}
 		}
-		excerpt := []rune(strings.Join(strings.Fields(post.Body), " "))
-		if len(excerpt) > 120 {
-			excerpt = append(excerpt[:120], '…')
+		summary := ThreadSummary{Thread: thread, ProjectName: project.Name, LastPost: previewPost(post)}
+		if len(questionBody) != 0 {
+			var question Post
+			if err := json.Unmarshal(questionBody, &question); err != nil {
+				return nil, err
+			}
+			preview := previewPost(question)
+			summary.PendingQuestion = &preview
 		}
-		threads = append(threads, ThreadSummary{Thread: thread, ProjectName: project.Name, LastPost: PostPreview{ID: post.ID, Excerpt: string(excerpt), Author: post.Author, CreatedAt: post.CreatedAt}})
+		threads = append(threads, summary)
 	}
 	return threads, rows.Err()
+}
+
+func previewPost(post Post) PostPreview {
+	excerpt := []rune(strings.Join(strings.Fields(post.Body), " "))
+	if len(excerpt) > 120 {
+		excerpt = append(excerpt[:120], '…')
+	}
+	return PostPreview{ID: post.ID, Excerpt: string(excerpt), Author: post.Author, CreatedAt: post.CreatedAt}
 }

@@ -22,11 +22,12 @@ AMADEUS_POST_COMMAND 是 amadeusd 的绝对路径，AMADEUS_INVOCATION_FILE 是�
 Bash 示例："$AMADEUS_POST_COMMAND" post --id progress-1 --body '进展正文'
 PowerShell 示例：& $env:AMADEUS_POST_COMMAND post --id progress-1 --body '进展正文'
 每次独立发帖使用不同的 --id。同一次操作重试必须保持相同 --id 和正文；若校验被拒，按工具返回的具体错误修正正文，并使用新的 --id 重新发布。
-Post 最多包含一个实际提及，目标须来自 mentionTargets；不带提及则只记录交流，不触发新工作。发帖不会结束当前工作，提问后仍需正常结束本轮；用户之后可通过你的临时名字回答。
+Post 最多包含一个实际提及，目标须来自 mentionTargets。不带提及则只记录交流。
+需要用户回答或作决定时，在 Post 中用 @ 加 mentionTargets 中 kind 为 user 的目标名发问。这会将问题放到用户首页，用户答复后由当前参与者接续工作。发帖后继续正常结束本轮。
 本轮完整最终回复会自动发布，无需为同一份最终回复再次调用发帖工具。`
 
 func agentMentionTargets(ctx context.Context, tx *sql.Tx, threadID, ownerID string) ([]Mention, error) {
-	agents, err := many[RegisteredAgent](ctx, tx, "select body from registered_agent where owner_id=? order by rowid", ownerID)
+	agents, err := agents(ctx, tx, ownerID)
 	if err != nil {
 		return nil, err
 	}
@@ -36,14 +37,25 @@ func agentMentionTargets(ctx context.Context, tx *sql.Tx, threadID, ownerID stri
 	if err != nil {
 		return nil, err
 	}
-	targets := make([]Mention, 0, len(agents)+len(participants))
+	targets := make([]Mention, 0, len(agents)+len(participants)+1)
+	names := make(map[string]bool, len(agents)+len(participants))
 	for _, agent := range agents {
 		targets = append(targets, Mention{Kind: "registered_agent", ID: agent.ID, Name: agent.Name})
+		names[agent.Name] = true
 	}
 	for _, participant := range participants {
 		targets = append(targets, Mention{Kind: "participant", ID: participant.ID, Name: participant.Name})
+		names[participant.Name] = true
 	}
-	return targets, nil
+	var displayName string
+	if err := tx.QueryRowContext(ctx, "select display_name from local_identity where id=?", ownerID).Scan(&displayName); err != nil {
+		return nil, err
+	}
+	name := displayName
+	for suffix := 2; names[name]; suffix++ {
+		name = fmt.Sprintf("%s-%d", displayName, suffix)
+	}
+	return append(targets, Mention{Kind: "user", ID: ownerID, Name: name}), nil
 }
 
 // Agent-authored Posts use the directory frozen with the originating Run.
@@ -64,26 +76,36 @@ func publishRunPost(ctx context.Context, tx *sql.Tx, run Run, author Author, ini
 	if err != nil {
 		return Post{}, err
 	}
-	var input *MentionInput
+	var mention *Mention
 	if len(names) == 1 {
 		for _, target := range run.MentionTargets {
 			if target.Name != names[0] {
 				continue
 			}
-			if input != nil {
+			if mention != nil {
 				return Post{}, problem("conflict", "原工作中的提及名字存在冲突：@"+names[0])
 			}
-			input = &MentionInput{Kind: target.Kind, ID: target.ID}
+			mention = &target
 		}
-		if input == nil {
+		if mention == nil {
 			return Post{}, problem("invalid_argument", "提及对象不在原工作的可调用目录中：@"+names[0])
 		}
 	}
+	if mention == nil {
+		return publishPost(ctx, tx, run.ThreadID, author, initiatorID, clientID, body, nil, "")
+	}
+	if mention.Kind == "user" {
+		if mention.ID != initiatorID {
+			return Post{}, problem("forbidden", "只能提及当前 Thread 的本机用户")
+		}
+		return publishPost(ctx, tx, run.ThreadID, author, initiatorID, clientID, body, &mentionBinding{Mention: *mention}, "")
+	}
+	input := &MentionInput{Kind: mention.Kind, ID: mention.ID}
 	binding, err := selectMention(ctx, tx, run.ThreadID, initiatorID, input, false)
 	if err != nil {
 		return Post{}, err
 	}
-	return publishPost(ctx, tx, run.ThreadID, author, initiatorID, clientID, body, binding)
+	return publishPost(ctx, tx, run.ThreadID, author, initiatorID, clientID, body, binding, "")
 }
 
 // The node admits new requests only in the originating activity's scope. Its

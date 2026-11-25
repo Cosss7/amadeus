@@ -36,6 +36,10 @@ create table if not exists post (
  id text not null unique,thread_id text not null references thread(id),
  sequence integer not null,author_kind text not null,author_id text not null,client_id text,body text not null,
  unique(thread_id,sequence),unique(thread_id,author_kind,author_id,client_id));
+create table if not exists pending_question (
+ post_id text primary key not null references post(id),thread_id text not null references thread(id),
+ user_id text not null references local_identity(id));
+create index if not exists pending_question_thread on pending_question(thread_id,user_id);
 create table if not exists session (
  id text primary key,thread_id text not null references thread(id),
  registered_agent_id text not null references registered_agent(id),body text not null);

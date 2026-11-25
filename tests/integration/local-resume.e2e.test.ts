@@ -3,13 +3,13 @@ import { randomUUID } from 'node:crypto';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
-import { participantMention, registeredMention, work, type Detail, type Post } from './execution-fixture.ts';
+import { registeredMention, work, type Detail, type Post } from './execution-fixture.ts';
 import { gitExecutable, initializeRepository } from './git.ts';
 import { fixture, freePort, json, sendNodeControl, stop, waitFor, waitForApp } from './helpers.ts';
 
 const firstPrompt = '在工作区保存这次进度。';
 const nextPrompt = '读取已有进度后继续。';
-const firstReply = '进度已经保存在工作区。';
+const firstReply = '@你，进度已经保存在工作区。可以继续吗？';
 const nextReply = '已从本机历史和工作区恢复进度。';
 const progress = 'uncommitted progress\n';
 
@@ -60,7 +60,7 @@ for await (const line of createInterface({ input: process.stdin })) {
 }
 `;
 
-test('重启单机应用后，原参与者用本机历史和原工作区接续', async (t) => {
+test('重启单机应用后，回答待处理问题可用本机历史和原工作区接续', async (t) => {
   const env = fixture(t, 'local-resume');
   const repository = path.join(env.directory, 'project');
   initializeRepository(repository);
@@ -131,6 +131,8 @@ test('重启单机应用后，原参与者用本机历史和原工作区接续',
     before.posts.map((post) => post.body),
     [firstPrompt, firstReply],
   );
+  const question = before.posts[1]!;
+  assert.equal(question.needsReply, true);
   assert.equal(readFileSync(path.join(workspace.cwd, 'tracked.txt'), 'utf8'), progress);
   assert.equal(readFileSync(path.join(repository, 'tracked.txt'), 'utf8'), 'committed baseline\n');
 
@@ -140,13 +142,17 @@ test('重启单机应用后，原参与者用本机历史和原工作区接续',
   assert.equal(restarted.nodeId, initial.nodeId);
   const restored = await json<Detail>(base, endpoint);
   assert.deepEqual(restored, before);
+  const [summary] = await json<Array<{ id: string; pendingQuestion?: { id: string } }>>(base, '/api/threads');
+  assert.equal(summary?.id, created.thread.id);
+  assert.equal(summary?.pendingQuestion?.id, question.id);
 
   const followup = await json<Post>(base, endpoint + '/posts', {
     clientId: randomUUID(),
     body: nextPrompt,
-    mention: participantMention(work(before.posts[0]!)),
+    replyToPostId: question.id,
   });
   const after = await settled(followup.id);
+  assert.equal(followup.replyToPostId, question.id);
   assert.equal(work(followup).sessionId, participant.sessionId);
   assert.deepEqual(after.participants, [participant]);
   assert.deepEqual(after.workspaces, [workspace]);
@@ -154,7 +160,8 @@ test('重启单机应用后，原参与者用本机历史和原工作区接续',
     after.posts.map((post) => post.body),
     [firstPrompt, firstReply, nextPrompt, nextReply],
   );
-  assert.deepEqual(after.posts.slice(0, 2), before.posts);
+  assert.deepEqual(after.posts[0], before.posts[0]);
+  assert.equal(after.posts[1]?.needsReply, undefined);
   assert.deepEqual(
     after.posts.filter((post) => post.author.kind === 'agent').map((post) => [post.author.id, post.body]),
     [

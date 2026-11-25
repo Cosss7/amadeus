@@ -117,6 +117,8 @@ export interface Post {
   sequence: number;
   author: { kind: string; id: string; name: string };
   body: string;
+  needsReply?: boolean;
+  replyToPostId?: string;
   work?: Work;
 }
 export interface Mention {
@@ -149,7 +151,7 @@ export interface InputSnapshot {
   triggerPost: Post;
   posts: Post[];
   tools?: { post: { instructions: string } };
-  mentionTargets?: Array<Mention & { name: string }>;
+  mentionTargets?: Array<{ kind: Mention['kind'] | 'user'; id: string; name: string }>;
   publicationError?: { runId: string; code: string; message: string; instruction: string };
 }
 export interface AgentPostRequest {

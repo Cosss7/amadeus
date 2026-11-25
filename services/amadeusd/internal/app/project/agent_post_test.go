@@ -267,7 +267,11 @@ func TestToolInstructionsAndMentionTargetsAreFrozenWithInput(t *testing.T) {
 	if instructions := input.Tools["post"]["instructions"]; !strings.Contains(instructions, "AMADEUS_POST_COMMAND") || !strings.Contains(instructions, "AMADEUS_INVOCATION_FILE") || !strings.Contains(instructions, "--id") || !strings.Contains(instructions, "$env:") {
 		t.Fatal(input)
 	}
-	if !reflect.DeepEqual(input.MentionTargets, []Mention{{Kind: "registered_agent", ID: run.RegisteredAgentID, Name: "helper"}, {Kind: "participant", ID: detail.Participants[0].ID, Name: detail.Participants[0].Name}}) {
+	if !reflect.DeepEqual(input.MentionTargets, []Mention{
+		{Kind: "registered_agent", ID: run.RegisteredAgentID, Name: "helper"},
+		{Kind: "participant", ID: detail.Participants[0].ID, Name: detail.Participants[0].Name},
+		{Kind: "user", ID: testUser.ID, Name: testUser.DisplayName},
+	}) {
 		t.Fatal(input.MentionTargets)
 	}
 	if _, err := s.CreatePost(ctx, detail.Thread.ID, CreatePostInput{ClientID: "next", Mention: registeredMention(t, s, "helper"), Body: "新参与者"}); err != nil {

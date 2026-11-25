@@ -55,6 +55,7 @@ test('真实发帖工具发布进展、当场修正非法提及、排队交接�
     { kind: 'registered_agent', id: registered.id, name: 'runner' },
     { kind: 'registered_agent', id: helperAgent.id, name: 'helper' },
     { kind: 'participant', id: original.participantId, name: original.participantName },
+    { kind: 'user', id: 'local-user', name: '你' },
   ]);
   const ordinary = await env.post(created.thread.id, '运行期间补充：后续处理也要保留这条背景。');
   const progress = await waitFor(async () => {
