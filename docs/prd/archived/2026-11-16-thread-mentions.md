@@ -4,7 +4,7 @@
 
 ## 归档原因
 
-人工发帖已由正文解析转为提交显式提及目标。当时的方案见[各自发起 Agent 工作](2026-11-20-multi-user-agent-work.md)，现行实现见[发言提交](../../../services/amadeusd/internal/app/project/thread.go)。Thread 中的 Agent（Participant）、会话和排队工作仍由同一发帖事务保存。
+人工发帖已由正文解析转为提交显式提及目标。当时的方案见[各自发起 Agent 工作](2026-11-20-multi-user-agent-work.md)，现行实现见[发言提交](../../../services/amadeusd/internal/app/project/thread.go)。Thread 中的 Agent（ThreadAgent）、会话和排队工作仍由同一发帖事务保存。
 
 属于 [Thread 协作核心重构](../implemented/2026-11-16-thread-core-refactor.md) 的 2C 子阶段，支持 [Thread 与 Post](../implemented/2026-11-16-thread-posts.md) 和 [邀请与会话接续](../implemented/2026-11-16-thread-agent-sessions.md) 的提及寻址与持久身份。
 

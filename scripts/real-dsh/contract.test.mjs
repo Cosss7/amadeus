@@ -303,12 +303,12 @@ function nativeFixture(t) {
     id: 'run',
     dispatch: {
       input: frozen,
-      execution: { agentId: 'participant' },
+      execution: { agentId: 'thread-agent-1' },
       config: { model: 'offline-fixture', options: { maxTokens: 100, reasoningEffort: 'off' } },
     },
     result: { state: 'completed', output: 'raw final text' },
   };
-  const post = { body: run.result.output, author: { id: 'participant' } };
+  const post = { body: run.result.output, author: { id: 'thread-agent-1' } };
   const records = [
     { id: nativeId, cwd: env.directory },
     { type: 'user/message', data: { source: { kind: 'user' }, content: [{ type: 'text', text: frozen }] } },
@@ -482,7 +482,7 @@ test('each real scenario first Post passes actual publication rules with its eng
         const created = await create(title, body, mention);
         assert.equal(created.posts[0].mention.id, mention.id);
         assert.equal(created.posts[0].work.state, 'queued');
-        assert.equal(created.participants.length, 1);
+        assert.equal(created.threadAgents.length, 1);
         throw reached;
       };
       await assert.rejects(runScenario[scenario.name](harness), (error) => error === reached);

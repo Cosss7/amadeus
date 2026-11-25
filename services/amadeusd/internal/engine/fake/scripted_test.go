@@ -38,7 +38,7 @@ func scriptedResult(t *testing.T, session engine.Session) (*p.Result, []p.Event)
 }
 
 func scriptedInput(session engine.Session, commandID string) p.Input {
-	return p.Input{CommandID: commandID, InstanceID: session.Info().InstanceID, Text: "只处理当前 Thread 的协作内容。", Execution: p.Execution{ProjectID: "project", RunID: commandID, AgentID: "participant", NodeID: "node", SessionID: session.Info().SessionID, ActivityID: commandID}}
+	return p.Input{CommandID: commandID, InstanceID: session.Info().InstanceID, Text: "只处理当前 Thread 的协作内容。", Execution: p.Execution{ProjectID: "project", RunID: commandID, AgentID: "thread_agent-anna", NodeID: "node", SessionID: session.Info().SessionID, ActivityID: commandID}}
 }
 
 func TestScriptedThreadModelsAndNativeResume(t *testing.T) {

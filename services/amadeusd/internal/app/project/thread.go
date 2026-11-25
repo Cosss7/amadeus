@@ -74,7 +74,7 @@ func (s *Service) CreatePost(ctx context.Context, threadID string, input CreateP
 		return post, problem("invalid_argument", "提交身份 clientId 不能为空")
 	}
 	if input.ReplyToPostID != "" && input.Mention != nil {
-		return post, problem("invalid_argument", "回答问题时会自动提及原参与者")
+		return post, problem("invalid_argument", "回答问题时会自动提及提问的 Thread Agent")
 	}
 	err = s.change(ctx, func(tx *sql.Tx) error {
 		if _, err := ownedThread(ctx, tx, threadID, user.ID); err != nil {
@@ -104,18 +104,18 @@ func (s *Service) CreatePost(ctx context.Context, threadID string, input CreateP
 			return nil
 		}
 		if input.ReplyToPostID != "" {
-			var participantID string
+			var threadAgentID string
 			err := tx.QueryRowContext(ctx, `select post.author_id from pending_question
  join post on post.id=pending_question.post_id
  where pending_question.post_id=? and pending_question.thread_id=? and pending_question.user_id=?`,
-				input.ReplyToPostID, threadID, user.ID).Scan(&participantID)
+				input.ReplyToPostID, threadID, user.ID).Scan(&threadAgentID)
 			if errors.Is(err, sql.ErrNoRows) {
 				return problem("conflict", "待回答的问题不存在或已处理")
 			}
 			if err != nil {
 				return err
 			}
-			input.Mention = &MentionInput{Kind: "participant", ID: participantID}
+			input.Mention = &MentionInput{Kind: "thread_agent", ID: threadAgentID}
 		}
 		binding, err := selectMention(ctx, tx, threadID, user.ID, input.Mention, false)
 		if err != nil {
@@ -158,15 +158,15 @@ func publishPost(ctx context.Context, tx *sql.Tx, threadID string, author Author
 		post.Mention = &binding.Mention
 	}
 	if binding != nil && binding.Kind != "user" {
-		participant, err := binding.participantForWork(ctx, tx, threadID)
+		threadAgent, err := binding.threadAgentForWork(ctx, tx, threadID)
 		if err != nil {
 			return post, err
 		}
-		session, err := one[Session](ctx, tx, "select body from session where id=?", participant.SessionID)
+		session, err := one[Session](ctx, tx, "select body from session where id=?", threadAgent.SessionID)
 		if err != nil {
 			return post, err
 		}
-		work := Work{ID: id("work"), ThreadID: threadID, PostID: post.ID, InitiatorID: initiatorID, ParticipantID: participant.ID, ParticipantName: participant.Name, SessionID: participant.SessionID, NodeID: session.NodeID, State: "queued", CreatedAt: now()}
+		work := Work{ID: id("work"), ThreadID: threadID, PostID: post.ID, InitiatorID: initiatorID, ThreadAgentID: threadAgent.ID, ThreadAgentName: threadAgent.Name, SessionID: threadAgent.SessionID, NodeID: session.NodeID, State: "queued", CreatedAt: now()}
 		if err := tx.QueryRowContext(ctx, "select coalesce(max(sequence),0)+1 from work where thread_id=?", threadID).Scan(&work.Sequence); err != nil {
 			return post, err
 		}
@@ -186,7 +186,7 @@ func publishPost(ctx context.Context, tx *sql.Tx, threadID string, author Author
 	}
 	if post.Work != nil {
 		work := post.Work
-		if err := save(ctx, tx, "insert into work(id,thread_id,post_id,participant_id,session_id,node_id,sequence,state,body) values(?,?,?,?,?,?,?,?,?)", work, work.ID, threadID, post.ID, work.ParticipantID, work.SessionID, work.NodeID, work.Sequence, work.State); err != nil {
+		if err := save(ctx, tx, "insert into work(id,thread_id,post_id,thread_agent_id,session_id,node_id,sequence,state,body) values(?,?,?,?,?,?,?,?,?)", work, work.ID, threadID, post.ID, work.ThreadAgentID, work.SessionID, work.NodeID, work.Sequence, work.State); err != nil {
 			return post, err
 		}
 		if err := ensureWorkspace(ctx, tx, threadID, work.NodeID); err != nil {
@@ -251,7 +251,7 @@ func threadDetail(ctx context.Context, q queryer, threadID, userID string) (Thre
 			posts[index].Work = &work
 		}
 	}
-	participants, err := many[Participant](ctx, q, "select body from participant where thread_id=? order by rowid", threadID)
+	threadAgents, err := many[ThreadAgent](ctx, q, "select body from thread_agent where thread_id=? order by rowid", threadID)
 	if err != nil {
 		return detail, err
 	}
@@ -261,7 +261,7 @@ func threadDetail(ctx context.Context, q queryer, threadID, userID string) (Thre
 	if err != nil {
 		return detail, err
 	}
-	return ThreadDetail{Thread: thread, Project: project, Posts: posts, Participants: participants, Workspaces: workspaces}, nil
+	return ThreadDetail{Thread: thread, Project: project, Posts: posts, ThreadAgents: threadAgents, Workspaces: workspaces}, nil
 }
 
 func (s *Service) Threads(ctx context.Context) ([]ThreadSummary, error) {

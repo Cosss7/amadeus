@@ -67,11 +67,11 @@ test('同一注册配置跨两个项目执行，同项目再次邀请仍共享�
   const otherDetail = await env.detail(other.thread.id);
   assert.equal(firstDetail.workspaces[0]!.baseRevision, env.head);
   assert.equal(otherDetail.workspaces[0]!.baseRevision, otherHead);
-  assert.equal(firstDetail.participants.length, 2);
-  assert.equal(otherDetail.participants.length, 1);
-  assert.ok(firstDetail.participants.every((participant) => participant.name.startsWith('shared-')));
-  assert.ok(otherDetail.participants.every((participant) => participant.name.startsWith('shared-')));
-  assert.notEqual(firstDetail.participants[0]!.name, firstDetail.participants[1]!.name);
+  assert.equal(firstDetail.threadAgents.length, 2);
+  assert.equal(otherDetail.threadAgents.length, 1);
+  assert.ok(firstDetail.threadAgents.every((threadAgent) => threadAgent.name.startsWith('shared-')));
+  assert.ok(otherDetail.threadAgents.every((threadAgent) => threadAgent.name.startsWith('shared-')));
+  assert.notEqual(firstDetail.threadAgents[0]!.name, firstDetail.threadAgents[1]!.name);
 
   const attempts = [firstRun, otherRun, invitedRun];
   assert.equal(new Set(attempts.map((run) => run.dispatch.execution.sessionId)).size, 3);
@@ -89,12 +89,12 @@ test('同一注册配置跨两个项目执行，同项目再次邀请仍共享�
     assert.equal(run.dispatch.workspace.id, detail.workspaces[0]!.id);
     assert.equal(snapshot(run).project.id, projectId);
     assert.ok(run.result?.handle?.nativeId);
-    const participant = detail.participants.find((item) => item.id === run.dispatch.execution.agentId)!;
-    assert.equal(participant.registeredAgentId, registered.id);
-    assert.equal(participant.sessionId, run.dispatch.execution.sessionId);
+    const threadAgent = detail.threadAgents.find((item) => item.id === run.dispatch.execution.agentId)!;
+    assert.equal(threadAgent.registeredAgentId, registered.id);
+    assert.equal(threadAgent.sessionId, run.dispatch.execution.sessionId);
     const reply = detail.posts.find((post) => post.id === run.finalPostId)!;
-    assert.equal(reply.author.id, participant.id);
-    assert.equal(reply.author.name, participant.name);
+    assert.equal(reply.author.id, threadAgent.id);
+    assert.equal(reply.author.name, threadAgent.name);
     assert.equal(reply.body, run.result?.output);
   }
   assert.equal(env.commands().length, 3);

@@ -84,8 +84,8 @@ export interface Work {
   postId: string;
   threadId: string;
   sequence: number;
-  participantId: string;
-  participantName: string;
+  threadAgentId: string;
+  threadAgentName: string;
   sessionId: string;
   state: string;
   failure?: { code: string; message: string };
@@ -122,18 +122,18 @@ export interface Post {
   work?: Work;
 }
 export interface Mention {
-  kind: 'registered_agent' | 'participant';
+  kind: 'registered_agent' | 'thread_agent';
   id: string;
 }
 export const registeredMention = ({ id }: { id: string }): Mention => ({ kind: 'registered_agent', id });
-export const participantMention = ({ participantId }: Pick<Work, 'participantId'>): Mention => ({
-  kind: 'participant',
-  id: participantId,
+export const threadAgentMention = ({ threadAgentId }: Pick<Work, 'threadAgentId'>): Mention => ({
+  kind: 'thread_agent',
+  id: threadAgentId,
 });
 export interface Detail {
   thread: { id: string; title: string; projectId: string };
   posts: Post[];
-  participants: Array<{ id: string; name: string; sessionId: string; registeredAgentId: string }>;
+  threadAgents: Array<{ id: string; name: string; sessionId: string; registeredAgentId: string }>;
   workspaces: Array<{
     id: string;
     threadId: string;
@@ -147,7 +147,7 @@ export interface InputSnapshot {
   project: { id: string; name: string; remoteRepository?: string };
   workingDirectory: string;
   thread: { id: string };
-  participant: { id: string; sessionId: string; name: string };
+  threadAgent: { id: string; sessionId: string; name: string };
   triggerPost: Post;
   posts: Post[];
   tools?: { post: { instructions: string } };

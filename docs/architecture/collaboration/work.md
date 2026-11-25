@@ -1,10 +1,10 @@
 # 工作与执行尝试
 
-Work 是 Thread 中由一条 Post 交办的一项工作。协作服务保存它的发起人、承接工作的 Participant、逻辑 Session 和在 Thread 内的次序。[工作登记](../../../services/amadeusd/internal/app/project/thread.go)
+Work 是 Thread 中由一条 Post 交办的一项工作。协作服务保存它的发起人、承接工作的 ThreadAgent、逻辑 Session 和在 Thread 内的次序。[工作登记](../../../services/amadeusd/internal/app/project/thread.go)
 
 ## 工作与尝试
 
-每次执行尝试用独立的 Run 表示。尚未开始的 Work 可以没有 Run，一项 Work 也可以先后有多个 Run。各次尝试分别固定本轮输入并保存结果。例如，修正最终回复会产生新的 Run，工作仍归属原发言和原 Participant。[Run 的建立与输入](../../../services/amadeusd/internal/app/project/execution.go) · [回复发布与修正](../../../services/amadeusd/internal/app/project/publication.go)
+每次执行尝试用独立的 Run 表示。尚未开始的 Work 可以没有 Run，一项 Work 也可以先后有多个 Run。各次尝试分别固定本轮输入并保存结果。例如，修正最终回复会产生新的 Run，工作仍归属原发言和原 ThreadAgent。[Run 的建立与输入](../../../services/amadeusd/internal/app/project/execution.go) · [回复发布与修正](../../../services/amadeusd/internal/app/project/publication.go)
 
 ## 结果与占用
 

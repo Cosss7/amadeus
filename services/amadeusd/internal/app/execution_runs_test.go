@@ -40,10 +40,10 @@ func TestExecutionConnectionPublishesOnceAndAdvancesFIFOAfterStop(t *testing.T) 
 	registration := p.Register{NodeID: LocalNodeID, Name: "Local", Version: "test", MaxConcurrent: 1, Engines: []p.EngineRegistration{{ID: "fake", Available: true, Capabilities: p.Capabilities{Resume: true, Interrupt: p.InterruptTurn}}}}
 	wire := connectExecution(t, ctx, api, db, registration)
 	dispatch, ok := wire.read().(*p.Dispatch)
-	if !ok || dispatch.Execution.AgentID != thread.Participants[0].ID || dispatch.Execution.SessionID != thread.Participants[0].SessionID || dispatch.Config.Model != configuration.Model || dispatch.Workspace == nil || dispatch.Workspace.ID != thread.Workspaces[0].ID || !strings.Contains(dispatch.Input, "排队期间补充背景") {
+	if !ok || dispatch.Execution.AgentID != thread.ThreadAgents[0].ID || dispatch.Execution.SessionID != thread.ThreadAgents[0].SessionID || dispatch.Config.Model != configuration.Model || dispatch.Workspace == nil || dispatch.Workspace.ID != thread.Workspaces[0].ID || !strings.Contains(dispatch.Input, "排队期间补充背景") {
 		t.Fatal("incorrect dispatch", dispatch)
 	}
-	if _, err := store.CreatePost(ctx, thread.Thread.ID, project.CreatePostInput{ClientID: "next", Body: "第二项", Mention: participantTarget(thread.Participants[0].ID)}); err != nil {
+	if _, err := store.CreatePost(ctx, thread.Thread.ID, project.CreatePostInput{ClientID: "next", Body: "第二项", Mention: threadAgentTarget(thread.ThreadAgents[0].ID)}); err != nil {
 		t.Fatal(err)
 	}
 	result := p.Result{Execution: dispatch.Execution, CommandID: dispatch.CommandID, InstanceID: "instance", Seq: 3, OccurredAt: time.Now().UTC(), State: p.Completed, Output: "分析结果", Handle: &p.SessionHandle{EngineID: "fake", SessionID: dispatch.Execution.SessionID, NativeID: "native"}}
@@ -74,7 +74,7 @@ func TestExecutionConnectionPublishesOnceAndAdvancesFIFOAfterStop(t *testing.T) 
 	wire.publishResult("next-result", secondResult)
 	wire.publishResult("late-original-result", result)
 	call(t, server, "GET", "/api/threads/"+thread.Thread.ID, "", 200, &detail)
-	if len(detail.Posts) != 5 || len(detail.Participants) != 1 || detail.Posts[0].Work.State != "completed" || detail.Posts[2].Work.State != "completed" || detail.Posts[3].Body != detail.Posts[4].Body || detail.Posts[3].ID == detail.Posts[4].ID || detail.Posts[4].Author.ID != next.Execution.AgentID {
+	if len(detail.Posts) != 5 || len(detail.ThreadAgents) != 1 || detail.Posts[0].Work.State != "completed" || detail.Posts[2].Work.State != "completed" || detail.Posts[3].Body != detail.Posts[4].Body || detail.Posts[3].ID == detail.Posts[4].ID || detail.Posts[4].Author.ID != next.Execution.AgentID {
 		encoded, _ := json.Marshal(detail)
 		t.Fatal("result replay or equal text changed publication identity", string(encoded))
 	}

@@ -103,7 +103,7 @@ export async function collaborationRegression(browser) {
   let detail = await wait(async () => {
     const current = await read(thread);
     return current.posts.length === 2 && done(current) ? current : undefined;
-  }, 'first invited participant replies');
+  }, 'first invited thread agent replies');
   await rendered(detail);
   assert.equal(detail.posts[0].body, initialBody);
   assert.equal(detail.posts[0].mention.id, agents.helper.id);
@@ -116,12 +116,12 @@ export async function collaborationRegression(browser) {
   assert.ok(await evaluate(`Boolean(document.querySelector('.post-heading time').dateTime)`));
   assert.equal(await evaluate(`document.querySelectorAll('.post-body ul li').length`), 2);
   assert.ok(await evaluate(`document.querySelector('.post-body pre code').textContent.includes('@waiting')`));
-  const original = detail.participants[0];
+  const original = detail.threadAgents[0];
   const originalRun = runs(thread.id).find((run) => run.workId === detail.posts[0].work.id);
   assert.equal(detail.posts[1].author.name, original.name);
   const sameName = await request('/api/agents', { name: original.name, engineId: 'fake' });
   detail = await chooseAndFinish(thread, { kind: 'registered_agent', id: sameName.id }, '请选择同名注册以创建新会话。');
-  const invited = detail.participants.find((participant) => participant.id !== original.id);
+  const invited = detail.threadAgents.find((threadAgent) => threadAgent.id !== original.id);
   assert.ok(invited);
   assert.notEqual(invited.sessionId, original.sessionId);
   assert.notEqual(invited.name, original.name);
@@ -131,7 +131,7 @@ export async function collaborationRegression(browser) {
   await evaluate(`document.querySelector(${JSON.stringify(mentionButton)}).click()`);
   assert.deepEqual(
     await evaluate(`[...document.querySelectorAll('.mention-options [role="group"]')].map(group => group.ariaLabel)`),
-    ['继续已有参与者', '邀请注册 Agent'],
+    ['本 Thread 的 Agent', '邀请注册 Agent'],
   );
   assert.equal(
     await evaluate(
@@ -140,13 +140,13 @@ export async function collaborationRegression(browser) {
     2,
   );
   await evaluate(`document.querySelector(${JSON.stringify(mentionButton)}).click()`);
-  detail = await chooseAndFinish(thread, { kind: 'participant', id: original.id }, '继续最初绑定的工作会话。');
+  detail = await chooseAndFinish(thread, { kind: 'thread_agent', id: original.id }, '继续最初绑定的工作会话。');
   const resumed = detail.posts.at(-2);
   const resumedRun = runs(thread.id).find((run) => run.workId === resumed.work.id);
   assert.equal(resumed.work.sessionId, original.sessionId);
   assert.equal(resumedRun.result.handle.nativeId, originalRun.result.handle.nativeId);
   assert.equal(detail.posts.at(-1).author.name, original.name);
-  assert.equal(detail.participants.length, 2);
+  assert.equal(detail.threadAgents.length, 2);
   const comparison = (
     await request('/api/threads', {
       clientId: randomUUID(),
@@ -167,7 +167,7 @@ export async function collaborationRegression(browser) {
     return current.posts.length === previousCount + 1 ? current : undefined;
   }, 'ordinary Post without a Work');
   assert.equal(detail.posts.at(-1).work, undefined);
-  assert.equal(detail.participants.length, 2);
+  assert.equal(detail.threadAgents.length, 2);
   await rendered(detail);
   await layout('collaboration-posts');
   await route('#threads');
@@ -184,7 +184,7 @@ export async function collaborationRegression(browser) {
   await layout('collaboration-list');
   record('create-invite-resume-and-formal-post-list', {
     threadId: thread.id,
-    participants: 2,
+    threadAgents: 2,
     sameNativeOnResume: true,
     independentNativeOnInvite: true,
   });
@@ -249,7 +249,7 @@ export async function collaborationRegression(browser) {
   assert.match(await evaluate(`document.querySelector('.selected-mention').textContent`), /@helper/);
   const afterReply = await read(comparison);
   assert.deepEqual(afterReply.posts, beforeReply.posts);
-  assert.deepEqual(afterReply.participants, beforeReply.participants);
+  assert.deepEqual(afterReply.threadAgents, beforeReply.threadAgents);
   await open(thread);
   assert.equal(await value('#post-body'), draftA);
   await open(comparison);
@@ -328,7 +328,7 @@ export async function collaborationRegression(browser) {
   );
   assert.equal(settled.posts.find((item) => item.id === cancelled.id).work.state, 'cancelled');
   assert.equal(
-    settled.posts.filter((item) => item.author.id === current.work.participantId).length,
+    settled.posts.filter((item) => item.author.id === current.work.threadAgentId).length,
     0,
     'stop does not fabricate a final reply',
   );
@@ -341,7 +341,7 @@ export async function collaborationRegression(browser) {
   const failedWork = settled.posts.find((item) => item.id === failed.id).work;
   await wait(() => articleContains(failed, '工作失败'), 'failed Work feedback retained');
   assert.ok(await articleContains(failed, failedWork.failure.message));
-  assert.equal(settled.posts.filter((item) => item.author.id === failed.work.participantId).length, 0);
+  assert.equal(settled.posts.filter((item) => item.author.id === failed.work.threadAgentId).length, 0);
   assert.equal(await value('#post-body'), workDraft);
   await layout('stopped-completed-and-failed');
   record('waiting-reasons-success-failure-cancel-and-stop', {
@@ -362,7 +362,7 @@ export async function collaborationRegression(browser) {
   await rendered(beforeRestart);
   assert.deepEqual(await read(thread), beforeRestart);
 
-  await choose({ kind: 'participant', id: original.id }, '继续重启前的工作。');
+  await choose({ kind: 'thread_agent', id: original.id }, '继续重启前的工作。');
   const afterRestart = await wait(async () => {
     const value = await read(thread);
     return value.posts.length === beforeRestart.posts.length + 1 && value.posts.at(-1).work?.state === 'failed'
@@ -373,7 +373,7 @@ export async function collaborationRegression(browser) {
   const restartRun = runs(thread.id).find((run) => run.workId === attempt.id);
   assert.equal(attempt.sessionId, original.sessionId);
   assert.equal(restartRun.dispatch.resume.nativeId, originalRun.result.handle.nativeId);
-  assert.deepEqual(afterRestart.participants, beforeRestart.participants);
+  assert.deepEqual(afterRestart.threadAgents, beforeRestart.threadAgents);
   assert.deepEqual(afterRestart.workspaces, [workspace]);
   await wait(() => articleContains(afterRestart.posts.at(-1), '工作失败'), 'unavailable session is visible');
 

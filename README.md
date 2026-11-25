@@ -1,6 +1,6 @@
 # Amadeus
 
-以 Thread 为核心的人机协作平台。在本机选择一个项目目录，围绕同一条 Thread 发帖并邀请 Agent 工作。每次邀请会建立一个 Thread 中的 Agent（Participant），之后可提及它在这条 Thread 中的名字来接续会话。项目和 Thread 记录保存在本机。[产品愿景](docs/vision.md) · [架构入口](docs/architecture/README.md)
+以 Thread 为核心的人机协作平台。在本机选择一个项目目录，围绕同一条 Thread 发帖并邀请 Agent 工作。每次邀请会建立一个 Thread 中的 Agent（ThreadAgent），之后可提及它在这条 Thread 中的名字来接续会话。项目和 Thread 记录保存在本机。[产品愿景](docs/vision.md) · [架构入口](docs/architecture/README.md)
 
 ## 本地运行
 

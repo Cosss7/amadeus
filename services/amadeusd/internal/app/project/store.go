@@ -43,14 +43,14 @@ create index if not exists pending_question_thread on pending_question(thread_id
 create table if not exists session (
  id text primary key,thread_id text not null references thread(id),
  registered_agent_id text not null references registered_agent(id),body text not null);
-create table if not exists participant (
+create table if not exists thread_agent (
  id text primary key,thread_id text not null references thread(id),
  registered_agent_id text not null references registered_agent(id),
  name text not null,session_id text not null unique references session(id),body text not null,
  unique(thread_id,name));
 create table if not exists work (
  id text primary key,thread_id text not null references thread(id),
- post_id text not null unique references post(id),participant_id text not null references participant(id),
+ post_id text not null unique references post(id),thread_agent_id text not null references thread_agent(id),
  session_id text not null references session(id),node_id text not null references node_identity(id),
  sequence integer not null,state text not null,stop_id text not null default '',body text not null,
  unique(thread_id,sequence));
@@ -85,6 +85,14 @@ type Service struct {
 }
 
 func InitSchema(tx *sql.Tx) error {
+	var previousThreadAgentSchema bool
+	if err := tx.QueryRow(`select exists(select 1 from sqlite_master where type='table' and name='participant')
+ or exists(select 1 from pragma_table_info('work') where name='participant_id')`).Scan(&previousThreadAgentSchema); err != nil {
+		return err
+	}
+	if previousThreadAgentSchema {
+		return errors.New("thread agents use an earlier development schema; use a new database path")
+	}
 	if _, err := tx.Exec(schema); err != nil {
 		return err
 	}

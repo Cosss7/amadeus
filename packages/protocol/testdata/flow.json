@@ -22,7 +22,7 @@
       "execution": {
         "projectId": "project-1",
         "runId": "run-anna-1",
-        "agentId": "participant-anna",
+        "agentId": "thread_agent-anna",
         "nodeId": "node-1",
         "sessionId": "session-anna",
         "activityId": "activity-anna-1"
@@ -44,7 +44,7 @@
       "execution": {
         "projectId": "project-1",
         "runId": "run-anna-1",
-        "agentId": "participant-anna",
+        "agentId": "thread_agent-anna",
         "nodeId": "node-1",
         "sessionId": "session-anna",
         "activityId": "activity-anna-1"
@@ -62,14 +62,14 @@
       "execution": {
         "projectId": "project-1",
         "runId": "run-bruce-1",
-        "agentId": "participant-bruce",
+        "agentId": "thread_agent-bruce",
         "nodeId": "node-1",
         "sessionId": "session-bruce",
         "activityId": "activity-bruce-1"
       },
       "config": { "engineId": "fake", "cwd": "/work/amadeus" },
       "workspace": { "id": "thread-1" },
-      "input": "阅读这条 Thread 的 Post，在同一工作区检查前一位参与者的修改。"
+      "input": "阅读这条 Thread 的 Post，在同一工作区检查上一位 Agent 留下的修改。"
     }
   },
   {
@@ -84,7 +84,7 @@
       "execution": {
         "projectId": "project-1",
         "runId": "run-bruce-1",
-        "agentId": "participant-bruce",
+        "agentId": "thread_agent-bruce",
         "nodeId": "node-1",
         "sessionId": "session-bruce",
         "activityId": "activity-bruce-1"

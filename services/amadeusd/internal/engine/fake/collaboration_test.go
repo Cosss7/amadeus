@@ -84,7 +84,7 @@ func TestFinalReplyHandoffReturnsToOriginalNativeSessionWithoutLooping(t *testin
 	input.Text = `{"triggerPost":{"author":{"kind":"agent","name":"runner-anna"}}}`
 	second := completeScriptedRound(t, helper, input)
 	if !strings.HasPrefix(second.Output, "@runner-anna ") || strings.Count(second.Output, "@") != 1 || second.Handle.NativeID == first.Handle.NativeID {
-		t.Fatal("helper failed to address the source participant or reused its history", second)
+		t.Fatal("helper failed to address the source ThreadAgent or reused its history", second)
 	}
 	source, err = driver.Resume(ctx, *first.Handle, sourceConfiguration)
 	if err != nil {
@@ -112,7 +112,7 @@ func TestHandoffAuthorDoesNotAddressUserOrGuessMalformedBackground(t *testing.T)
 		input.Text = body
 		result := completeScriptedRound(t, session, input)
 		if strings.Contains(result.Output, "@") {
-			t.Fatal("helper invented a participant from a non-Agent author", result)
+			t.Fatal("helper invented a ThreadAgent from a non-Agent author", result)
 		}
 	}
 }

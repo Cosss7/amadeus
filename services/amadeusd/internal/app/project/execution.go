@@ -98,11 +98,11 @@ func (s *Service) ClaimNextRun(ctx context.Context, registration p.Register) (*R
 			if err != nil {
 				return err
 			}
-			participant, err := one[Participant](ctx, tx, "select body from participant where id=?", work.ParticipantID)
+			threadAgent, err := one[ThreadAgent](ctx, tx, "select body from thread_agent where id=?", work.ThreadAgentID)
 			if err != nil {
 				return err
 			}
-			agent, err := one[RegisteredAgent](ctx, tx, "select body from registered_agent where id=?", participant.RegisteredAgentID)
+			agent, err := one[RegisteredAgent](ctx, tx, "select body from registered_agent where id=?", threadAgent.RegisteredAgentID)
 			if err != nil {
 				return err
 			}
@@ -120,7 +120,7 @@ func (s *Service) ClaimNextRun(ctx context.Context, registration p.Register) (*R
 				return err
 			}
 			if session.MayExist && session.Handle == nil {
-				work.State, work.Failure = "failed", &p.Failure{Code: "session_unavailable", Message: "原工作会话没有可恢复句柄，请通过注册名邀请新参与者"}
+				work.State, work.Failure = "failed", &p.Failure{Code: "session_unavailable", Message: "原工作会话没有可恢复句柄，请通过注册名邀请新的 Thread Agent"}
 				if work.PendingFeedbackFor != "" {
 					if err := failCorrection(ctx, tx, &work); err != nil {
 						return err
@@ -162,19 +162,19 @@ func (s *Service) ClaimNextRun(ctx context.Context, registration p.Register) (*R
 				Project          Project                      `json:"project"`
 				WorkingDirectory string                       `json:"workingDirectory"`
 				Thread           Thread                       `json:"thread"`
-				Participant      Participant                  `json:"participant"`
+				ThreadAgent      ThreadAgent                  `json:"threadAgent"`
 				Trigger          Post                         `json:"triggerPost"`
 				Posts            []Post                       `json:"posts"`
 				PublicationError *feedbackInput               `json:"publicationError,omitempty"`
 				Tools            map[string]map[string]string `json:"tools"`
 				MentionTargets   []Mention                    `json:"mentionTargets"`
-			}{project, workspace.Cwd, thread, participant, trigger, posts, publicationError,
+			}{project, workspace.Cwd, thread, threadAgent, trigger, posts, publicationError,
 				map[string]map[string]string{"post": {"instructions": agentPostInstructions}}, targets})
 			if err != nil {
 				return err
 			}
 			run := Run{ID: id("run"), WorkID: work.ID, ThreadID: work.ThreadID, RegisteredAgentID: agent.ID, MentionTargets: targets, BackgroundFrom: session.LastPostSequence + 1, BackgroundThrough: through, State: "prepared", NodeHeld: true, ThreadHeld: true, CreatedAt: now(), FeedbackFor: work.PendingFeedbackFor, SessionMayExistBefore: session.MayExist}
-			run.Dispatch = p.Dispatch{CommandID: id("command"), Execution: p.Execution{ProjectID: project.ID, RunID: run.ID, AgentID: participant.ID, NodeID: registration.NodeID, SessionID: session.ID, ActivityID: id("activity")}, Config: p.SessionConfig{EngineID: agent.EngineID, Cwd: workspace.Repository, Model: agent.Model, Options: agent.Options}, Input: string(input), Resume: session.Handle, Workspace: &p.WorkspaceRequest{ID: workspace.ID}}
+			run.Dispatch = p.Dispatch{CommandID: id("command"), Execution: p.Execution{ProjectID: project.ID, RunID: run.ID, AgentID: threadAgent.ID, NodeID: registration.NodeID, SessionID: session.ID, ActivityID: id("activity")}, Config: p.SessionConfig{EngineID: agent.EngineID, Cwd: workspace.Repository, Model: agent.Model, Options: agent.Options}, Input: string(input), Resume: session.Handle, Workspace: &p.WorkspaceRequest{ID: workspace.ID}}
 			if err := run.Dispatch.Validate(); err != nil {
 				return err
 			}
@@ -294,7 +294,7 @@ func bindHandle(session *Session, run Run, handle *p.SessionHandle) error {
 		return problem("conflict", "原生会话与执行关联不匹配")
 	}
 	if session.Handle != nil && !reflect.DeepEqual(session.Handle, handle) {
-		return problem("conflict", "参与者不能切换原生会话或历史位置")
+		return problem("conflict", "Thread Agent 不能切换原生会话或历史位置")
 	}
 	session.Handle = handle
 	session.NodeID, session.WorkspaceID = run.Dispatch.Execution.NodeID, run.Dispatch.Workspace.ID

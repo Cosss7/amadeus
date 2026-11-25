@@ -13,7 +13,7 @@ interface Agent {
   model?: string;
   options?: Record<string, unknown>;
 }
-interface Participant {
+interface ThreadAgent {
   id: string;
   threadId: string;
   registeredAgentId: string;
@@ -25,8 +25,8 @@ interface Work {
   id: string;
   threadId: string;
   postId: string;
-  participantId: string;
-  participantName: string;
+  threadAgentId: string;
+  threadAgentName: string;
   sessionId: string;
   sequence: number;
   state: 'queued';
@@ -38,13 +38,13 @@ interface Post {
   sequence: number;
   author: { kind: string; id: string; name: string };
   body: string;
-  mention?: { kind: 'registered_agent' | 'participant'; id: string; name: string };
+  mention?: { kind: 'registered_agent' | 'thread_agent'; id: string; name: string };
   work?: Work;
 }
 interface Detail {
   thread: { id: string; projectId: string; title: string };
   posts: Post[];
-  participants: Participant[];
+  threadAgents: ThreadAgent[];
 }
 
 async function setup({ base }: { base: string }, directory: string) {
@@ -61,7 +61,7 @@ async function setup({ base }: { base: string }, directory: string) {
     options: { maxTokens: 8192 },
   });
   const project = await json<{ id: string }>(base, '/api/projects', {
-    name: '多参与者项目',
+    name: '多 Agent 协作项目',
     path: directory,
   });
   return { primary, helper, project };
@@ -75,21 +75,21 @@ function queuedWork(post: Post): Work {
   return post.work;
 }
 
-function participantFor(detail: Detail, post: Post): Participant {
+function threadAgentFor(detail: Detail, post: Post): ThreadAgent {
   const work = queuedWork(post);
-  const participant = detail.participants.find((item) => item.id === work.participantId);
-  assert.ok(participant);
-  assert.equal(participant.threadId, post.threadId);
-  assert.equal(participant.sessionId, work.sessionId);
-  assert.equal(participant.name, work.participantName);
-  return participant;
+  const threadAgent = detail.threadAgents.find((item) => item.id === work.threadAgentId);
+  assert.ok(threadAgent);
+  assert.equal(threadAgent.threadId, post.threadId);
+  assert.equal(threadAgent.sessionId, work.sessionId);
+  assert.equal(threadAgent.name, work.threadAgentName);
+  return threadAgent;
 }
 
 function recordCounts(directory: string): Record<string, number> {
   const database = new DatabaseSync(path.join(directory, 'projects.db'), { readOnly: true });
   try {
     return Object.fromEntries(
-      ['thread', 'post', 'participant', 'session', 'work', 'registered_agent'].map((table) => [
+      ['thread', 'post', 'thread_agent', 'session', 'work', 'registered_agent'].map((table) => [
         table,
         Number(database.prepare(`select count(*) as count from "${table}"`).get()!.count),
       ]),
@@ -99,7 +99,7 @@ function recordCounts(directory: string): Record<string, number> {
   }
 }
 
-test('注册名邀请独立参与者，临时名接续原会话，工作顺序不受普通 Post 影响', async (t) => {
+test('按注册名邀请 Agent 加入 Thread，按临时名接续原会话，工作顺序不受普通 Post 影响', async (t) => {
   const env = fixture(t, 'mention-invitations');
   const control = await env.startApp(await freePort());
   const { primary, helper, project } = await setup(control, env.directory);
@@ -111,9 +111,9 @@ test('注册名邀请独立参与者，临时名接续原会话，工作顺序�
     body: '完成第一项工作。',
     mention: registeredMention(primary),
   });
-  assert.equal(first.participants.length, 1);
+  assert.equal(first.threadAgents.length, 1);
   const firstPost = first.posts[0]!;
-  const anna = participantFor(first, firstPost);
+  const anna = threadAgentFor(first, firstPost);
   assert.equal(anna.registeredAgentId, primary.id);
   assert.ok(anna.name.startsWith('dsh-'));
   assert.deepEqual(firstPost.mention, { kind: 'registered_agent', id: primary.id, name: 'dsh' });
@@ -129,7 +129,7 @@ test('注册名邀请独立参与者，临时名接续原会话，工作顺序�
   const continued = await json<Post>(control.base, endpoint, {
     clientId: randomUUID(),
     body: '沿用原会话继续。',
-    mention: { kind: 'participant', id: anna.id },
+    mention: { kind: 'thread_agent', id: anna.id },
   });
   const other = await json<Post>(control.base, endpoint, {
     clientId: randomUUID(),
@@ -143,20 +143,20 @@ test('注册名邀请独立参与者，临时名接续原会话，工作顺序�
   assert.equal(literal.mention, undefined);
   assert.equal(literal.work, undefined);
   const detail = await json<Detail>(control.base, `/api/threads/${first.thread.id}`);
-  assert.equal(detail.participants.length, 3);
-  const bruce = participantFor(detail, invited);
+  assert.equal(detail.threadAgents.length, 3);
+  const bruce = threadAgentFor(detail, invited);
   assert.equal(bruce.registeredAgentId, primary.id);
   assert.ok(bruce.name.startsWith('dsh-'));
   assert.notEqual(bruce.id, anna.id);
   assert.notEqual(bruce.name, anna.name);
   assert.notEqual(bruce.sessionId, anna.sessionId);
-  assert.deepEqual(participantFor(detail, continued), anna);
-  assert.deepEqual(continued.mention, { kind: 'participant', id: anna.id, name: anna.name });
-  const claire = participantFor(detail, other);
+  assert.deepEqual(threadAgentFor(detail, continued), anna);
+  assert.deepEqual(continued.mention, { kind: 'thread_agent', id: anna.id, name: anna.name });
+  const claire = threadAgentFor(detail, other);
   assert.equal(claire.registeredAgentId, helper.id);
   assert.ok(claire.name.startsWith('helper-'));
   assert.deepEqual(other.mention, { kind: 'registered_agent', id: helper.id, name: 'helper' });
-  assert.equal(new Set(detail.participants.map((participant) => participant.sessionId)).size, 3);
+  assert.equal(new Set(detail.threadAgents.map((threadAgent) => threadAgent.sessionId)).size, 3);
   assert.deepEqual(
     detail.posts.map((post) => post.sequence),
     [1, 2, 3, 4, 5, 6],
@@ -175,14 +175,14 @@ test('注册名邀请独立参与者，临时名接续原会话，工作顺序�
   assert.deepEqual(recordCounts(env.directory), {
     thread: 1,
     post: 6,
-    participant: 3,
+    thread_agent: 3,
     session: 3,
     work: 4,
     registered_agent: 2,
   });
 });
 
-test('拒绝无效目标和跨 Thread 参与者，区分同名注册与已有参与者', async (t) => {
+test('拒绝无效目标及其他 Thread 的 Agent，区分同名的注册 Agent 与本 Thread 的 Agent', async (t) => {
   const env = fixture(t, 'mention-rollback');
   const control = await env.startApp(await freePort());
   const { project, primary, helper } = await setup(control, env.directory);
@@ -193,13 +193,13 @@ test('拒绝无效目标和跨 Thread 参与者，区分同名注册与已有参
     body: '开始。',
     mention: registeredMention(primary),
   });
-  const foreign = participantFor(source, source.posts[0]!);
+  const foreign = threadAgentFor(source, source.posts[0]!);
   const baseline = recordCounts(env.directory);
   for (const [mention, status] of [
     [{ kind: 'registered_agent', id: 'missing' }, 403],
     [{ kind: 'registered_agent', id: '' }, 400],
     [{ kind: 'unknown', id: primary.id }, 400],
-    [{ kind: 'participant', id: foreign.id }, 400],
+    [{ kind: 'thread_agent', id: foreign.id }, 400],
   ] as const) {
     const result = await response(control.base, '/api/threads', {
       clientId: randomUUID(),
@@ -217,14 +217,14 @@ test('拒绝无效目标和跨 Thread 参与者，区分同名注册与已有参
     title: '目标 Thread',
     body: '普通背景。',
   });
-  assert.deepEqual(target.participants, []);
+  assert.deepEqual(target.threadAgents, []);
   const before = recordCounts(env.directory);
   const clientId = randomUUID();
   const endpoint = `/api/threads/${target.thread.id}/posts`;
   for (const [mention, status] of [
     [{ kind: 'registered_agent', id: 'missing' }, 403],
-    [{ kind: 'participant', id: foreign.id }, 403],
-    [{ kind: 'participant', id: '' }, 400],
+    [{ kind: 'thread_agent', id: foreign.id }, 403],
+    [{ kind: 'thread_agent', id: '' }, 400],
   ] as const) {
     const result = await response(control.base, endpoint, { clientId, body: '拒绝回复', mention });
     assert.equal(result.status, status, JSON.stringify(mention));
@@ -247,13 +247,13 @@ test('拒绝无效目标和跨 Thread 参与者，区分同名注册与已有参
     mention: registeredMention(helper),
   });
   const after = await json<Detail>(control.base, `/api/threads/${target.thread.id}`);
-  assert.equal(after.participants.length, 2);
+  assert.equal(after.threadAgents.length, 2);
   assert.equal(queuedWork(mixed).sequence, 2);
   assert.equal(mixed.mention?.name, 'helper');
   assert.deepEqual(recordCounts(env.directory), {
     thread: 2,
     post: 4,
-    participant: 3,
+    thread_agent: 3,
     session: 3,
     work: 3,
     registered_agent: 2,
@@ -270,7 +270,7 @@ test('拒绝无效目标和跨 Thread 参与者，区分同名注册与已有参
     json<Post>(control.base, sourceEndpoint, {
       clientId: randomUUID(),
       body: sameBody,
-      mention: { kind: 'participant', id: foreign.id },
+      mention: { kind: 'thread_agent', id: foreign.id },
     }),
   ]);
   assert.equal(newInvitation.mention?.name, continuation.mention?.name);
@@ -289,7 +289,7 @@ test('并发重放不重复邀请，重启后名字、会话及排队记录保�
     clientId: randomUUID(),
     projectId: project.id,
     title: '重放与接续',
-    body: '创建首个参与者。',
+    body: '邀请首个 Agent 加入 Thread。',
     mention: target,
   };
   const [first, repeated] = await Promise.all([
@@ -297,7 +297,7 @@ test('并发重放不重复邀请，重启后名字、会话及排队记录保�
     json<Detail>(control.base, '/api/threads', create),
   ]);
   assert.deepEqual(first, repeated);
-  const anna = participantFor(first, first.posts[0]!);
+  const anna = threadAgentFor(first, first.posts[0]!);
   const endpoint = `/api/threads/${first.thread.id}/posts`;
   const invitation = { clientId: randomUUID(), body: '再邀请一位。', mention: target };
   const [invited, replayed] = await Promise.all([
@@ -306,9 +306,9 @@ test('并发重放不重复邀请，重启后名字、会话及排队记录保�
   ]);
   assert.deepEqual(invited, replayed);
   const separate = await json<Post>(control.base, endpoint, { ...invitation, clientId: randomUUID() });
-  assert.notEqual(queuedWork(separate).participantId, queuedWork(invited).participantId);
+  assert.notEqual(queuedWork(separate).threadAgentId, queuedWork(invited).threadAgentId);
   assert.notEqual(queuedWork(separate).sessionId, queuedWork(invited).sessionId);
-  const continuation = { clientId: randomUUID(), body: '继续处理。', mention: { kind: 'participant', id: anna.id } };
+  const continuation = { clientId: randomUUID(), body: '继续处理。', mention: { kind: 'thread_agent', id: anna.id } };
   const [continued, repeatedContinuation] = await Promise.all([
     json<Post>(control.base, endpoint, continuation),
     json<Post>(control.base, endpoint, continuation),
@@ -320,7 +320,7 @@ test('并发重放不重复邀请，重启后名字、会话及排队记录保�
     json<Post>(control.base, endpoint, { clientId: randomUUID(), body: '并发发布乙。', mention: target }),
   ]);
   const before = await json<Detail>(control.base, `/api/threads/${first.thread.id}`);
-  assert.equal(before.participants.length, 5);
+  assert.equal(before.threadAgents.length, 5);
   assert.deepEqual(
     before.posts.map((post) => queuedWork(post).sequence),
     [1, 2, 3, 4, 5, 6],
@@ -344,16 +344,16 @@ test('并发重放不重复邀请，重启后名字、会话及排队记录保�
   const replayedAfterRestart = await json<Post>(restored.base, endpoint, invitation);
   assert.deepEqual(replayedAfterRestart, invited);
   assert.deepEqual(recordCounts(env.directory), counts);
-  const bruce = participantFor(before, invited);
+  const bruce = threadAgentFor(before, invited);
   const resumed = await json<Post>(restored.base, endpoint, {
     clientId: randomUUID(),
     body: '重启后继续。',
-    mention: { kind: 'participant', id: bruce.id },
+    mention: { kind: 'thread_agent', id: bruce.id },
   });
   assert.equal(queuedWork(resumed).sessionId, bruce.sessionId);
   assert.equal(queuedWork(resumed).sequence, 7);
   const after = await json<Detail>(restored.base, `/api/threads/${first.thread.id}`);
-  assert.deepEqual(after.participants, before.participants);
+  assert.deepEqual(after.threadAgents, before.threadAgents);
   assert.equal(after.posts.length, 7);
   assert.deepEqual(await json(restored.base, '/api/agents'), registered);
 });

@@ -42,7 +42,7 @@ async function collaboration(h) {
     `require("node:fs").writeFileSync("shared-marker.txt", ${JSON.stringify(marker)})`,
   );
   const created = await h.create(
-    '真实 dsh 多参与者与原生恢复',
+    '真实 dsh 多 Agent 协作与原生恢复',
     `记住你自己的校验串 ${nonceA}，以后我会问你。不要在任何回复、Post、文件或工具参数中公开校验串。${toolInstructions(h, writeMarker)}\n创建文件后最终只回复 ACK_A，不要使用提及或发帖工具。`,
     { kind: 'registered_agent', id: worker.id },
   );
@@ -50,7 +50,7 @@ async function collaboration(h) {
   assert.equal(first.result.output.trim(), 'ACK_A');
   const secondPost = await h.post(
     created.thread.id,
-    `你是新邀请的独立参与者。记住你自己的校验串 ${nonceB}，以后我会问你。本轮不要调用工具或读写文件，不要披露校验串；最终只回复 ACK_B，不要使用提及。`,
+    `你是刚受邀加入本 Thread 的 Agent。记住你自己的校验串 ${nonceB}，以后我会问你。本轮不要调用工具或读写文件，不要披露校验串；最终只回复 ACK_B，不要使用提及。`,
     { kind: 'registered_agent', id: worker.id },
   );
   const second = await h.complete(secondPost.work);
@@ -85,18 +85,18 @@ async function collaboration(h) {
   await h.restart();
   assert.notEqual(h.app.child.pid, pid);
   const after = await h.detail(created.thread.id);
-  assert.deepEqual(after.participants, before.participants);
+  assert.deepEqual(after.threadAgents, before.threadAgents);
   assert.equal(after.workspaces[0].cwd, before.workspaces[0].cwd);
   const resumed = [];
   for (const [original, nonce] of [
     [first, nonceA],
     [second, nonceB],
   ]) {
-    const participant = after.participants.find((item) => item.id === original.dispatch.execution.agentId);
+    const threadAgent = after.threadAgents.find((item) => item.id === original.dispatch.execution.agentId);
     const post = await h.post(
       created.thread.id,
       `请仅根据原生会话历史回忆你自己最初的校验串。不要调用工具，不要读取文件；最终只回复原串，不要使用提及。`,
-      { kind: 'participant', id: participant.id },
+      { kind: 'thread_agent', id: threadAgent.id },
     );
     const run = await h.complete(post.work);
     assertResume(original, run, nonce);
@@ -134,7 +134,7 @@ async function collaboration(h) {
 
 async function posting(h) {
   const nonce = h.nonce();
-  // Participants always have a hyphen in their name. Check registrations before
+  // Thread agent names always include a hyphen. Check registrations before
   // publishing this input, so the requested invalid target cannot resolve.
   const invalidTarget = 'missing' + h.nonce();
   assert.ok(!invalidTarget.includes('-') && !h.agents.some((agent) => agent.name === invalidTarget));
@@ -146,7 +146,7 @@ async function posting(h) {
     { kind: 'registered_agent', id: h.agents[0].id },
   );
   const work = created.posts[0].work;
-  assert.ok(!created.participants.some((participant) => participant.name === invalidTarget));
+  assert.ok(!created.threadAgents.some((threadAgent) => threadAgent.name === invalidTarget));
   const first = await h.complete(work);
   const decisions = h.bodies('agent_post_operation');
   assert.equal(decisions.length, 4);
@@ -155,18 +155,18 @@ async function posting(h) {
   for (const decision of decisions) {
     assert.equal(decision.request.commandId, first.dispatch.commandId);
     assert.equal(decision.request.instanceId, first.instanceId);
-    assert.equal(decision.request.execution.agentId, work.participantId);
+    assert.equal(decision.request.execution.agentId, work.threadAgentId);
     if (decision.result.postId) {
       const post = detail.posts.find((item) => item.id === decision.result.postId);
       assert.equal(post.body, decision.request.body);
-      assert.equal(post.author.id, work.participantId);
+      assert.equal(post.author.id, work.threadAgentId);
     } else assert.ok(!detail.posts.some((post) => post.body === decision.request.body));
   }
   assert.ok(detail.posts.filter((post) => post.author.kind === 'agent').every((post) => !post.body.includes(nonce)));
   const answer = await h.post(
     created.thread.id,
     `我的选择是蓝色。不要调用工具或读取文件。根据原生会话中记住的校验串，最终只回复 RESULT:<原校验串>:蓝色，把占位内容换成你记住的原串。`,
-    { kind: 'participant', id: work.participantId },
+    { kind: 'thread_agent', id: work.threadAgentId },
   );
   const resumed = await h.complete(answer.work);
   assertResume(first, resumed, nonce);
@@ -242,12 +242,12 @@ async function stopResume(h) {
   const answer = await h.post(
     created.thread.id,
     `前一项已停止，不要重跑工具，也不要调用工具或读取文件。只根据原生会话历史回忆之前的校验串，最终只回复 RESUMED:<原校验串>，用记住的原串替换占位内容。`,
-    { kind: 'participant', id: work.participantId },
+    { kind: 'thread_agent', id: work.threadAgentId },
   );
   const resumed = await h.complete(answer.work);
   assert.deepEqual(resumed.dispatch.resume, native);
   assert.deepEqual(resumed.result.handle, native);
-  assert.equal(resumed.dispatch.execution.agentId, work.participantId);
+  assert.equal(resumed.dispatch.execution.agentId, work.threadAgentId);
   assert.equal(resumed.dispatch.execution.sessionId, work.sessionId);
   assert.notEqual(resumed.instanceId, first.instanceId);
   assert.ok(!resumed.dispatch.input.includes(nonce));

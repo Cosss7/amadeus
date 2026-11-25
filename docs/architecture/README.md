@@ -8,17 +8,17 @@ Amadeus 以 Thread 保存项目中的协作关系。协作服务维护讨论历�
 erDiagram
     Project ||--o{ Thread : "包含"
     Thread ||--|{ Post : "保存发言"
-    Thread ||--o{ Participant : "拥有"
-    RegisteredAgent ||--o{ Participant : "提供注册配置"
-    Participant ||--|| Session : "拥有逻辑会话"
+    Thread ||--o{ ThreadAgent : "拥有"
+    RegisteredAgent ||--o{ ThreadAgent : "提供注册配置"
+    ThreadAgent ||--|| Session : "拥有逻辑会话"
     Post ||--o| Work : "交办"
-    Participant ||--o{ Work : "承担"
+    ThreadAgent ||--o{ Work : "承担"
     Work ||--o{ Run : "包含执行尝试"
 ```
 
-中间的 `--` 连接两个实体。读两端的数量时，`|` 表示一，`o` 表示零，分叉 `{` 表示多。例如，一份注册配置可以对应零个或多个 Participant，每个 Participant 恰好引用一份注册配置。
+中间的 `--` 连接两个实体。读两端的数量时，`|` 表示一，`o` 表示零，分叉 `{` 表示多。例如，一份注册配置可以对应零个或多个 ThreadAgent，每个 ThreadAgent 恰好引用一份注册配置。
 
-Post 记录已经发表的内容和作者。Work 记录由哪条 Post 交办、由哪个 Participant 承担的工作。Run 记录这项工作的一次执行尝试。讨论历史、工作和执行尝试各有独立身份，可以分别追溯。[本机协作](collaboration/README.md) · [工作与执行尝试](collaboration/work.md) · [协作记录的关系约束](../../services/amadeusd/internal/app/project/store.go)
+Post 记录已经发表的内容和作者。Work 记录由哪条 Post 交办、由哪个 ThreadAgent 承担的工作。Run 记录这项工作的一次执行尝试。讨论历史、工作和执行尝试各有独立身份，可以分别追溯。[本机协作](collaboration/README.md) · [工作与执行尝试](collaboration/work.md) · [协作记录的关系约束](../../services/amadeusd/internal/app/project/store.go)
 
 ## 模块边界
 

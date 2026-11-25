@@ -11,17 +11,22 @@ test('开工时冻结排队背景，结果自动发布后依次执行并接续�
   const first = await env.createThread('背景冻结与排队', '@runner 分析登录问题。', env.invite('runner'));
   const firstWork = work(first.posts[0]!);
   const ordinary = await env.post(first.thread.id, '排队期间补充：只修改后端。');
-  const secondInvitation = await env.post(first.thread.id, '@runner 再邀请一个独立参与者。', env.invite('runner'));
-  const continuation = await env.post(first.thread.id, `@${firstWork.participantName} 在后续一轮继续。`, {
-    kind: 'participant',
-    id: firstWork.participantId,
+  const secondInvitation = await env.post(
+    first.thread.id,
+    '@runner 再邀请一个独立的 Agent 加入本 Thread。',
+    env.invite('runner'),
+  );
+  const continuation = await env.post(first.thread.id, `@${firstWork.threadAgentName} 在后续一轮继续。`, {
+    kind: 'thread_agent',
+    id: firstWork.threadAgentId,
   });
   assert.equal(env.runs().length, 0, '执行节点离线期间不应冻结输入或提前派发');
   const node = env.app;
   const started = await env.waitRun(firstWork.id, (run) => run.started && !run.result, node);
   const atStart = snapshot(started);
   assert.equal(started.registeredAgentId, runner.id);
-  assert.equal(started.dispatch.execution.agentId, firstWork.participantId);
+  assert.equal(started.dispatch.execution.agentId, firstWork.threadAgentId);
+  assert.equal(atStart.threadAgent.id, firstWork.threadAgentId);
   assert.equal(started.dispatch.execution.sessionId, firstWork.sessionId);
   assert.equal(started.dispatch.workspace.id, first.workspaces[0]!.id);
   assert.equal(started.dispatch.config.cwd, env.repository);
@@ -70,7 +75,7 @@ test('开工时冻结排队背景，结果自动发布后依次执行并接续�
   assert.notEqual(resumed.instanceId, completed.instanceId);
   assert.ok(snapshot(second).posts.some((post) => post.id === afterStart.id));
   assert.ok(
-    snapshot(second).posts.some((post) => post.author.kind === 'agent' && post.author.id === firstWork.participantId),
+    snapshot(second).posts.some((post) => post.author.kind === 'agent' && post.author.id === firstWork.threadAgentId),
   );
   assert.ok(snapshot(resumed).posts.some((post) => post.id === afterStart.id));
   assert.equal(resumed.backgroundFrom, completed.backgroundThrough + 1);
@@ -87,7 +92,7 @@ test('开工时冻结排队背景，结果自动发布后依次执行并接续�
   assert.equal(new Set(replies.map((post) => post.id)).size, 3, '不同工作即使输出相同正文仍分别发布');
   assert.deepEqual(
     replies.map((post) => post.author.id),
-    [firstWork.participantId, work(secondInvitation).participantId, firstWork.participantId],
+    [firstWork.threadAgentId, work(secondInvitation).threadAgentId, firstWork.threadAgentId],
   );
   assert.deepEqual(
     replies.map((post) => post.body),
@@ -113,7 +118,7 @@ test('开工时冻结排队背景，结果自动发布后依次执行并接续�
   assert.deepEqual((await env.detail(first.thread.id)).posts, final.posts);
 });
 
-test('确认失败后按序运行其他参与者，并以原 nativeId 接续原参与者和新增背景', async (t) => {
+test('确认失败后按序运行本 Thread 的其他 Agent，原 Agent 以原 nativeId 接续会话并收到新增背景', async (t) => {
   const env = await executionFixture(t, 'execution-resume');
   const registered = await env.agent('worker', 'test/fail-once');
   const created = await env.createThread('失败后原会话接续', '@worker 首次处理。', env.invite('worker'));
@@ -127,9 +132,9 @@ test('确认失败后按序运行其他参与者，并以原 nativeId 接续原�
   writeFileSync(retained, 'retain shared worktree changes\n');
   const newBackground = await env.post(created.thread.id, '第一轮开始后补充：只修改后端。');
   const invited = await env.post(created.thread.id, '@worker 邀请另一个会话检查。', env.invite('worker'));
-  const continued = await env.post(created.thread.id, `@${firstWork.participantName} 使用原会话继续。`, {
-    kind: 'participant',
-    id: firstWork.participantId,
+  const continued = await env.post(created.thread.id, `@${firstWork.threadAgentName} 使用原会话继续。`, {
+    kind: 'thread_agent',
+    id: firstWork.threadAgentId,
   });
   const failed = await env.waitRun(
     firstWork.id,
@@ -149,7 +154,7 @@ test('确认失败后按序运行其他参与者，并以原 nativeId 接续原�
   assert.equal(failed.result?.state, 'failed');
   assert.ok(failed.result?.failure?.message);
   assert.equal(resumed.dispatch.execution.sessionId, firstWork.sessionId);
-  assert.equal(resumed.dispatch.execution.agentId, firstWork.participantId);
+  assert.equal(resumed.dispatch.execution.agentId, firstWork.threadAgentId);
   assert.equal(resumed.dispatch.resume?.nativeId, failed.result?.handle?.nativeId);
   assert.equal(resumed.result?.handle?.nativeId, failed.result?.handle?.nativeId);
   assert.notEqual(resumed.instanceId, failed.instanceId, '已释放的运行实例不能冒充原实例');
@@ -165,7 +170,7 @@ test('确认失败后按序运行其他参与者，并以原 nativeId 接续原�
     [newBackground.id, invited.id, continued.id],
   );
   assert.equal(snapshot(resumed).triggerPost.id, continued.id);
-  assert.equal(snapshot(secondFailed).posts[0]!.id, created.posts[0]!.id, '新参与者需要完整背景');
+  assert.equal(snapshot(secondFailed).posts[0]!.id, created.posts[0]!.id, '新加入 Thread 的 Agent 需要完整背景');
   assert.deepEqual(
     env.runs().map((run) => run.workId),
     [firstWork.id, work(invited).id, work(continued).id],
@@ -174,11 +179,11 @@ test('确认失败后按序运行其他参与者，并以原 nativeId 接续原�
   assert.ok(env.commands().every((command) => command.workspace?.cwd === workspace.cwd));
   assert.equal(readFileSync(retained, 'utf8'), 'retain shared worktree changes\n');
   const final = await env.detail(created.thread.id);
-  assert.equal(final.participants.length, 2);
+  assert.equal(final.threadAgents.length, 2);
   assert.equal(final.posts.length, 5);
   assert.ok(final.posts.slice(0, 4).every((post) => post.author.kind === 'user'));
   assert.equal(final.posts[4]!.author.kind, 'agent');
-  assert.equal(final.posts[4]!.author.id, firstWork.participantId);
+  assert.equal(final.posts[4]!.author.id, firstWork.threadAgentId);
   assert.equal(final.posts[4]!.body, resumed.result!.output);
   assert.equal(work(final.posts[0]!).state, 'failed');
   assert.equal(work(final.posts[2]!).state, 'failed');

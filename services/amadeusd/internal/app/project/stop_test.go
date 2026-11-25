@@ -379,7 +379,7 @@ func TestFailedWorkCanStopOnlyWhileResourcesAreHeld(t *testing.T) {
 	}
 }
 
-func TestExplicitUncreatedSessionProofAllowsOriginalParticipantFirstUse(t *testing.T) {
+func TestExplicitUncreatedSessionProofAllowsOriginalThreadAgentFirstUse(t *testing.T) {
 	ctx := testUserContext()
 	s := testStore(t, ":memory:")
 	project, registration := executionProject(t, s)
@@ -401,7 +401,7 @@ func TestExplicitUncreatedSessionProofAllowsOriginalParticipantFirstUse(t *testi
 	if session.MayExist || session.Handle != nil || session.LastPostSequence != 0 || loaded.NativeObserved || loaded.InputAccepted {
 		t.Fatal("synthetic admission identity became a native session", session, loaded)
 	}
-	_, err := s.CreatePost(ctx, detail.Thread.ID, CreatePostInput{ClientID: "continue", Mention: participantMention(detail.Participants[0].ID), Body: "首次开始"})
+	_, err := s.CreatePost(ctx, detail.Thread.ID, CreatePostInput{ClientID: "continue", Mention: threadAgentMention(detail.ThreadAgents[0].ID), Body: "首次开始"})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -27,11 +27,11 @@ func TestFinalReplyAndNextWorkAreOneDurablePublication(t *testing.T) {
 	}
 	run := claim(t, s, registration)
 	sent(t, s, run)
-	result := final(run, "@helper Agent 邀请新参与者")
+	result := final(run, "@helper 为这项工作邀请新的 Thread Agent")
 	accept(t, s, "result", result)
 	accept(t, s, "result-copy", result)
 	thread, _ := s.Thread(ctx, detail.Thread.ID)
-	if len(thread.Posts) != 3 || len(thread.Participants) != 3 || thread.Posts[2].Author.ID != detail.Participants[0].ID || thread.Posts[2].Work.Sequence != 3 {
+	if len(thread.Posts) != 3 || len(thread.ThreadAgents) != 3 || thread.Posts[2].Author.ID != detail.ThreadAgents[0].ID || thread.Posts[2].Work.Sequence != 3 {
 		t.Fatal(thread)
 	}
 	loaded, _ := s.Run(ctx, run.ID)
@@ -62,7 +62,7 @@ func TestInvalidFinalReplyCreatesSameWorkCorrectionAndNoPost(t *testing.T) {
 	accept(t, s, "bad", bad)
 	accept(t, s, "bad-copy", bad)
 	thread, _ := s.Thread(ctx, detail.Thread.ID)
-	if len(thread.Posts) != 2 || len(thread.Participants) != 2 || thread.Posts[0].Work.State != "correcting" {
+	if len(thread.Posts) != 2 || len(thread.ThreadAgents) != 2 || thread.Posts[0].Work.State != "correcting" {
 		t.Fatal("rejection created side effects", thread)
 	}
 	if next, err := s.ClaimNextRun(ctx, registration); err != nil || next != nil {
@@ -88,7 +88,7 @@ func TestInvalidFinalReplyCreatesSameWorkCorrectionAndNoPost(t *testing.T) {
 	good.Stop = provenStop()
 	accept(t, s, "good", good)
 	thread, _ = s.Thread(ctx, detail.Thread.ID)
-	if len(thread.Posts) != 3 || thread.Posts[0].Work.State != "completed" || thread.Posts[0].Work.PendingFeedbackFor != "" || thread.Posts[2].Author.ID != detail.Participants[0].ID {
+	if len(thread.Posts) != 3 || thread.Posts[0].Work.State != "completed" || thread.Posts[0].Work.PendingFeedbackFor != "" || thread.Posts[2].Author.ID != detail.ThreadAgents[0].ID {
 		t.Fatal(thread)
 	}
 	next := claim(t, s, registration)
@@ -273,7 +273,7 @@ func TestRestartAndDuplicateOutputDoNotRepeatFinalPost(t *testing.T) {
 	if len(thread.Posts) != 2 || thread.Posts[0].Work.State != "completed" {
 		t.Fatal(thread)
 	}
-	_, err := s.CreatePost(ctx, detail.Thread.ID, CreatePostInput{ClientID: "continue", Mention: participantMention(detail.Participants[0].ID), Body: "继续"})
+	_, err := s.CreatePost(ctx, detail.Thread.ID, CreatePostInput{ClientID: "continue", Mention: threadAgentMention(detail.ThreadAgents[0].ID), Body: "继续"})
 	if err != nil {
 		t.Fatal(err)
 	}

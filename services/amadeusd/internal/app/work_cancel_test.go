@@ -7,7 +7,7 @@ import (
 	"github.com/Cosss7/amadeus/services/amadeusd/internal/app/project"
 )
 
-func TestQueuedCancellationAPIKeepsPostAndParticipantAddress(t *testing.T) {
+func TestQueuedCancellationAPIKeepsPostAndThreadAgentAddress(t *testing.T) {
 	store, server, user := testAPI(t)
 	ctx := project.WithUser(context.Background(), user)
 	agent, err := store.CreateAgent(ctx, project.AgentInput{Name: "dsh", EngineID: "dsh", NodeID: LocalNodeID})
@@ -40,13 +40,13 @@ func TestQueuedCancellationAPIKeepsPostAndParticipantAddress(t *testing.T) {
 	}
 	var detail project.ThreadDetail
 	call(t, server, "GET", "/api/threads/"+thread.Thread.ID, "", 200, &detail)
-	if len(detail.Posts) != 1 || detail.Posts[0].ID != thread.Posts[0].ID || detail.Posts[0].Work.State != "cancelled" || len(detail.Participants) != 1 {
+	if len(detail.Posts) != 1 || detail.Posts[0].ID != thread.Posts[0].ID || detail.Posts[0].Work.State != "cancelled" || len(detail.ThreadAgents) != 1 {
 		t.Fatal(detail)
 	}
 	var continuation project.Post
-	call(t, server, "POST", "/api/threads/"+thread.Thread.ID+"/posts", `{"clientId":"continue","body":"继续原参与者","mention":{"kind":"participant","id":"`+original.ParticipantID+`"}}`, 201, &continuation)
-	if continuation.Work == nil || continuation.Work.ID == original.ID || continuation.Work.SessionID != original.SessionID || continuation.Work.ParticipantID != original.ParticipantID || continuation.Work.State != "queued" {
-		t.Fatal("cancel changed the participant address", continuation)
+	call(t, server, "POST", "/api/threads/"+thread.Thread.ID+"/posts", `{"clientId":"continue","body":"继续原来的工作","mention":{"kind":"thread_agent","id":"`+original.ThreadAgentID+`"}}`, 201, &continuation)
+	if continuation.Work == nil || continuation.Work.ID == original.ID || continuation.Work.SessionID != original.SessionID || continuation.Work.ThreadAgentID != original.ThreadAgentID || continuation.Work.State != "queued" {
+		t.Fatal("cancel changed the Thread Agent address", continuation)
 	}
 	call(t, server, "POST", "/api/threads/"+thread.Thread.ID+"/works/missing/cancel", `{}`, 404, nil)
 }

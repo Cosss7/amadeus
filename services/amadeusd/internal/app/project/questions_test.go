@@ -88,7 +88,7 @@ func TestAgentQuestionsStayPendingUntilExplicitReply(t *testing.T) {
 	receivePost(t, s, "replay-first-question", request)
 	assertPending(otherQuestionID)
 	loaded, err = s.Thread(ctx, threadID)
-	if err != nil || len(loaded.Posts) != 4 || loaded.Posts[1].NeedsReply || !loaded.Posts[2].NeedsReply || len(loaded.Participants) != 1 {
+	if err != nil || len(loaded.Posts) != 4 || loaded.Posts[1].NeedsReply || !loaded.Posts[2].NeedsReply || len(loaded.ThreadAgents) != 1 {
 		t.Fatal(loaded, err)
 	}
 	resumed := claim(t, s, registration)
@@ -111,7 +111,7 @@ func TestAgentQuestionAliasDoesNotOverrideExistingRegistration(t *testing.T) {
 	ctx := testUserContext()
 	s := testStore(t, ":memory:")
 	project, registration := executionProject(t, s)
-	registerThreadAgent(t, s, testUser.DisplayName, "")
+	registerTestAgent(t, s, testUser.DisplayName, "")
 	detail := executionThread(t, s, project, "first")
 	run := claim(t, s, registration)
 	sent(t, s, run)

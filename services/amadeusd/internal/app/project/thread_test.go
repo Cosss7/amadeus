@@ -393,6 +393,45 @@ insert into execution_fact values('fact','node','original body');`)
 	}
 }
 
+func TestPreviousParticipantSchemaRequiresNewDevelopmentDatabase(t *testing.T) {
+	filename := filepath.Join(t.TempDir(), "previous.db")
+	old, err := localdb.Open(filename, func(tx *sql.Tx) error {
+		_, err := tx.Exec(`create table participant(id text primary key,body text not null);
+create table work(id text primary key,participant_id text not null references participant(id));
+insert into participant values('participant-old','original body');
+insert into work values('work-old','participant-old');`)
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := old.Close(); err != nil {
+		t.Fatal(err)
+	}
+	store, err := localdb.Open(filename, InitSchema)
+	if err == nil {
+		store.Close()
+		t.Fatal("opened a database with the previous participant schema")
+	}
+	if !strings.Contains(err.Error(), "use a new database path") {
+		t.Fatal(err)
+	}
+	old, err = localdb.Open(filename)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer old.Close()
+	var body string
+	if err := old.DB.QueryRow(`select participant.body from work
+join participant on participant.id=work.participant_id where work.id='work-old'`).Scan(&body); err != nil || body != "original body" {
+		t.Fatal("previous participant binding was changed", body, err)
+	}
+	var newTableExists bool
+	if err := old.DB.QueryRow("select exists(select 1 from sqlite_master where type='table' and name='thread_agent')").Scan(&newTableExists); err != nil || newTableExists {
+		t.Fatal("schema initialization changed the previous database", newTableExists, err)
+	}
+}
+
 func TestThreadModelUsesExpectedJSONFields(t *testing.T) {
 	s := testStore(t, ":memory:")
 	detail, err := s.CreateThread(testUserContext(), threadInput(threadProject(t, s), "create"))
@@ -407,11 +446,31 @@ func TestThreadModelUsesExpectedJSONFields(t *testing.T) {
 	if err := json.Unmarshal(encoded, &actual); err != nil {
 		t.Fatal(err)
 	}
-	if len(actual) != 5 || actual["thread"] == nil || actual["project"] == nil || actual["posts"] == nil || actual["participants"] == nil || actual["workspaces"] == nil {
+	if len(actual) != 5 || actual["thread"] == nil || actual["project"] == nil || actual["posts"] == nil || actual["threadAgents"] == nil || actual["workspaces"] == nil {
 		t.Fatal(string(encoded))
 	}
 	post := actual["posts"].([]any)[0].(map[string]any)
 	if len(post) != 6 || post["threadId"] != detail.Thread.ID || post["sequence"] != float64(1) || post["author"].(map[string]any)["name"] != "你" {
 		t.Fatal(string(encoded))
+	}
+	registered := registerTestAgent(t, s, "helper", "")
+	invitation, err := s.CreatePost(testUserContext(), detail.Thread.ID, CreatePostInput{
+		ClientID: "invite", Body: "开始工作", Mention: &MentionInput{Kind: "registered_agent", ID: registered.ID},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	encoded, err = json.Marshal(invitation)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var response struct {
+		Work struct {
+			ThreadAgentID   string `json:"threadAgentId"`
+			ThreadAgentName string `json:"threadAgentName"`
+		} `json:"work"`
+	}
+	if err := json.Unmarshal(encoded, &response); err != nil || !strings.HasPrefix(response.Work.ThreadAgentID, "thread_agent-") || response.Work.ThreadAgentName != "helper-anna" {
+		t.Fatal(string(encoded), err)
 	}
 }

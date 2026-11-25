@@ -12,8 +12,8 @@ func registeredAgentTarget(id string) *project.MentionInput {
 	return &project.MentionInput{Kind: "registered_agent", ID: id}
 }
 
-func participantTarget(id string) *project.MentionInput {
-	return &project.MentionInput{Kind: "participant", ID: id}
+func threadAgentTarget(id string) *project.MentionInput {
+	return &project.MentionInput{Kind: "thread_agent", ID: id}
 }
 
 func TestThreadAPITransactionsAndReadOnlyAuthors(t *testing.T) {
@@ -64,7 +64,7 @@ func TestThreadAPITransactionsAndReadOnlyAuthors(t *testing.T) {
 	call(t, server, "POST", "/api/threads/missing/posts", `{"clientId":"new","body":"消息"}`, 404, nil)
 }
 
-func TestMentionAPIKeepsParticipantBindingsAndCannotForgeAgentAuthors(t *testing.T) {
+func TestMentionAPIKeepsThreadAgentBindingsAndCannotForgeAgentAuthors(t *testing.T) {
 	store, server, user := testAPI(t)
 	ctx := project.WithUser(context.Background(), user)
 	registered, err := store.CreateAgent(ctx, project.AgentInput{Name: "dsh", EngineID: "dsh", NodeID: LocalNodeID})
@@ -86,43 +86,43 @@ func TestMentionAPIKeepsParticipantBindingsAndCannotForgeAgentAuthors(t *testing
 	input := project.CreateThreadInput{ClientID: "invitation", Title: "邀请与接续", ProjectID: p.ID, Body: "开始工作", Mention: registeredAgentTarget(registered.ID)}
 	var created project.ThreadDetail
 	call(t, server, "POST", "/api/threads", jsonBody(input), 201, &created)
-	if len(created.Participants) != 1 || len(created.Posts) != 1 {
+	if len(created.ThreadAgents) != 1 || len(created.Posts) != 1 {
 		t.Fatal(created)
 	}
-	participant := created.Participants[0]
+	threadAgent := created.ThreadAgents[0]
 	first := created.Posts[0]
-	if first.Mention == nil || first.Mention.Kind != "registered_agent" || first.Mention.ID != registered.ID || first.Work == nil || first.Work.ParticipantID != participant.ID || first.Work.SessionID != participant.SessionID || first.Work.State != "queued" {
-		t.Fatal(first, participant)
+	if first.Mention == nil || first.Mention.Kind != "registered_agent" || first.Mention.ID != registered.ID || first.Work == nil || first.Work.ThreadAgentID != threadAgent.ID || first.Work.SessionID != threadAgent.SessionID || first.Work.State != "queued" {
+		t.Fatal(first, threadAgent)
 	}
 	var repeated project.ThreadDetail
 	call(t, server, "POST", "/api/threads", jsonBody(input), 201, &repeated)
-	if len(repeated.Participants) != 1 || len(repeated.Posts) != 1 || repeated.Posts[0].Work == nil || repeated.Posts[0].Work.ID != first.Work.ID {
+	if len(repeated.ThreadAgents) != 1 || len(repeated.Posts) != 1 || repeated.Posts[0].Work == nil || repeated.Posts[0].Work.ID != first.Work.ID {
 		t.Fatal("replay duplicated an invitation", repeated)
 	}
 	var sameName project.RegisteredAgent
-	call(t, server, "POST", "/api/agents", jsonBody(map[string]string{"name": participant.Name, "engineId": "dsh"}), 201, &sameName)
+	call(t, server, "POST", "/api/agents", jsonBody(map[string]string{"name": threadAgent.Name, "engineId": "dsh"}), 201, &sameName)
 	conflict := input
 	conflict.Mention = registeredAgentTarget(sameName.ID)
 	call(t, server, "POST", "/api/threads", jsonBody(conflict), 409, nil)
 	endpoint := "/api/threads/" + created.Thread.ID + "/posts"
-	continuation := project.CreatePostInput{ClientID: "continue", Body: "补充要求", Mention: participantTarget(participant.ID)}
+	continuation := project.CreatePostInput{ClientID: "continue", Body: "补充要求", Mention: threadAgentTarget(threadAgent.ID)}
 	var continued project.Post
 	call(t, server, "POST", endpoint, jsonBody(continuation), 201, &continued)
-	if continued.Mention == nil || continued.Mention.Kind != "participant" || continued.Mention.ID != participant.ID || continued.Work == nil || continued.Work.SessionID != participant.SessionID || continued.Work.Sequence != 2 {
+	if continued.Mention == nil || continued.Mention.Kind != "thread_agent" || continued.Mention.ID != threadAgent.ID || continued.Work == nil || continued.Work.SessionID != threadAgent.SessionID || continued.Work.Sequence != 2 {
 		t.Fatal(continued)
 	}
 	continuation.Mention = registeredAgentTarget(sameName.ID)
 	call(t, server, "POST", endpoint, jsonBody(continuation), 409, nil)
 	var invited project.Post
 	call(t, server, "POST", endpoint, jsonBody(project.CreatePostInput{ClientID: "invite-again", Body: input.Body, Mention: registeredAgentTarget(sameName.ID)}), 201, &invited)
-	if invited.Mention == nil || invited.Mention.ID != sameName.ID || invited.Mention.Name != participant.Name || invited.Work == nil || invited.Work.ParticipantID == participant.ID || invited.Work.SessionID == participant.SessionID || invited.Work.Sequence != 3 {
+	if invited.Mention == nil || invited.Mention.ID != sameName.ID || invited.Mention.Name != threadAgent.Name || invited.Work == nil || invited.Work.ThreadAgentID == threadAgent.ID || invited.Work.SessionID == threadAgent.SessionID || invited.Work.Sequence != 3 {
 		t.Fatal(invited)
 	}
-	call(t, server, "POST", endpoint, `{"clientId":"forged","body":"冒充参与者","participantId":"`+participant.ID+`"}`, 400, nil)
-	call(t, server, "POST", endpoint, `{"clientId":"invalid","body":"正文","mention":{"kind":"participant","id":"`+participant.ID+`","name":"伪造目标"}}`, 400, nil)
+	call(t, server, "POST", endpoint, `{"clientId":"forged","body":"冒充 Thread Agent","threadAgentId":"`+threadAgent.ID+`"}`, 400, nil)
+	call(t, server, "POST", endpoint, `{"clientId":"invalid","body":"正文","mention":{"kind":"thread_agent","id":"`+threadAgent.ID+`","name":"伪造目标"}}`, 400, nil)
 	var saved project.ThreadDetail
 	call(t, server, "GET", "/api/threads/"+created.Thread.ID, "", 200, &saved)
-	if len(saved.Participants) != 2 || len(saved.Posts) != 3 || saved.Participants[0].ID != participant.ID || saved.Participants[0].SessionID != participant.SessionID {
+	if len(saved.ThreadAgents) != 2 || len(saved.Posts) != 3 || saved.ThreadAgents[0].ID != threadAgent.ID || saved.ThreadAgents[0].SessionID != threadAgent.SessionID {
 		t.Fatal(saved)
 	}
 	var agents []project.RegisteredAgent

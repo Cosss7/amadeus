@@ -152,7 +152,7 @@ try {
   const resumed = await request(endpoint + '/posts', {
     clientId: randomUUID(),
     body: '请在原会话继续处理补充信息。',
-    mention: { kind: 'participant', id: invited.participantId },
+    mention: { kind: 'thread_agent', id: invited.threadAgentId },
   });
   const thread = await waitForReply(resumed.work.id);
   const workspace = thread.workspaces.find((item: any) => item.nodeId === nodeId);

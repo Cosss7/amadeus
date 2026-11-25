@@ -48,7 +48,7 @@ func TestActivePostsKeepOriginalWorkAndPublishEachOperationOnce(t *testing.T) {
 	thread, _ := s.Thread(ctx, detail.Thread.ID)
 	loaded, _ := s.Run(ctx, run.ID)
 	after, _ := s.Session(ctx, run.Dispatch.Execution.SessionID)
-	if first.PostID == "" || first.PostID == second.PostID || len(thread.Posts) != 3 || len(thread.Participants) != 3 || thread.Posts[1].Author.ID != run.Dispatch.Execution.AgentID || thread.Posts[2].Author.Name != detail.Participants[0].Name {
+	if first.PostID == "" || first.PostID == second.PostID || len(thread.Posts) != 3 || len(thread.ThreadAgents) != 3 || thread.Posts[1].Author.ID != run.Dispatch.Execution.AgentID || thread.Posts[2].Author.Name != detail.ThreadAgents[0].Name {
 		t.Fatal(first, second, thread)
 	}
 	if thread.Posts[0].Work.State != "running" || thread.Posts[1].Work.State != "queued" || thread.Posts[1].Work.Sequence != 2 || thread.Posts[2].Work.Sequence != 3 || !loaded.NodeHeld || !loaded.ThreadHeld || loaded.Result != nil || before.LastPostSequence != after.LastPostSequence {
@@ -81,7 +81,7 @@ func TestActivePostRejectionIsDurableAndDoesNotCreateCorrectionWork(t *testing.T
 	thread, _ := s.Thread(ctx, detail.Thread.ID)
 	loaded, _ := s.Run(ctx, run.ID)
 	session, _ := s.Session(ctx, run.Dispatch.Execution.SessionID)
-	if len(thread.Posts) != 1 || len(thread.Participants) != 1 || thread.Posts[0].Work.State != "dispatching" || thread.Posts[0].Work.PendingFeedbackFor != "" || loaded.PublicationFailure != nil || loaded.InputAccepted || session.LastPostSequence != 0 || loaded.InstanceID != "instance-"+run.ID {
+	if len(thread.Posts) != 1 || len(thread.ThreadAgents) != 1 || thread.Posts[0].Work.State != "dispatching" || thread.Posts[0].Work.PendingFeedbackFor != "" || loaded.PublicationFailure != nil || loaded.InputAccepted || session.LastPostSequence != 0 || loaded.InstanceID != "instance-"+run.ID {
 		t.Fatal("tool rejection mutated collaboration or acceptance", thread, loaded, session)
 	}
 	result := receivePost(t, s, "fixed", activePost(run, "fixed", "已修正"))
@@ -118,7 +118,7 @@ func TestActivePostProvesSessionMayExistWithoutAcceptingBackground(t *testing.T)
 	failed := terminal(run, 1, p.Failed)
 	failed.Stop = provenStop()
 	accept(t, s, "failed", failed)
-	continued, err := s.CreatePost(ctx, detail.Thread.ID, CreatePostInput{ClientID: "continue", Mention: participantMention(detail.Participants[0].ID), Body: "继续"})
+	continued, err := s.CreatePost(ctx, detail.Thread.ID, CreatePostInput{ClientID: "continue", Mention: threadAgentMention(detail.ThreadAgents[0].ID), Body: "继续"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -158,7 +158,7 @@ func TestActivePostDatabaseFailureRollsBackPublicationAndDecision(t *testing.T) 
 			if err := s.db.QueryRow("select count(*) from agent_post_operation").Scan(&operations); err != nil {
 				t.Fatal(err)
 			}
-			if len(thread.Posts) != 1 || len(thread.Participants) != 1 || loaded.InstanceID != "" || operations != 0 || messages != 0 {
+			if len(thread.Posts) != 1 || len(thread.ThreadAgents) != 1 || loaded.InstanceID != "" || operations != 0 || messages != 0 {
 				t.Fatal("partial post transaction", thread, loaded, operations, messages)
 			}
 			if _, err := s.db.Exec("drop trigger reject_post_operation"); err != nil {
@@ -258,28 +258,32 @@ func TestToolInstructionsAndMentionTargetsAreFrozenWithInput(t *testing.T) {
 	detail := executionThread(t, s, project, "first")
 	run := claim(t, s, registration)
 	var input struct {
+		ThreadAgent    ThreadAgent                  `json:"threadAgent"`
 		Tools          map[string]map[string]string `json:"tools"`
 		MentionTargets []Mention                    `json:"mentionTargets"`
 	}
 	if err := json.Unmarshal([]byte(run.Dispatch.Input), &input); err != nil {
 		t.Fatal(err)
 	}
+	if input.ThreadAgent != detail.ThreadAgents[0] || input.ThreadAgent.ID != run.Dispatch.Execution.AgentID {
+		t.Fatal("unexpected frozen Thread Agent", input.ThreadAgent)
+	}
 	if instructions := input.Tools["post"]["instructions"]; !strings.Contains(instructions, "AMADEUS_POST_COMMAND") || !strings.Contains(instructions, "AMADEUS_INVOCATION_FILE") || !strings.Contains(instructions, "--id") || !strings.Contains(instructions, "$env:") {
 		t.Fatal(input)
 	}
 	if !reflect.DeepEqual(input.MentionTargets, []Mention{
 		{Kind: "registered_agent", ID: run.RegisteredAgentID, Name: "helper"},
-		{Kind: "participant", ID: detail.Participants[0].ID, Name: detail.Participants[0].Name},
+		{Kind: "thread_agent", ID: detail.ThreadAgents[0].ID, Name: detail.ThreadAgents[0].Name},
 		{Kind: "user", ID: testUser.ID, Name: testUser.DisplayName},
 	}) {
 		t.Fatal(input.MentionTargets)
 	}
-	if _, err := s.CreatePost(ctx, detail.Thread.ID, CreatePostInput{ClientID: "next", Mention: registeredMention(t, s, "helper"), Body: "新参与者"}); err != nil {
+	if _, err := s.CreatePost(ctx, detail.Thread.ID, CreatePostInput{ClientID: "next", Mention: registeredMention(t, s, "helper"), Body: "邀请新的 Thread Agent"}); err != nil {
 		t.Fatal(err)
 	}
 	loaded, _ := s.Run(ctx, run.ID)
 	if loaded.Dispatch.Input != run.Dispatch.Input {
-		t.Fatal("later participants changed frozen tool input")
+		t.Fatal("later Thread Agents changed frozen tool input")
 	}
 }
 
@@ -288,7 +292,7 @@ func TestReplayedAgentPublicationsUseOnlyUniqueTargetsFromOriginalRun(t *testing
 		name, target, failure string
 	}{
 		{"own registration", "helper", ""},
-		{"matching registration and participant", "helper-anna", "conflict"},
+		{"matching registration and Thread Agent", "helper-anna", "conflict"},
 		{"registered after claim", "late-helper", "invalid_argument"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -298,15 +302,15 @@ func TestReplayedAgentPublicationsUseOnlyUniqueTargetsFromOriginalRun(t *testing
 			project, registration := executionProject(t, s)
 			detail := executionThread(t, s, project, "invite")
 			if test.target == "helper-anna" {
-				if name := detail.Participants[0].Name; name != test.target {
-					t.Fatalf("expected participant name %q, got %q", test.target, name)
+				if name := detail.ThreadAgents[0].Name; name != test.target {
+					t.Fatalf("expected Thread Agent name %q, got %q", test.target, name)
 				}
-				registerThreadAgent(t, s, test.target, "")
+				registerTestAgent(t, s, test.target, "")
 			}
 			run := claim(t, s, registration)
 			sent(t, s, run)
 			if test.target == "late-helper" {
-				registerThreadAgent(t, s, test.target, "")
+				registerTestAgent(t, s, test.target, "")
 			}
 			if err := s.Close(); err != nil {
 				t.Fatal(err)
@@ -333,7 +337,7 @@ func TestReplayedAgentPublicationsUseOnlyUniqueTargetsFromOriginalRun(t *testing
 				t.Fatal(activity, completed, view)
 			}
 			for _, post := range view.Posts[1:] {
-				if post.Work == nil || post.Work.InitiatorID != testUser.ID || post.Author.ID != detail.Participants[0].ID {
+				if post.Work == nil || post.Work.InitiatorID != testUser.ID || post.Author.ID != detail.ThreadAgents[0].ID {
 					t.Fatal("Agent publication lost its original author or initiator", post)
 				}
 			}

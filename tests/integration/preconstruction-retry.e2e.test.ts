@@ -64,9 +64,9 @@ for (const failure of ['local_policy', 'workspace_unavailable'] as const) {
       renameSync(displaced, source);
       moved = false;
 
-      const continuation = await env.post(created.thread.id, `@${original.participantName} 环境已修复，继续工作。`, {
-        kind: 'participant',
-        id: original.participantId,
+      const continuation = await env.post(created.thread.id, `@${original.threadAgentName} 环境已修复，继续工作。`, {
+        kind: 'thread_agent',
+        id: original.threadAgentId,
       });
       const resumed = await env.waitRun(
         work(continuation).id,
@@ -74,7 +74,7 @@ for (const failure of ['local_policy', 'workspace_unavailable'] as const) {
         node,
       );
       assert.equal(resumed.registeredAgentId, agent.id);
-      assert.equal(resumed.dispatch.execution.agentId, original.participantId);
+      assert.equal(resumed.dispatch.execution.agentId, original.threadAgentId);
       assert.equal(resumed.dispatch.execution.sessionId, original.sessionId);
       assert.equal(resumed.dispatch.resume, undefined);
       assert.ok(resumed.result?.handle?.nativeId);
@@ -96,11 +96,11 @@ for (const failure of ['local_policy', 'workspace_unavailable'] as const) {
       assert.equal(env.commands().length, 3);
       assert.equal(env.runs()[0]!.failure?.code, failure);
       const final = await env.detail(created.thread.id);
-      assert.equal(final.participants.filter((item) => item.registeredAgentId === agent.id).length, 1);
+      assert.equal(final.threadAgents.filter((item) => item.registeredAgentId === agent.id).length, 1);
       assert.equal(env.sessions().filter((session) => session.registeredAgentId === agent.id).length, 1);
       const reply = final.posts.find((post) => post.id === resumed.finalPostId)!;
-      assert.equal(reply.author.id, original.participantId);
-      assert.equal(reply.author.name, original.participantName);
+      assert.equal(reply.author.id, original.threadAgentId);
+      assert.equal(reply.author.name, original.threadAgentName);
       assert.equal(reply.body, resumed.result.output);
       assert.deepEqual(await json(env.app.base, '/api/agents'), registrations);
     } finally {

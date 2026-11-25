@@ -93,7 +93,7 @@ func (c Capabilities) Narrows(parent Capabilities) bool {
 type Execution struct {
 	ProjectID  string `json:"projectId"`
 	RunID      string `json:"runId"`
-	AgentID    string `json:"agentId"`
+	AgentID    string `json:"agentId"` // ID of the ThreadAgent performing this execution.
 	NodeID     string `json:"nodeId"`
 	SessionID  string `json:"sessionId"`
 	ActivityID string `json:"activityId"`

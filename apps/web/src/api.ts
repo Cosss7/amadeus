@@ -60,7 +60,7 @@ export interface PostAuthor {
   name: string;
 }
 
-export interface ParticipantView {
+export interface ThreadAgentView {
   id: string;
   threadId: string;
   registeredAgentId: string;
@@ -70,7 +70,7 @@ export interface ParticipantView {
 }
 
 export interface MentionInput {
-  kind: 'registered_agent' | 'participant';
+  kind: 'registered_agent' | 'thread_agent';
   id: string;
 }
 
@@ -82,8 +82,8 @@ export interface WorkView {
   id: string;
   threadId: string;
   postId: string;
-  participantId: string;
-  participantName: string;
+  threadAgentId: string;
+  threadAgentName: string;
   sessionId: string;
   nodeId?: string;
   sequence: number;
@@ -134,7 +134,7 @@ export interface ThreadDetail {
   thread: ThreadView;
   project: ProjectView;
   posts: PostView[];
-  participants: ParticipantView[];
+  threadAgents: ThreadAgentView[];
   workspaces?: WorkspaceView[];
 }
 

@@ -148,7 +148,7 @@ func TestWorkspaceConnectionCommitsResultsWithOutboxDeletion(t *testing.T) {
 	ready := p.WorkspacePrepared{CommandID: next.CommandID, NodeID: next.NodeID, ProjectID: next.ProjectID, WorkspaceID: next.WorkspaceID, Repository: next.Repository, State: "ready", Cwd: "/repo/.amadeus/worktrees/stable", BaseRevision: "0123456789012345678901234567890123456789"}
 	wire.publishFact("ready-result", ready)
 	call(t, server, "GET", "/api/threads/"+detail.Thread.ID, "", 200, &saved)
-	if saved.Workspaces[0].State != "ready" || saved.Workspaces[0].Cwd != ready.Cwd || saved.Workspaces[0].BaseRevision != ready.BaseRevision || len(saved.Posts) != 1 || len(saved.Participants) != 1 || saved.Posts[0].Work == nil || saved.Posts[0].Work.State != "queued" {
+	if saved.Workspaces[0].State != "ready" || saved.Workspaces[0].Cwd != ready.Cwd || saved.Workspaces[0].BaseRevision != ready.BaseRevision || len(saved.Posts) != 1 || len(saved.ThreadAgents) != 1 || saved.Posts[0].Work == nil || saved.Posts[0].Work.State != "queued" {
 		t.Fatal(saved)
 	}
 }

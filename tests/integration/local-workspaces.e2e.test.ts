@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
-import { participantMention, registeredMention, work, type Detail } from './execution-fixture.ts';
+import { threadAgentMention, registeredMention, work, type Detail } from './execution-fixture.ts';
 import { fixture, freePort, json, waitFor } from './helpers.ts';
 
 test('本地普通目录按 Thread 隔离文件，接续时保留原工作区和改动', async (t) => {
@@ -46,8 +46,8 @@ test('本地普通目录按 Thread 隔离文件，接续时保留原工作区和
   const original = work(first.posts[0]!);
   await json(base, `/api/threads/${first.thread.id}/posts`, {
     clientId: randomUUID(),
-    body: `@${original.participantName} 继续。`,
-    mention: participantMention(original),
+    body: `@${original.threadAgentName} 继续。`,
+    mention: threadAgentMention(original),
   });
   const continued = await settled(first, 2);
   assert.equal(continued.workspaces[0]?.cwd, firstDirectory);
@@ -55,6 +55,6 @@ test('本地普通目录按 Thread 隔离文件，接续时保留原工作区和
   assert.ok(
     continued.posts
       .filter((post) => post.author.kind === 'agent')
-      .every((post) => post.author.id === original.participantId),
+      .every((post) => post.author.id === original.threadAgentId),
   );
 });

@@ -23,7 +23,7 @@ Bash 示例："$AMADEUS_POST_COMMAND" post --id progress-1 --body '进展正文'
 PowerShell 示例：& $env:AMADEUS_POST_COMMAND post --id progress-1 --body '进展正文'
 每次独立发帖使用不同的 --id。同一次操作重试必须保持相同 --id 和正文；若校验被拒，按工具返回的具体错误修正正文，并使用新的 --id 重新发布。
 Post 最多包含一个实际提及，目标须来自 mentionTargets。不带提及则只记录交流。
-需要用户回答或作决定时，在 Post 中用 @ 加 mentionTargets 中 kind 为 user 的目标名发问。这会将问题放到用户首页，用户答复后由当前参与者接续工作。发帖后继续正常结束本轮。
+需要用户回答或作决定时，在 Post 中用 @ 加 mentionTargets 中 kind 为 user 的目标名发问。这会将问题放到用户首页，用户答复后由当前 Thread Agent 接续工作。发帖后继续正常结束本轮。
 本轮完整最终回复会自动发布，无需为同一份最终回复再次调用发帖工具。`
 
 func agentMentionTargets(ctx context.Context, tx *sql.Tx, threadID, ownerID string) ([]Mention, error) {
@@ -31,21 +31,21 @@ func agentMentionTargets(ctx context.Context, tx *sql.Tx, threadID, ownerID stri
 	if err != nil {
 		return nil, err
 	}
-	participants, err := many[Participant](ctx, tx, `select participant.body from participant
- join registered_agent on registered_agent.id=participant.registered_agent_id
- where participant.thread_id=? and registered_agent.owner_id=? order by participant.rowid`, threadID, ownerID)
+	threadAgents, err := many[ThreadAgent](ctx, tx, `select thread_agent.body from thread_agent
+ join registered_agent on registered_agent.id=thread_agent.registered_agent_id
+ where thread_agent.thread_id=? and registered_agent.owner_id=? order by thread_agent.rowid`, threadID, ownerID)
 	if err != nil {
 		return nil, err
 	}
-	targets := make([]Mention, 0, len(agents)+len(participants)+1)
-	names := make(map[string]bool, len(agents)+len(participants))
+	targets := make([]Mention, 0, len(agents)+len(threadAgents)+1)
+	names := make(map[string]bool, len(agents)+len(threadAgents))
 	for _, agent := range agents {
 		targets = append(targets, Mention{Kind: "registered_agent", ID: agent.ID, Name: agent.Name})
 		names[agent.Name] = true
 	}
-	for _, participant := range participants {
-		targets = append(targets, Mention{Kind: "participant", ID: participant.ID, Name: participant.Name})
-		names[participant.Name] = true
+	for _, threadAgent := range threadAgents {
+		targets = append(targets, Mention{Kind: "thread_agent", ID: threadAgent.ID, Name: threadAgent.Name})
+		names[threadAgent.Name] = true
 	}
 	var displayName string
 	if err := tx.QueryRowContext(ctx, "select display_name from local_identity where id=?", ownerID).Scan(&displayName); err != nil {
@@ -63,8 +63,8 @@ func agentMentionTargets(ctx context.Context, tx *sql.Tx, threadID, ownerID stri
 func publishRunPost(ctx context.Context, tx *sql.Tx, run Run, author Author, initiatorID, clientID, body string) (Post, error) {
 	var allowed bool
 	if err := tx.QueryRowContext(ctx, `select exists(select 1 from thread
- join participant on participant.thread_id=thread.id and participant.id=? and participant.session_id=?
- join registered_agent agent on agent.id=participant.registered_agent_id
+ join thread_agent on thread_agent.thread_id=thread.id and thread_agent.id=? and thread_agent.session_id=?
+ join registered_agent agent on agent.id=thread_agent.registered_agent_id
  where thread.id=? and thread.owner_id=? and agent.owner_id=thread.owner_id and agent.id=? and agent.node_id=?)`,
 		run.Dispatch.Execution.AgentID, run.Dispatch.Execution.SessionID, run.ThreadID, initiatorID, run.RegisteredAgentID, run.Dispatch.Execution.NodeID).Scan(&allowed); err != nil {
 		return Post{}, err
@@ -159,7 +159,7 @@ func (s *Service) AcceptPostRequest(ctx context.Context, nodeID, messageID strin
 		if err != nil {
 			return err
 		}
-		participant, err := one[Participant](ctx, tx, "select body from participant where id=? and thread_id=? and session_id=?", request.Execution.AgentID, run.ThreadID, request.Execution.SessionID)
+		threadAgent, err := one[ThreadAgent](ctx, tx, "select body from thread_agent where id=? and thread_id=? and session_id=?", request.Execution.AgentID, run.ThreadID, request.Execution.SessionID)
 		if err != nil {
 			return err
 		}
@@ -178,7 +178,7 @@ func (s *Service) AcceptPostRequest(ctx context.Context, nodeID, messageID strin
 			return err
 		}
 		clientID := fmt.Sprintf("active:%x", sha256.Sum256(identity))
-		post, err := publishRunPost(ctx, tx, run, Author{Kind: "agent", ID: participant.ID, Name: participant.Name}, work.InitiatorID, clientID, request.Body)
+		post, err := publishRunPost(ctx, tx, run, Author{Kind: "agent", ID: threadAgent.ID, Name: threadAgent.Name}, work.InitiatorID, clientID, request.Body)
 		if err != nil {
 			var business *Error
 			if !errors.As(err, &business) || business.Code != "invalid_argument" && business.Code != "conflict" && business.Code != "forbidden" {

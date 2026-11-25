@@ -155,7 +155,7 @@ func TestClaimRequiresReadyWorkspaceAndRegisteredEngine(t *testing.T) {
 		t.Fatal("another node claimed the work", run, err)
 	}
 	run := claim(t, s, registration)
-	if run.Dispatch.Execution.AgentID != detail.Participants[0].ID || run.Dispatch.Execution.SessionID != detail.Participants[0].SessionID || run.Dispatch.Workspace.ID != detail.Workspaces[0].ID || run.Dispatch.Config.Model != "model-one" {
+	if run.Dispatch.Execution.AgentID != detail.ThreadAgents[0].ID || run.Dispatch.Execution.SessionID != detail.ThreadAgents[0].SessionID || run.Dispatch.Workspace.ID != detail.Workspaces[0].ID || run.Dispatch.Config.Model != "model-one" {
 		t.Fatal(run)
 	}
 }
@@ -193,7 +193,7 @@ func TestFrozenBackgroundAndNativeSessionBindingSurviveRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	s = testStore(t, filename)
-	_, err = s.CreatePost(testUserContext(), detail.Thread.ID, CreatePostInput{ClientID: "continue", Mention: participantMention(detail.Participants[0].ID), Body: "继续"})
+	_, err = s.CreatePost(testUserContext(), detail.Thread.ID, CreatePostInput{ClientID: "continue", Mention: threadAgentMention(detail.ThreadAgents[0].ID), Body: "继续"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -301,7 +301,7 @@ func TestResultBeforeOldEventsKeepsCursorAndCleanupEvidence(t *testing.T) {
 	oldStop.Stop = &p.StopEvidence{Mode: p.InterruptProcess, Root: p.ExitUnproven, Workload: p.ExitUnproven}
 	accept(t, s, "old-stop", oldStop)
 	loaded, _ := s.Run(testUserContext(), run.ID)
-	session, _ := s.Session(testUserContext(), detail.Participants[0].SessionID)
+	session, _ := s.Session(testUserContext(), detail.ThreadAgents[0].SessionID)
 	if loaded.NodeHeld || loaded.CleanupSeq != 5 || session.Handle == nil || session.LastPostSequence != 1 {
 		t.Fatal(loaded, session)
 	}
@@ -323,7 +323,7 @@ func TestUnsubmittedCancelDoesNotAdvanceBackgroundAndLostHandleCannotBeReplaced(
 	if session.LastPostSequence != 0 {
 		t.Fatal("unsubmitted cancellation skipped background", session)
 	}
-	_, err := s.CreatePost(testUserContext(), detail.Thread.ID, CreatePostInput{ClientID: "continue", Mention: participantMention(detail.Participants[0].ID), Body: "继续"})
+	_, err := s.CreatePost(testUserContext(), detail.Thread.ID, CreatePostInput{ClientID: "continue", Mention: threadAgentMention(detail.ThreadAgents[0].ID), Body: "继续"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -392,7 +392,7 @@ func TestClaimRollbackAndEarliestQueuedWork(t *testing.T) {
 	s := testStore(t, ":memory:")
 	project, registration := executionProject(t, s)
 	detail := executionThread(t, s, project, "first")
-	post, err := s.CreatePost(testUserContext(), detail.Thread.ID, CreatePostInput{ClientID: "next", Mention: registeredMention(t, s, "helper"), Body: "another participant"})
+	post, err := s.CreatePost(testUserContext(), detail.Thread.ID, CreatePostInput{ClientID: "next", Mention: registeredMention(t, s, "helper"), Body: "another Thread Agent"})
 	if err != nil {
 		t.Fatal(err)
 	}

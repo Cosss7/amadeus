@@ -52,18 +52,18 @@ function corrections(runs: Run[], workId: string) {
   return attempts;
 }
 
-test('合法 Agent Post 交接会邀请新参与者，并通过临时名回交原 native 会话', async (t) => {
+test('合法 Agent Post 交接会邀请新的 Agent 加入 Thread，并通过临时名回交原 native 会话', async (t) => {
   const env = await executionFixture(t, 'publication-handoff');
   const runner = await env.agent('runner', 'test/handoff/helper');
   const helper = await env.agent('helper', 'test/handoff-author');
   const created = await env.createThread('Agent 之间持续交接', '@runner 开始协作。', env.invite('runner'));
   const node = env.app;
   const final = await complete(env, created.thread.id, 3, node);
-  assert.equal(final.participants.length, 2);
+  assert.equal(final.threadAgents.length, 2);
   assert.equal(final.posts.length, 4);
   assert.equal(final.posts[0]!.author.kind, 'user');
-  const source = final.participants.find((participant) => participant.registeredAgentId === runner.id)!;
-  const target = final.participants.find((participant) => participant.registeredAgentId === helper.id)!;
+  const source = final.threadAgents.find((threadAgent) => threadAgent.registeredAgentId === runner.id)!;
+  const target = final.threadAgents.find((threadAgent) => threadAgent.registeredAgentId === helper.id)!;
   assert.deepEqual(
     final.posts.slice(1).map((post) => post.author.id),
     [source.id, target.id, source.id],
@@ -87,8 +87,8 @@ test('合法 Agent Post 交接会邀请新参与者，并通过临时名回交�
   );
   assert.ok(snapshot(runs[1]!).posts.some((post) => post.id === final.posts[1]!.id));
   assert.ok(snapshot(runs[2]!).posts.some((post) => post.id === final.posts[2]!.id));
-  assert.equal(work(final.posts[1]!).participantId, target.id);
-  assert.equal(work(final.posts[2]!).participantId, source.id);
+  assert.equal(work(final.posts[1]!).threadAgentId, target.id);
+  assert.equal(work(final.posts[2]!).threadAgentId, source.id);
   assert.equal(env.commands().length, 3);
   assert.ok(env.commands().every((command) => command.workspace?.cwd === final.workspaces[0]!.cwd));
 });
@@ -117,7 +117,7 @@ test('两次非法最终回复反馈原会话，修正期间不发布正文或�
   assert.equal(feedback.threadHeld, true);
   assert.equal(feedback.dispatch.execution.sessionId, original.sessionId);
   assert.equal(work(during.posts.find((post) => post.id === queued.id)!).state, 'queued');
-  assert.equal(during.participants.length, 2, '无效提及不能邀请额外参与者');
+  assert.equal(during.threadAgents.length, 2, '无效提及不会向 Thread 添加 Agent');
   const later = await env.post(created.thread.id, '修正期间新增交流也交给后续修正输入。');
   assert.ok(snapshot(feedback).posts.some((post) => post.id === ordinary.id));
   const final = await complete(env, created.thread.id, 4, node);
@@ -131,12 +131,12 @@ test('两次非法最终回复反馈原会话，修正期间不发布正文或�
   const replies = final.posts.filter((post) => post.author.kind === 'agent');
   assert.equal(replies.length, 2);
   assert.equal(replies[0]!.id, attempts[2]!.finalPostId);
-  assert.equal(replies[0]!.author.id, original.participantId);
+  assert.equal(replies[0]!.author.id, original.threadAgentId);
   assert.equal(replies[0]!.body, attempts[2]!.result!.output);
   assert.ok(
     !final.posts.some((post) => post.body === attempts[0]!.result!.output || post.body === attempts[1]!.result!.output),
   );
-  assert.equal(final.participants.length, 2);
+  assert.equal(final.threadAgents.length, 2);
   assert.equal(env.sessions().length, 2);
   assert.equal(env.commands().length, 4);
   assert.ok(snapshot(env.runs().at(-1)!).posts.some((post) => post.id === replies[0]!.id));

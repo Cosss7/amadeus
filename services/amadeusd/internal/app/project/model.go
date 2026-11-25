@@ -82,7 +82,7 @@ type MentionInput struct {
 	ID   string `json:"id"`
 }
 
-type Participant struct {
+type ThreadAgent struct {
 	ID                string `json:"id"`
 	ThreadID          string `json:"threadId"`
 	RegisteredAgentID string `json:"registeredAgentId"`
@@ -108,8 +108,8 @@ type Work struct {
 	ThreadID           string     `json:"threadId"`
 	PostID             string     `json:"postId"`
 	InitiatorID        string     `json:"initiatorId"`
-	ParticipantID      string     `json:"participantId"`
-	ParticipantName    string     `json:"participantName"`
+	ThreadAgentID      string     `json:"threadAgentId"`
+	ThreadAgentName    string     `json:"threadAgentName"`
 	SessionID          string     `json:"sessionId"`
 	NodeID             string     `json:"nodeId"`
 	Sequence           int64      `json:"sequence"`
@@ -193,7 +193,7 @@ type ThreadDetail struct {
 	Thread       Thread        `json:"thread"`
 	Project      Project       `json:"project"`
 	Posts        []Post        `json:"posts"`
-	Participants []Participant `json:"participants"`
+	ThreadAgents []ThreadAgent `json:"threadAgents"`
 	Workspaces   []Workspace   `json:"workspaces"`
 }
 

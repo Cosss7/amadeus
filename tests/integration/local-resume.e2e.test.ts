@@ -123,9 +123,9 @@ test('重启单机应用后，回答待处理问题可用本机历史和原工�
       return execution.state === 'completed' ? detail : undefined;
     }, `完成 Post ${postId} 对应的工作`);
   const before = await settled(created.posts[0]!.id);
-  const [participant] = before.participants;
+  const [threadAgent] = before.threadAgents;
   const [workspace] = before.workspaces;
-  assert.ok(participant);
+  assert.ok(threadAgent);
   assert.ok(workspace?.cwd);
   assert.deepEqual(
     before.posts.map((post) => post.body),
@@ -153,8 +153,8 @@ test('重启单机应用后，回答待处理问题可用本机历史和原工�
   });
   const after = await settled(followup.id);
   assert.equal(followup.replyToPostId, question.id);
-  assert.equal(work(followup).sessionId, participant.sessionId);
-  assert.deepEqual(after.participants, [participant]);
+  assert.equal(work(followup).sessionId, threadAgent.sessionId);
+  assert.deepEqual(after.threadAgents, [threadAgent]);
   assert.deepEqual(after.workspaces, [workspace]);
   assert.deepEqual(
     after.posts.map((post) => post.body),
@@ -165,8 +165,8 @@ test('重启单机应用后，回答待处理问题可用本机历史和原工�
   assert.deepEqual(
     after.posts.filter((post) => post.author.kind === 'agent').map((post) => [post.author.id, post.body]),
     [
-      [participant.id, firstReply],
-      [participant.id, nextReply],
+      [threadAgent.id, firstReply],
+      [threadAgent.id, nextReply],
     ],
   );
   const history = JSON.parse(readFileSync(path.join(home, 'history.json'), 'utf8'));

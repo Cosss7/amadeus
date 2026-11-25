@@ -4,7 +4,7 @@
 
 ## 命令与执行身份
 
-一次派发绑定一次 Run、一个 Participant 的逻辑会话和本轮冻结的输入。Runtime 把回执和结果关联到原命令、原执行及已知实例。停止是针对原执行的独立命令。即使后续执行恢复了同一份引擎历史，其实例也可能已经更换，迟到的结果或停止证明仍属于原执行。[派发与事实核对](../../../services/amadeusd/internal/app/project/execution.go) · [停止目标核对](../../../services/amadeusd/internal/runtime/cancellation.go)
+一次派发绑定一次 Run、一个 ThreadAgent 的逻辑会话和本轮冻结的输入。Runtime 把回执和结果关联到原命令、原执行及已知实例。停止是针对原执行的独立命令。即使后续执行恢复了同一份引擎历史，其实例也可能已经更换，迟到的结果或停止证明仍属于原执行。[派发与事实核对](../../../services/amadeusd/internal/app/project/execution.go) · [停止目标核对](../../../services/amadeusd/internal/runtime/cancellation.go)
 
 ## 接纳、结果与资源释放
 

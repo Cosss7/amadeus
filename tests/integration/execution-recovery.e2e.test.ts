@@ -14,9 +14,9 @@ test('应用在活动中退出后保持 unknown，不重跑原命令或以新实
   assert.ok(originalHandle);
   await crash(node);
   const restarted = await env.startApp();
-  const queued = await env.post(created.thread.id, `@${firstWork.participantName} 核实后再处理。`, {
-    kind: 'participant',
-    id: firstWork.participantId,
+  const queued = await env.post(created.thread.id, `@${firstWork.threadAgentName} 核实后再处理。`, {
+    kind: 'thread_agent',
+    id: firstWork.threadAgentId,
   });
   const unresolved = await env.waitRun(
     firstWork.id,
@@ -60,9 +60,9 @@ test('fake 进程重启丢失原生历史时接续明确失败，保留原句柄
   assert.ok(originalHandle.nativeId);
   await stop(node);
   const restarted = await env.startApp();
-  const continuation = await env.post(created.thread.id, `@${firstWork.participantName} 使用原会话继续。`, {
-    kind: 'participant',
-    id: firstWork.participantId,
+  const continuation = await env.post(created.thread.id, `@${firstWork.threadAgentName} 使用原会话继续。`, {
+    kind: 'thread_agent',
+    id: firstWork.threadAgentId,
   });
   const resumed = await env.waitRun(
     work(continuation).id,
@@ -83,8 +83,8 @@ test('fake 进程重启丢失原生历史时接续明确失败，保留原句柄
     originalHandle.nativeId,
   );
   const detail = await env.detail(created.thread.id);
-  assert.equal(detail.participants.length, 1);
-  assert.equal(detail.participants[0]!.sessionId, firstWork.sessionId);
+  assert.equal(detail.threadAgents.length, 1);
+  assert.equal(detail.threadAgents[0]!.sessionId, firstWork.sessionId);
   assert.equal(work(detail.posts[1]!).state, 'failed');
   assert.ok(detail.posts.every((post) => post.author.kind === 'user'));
   await env.agent('helper');
@@ -100,5 +100,5 @@ test('fake 进程重启丢失原生历史时接续明确失败，保留原句柄
     env.sessions().find((session) => session.id === firstWork.sessionId)!.handle?.nativeId,
     originalHandle.nativeId,
   );
-  assert.equal((await env.detail(created.thread.id)).participants.length, 2);
+  assert.equal((await env.detail(created.thread.id)).threadAgents.length, 2);
 });

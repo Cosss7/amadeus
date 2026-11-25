@@ -91,7 +91,7 @@ func TestStopReceiptNeedsProofAndSurvivesReplayWithoutInventingResult(t *testing
 	if !ok {
 		t.Fatal("missing dispatch after confirmed stop")
 	}
-	if next.Execution.AgentID != continued.Work.ParticipantID {
+	if next.Execution.AgentID != continued.Work.ThreadAgentID {
 		t.Fatal("wrong queued item advanced", next)
 	}
 	// A real completed result can arrive after the independent stop receipt.

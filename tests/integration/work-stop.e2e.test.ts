@@ -110,15 +110,15 @@ test('停止当前工作保留主动 Post、文件和其他队列，重复意图
   assert.equal((await stopWork(env, created.thread.id, original.id)).stopId, stopped.stopId);
   const continuation = await env.post(
     created.thread.id,
-    `@${original.participantName} 使用原会话继续，不要重跑已停止的任务。`,
-    { kind: 'participant', id: original.participantId },
+    `@${original.threadAgentName} 使用原会话继续，不要重跑已停止的任务。`,
+    { kind: 'thread_agent', id: original.threadAgentId },
   );
   const resumed = await env.waitRun(
     work(continuation).id,
     (run) => run.state === 'completed' && !run.nodeHeld && !run.threadHeld,
     node,
   );
-  assert.equal(resumed.dispatch.execution.agentId, original.participantId);
+  assert.equal(resumed.dispatch.execution.agentId, original.threadAgentId);
   assert.equal(resumed.dispatch.execution.sessionId, original.sessionId);
   assert.equal(resumed.dispatch.resume?.nativeId, native.nativeId);
   assert.equal(resumed.result?.handle?.nativeId, native.nativeId);
@@ -162,7 +162,7 @@ test('停止实际执行中的回复修正，目标绑定当前反馈 Run，不�
   assert.equal(env.runs().filter((run) => run.workId === original.id).length, 2);
   assert.equal(env.runs().length, 3);
   assert.ok(!final.posts.some((post) => post.body === rejected.result?.output));
-  assert.equal(final.posts.filter((post) => post.author.id === original.participantId).length, 0);
+  assert.equal(final.posts.filter((post) => post.author.id === original.threadAgentId).length, 0);
   assert.equal(env.stops()[0]!.runId, feedback.id);
   assert.equal(env.stops()[0]!.request.instanceId, feedback.instanceId);
   assert.equal(env.commands().filter((command) => command.kind === 'cancel').length, 1);

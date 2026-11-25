@@ -32,14 +32,14 @@ func TestBeforeConstructionRefusalsReleaseReservationAndPermitFirstNativeStart(t
 				t.Fatal("first-start recovery changed automatic requeue policy", stored.Retryable, code)
 			}
 			if !automatic {
-				_, err = s.CreatePost(ctx, detail.Thread.ID, CreatePostInput{ClientID: "continue", Mention: participantMention(detail.Participants[0].ID), Body: "环境已恢复，请首次开始。"})
+				_, err = s.CreatePost(ctx, detail.Thread.ID, CreatePostInput{ClientID: "continue", Mention: threadAgentMention(detail.ThreadAgents[0].ID), Body: "环境已恢复，请首次开始。"})
 				if err != nil {
 					t.Fatal(err)
 				}
 			}
 			next := claim(t, s, registration)
 			if next.Dispatch.Execution.SessionID != run.Dispatch.Execution.SessionID || next.Dispatch.Execution.AgentID != run.Dispatch.Execution.AgentID || next.Dispatch.Resume != nil || next.BackgroundFrom != 1 {
-				t.Fatal("first-start retry replaced the original participant or native binding", next)
+				t.Fatal("first-start retry replaced the original Thread Agent or native binding", next)
 			}
 		})
 	}
@@ -58,7 +58,7 @@ func TestBeforeConstructionRefusalReleasesOnlyThisAttemptWhenNativeHistoryExists
 			result.Handle = &p.SessionHandle{EngineID: "fake", SessionID: first.Dispatch.Execution.SessionID, NativeID: "original-native"}
 			result.Stop = provenStop()
 			accept(t, s, "first-completed", result)
-			_, err := s.CreatePost(ctx, detail.Thread.ID, CreatePostInput{ClientID: "resume", Mention: participantMention(detail.Participants[0].ID), Body: "继续原会话。"})
+			_, err := s.CreatePost(ctx, detail.Thread.ID, CreatePostInput{ClientID: "resume", Mention: threadAgentMention(detail.ThreadAgents[0].ID), Body: "继续原会话。"})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -73,7 +73,7 @@ func TestBeforeConstructionRefusalReleasesOnlyThisAttemptWhenNativeHistoryExists
 			if stored.NodeHeld || stored.ThreadHeld || stored.Retryable || !session.MayExist || session.Handle == nil || session.Handle.NativeID != "original-native" || session.LastPostSequence != first.BackgroundThrough {
 				t.Fatal("a refused resume lost existing history or retained this attempt's capacity", stored.NodeHeld, stored.ThreadHeld, session)
 			}
-			_, err = s.CreatePost(ctx, detail.Thread.ID, CreatePostInput{ClientID: "retry-resume", Mention: participantMention(detail.Participants[0].ID), Body: "环境已恢复，接续原会话。"})
+			_, err = s.CreatePost(ctx, detail.Thread.ID, CreatePostInput{ClientID: "retry-resume", Mention: threadAgentMention(detail.ThreadAgents[0].ID), Body: "环境已恢复，接续原会话。"})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -105,7 +105,7 @@ func TestBeforeConstructionRefusalDoesNotEraseOlderNativeFactsThatArrivedLate(t 
 	if stored.NodeHeld || stored.ThreadHeld || !session.MayExist || session.Handle != nil {
 		t.Fatal("latest refusal erased an older native observation", stored.NodeHeld, stored.ThreadHeld, session)
 	}
-	_, err := s.CreatePost(ctx, detail.Thread.ID, CreatePostInput{ClientID: "retry", Mention: participantMention(detail.Participants[0].ID), Body: "请继续。"})
+	_, err := s.CreatePost(ctx, detail.Thread.ID, CreatePostInput{ClientID: "retry", Mention: threadAgentMention(detail.ThreadAgents[0].ID), Body: "请继续。"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -160,7 +160,7 @@ func TestRejectedFactoryWithStopProofStillRequiresNativeAbsenceEvidence(t *testi
 	if stored.NodeHeld || stored.ThreadHeld || !session.MayExist || session.Handle != nil || session.LastPostSequence != 0 {
 		t.Fatal("a stop proof was mistaken for proof that the native factory never opened", stored.NodeHeld, stored.ThreadHeld, session)
 	}
-	_, err := s.CreatePost(ctx, detail.Thread.ID, CreatePostInput{ClientID: "retry", Mention: participantMention(detail.Participants[0].ID), Body: "请继续。"})
+	_, err := s.CreatePost(ctx, detail.Thread.ID, CreatePostInput{ClientID: "retry", Mention: threadAgentMention(detail.ThreadAgents[0].ID), Body: "请继续。"})
 	if err != nil {
 		t.Fatal(err)
 	}

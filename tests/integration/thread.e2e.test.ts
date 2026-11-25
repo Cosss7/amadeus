@@ -61,7 +61,7 @@ test('Thread 与首条 Post 同时创建，失败不残留记录，普通正文�
     { body: { ...input, body: ' \n\t' }, status: 400 },
     { body: { ...input, projectId: '' }, status: 400 },
     { body: { ...input, projectId: 'missing-project' }, status: 404 },
-    { body: { ...input, mention: { kind: 'participant', id: 'cannot-start' } }, status: 400 },
+    { body: { ...input, mention: { kind: 'thread_agent', id: 'cannot-start' } }, status: 400 },
     { body: { ...input, mention: { kind: 'registered_agent', id: '' } }, status: 400 },
   ];
   for (const entry of invalid) {

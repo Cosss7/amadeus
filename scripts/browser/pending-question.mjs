@@ -60,9 +60,9 @@ export async function pendingQuestionRegression(browser) {
     if (reply?.work?.state !== 'completed') return;
     assert.ok(!detail.posts.find((post) => post.id === question.id)?.needsReply);
     return reply;
-  }, 'answer is published, clears the question, and finishes on the original participant');
+  }, 'answer is published, clears the question, and finishes with the original thread agent');
   const [original, resumed] = runs(first.thread.id);
-  assert.equal(answer.work.participantId, question.author.id);
+  assert.equal(answer.work.threadAgentId, question.author.id);
   assert.equal(original.dispatch.execution.sessionId, resumed.dispatch.execution.sessionId);
   assert.equal(original.result.handle.nativeId, resumed.result.handle.nativeId);
 

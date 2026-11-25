@@ -25,7 +25,7 @@ interface Workspace {
 interface Detail {
   thread: { id: string; title: string; projectId: string };
   posts: Array<{ id: string; body: string; author: { kind: string }; work?: { id: string; state: string } }>;
-  participants: Array<{ id: string; sessionId: string }>;
+  threadAgents: Array<{ id: string; sessionId: string }>;
   workspaces: Workspace[];
 }
 type PreparedDetail = Detail & { workspace: Workspace };
@@ -126,7 +126,7 @@ test('普通 Thread 延迟准备，首帖或回复首次邀请各准备一个 wo
   const beforeInvitation = await json<Detail>(env.app.base, `/api/threads/${ordinary.thread.id}`);
   assert.deepEqual(ordinary.workspaces ?? [], []);
   assert.deepEqual(beforeInvitation.workspaces ?? [], []);
-  assert.equal(beforeInvitation.participants.length, 0);
+  assert.equal(beforeInvitation.threadAgents.length, 0);
   assert.deepEqual(beforeInvitation.posts, [...ordinary.posts, reply]);
   assert.equal(worktreeCount(env.repository), 1);
   const invitation = { clientId: randomUUID(), body: '现在开始工作。', mention: env.mention };
@@ -135,7 +135,7 @@ test('普通 Thread 延迟准备，首帖或回复首次邀请各准备一个 wo
   const prepared = await settled(env.app.base, ordinary.thread.id, 'ready', node);
   const cwd = assertPrepared(prepared, env.repository, env.head!);
   assert.equal(readFileSync(path.join(cwd, 'tracked.txt'), 'utf8'), 'committed baseline\n');
-  assert.equal(prepared.participants.length, 1);
+  assert.equal(prepared.threadAgents.length, 1);
   assert.equal(prepared.posts[0]?.work, undefined);
   assert.equal((await json<Detail['posts'][number]>(env.app.base, ordinaryPosts, invitation)).id, firstWork.id);
   const mentioned = await json<Detail>(env.app.base, '/api/threads', {
@@ -150,7 +150,7 @@ test('普通 Thread 延迟准备，首帖或回复首次邀请各准备一个 wo
   assert.equal(invited.posts.length, 1);
   assert.equal(invited.posts[0]?.work?.state, 'queued');
   assert.equal(invited.posts[0]?.author.kind, 'user');
-  assert.equal(invited.participants.length, 1);
+  assert.equal(invited.threadAgents.length, 1);
   const repeated = await json<Detail>(env.app.base, '/api/threads', input);
   assert.equal(repeated.thread.id, prepared.thread.id);
   assert.equal(repeated.workspaces[0]?.commandId, prepared.workspace.commandId);
@@ -174,7 +174,7 @@ test('准备失败保留 Post 与排队工作，修复仓库后重试及旧命�
   assert.ok(failed.workspace.failure?.code);
   assert.ok(failed.workspace.failure?.message);
   assert.deepEqual(failed.posts, created.posts);
-  assert.deepEqual(failed.participants, created.participants);
+  assert.deepEqual(failed.threadAgents, created.threadAgents);
   assert.equal(failed.posts[0]?.work?.state, 'queued');
   const head = initializeRepository(env.repository);
   const endpoint = `/api/threads/${created.thread.id}/workspace/retry`;
@@ -192,7 +192,7 @@ test('准备失败保留 Post 与排队工作，修复仓库后重试及旧命�
   assert.equal(replay.commandId, retried.commandId);
   assert.equal(replay.cwd, cwd);
   assert.deepEqual(prepared.posts, created.posts);
-  assert.deepEqual(prepared.participants, created.participants);
+  assert.deepEqual(prepared.threadAgents, created.threadAgents);
   assert.equal(worktreeCount(env.repository), 2);
   assert.equal(engineCommandCount(env.database), 0);
 });
@@ -234,7 +234,7 @@ test('应用重启后保留 Thread 工作区基线和未提交改动', async (t)
   assert.equal(restored.workspace.commandId, prepared.workspace.commandId);
   assert.equal(readFileSync(path.join(cwd, 'uncommitted.txt'), 'utf8'), 'preserve worktree edits\n');
   assert.deepEqual(restored.posts, queued.posts);
-  assert.deepEqual(restored.participants, queued.participants);
+  assert.deepEqual(restored.threadAgents, queued.threadAgents);
   const repeated = await json<Detail>(restarted.base, '/api/threads', input);
   assert.equal(repeated.workspaces[0]?.cwd, cwd);
   assert.equal(repeated.workspaces[0]?.commandId, prepared.workspace.commandId);

@@ -17,7 +17,7 @@ func TestQueuedCancellationWorksWithoutReadyWorkspaceOrOnlineNode(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	before, _ := s.Session(ctx, detail.Participants[0].SessionID)
+	before, _ := s.Session(ctx, detail.ThreadAgents[0].SessionID)
 	cancelled, err := s.CancelQueuedWork(ctx, detail.Thread.ID, detail.Posts[0].Work.ID)
 	if err != nil || cancelled.State != "cancelled" {
 		t.Fatal(cancelled, err)
@@ -27,8 +27,8 @@ func TestQueuedCancellationWorksWithoutReadyWorkspaceOrOnlineNode(t *testing.T) 
 		t.Fatal(duplicate, err)
 	}
 	loaded, _ := s.Thread(ctx, detail.Thread.ID)
-	after, _ := s.Session(ctx, detail.Participants[0].SessionID)
-	if len(loaded.Posts) != 1 || loaded.Posts[0].Body != detail.Posts[0].Body || loaded.Posts[0].Work.State != "cancelled" || !reflect.DeepEqual(detail.Participants, loaded.Participants) || !reflect.DeepEqual(detail.Workspaces, loaded.Workspaces) || !reflect.DeepEqual(before, after) {
+	after, _ := s.Session(ctx, detail.ThreadAgents[0].SessionID)
+	if len(loaded.Posts) != 1 || loaded.Posts[0].Body != detail.Posts[0].Body || loaded.Posts[0].Work.State != "cancelled" || !reflect.DeepEqual(detail.ThreadAgents, loaded.ThreadAgents) || !reflect.DeepEqual(detail.Workspaces, loaded.Workspaces) || !reflect.DeepEqual(before, after) {
 		t.Fatal("cancellation changed collaboration or session", loaded, before, after)
 	}
 	if run, err := s.ClaimNextRun(ctx, registration); err != nil || run != nil {
@@ -36,7 +36,7 @@ func TestQueuedCancellationWorksWithoutReadyWorkspaceOrOnlineNode(t *testing.T) 
 	}
 }
 
-func TestCancelledQueueSurvivesRestartAndParticipantCanStartLater(t *testing.T) {
+func TestCancelledQueueSurvivesRestartAndThreadAgentCanStartLater(t *testing.T) {
 	ctx := testUserContext()
 	filename := filepath.Join(t.TempDir(), "queued-cancel.db")
 	s := testStore(t, filename)
@@ -77,23 +77,23 @@ func TestCancelledQueueSurvivesRestartAndParticipantCanStartLater(t *testing.T) 
 	completed.Stop = provenStop()
 	accept(t, s, "next-completed", completed)
 	thread, _ := s.Thread(ctx, detail.Thread.ID)
-	var participant Participant
-	for _, candidate := range thread.Participants {
-		if candidate.ID == b.Work.ParticipantID {
-			participant = candidate
+	var threadAgent ThreadAgent
+	for _, candidate := range thread.ThreadAgents {
+		if candidate.ID == b.Work.ThreadAgentID {
+			threadAgent = candidate
 		}
 	}
-	if participant.ID == "" {
-		t.Fatal("cancel removed participant", thread)
+	if threadAgent.ID == "" {
+		t.Fatal("cancel removed Thread Agent", thread)
 	}
-	continued, err := s.CreatePost(ctx, detail.Thread.ID, CreatePostInput{ClientID: "continue-b", Mention: participantMention(participant.ID), Body: "现在开始"})
+	continued, err := s.CreatePost(ctx, detail.Thread.ID, CreatePostInput{ClientID: "continue-b", Mention: threadAgentMention(threadAgent.ID), Body: "现在开始"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	later := claim(t, s, registration)
-	session, _ := s.Session(ctx, participant.SessionID)
-	if later.WorkID != continued.Work.ID || later.Dispatch.Execution.SessionID != participant.SessionID || later.Dispatch.Execution.AgentID != participant.ID || later.Dispatch.Resume != nil || later.BackgroundFrom != 1 || session.MayExist || session.LastPostSequence != 0 {
-		t.Fatal("cancelled participant did not retain its unused session", later, session)
+	session, _ := s.Session(ctx, threadAgent.SessionID)
+	if later.WorkID != continued.Work.ID || later.Dispatch.Execution.SessionID != threadAgent.SessionID || later.Dispatch.Execution.AgentID != threadAgent.ID || later.Dispatch.Resume != nil || later.BackgroundFrom != 1 || session.MayExist || session.LastPostSequence != 0 {
+		t.Fatal("cancelled Thread Agent did not retain its unused session", later, session)
 	}
 	var cancelledRuns int
 	if err := s.db.QueryRow("select count(*) from execution_run where work_id=?", b.Work.ID).Scan(&cancelledRuns); err != nil || cancelledRuns != 0 {

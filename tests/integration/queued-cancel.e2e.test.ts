@@ -26,7 +26,7 @@ test('只取消 B 排队项，保留 A/C，原 B 名字之后沿原 Session 首�
   assert.equal(work(during.posts[0]!).state, 'running');
   assert.equal(work(during.posts.find((post) => post.id === b.id)!).state, 'cancelled');
   assert.equal(work(during.posts.find((post) => post.id === c.id)!).state, 'queued');
-  assert.equal(during.participants.length, 3);
+  assert.equal(during.threadAgents.length, 3);
   assert.ok(!env.runs().some((run) => run.workId === bWork.id));
   const unusedSession = env.sessions().find((session) => session.id === bWork.sessionId)!;
   assert.equal(unusedSession.registeredAgentId, helper.id);
@@ -58,11 +58,11 @@ test('只取消 B 排队项，保留 A/C，原 B 名字之后沿原 Session 首�
     snapshot(third).posts.some((post) => post.id === b.id),
     '取消工作不删除原协作正文',
   );
-  const later = await env.post(created.thread.id, `@${bWork.participantName} 现在请首次开始处理。`, {
-    kind: 'participant',
-    id: bWork.participantId,
+  const later = await env.post(created.thread.id, `@${bWork.threadAgentName} 现在请首次开始处理。`, {
+    kind: 'thread_agent',
+    id: bWork.threadAgentId,
   });
-  assert.equal(work(later).participantId, bWork.participantId);
+  assert.equal(work(later).threadAgentId, bWork.threadAgentId);
   assert.equal(work(later).sessionId, bWork.sessionId);
   const firstB = await env.waitRun(
     work(later).id,
@@ -70,7 +70,7 @@ test('只取消 B 排队项，保留 A/C，原 B 名字之后沿原 Session 首�
     node,
   );
   assert.equal(firstB.registeredAgentId, helper.id);
-  assert.equal(firstB.dispatch.execution.agentId, bWork.participantId);
+  assert.equal(firstB.dispatch.execution.agentId, bWork.threadAgentId);
   assert.equal(firstB.dispatch.execution.sessionId, bWork.sessionId);
   assert.equal(firstB.dispatch.resume, undefined);
   assert.equal(firstB.backgroundFrom, 1);
@@ -79,11 +79,11 @@ test('只取消 B 排队项，保留 A/C，原 B 名字之后沿原 Session 首�
   assert.ok(snapshot(firstB).posts.some((post) => post.id === b.id));
   assert.ok(snapshot(firstB).posts.some((post) => post.id === third.finalPostId));
   const final = await env.detail(created.thread.id);
-  assert.equal(final.participants.length, 3);
+  assert.equal(final.threadAgents.length, 3);
   assert.equal(final.posts.length, 7);
   assert.equal(work(final.posts.find((post) => post.id === b.id)!).state, 'cancelled');
   assert.equal(final.posts.find((post) => post.id === b.id)!.body, b.body);
-  assert.equal(final.posts.find((post) => post.id === firstB.finalPostId)!.author.id, bWork.participantId);
+  assert.equal(final.posts.find((post) => post.id === firstB.finalPostId)!.author.id, bWork.threadAgentId);
   assert.deepEqual(
     env.runs().map((run) => run.workId),
     [original.id, cWork.id, work(later).id],

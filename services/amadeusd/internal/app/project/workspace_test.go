@@ -70,7 +70,7 @@ func TestWorkspacePreparationStartsOnFirstWorkAndIsDurable(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(detail.Workspaces) != 0 || len(detail.Participants) != 0 || detail.Posts[0].Work != nil {
+	if len(detail.Workspaces) != 0 || len(detail.ThreadAgents) != 0 || detail.Posts[0].Work != nil {
 		t.Fatal("ordinary Thread unexpectedly prepared a workspace", detail)
 	}
 	registration := p.Register{NodeID: "offline"}
@@ -208,7 +208,7 @@ func TestFailedWorkspaceRetryIsIdempotentAndPreservesCollaboration(t *testing.T)
 		t.Fatal("old result replay was rejected", err)
 	}
 	loaded, err := s.Thread(ctx, detail.Thread.ID)
-	if err != nil || !reflect.DeepEqual(loaded.Posts, detail.Posts) || !reflect.DeepEqual(loaded.Participants, detail.Participants) || loaded.Workspaces[0].CommandID != retry.CommandID {
+	if err != nil || !reflect.DeepEqual(loaded.Posts, detail.Posts) || !reflect.DeepEqual(loaded.ThreadAgents, detail.ThreadAgents) || loaded.Workspaces[0].CommandID != retry.CommandID {
 		t.Fatal("failure altered collaboration or current attempt", loaded, err)
 	}
 	_, err = s.RetryWorkspace(ctx, detail.Thread.ID, RetryWorkspaceInput{NodeID: "offline", CommandID: "unknown"})
@@ -233,7 +233,7 @@ func TestWorkspaceWritesAreAtomicWithCreationAndResult(t *testing.T) {
 	if _, err := s.CreateThread(ctx, input); err == nil {
 		t.Fatal("workspace insert failure was ignored")
 	}
-	for _, table := range []string{"thread", "post", "participant", "session", "work", "workspace", "workspace_attempt"} {
+	for _, table := range []string{"thread", "post", "thread_agent", "session", "work", "workspace", "workspace_attempt"} {
 		var count int
 		if err := s.db.QueryRow("select count(*) from " + table).Scan(&count); err != nil || count != 0 {
 			t.Fatal("creation committed partially", table, count, err)
@@ -291,7 +291,7 @@ func TestFirstReplyWorkAndPreparationCommitTogether(t *testing.T) {
 	if err != nil || !reflect.DeepEqual(unchanged, detail) {
 		t.Fatal("failed reply changed Thread", unchanged, err)
 	}
-	for _, table := range []string{"participant", "session", "work", "workspace", "workspace_attempt"} {
+	for _, table := range []string{"thread_agent", "session", "work", "workspace", "workspace_attempt"} {
 		var count int
 		if err := s.db.QueryRow("select count(*) from " + table).Scan(&count); err != nil || count != 0 {
 			t.Fatal("reply committed partially", table, count, err)

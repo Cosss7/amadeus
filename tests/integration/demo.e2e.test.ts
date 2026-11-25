@@ -6,7 +6,7 @@ import { test } from 'node:test';
 import { instanceFile, stopInstance } from '../../apps/cli/src/instance-control.ts';
 import { freePort, ROOT } from './helpers.ts';
 
-test('离线演示启动独立项目，发布回复，接续原参与者并停止实例', async () => {
+test('离线演示启动独立项目，发布回复，接续本 Thread 中原 Agent 的会话并停止实例', async () => {
   const port = await freePort();
   const started = Date.now();
   const result = spawnSync(process.execPath, ['apps/cli/src/demo.ts'], {
@@ -49,9 +49,9 @@ test('离线演示启动独立项目，发布回复，接续原参与者并停�
   assert.ok(output.agent.id);
   assert.equal(output.agent.engineId, 'fake');
   assert.equal(output.thread.thread.projectId, output.project.id);
-  assert.equal(output.thread.participants.length, 1);
-  const [participant] = output.thread.participants;
-  assert.equal(participant.registeredAgentId, output.agent.id);
+  assert.equal(output.thread.threadAgents.length, 1);
+  const [threadAgent] = output.thread.threadAgents;
+  assert.equal(threadAgent.registeredAgentId, output.agent.id);
 
   const workspace = output.thread.workspaces[0];
   assert.ok(path.resolve(output.repository).startsWith(path.resolve(ROOT, '.build') + path.sep));
@@ -75,11 +75,11 @@ test('离线演示启动独立项目，发布回复，接续原参与者并停�
   ]) {
     assert.equal(trigger.author.kind, 'user');
     assert.equal(trigger.work.state, 'completed');
-    assert.equal(trigger.work.participantId, participant.id);
-    assert.equal(trigger.work.sessionId, participant.sessionId);
+    assert.equal(trigger.work.threadAgentId, threadAgent.id);
+    assert.equal(trigger.work.sessionId, threadAgent.sessionId);
     assert.equal(trigger.work.id, run.workId);
     assert.equal(reply.author.kind, 'agent');
-    assert.equal(reply.author.id, participant.id);
+    assert.equal(reply.author.id, threadAgent.id);
     assert.equal(reply.id, run.finalPostId);
     assert.equal(reply.body, run.output);
     assert.ok(reply.body.trim());

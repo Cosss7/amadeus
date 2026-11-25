@@ -115,7 +115,7 @@ func TestAgentPostDecisionSurvivesLostResponseAndActivityEnd(t *testing.T) {
 		t.Fatal(replay)
 	}
 	detail, err := store.Thread(ctx, thread.Thread.ID)
-	if err != nil || len(detail.Posts) != 4 || len(detail.Participants) != 1 || detail.Posts[0].Work.State != "completed" {
+	if err != nil || len(detail.Posts) != 4 || len(detail.ThreadAgents) != 1 || detail.Posts[0].Work.State != "completed" {
 		t.Fatal("post decisions changed execution settlement or duplicated work", detail, err)
 	}
 	for _, post := range detail.Posts[1:] {

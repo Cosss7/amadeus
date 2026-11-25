@@ -305,12 +305,12 @@ func TestCompletionCancelRaceHasOneTerminalResult(t *testing.T) {
 }
 
 func TestDispatchAndResultCrossWireBoundary(t *testing.T) {
-	for _, participant := range []string{"anna", "bruce"} {
-		t.Run(participant, func(t *testing.T) {
+	for _, threadAgentID := range []string{"anna", "bruce"} {
+		t.Run(threadAgentID, func(t *testing.T) {
 			d := fake.New()
-			refs := p.Execution{ProjectID: "p", RunID: "run-" + participant, AgentID: participant, NodeID: "n", SessionID: "session-" + participant, ActivityID: "activity-" + participant}
-			dispatch := p.Dispatch{CommandID: "command-" + participant, Execution: refs, Config: options(refs.SessionID).Config, Input: "read the Thread background and reply"}
-			data, err := p.Encode("dispatch-"+participant, dispatch)
+			refs := p.Execution{ProjectID: "p", RunID: "run-" + threadAgentID, AgentID: threadAgentID, NodeID: "n", SessionID: "session-" + threadAgentID, ActivityID: "activity-" + threadAgentID}
+			dispatch := p.Dispatch{CommandID: "command-" + threadAgentID, Execution: refs, Config: options(refs.SessionID).Config, Input: "read the Thread background and reply"}
+			data, err := p.Encode("dispatch-"+threadAgentID, dispatch)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -321,11 +321,11 @@ func TestDispatchAndResultCrossWireBoundary(t *testing.T) {
 			request := frame.Message.(*p.Dispatch)
 			s := open(t, d, request.Execution.SessionID)
 			receipt := submit(t, s, p.Input{CommandID: request.CommandID, Execution: request.Execution, InstanceID: s.Info().InstanceID, Text: request.Input})
-			if _, err := p.Encode("receipt-"+participant, receipt); err != nil {
+			if _, err := p.Encode("receipt-"+threadAgentID, receipt); err != nil {
 				t.Fatal(err)
 			}
 			update(t, s)
-			output := `{"message":"Thread reply from the original participant"}`
+			output := `{"message":"Thread reply from the original ThreadAgent"}`
 			if err := s.Complete(refs.ActivityID, output); err != nil {
 				t.Fatal(err)
 			}
@@ -333,7 +333,7 @@ func TestDispatchAndResultCrossWireBoundary(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			data, err = p.Encode("result-"+participant, message)
+			data, err = p.Encode("result-"+threadAgentID, message)
 			if err != nil {
 				t.Fatal(err)
 			}

@@ -1,5 +1,5 @@
 import { useId, useRef, useState, type ChangeEvent, type KeyboardEvent } from 'react';
-import type { AgentView, MentionView, ParticipantView } from './api.ts';
+import type { AgentView, MentionView, ThreadAgentView } from './api.ts';
 
 export interface PostContent {
   body: string;
@@ -13,7 +13,7 @@ export function PostComposerField({
   content,
   canMention,
   agents,
-  participants = [],
+  threadAgents = [],
   onEdit,
 }: {
   id: string;
@@ -22,14 +22,14 @@ export function PostComposerField({
   content: PostContent;
   canMention: boolean;
   agents: AgentView[];
-  participants?: ParticipantView[];
+  threadAgents?: ThreadAgentView[];
   onEdit: (content: PostContent) => void;
 }) {
   const [picker, setPicker] = useState<{ triggerOffset: number | null } | null>(null);
   const textarea = useRef<HTMLTextAreaElement>(null);
   const popup = useRef<HTMLDivElement>(null);
   const optionsId = useId();
-  const canChoose = canMention && (agents.length > 0 || participants.length > 0);
+  const canChoose = canMention && (agents.length > 0 || threadAgents.length > 0);
   const open = canChoose && picker !== null;
 
   const changeBody = (event: ChangeEvent<HTMLTextAreaElement>) => {
@@ -103,18 +103,18 @@ export function PostComposerField({
             </button>
             {open && (
               <div id={optionsId} ref={popup} className="mention-options">
-                {participants.length > 0 && (
-                  <div role="group" aria-label="继续已有参与者">
-                    <span className="mention-group-name">继续已有参与者</span>
-                    {participants.map((participant) => (
+                {threadAgents.length > 0 && (
+                  <div role="group" aria-label="本 Thread 的 Agent">
+                    <span className="mention-group-name">本 Thread 的 Agent</span>
+                    {threadAgents.map((threadAgent) => (
                       <button
-                        key={participant.id}
+                        key={threadAgent.id}
                         type="button"
-                        data-mention-kind="participant"
-                        data-mention-id={participant.id}
-                        onClick={() => choose({ kind: 'participant', id: participant.id, name: participant.name })}
+                        data-mention-kind="thread_agent"
+                        data-mention-id={threadAgent.id}
+                        onClick={() => choose({ kind: 'thread_agent', id: threadAgent.id, name: threadAgent.name })}
                       >
-                        @{participant.name}
+                        @{threadAgent.name}
                       </button>
                     ))}
                   </div>

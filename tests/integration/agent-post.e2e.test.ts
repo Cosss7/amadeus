@@ -34,7 +34,7 @@ function assertPostDecisions(operations: AgentPostOperation[], detail: Detail, r
       assert.equal(published.author.id, request.execution.agentId);
       assert.equal(
         published.author.name,
-        detail.participants.find((participant) => participant.id === request.execution.agentId)!.name,
+        detail.threadAgents.find((threadAgent) => threadAgent.id === request.execution.agentId)!.name,
       );
     }
   }
@@ -54,7 +54,7 @@ test('真实发帖工具发布进展、当场修正非法提及、排队交接�
   assert.deepEqual(input.mentionTargets, [
     { kind: 'registered_agent', id: registered.id, name: 'runner' },
     { kind: 'registered_agent', id: helperAgent.id, name: 'helper' },
-    { kind: 'participant', id: original.participantId, name: original.participantName },
+    { kind: 'thread_agent', id: original.threadAgentId, name: original.threadAgentName },
     { kind: 'user', id: 'local-user', name: '你' },
   ]);
   const ordinary = await env.post(created.thread.id, '运行期间补充：后续处理也要保留这条背景。');
@@ -82,7 +82,7 @@ test('真实发帖工具发布进展、当场修正非法提及、排队交接�
   );
   assert.equal(listed[0]!.id, created.thread.id);
   assert.equal(listed[0]!.lastPost.id, progress[1]!.result.postId);
-  assert.equal(listed[0]!.lastPost.author.id, original.participantId);
+  assert.equal(listed[0]!.lastPost.author.id, original.threadAgentId);
   const operations = await waitFor(async () => {
     assertRunning(node);
     const operations = env.postOperations();
@@ -101,7 +101,7 @@ test('真实发帖工具发布进展、当场修正非法提及、排队交接�
   assert.equal(env.runs()[0]!.result, undefined, '主动提问仍须等完整原生回合结束');
   assert.equal(env.runs()[0]!.threadHeld, true);
   assert.equal(env.commands().length, 1);
-  assert.equal(afterCalls.participants.length, 2, '两次非法提及不产生额外参与者');
+  assert.equal(afterCalls.threadAgents.length, 2, '两次非法提及不会向 Thread 添加 Agent');
   const first = await env.waitRun(
     original.id,
     (run) => run.state === 'completed' && !run.nodeHeld && !run.threadHeld,
@@ -111,8 +111,8 @@ test('真实发帖工具发布进展、当场修正非法提及、排队交接�
   assert.ok(snapshot(helperStarted).posts.some((post) => post.id === question.id));
   const answer = await env.post(
     created.thread.id,
-    `@${original.participantName} 我的回答：采用方案一，请沿用原会话继续。`,
-    { kind: 'participant', id: original.participantId },
+    `@${original.threadAgentName} 我的回答：采用方案一，请沿用原会话继续。`,
+    { kind: 'thread_agent', id: original.threadAgentId },
   );
   const waiting = await env.detail(created.thread.id);
   assert.equal(work(waiting.posts.find((post) => post.id === answer.id)!).state, 'queued');
@@ -128,7 +128,7 @@ test('真实发帖工具发布进展、当场修正非法提及、排队交接�
   );
   const final = await env.detail(created.thread.id);
   assertPostDecisions(operations, final, first);
-  assert.equal(final.participants.length, 2);
+  assert.equal(final.threadAgents.length, 2);
   assert.equal(final.posts.length, 11);
   assert.equal(final.posts.filter((post) => post.author.kind === 'agent').length, 8);
   assert.equal(env.postOperations().length, 7, '后续输入不重放首轮主动发帖');
@@ -141,7 +141,7 @@ test('真实发帖工具发布进展、当场修正非法提及、排队交接�
   assert.equal(env.commands().length, 3);
   assert.equal(first.registeredAgentId, registered.id);
   assert.equal(resumed.registeredAgentId, registered.id);
-  assert.equal(resumed.dispatch.execution.agentId, original.participantId);
+  assert.equal(resumed.dispatch.execution.agentId, original.threadAgentId);
   assert.equal(resumed.dispatch.execution.sessionId, original.sessionId);
   assert.equal(resumed.dispatch.resume?.nativeId, first.result?.handle?.nativeId);
   assert.equal(resumed.result?.handle?.nativeId, first.result?.handle?.nativeId);

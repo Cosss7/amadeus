@@ -200,14 +200,14 @@ function WorkFeedback({
         className={work.state === 'failed' ? 'error' : 'status'}
         role={work.state === 'failed' ? 'alert' : undefined}
       >
-        {work.participantName} {label}
+        {work.threadAgentName} {label}
         {work.state === 'failed' && work.failure?.message ? `：${work.failure.message}` : ''}
       </span>
       {work.state === 'queued' && (
         <button
           type="button"
           disabled={pending}
-          aria-label={`取消 ${work.participantName} 的排队工作`}
+          aria-label={`取消 ${work.threadAgentName} 的排队工作`}
           onClick={() => void act('cancel')}
         >
           {pending ? '取消中…' : '取消'}
@@ -217,7 +217,7 @@ function WorkFeedback({
         <button
           type="button"
           disabled={pending}
-          aria-label={`停止 ${work.participantName} 的当前工作`}
+          aria-label={`停止 ${work.threadAgentName} 的当前工作`}
           onClick={() => void act('stop')}
         >
           {pending ? '停止中…' : '停止'}
@@ -571,7 +571,7 @@ function ThreadPage({
               content={draft}
               canMention={!replyTo}
               agents={agents}
-              participants={detail.participants}
+              threadAgents={detail.threadAgents}
               onEdit={(content) => updateDraft((current) => editDraft(current, content))}
             />
             <div className="composer-actions">

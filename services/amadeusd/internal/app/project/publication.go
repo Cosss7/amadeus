@@ -61,14 +61,14 @@ func publishFinalResult(ctx context.Context, tx *sql.Tx, run *Run, initiatorID s
 		run.Failure = &p.Failure{Code: "missing_final_reply", Message: "引擎已结束，但没有完整最终回复"}
 		return nil
 	}
-	participant, err := one[Participant](ctx, tx, "select body from participant where id=? and thread_id=?", run.Dispatch.Execution.AgentID, run.ThreadID)
+	threadAgent, err := one[ThreadAgent](ctx, tx, "select body from thread_agent where id=? and thread_id=?", run.Dispatch.Execution.AgentID, run.ThreadID)
 	if err != nil {
 		return err
 	}
 	if _, err := tx.ExecContext(ctx, "savepoint result_publication"); err != nil {
 		return err
 	}
-	post, err := publishRunPost(ctx, tx, *run, Author{Kind: "agent", ID: participant.ID, Name: participant.Name}, initiatorID, "final:"+run.ID, run.Result.Output)
+	post, err := publishRunPost(ctx, tx, *run, Author{Kind: "agent", ID: threadAgent.ID, Name: threadAgent.Name}, initiatorID, "final:"+run.ID, run.Result.Output)
 	if err != nil {
 		var business *Error
 		if !errors.As(err, &business) || business.Code != "invalid_argument" && business.Code != "conflict" && business.Code != "forbidden" {

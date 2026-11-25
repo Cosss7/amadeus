@@ -167,7 +167,7 @@ for (const fault of ['checkpoint-and-result', 'result-outbox'] as const) {
       const final = await env.detail(created.thread.id);
       const replies = final.posts.filter((post) => post.author.kind === 'agent');
       assert.equal(replies.length, 2);
-      const originalReplies = replies.filter((post) => post.author.id === original.participantId);
+      const originalReplies = replies.filter((post) => post.author.id === original.threadAgentId);
       assert.equal(originalReplies.length, 1);
       assert.equal(originalReplies[0]!.id, completed.finalPostId);
       assert.equal(originalReplies[0]!.body, completed.result.output);
