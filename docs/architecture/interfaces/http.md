@@ -1,13 +1,15 @@
 # 本机 HTTP 接口
 
-协作服务通过回环地址向浏览器和其他本机客户端提供 HTTP 接口。服务以本机用户的身份处理请求，核对目标资源的归属，并确定用户发言的作者。[本机身份](../../../services/amadeusd/internal/app/local.go) · [协作服务](../collaboration/README.md)
+浏览器和其他本机客户端通过回环地址访问协作服务。服务核对请求指向的本机主机名或地址，浏览器写请求还需通过同源检查。请求以服务确定的本机用户身份进入协作服务，由它核对目标资源归属并记录用户发言的作者。[本机 HTTP 入口](../../../services/amadeusd/internal/app/local.go) · [请求身份绑定](../../../services/amadeusd/internal/app/api.go) · [发言归属](../../../services/amadeusd/internal/app/project/thread.go)
 
 ## 身份与提交
 
-写请求成功表示协作事务已经提交。若操作还需要 Runtime 执行，执行结果由资源的后续状态反映。创建 Thread 或追加用户 Post 时，客户端为提交分配稳定身份。响应丢失后用原身份和原内容重试会取得原记录，同一身份提交不同内容会产生冲突。[提交与重放](../../../services/amadeusd/internal/app/project/thread.go) · [执行中停止的提交](../../../services/amadeusd/internal/app/project/stop.go)
+客户端为每次创建 Thread 或发表用户 Post 分配提交身份。服务在同一用户的 Thread 创建请求中识别重复提交，发帖则限定在同一作者、同一条 Thread 内。响应丢失后，按原身份重试相同内容和目标会取回原记录。复用已经成功的提交身份，更换内容、提及对象或回答目标，会产生冲突。首次请求被拒绝或回滚时，其提交身份仍可使用。[提交与重放](../../../services/amadeusd/internal/app/project/thread.go) · [跨 Thread、回滚及并发重试用例](../../../services/amadeusd/internal/app/project/thread_test.go)
+
+写请求成功表示协作服务已提交本次操作。后续执行有单独的确认条件。例如，停止正在运行的 Work 时，成功响应可以显示停止待确认，原执行何时释放资源由 Runtime 提供证据，客户端可从后续的 Work 状态得知结果。[停止判定](../../../services/amadeusd/internal/app/project/stop.go) · [执行契约](execution.md)
 
 ## 快照与通知
 
-读接口提供目录、Thread 列表或详情的当前快照。目录快照区分已保存的执行端身份和当前连接的就绪状态，并同时提供已保存的 Agent 注册（`agents`）、各引擎的可用状态及不可用原因（`engines`）。[查询入口](../../../services/amadeusd/internal/app/api.go)
+读接口提供目录、Thread 列表和单条 Thread 详情的快照。目录汇集已保存的项目、Agent 注册和执行端身份。执行端是否已连接、各引擎当前能否使用由本次连接的报告决定，因此已注册的 Agent 可以出现在目录中，同时其引擎暂不可用。[目录快照](../../../services/amadeusd/internal/app/api.go)
 
-服务在协作变更提交后发出通知，指出哪些资源需要重读。通知允许合并，客户端通过重新读取快照取得当前值，包括重连期间发生的变化。[提交后通知](../../../services/amadeusd/internal/app/project/store.go) · [浏览器客户端](../browser.md)
+通知指出哪些快照需要重读。协作数据有变更时，只有事务提交后才通知订阅者。执行端连接或断开也会触发目录刷新。一次通知可以合并多次变化，恢复连接的客户端通过重读当前快照补齐中断期间的变化。[提交后的通知](../../../services/amadeusd/internal/app/project/store.go) · [通知范围与合并用例](../../../services/amadeusd/internal/app/events_test.go) · [浏览器视图刷新](../browser.md#视图刷新)
