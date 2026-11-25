@@ -111,13 +111,23 @@ export interface PostView {
   author: PostAuthor;
   body: string;
   createdAt: string;
-  mention?: MentionView;
+  mention?: MentionView | { kind: 'user'; id: string; name: string };
+  replyToPostId?: string;
+  needsReply?: boolean;
   work?: WorkView;
+}
+
+interface PostPreview {
+  id: string;
+  excerpt: string;
+  author: PostAuthor;
+  createdAt: string;
 }
 
 export interface ThreadSummary extends ThreadView {
   projectName: string;
-  lastPost: { id: string; excerpt: string; author: PostAuthor; createdAt: string };
+  lastPost: PostPreview;
+  pendingQuestion?: PostPreview;
 }
 
 export interface ThreadDetail {
@@ -149,6 +159,13 @@ export interface ThreadInput {
   projectId: string;
   body: string;
   mention?: MentionInput;
+}
+
+interface PostInput {
+  clientId: string;
+  body: string;
+  mention?: MentionInput;
+  replyToPostId?: string;
 }
 
 export class APIError extends Error {
@@ -204,10 +221,10 @@ export const workspaceAPI = {
     request<ThreadDetail>('/api/threads', { method: 'POST', body: JSON.stringify(input) }),
   thread: (id: string, signal?: AbortSignal) =>
     request<ThreadDetail>(`/api/threads/${encodeURIComponent(id)}`, signal ? { signal } : undefined),
-  createPost: (threadId: string, clientId: string, body: string, mention?: MentionInput) =>
+  createPost: (threadId: string, input: PostInput) =>
     request<PostView>(`/api/threads/${encodeURIComponent(threadId)}/posts`, {
       method: 'POST',
-      body: JSON.stringify({ clientId, body, mention }),
+      body: JSON.stringify(input),
     }),
   retryWorkspace: (threadId: string, commandId: string) =>
     request<WorkspaceView>(`/api/threads/${encodeURIComponent(threadId)}/workspace/retry`, {

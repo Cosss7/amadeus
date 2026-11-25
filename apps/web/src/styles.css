@@ -182,6 +182,11 @@ time {
   margin: 7px 0 0;
   overflow-wrap: anywhere;
 }
+.thread-pending {
+  margin-inline-end: 0.6em;
+  color: var(--accent);
+  font-size: 12px;
+}
 .back-link {
   display: inline-block;
   margin: 0 0 24px;
@@ -216,6 +221,7 @@ time {
   min-width: 0;
   padding: 26px 0;
   border-bottom: 1px solid var(--line);
+  scroll-margin-top: 12px;
 }
 .post-heading {
   display: flex;
@@ -295,6 +301,11 @@ time {
 .post-body img {
   max-width: 100%;
   height: auto;
+}
+.answer-question {
+  margin-top: 14px;
+  padding: 4px 9px;
+  color: var(--accent);
 }
 .post-composer {
   padding-top: 26px;

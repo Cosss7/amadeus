@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useRef, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type MouseEvent } from 'react';
 import Markdown from 'react-markdown';
 import {
   type AgentView,
@@ -17,13 +17,36 @@ const message = (error: unknown) => (error instanceof Error ? error.message : St
 const formatTime = (value: string) =>
   new Date(value).toLocaleString('zh-CN', { dateStyle: 'medium', timeStyle: 'short' });
 
+function focusPost(postId: string) {
+  const post = document.getElementById(`post-${postId}`);
+  post?.scrollIntoView();
+  post?.focus({ preventScroll: true });
+}
+
+function followPostLink(event: MouseEvent<HTMLAnchorElement>, postId: string) {
+  if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+  if (window.location.hash === event.currentTarget.hash) {
+    event.preventDefault();
+    focusPost(postId);
+  }
+}
+
 interface PostDraft extends PostContent {
+  replyTo: { id: string; name: string } | null;
   version: number;
   clientId: string | null;
   pending: boolean;
   error: string;
 }
-const emptyDraft: PostDraft = { body: '', mention: null, version: 0, clientId: null, pending: false, error: '' };
+const emptyDraft: PostDraft = {
+  body: '',
+  mention: null,
+  replyTo: null,
+  version: 0,
+  clientId: null,
+  pending: false,
+  error: '',
+};
 interface NewThreadDraft extends PostDraft {
   title: string;
   projectId: string;
@@ -234,18 +257,25 @@ function ThreadList({ api }: { api: WorkspaceAPI }) {
         <p className="empty">还没有 Thread</p>
       ) : (
         <ul className="thread-list">
-          {threads.map((thread) => (
-            <li key={thread.id}>
-              <a className="thread-link" href={threadURL(thread.id)}>
-                <div className="thread-row-heading">
-                  <h2>{thread.title}</h2>
-                  <time dateTime={thread.lastPost.createdAt}>{formatTime(thread.lastPost.createdAt)}</time>
-                </div>
-                <span className="thread-project">{thread.projectName}</span>
-                <p className="thread-excerpt">{thread.lastPost.excerpt}</p>
-              </a>
-            </li>
-          ))}
+          {threads.map((thread) => {
+            const question = thread.pendingQuestion;
+            const preview = question ?? thread.lastPost;
+            return (
+              <li key={thread.id}>
+                <a className="thread-link" href={threadURL(thread.id, question?.id)}>
+                  <div className="thread-row-heading">
+                    <h2>{thread.title}</h2>
+                    <time dateTime={preview.createdAt}>{formatTime(preview.createdAt)}</time>
+                  </div>
+                  <span className="thread-project">{thread.projectName}</span>
+                  <p className="thread-excerpt">
+                    {question && <strong className="thread-pending">待处理</strong>}
+                    {preview.excerpt}
+                  </p>
+                </a>
+              </li>
+            );
+          })}
         </ul>
       )}
     </div>
@@ -360,12 +390,14 @@ function NewThread({
 function ThreadPage({
   api,
   id,
+  postId,
   agents,
   draft,
   updateDraft,
 }: {
   api: WorkspaceAPI;
   id: string;
+  postId: string | undefined;
   agents: AgentView[];
   draft: PostDraft;
   updateDraft: UpdateDraft;
@@ -374,6 +406,21 @@ function ThreadPage({
   const { snapshot: detail, error, refresh } = usePollingSnapshot(read, true);
   const queuedLabels = useMemo(() => queuedWorkLabels(detail), [detail]);
   const submitting = useRef(false);
+  const { replyTo } = draft;
+  const targetPostId = postId && detail?.posts.some((post) => post.id === postId) ? postId : undefined;
+
+  useEffect(() => {
+    if (targetPostId) focusPost(targetPostId);
+  }, [targetPostId]);
+
+  const answer = (post: PostView) => {
+    updateDraft((current) =>
+      current.replyTo?.id === post.id
+        ? current
+        : editDraft(current, { replyTo: { id: post.id, name: post.author.name }, mention: null }),
+    );
+    document.getElementById('post-body')?.focus();
+  };
 
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -387,7 +434,12 @@ function ThreadPage({
     const submittedVersion = draft.version;
     updateDraft((current) => ({ ...current, clientId, pending: true, error: '' }));
     try {
-      await api.createPost(id, clientId, draft.body, mentionInput(draft));
+      const mention = mentionInput(draft);
+      await api.createPost(id, {
+        clientId,
+        body: draft.body,
+        ...(replyTo ? { replyToPostId: replyTo.id } : mention ? { mention } : {}),
+      });
       void refresh();
       updateDraft((current) =>
         current.version === submittedVersion
@@ -445,21 +497,36 @@ function ThreadPage({
           </header>
           <section className="post-list" aria-label="Posts">
             {detail.posts.map((post: PostView, index) => {
-              const work = post.work;
+              const { work, replyToPostId } = post;
               return (
-                <article className="post" key={post.id} id={`post-${post.id}`}>
+                <article className="post" key={post.id} id={`post-${post.id}`} tabIndex={-1}>
                   <header className="post-heading">
                     <strong>{post.author.name}</strong>
                     <time dateTime={post.createdAt}>{formatTime(post.createdAt)}</time>
                   </header>
                   <div className="post-body">
-                    {post.author.kind === 'user' && post.mention && (
-                      <span className="post-mention" aria-label={`提及 ${post.mention.name}`}>
-                        @{post.mention.name}
-                      </span>
-                    )}
+                    {post.author.kind === 'user' &&
+                      post.mention &&
+                      (replyToPostId ? (
+                        <a
+                          className="post-mention"
+                          href={threadURL(id, replyToPostId)}
+                          onClick={(event) => followPostLink(event, replyToPostId)}
+                        >
+                          回答 @{post.mention.name}
+                        </a>
+                      ) : (
+                        <span className="post-mention" aria-label={`提及 ${post.mention.name}`}>
+                          @{post.mention.name}
+                        </span>
+                      ))}
                     <Markdown skipHtml>{post.body}</Markdown>
                   </div>
+                  {post.needsReply && (
+                    <button type="button" className="answer-question" onClick={() => answer(post)}>
+                      回答
+                    </button>
+                  )}
                   {index === 0 &&
                     workspaces.map((workspace) => (
                       <WorkspaceFeedback key={workspace.nodeId} workspace={workspace} onRetry={retryWorkspace} />
@@ -477,12 +544,29 @@ function ThreadPage({
             })}
           </section>
           <form className="post-composer" onSubmit={(event) => void submit(event)}>
+            {replyTo && (
+              <div className="selected-mention">
+                <a href={threadURL(id, replyTo.id)} onClick={(event) => followPostLink(event, replyTo.id)}>
+                  回答 @{replyTo.name}
+                </a>
+                <button
+                  type="button"
+                  aria-label="移除回答目标"
+                  onClick={() => {
+                    updateDraft((current) => editDraft(current, { replyTo: null }));
+                    document.getElementById('post-body')?.focus();
+                  }}
+                >
+                  ×
+                </button>
+              </div>
+            )}
             <PostComposerField
               id="post-body"
               label="回复"
               rows={6}
               content={draft}
-              canMention
+              canMention={!replyTo}
               agents={agents}
               participants={detail.participants}
               onEdit={(content) => updateDraft((current) => editDraft(current, content))}
@@ -538,6 +622,7 @@ export function ThreadPages({
         api={api}
         key={id}
         id={id}
+        postId={route.postId}
         agents={agents}
         draft={postDrafts[id] ?? emptyDraft}
         updateDraft={(update) => setPostDrafts((current) => ({ ...current, [id]: update(current[id] ?? emptyDraft) }))}

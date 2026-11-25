@@ -17,6 +17,8 @@ Git 项目使用基于当前 HEAD 创建的 Thread worktree，普通目录使用
 
 Agent 的正常最终回复成为正式 Post，也可以在工作中发布进展、问题或交接。你可以在原 Post 旁取消排队工作或停止当前一轮，已有 Post 和文件改动会保留。重启后回到原 Thread，可提及原参与者继续可恢复的会话。执行状态无法核实时，任务会保持待确认。
 
+Agent 提及本机用户后，首页会优先显示这条 Thread。点开待处理问题可跳到对应 Post，在原帖下选择「回答」，提交后由原参与者接续。
+
 ```sh
 pnpm stop
 pnpm stop --addr 127.0.0.1:7802
@@ -82,7 +84,7 @@ execution:
 
 `pnpm verify` 自动构建，与手工 Go 和 Node 测试共用执行入口。默认显示步骤和结果，测试失败时输出相关诊断。可用 `pnpm verify --verbose` 查看完整日志。单独执行 Go 与 Node 回归前，先运行 `pnpm build`。Go 测试从仓库根模块发现各包，系统测试位于 `tests/integration/`。常规回归忽略终端残留的真实模型配置。可单独运行 `pnpm run docs:check` 检查文档。GitHub CI 仅保留手动运行。 [提交前检查](AGENTS.md#提交前检查)
 
-浏览器入口从本机启动和创建项目开始，覆盖 Thread 邀请、正式回复、原名接续、草稿、迟到响应、失败、取消和停止。脚本查找系统安装的 Chrome/Chromium，也可用 `AMADEUS_CHROME_BIN` 指定可执行文件的绝对路径。结果、日志和 320px/375px 截图保存在 `.build/browser-regression-*`，结束时停止自启进程。
+浏览器入口从本机启动和创建项目开始，覆盖 Thread 邀请、正式回复、首页待处理、原名接续、草稿、迟到响应、失败、取消和停止。脚本查找系统安装的 Chrome/Chromium，也可用 `AMADEUS_CHROME_BIN` 指定可执行文件的绝对路径。结果、日志和 320px/375px 截图保存在 `.build/browser-regression-*`，结束时停止自启进程。
 
 真实 dsh 验收使用显式提供的本机私有配置。参照 [无凭据示例](tests/fixtures/real-dsh.example.json) 填写可执行命令参数数组、已配置认证的 SDK home、两份 Agent 注册配置以及 Bash 或 PowerShell 7 的绝对路径。
 

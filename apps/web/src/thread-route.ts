@@ -1,7 +1,7 @@
 export type Route =
   | { kind: 'threads' }
   | { kind: 'newThread' }
-  | { kind: 'thread'; id: string }
+  | { kind: 'thread'; id: string; postId?: string }
   | { kind: 'projects' }
   | { kind: 'agents' }
   | { kind: 'notFound' };
@@ -11,11 +11,14 @@ export function parseRoute(hash: string): Route {
   if (!path || path === 'threads') return { kind: 'threads' };
   if (path === 'threads/new') return { kind: 'newThread' };
   if (path === 'projects' || path === 'agents') return { kind: path };
-  const match = /^threads\/([^/]+)$/.exec(path);
+  const match = /^threads\/([^/]+)(?:\/posts\/([^/]+))?$/.exec(path);
   if (match?.[1]) {
     try {
       const id = decodeURIComponent(match[1]);
-      if (id && !/[\s/#?]/.test(id)) return { kind: 'thread', id };
+      const postId = match[2] === undefined ? undefined : decodeURIComponent(match[2]);
+      if (id && !/[\s/#?]/.test(id) && (postId === undefined || (postId && !/[\s/#?]/.test(postId)))) {
+        return postId === undefined ? { kind: 'thread', id } : { kind: 'thread', id, postId };
+      }
     } catch {
       return { kind: 'notFound' };
     }
@@ -24,4 +27,5 @@ export function parseRoute(hash: string): Route {
 }
 
 export const currentRoute = () => parseRoute(window.location.hash);
-export const threadURL = (id: string) => `#threads/${encodeURIComponent(id)}`;
+export const threadURL = (id: string, postId?: string) =>
+  `#threads/${encodeURIComponent(id)}${postId ? `/posts/${encodeURIComponent(postId)}` : ''}`;
