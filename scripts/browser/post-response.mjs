@@ -98,6 +98,7 @@ export async function postResponseRegression({
     await screenshot(name + '-before-old-response');
     if (name === 'completed') {
       await evaluate(`window.__regression.holdOldRead = true`);
+      await request(threadPath + '/posts', { clientId: randomUUID(), body: '从另一个客户端触发详情刷新。' });
       await wait(() => evaluate(`Boolean(window.__regression.releaseOldRead)`), 'older detail read held');
     }
     await evaluate(`window.__regression.releasePost()`);

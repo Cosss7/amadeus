@@ -3,7 +3,8 @@ import type { AgentView, EngineView, WorkspaceAPI } from './api.ts';
 import { ProjectForm, Projects } from './Projects.tsx';
 import { ThreadPages } from './Threads.tsx';
 import { currentRoute, type Route } from './thread-route.ts';
-import { usePollingSnapshot } from './use-polling-snapshot.ts';
+import { useLiveSnapshot } from './use-live-snapshot.ts';
+import { useWorkspaceChanges } from './workspace-changes.ts';
 
 const errorMessage = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
@@ -203,7 +204,9 @@ function Agents({ agents, engines }: { agents: AgentView[]; engines: EngineView[
 
 export function App({ api }: { api: WorkspaceAPI }) {
   const [route, setRoute] = useState<Route>(currentRoute);
-  const { snapshot: directory, error: connectionError, refresh } = usePollingSnapshot(api.state);
+  const { subscribe, streamError } = useWorkspaceChanges();
+  const { snapshot: directory, error, refresh } = useLiveSnapshot(subscribe, 'state', api.state);
+  const connectionError = error || streamError;
   const directoryChanged = () => void refresh();
 
   useEffect(() => {
@@ -239,7 +242,13 @@ export function App({ api }: { api: WorkspaceAPI }) {
             {connectionError}
           </p>
         )}
-        <ThreadPages api={api} route={route} projects={directory?.projects ?? []} agents={directory?.agents ?? []} />
+        <ThreadPages
+          api={api}
+          subscribe={subscribe}
+          route={route}
+          projects={directory?.projects ?? []}
+          agents={directory?.agents ?? []}
+        />
         {settingsPage && (
           <>
             <h1>{settingsPage === 'projects' ? '项目' : 'Agent'}</h1>

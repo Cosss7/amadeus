@@ -11,7 +11,8 @@ import {
 } from './api.ts';
 import { PostComposerField, type PostContent } from './PostComposerField.tsx';
 import { currentRoute, threadURL, type Route } from './thread-route.ts';
-import { usePollingSnapshot } from './use-polling-snapshot.ts';
+import { useLiveSnapshot } from './use-live-snapshot.ts';
+import type { SubscribeWorkspaceChanges } from './workspace-changes.ts';
 
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
 const formatTime = (value: string) =>
@@ -231,8 +232,8 @@ function WorkFeedback({
   );
 }
 
-function ThreadList({ api }: { api: WorkspaceAPI }) {
-  const { snapshot: threads, error } = usePollingSnapshot(api.threads);
+function ThreadList({ api, subscribe }: { api: WorkspaceAPI; subscribe: SubscribeWorkspaceChanges }) {
+  const { snapshot: threads, error } = useLiveSnapshot(subscribe, 'threads', api.threads);
 
   return (
     <div className="thread-container">
@@ -389,6 +390,7 @@ function NewThread({
 
 function ThreadPage({
   api,
+  subscribe,
   id,
   postId,
   agents,
@@ -396,6 +398,7 @@ function ThreadPage({
   updateDraft,
 }: {
   api: WorkspaceAPI;
+  subscribe: SubscribeWorkspaceChanges;
   id: string;
   postId: string | undefined;
   agents: AgentView[];
@@ -403,7 +406,7 @@ function ThreadPage({
   updateDraft: UpdateDraft;
 }) {
   const read = useCallback((signal: AbortSignal) => api.thread(id, signal), [api, id]);
-  const { snapshot: detail, error, refresh } = usePollingSnapshot(read, true);
+  const { snapshot: detail, error, refresh } = useLiveSnapshot(subscribe, { threadId: id }, read);
   const queuedLabels = useMemo(() => queuedWorkLabels(detail), [detail]);
   const submitting = useRef(false);
   const { replyTo } = draft;
@@ -590,18 +593,20 @@ function ThreadPage({
 
 export function ThreadPages({
   api,
+  subscribe,
   route,
   projects,
   agents,
 }: {
   api: WorkspaceAPI;
+  subscribe: SubscribeWorkspaceChanges;
   route: Route;
   projects: ProjectView[];
   agents: AgentView[];
 }) {
   const [newDraft, setNewDraft] = useState<NewThreadDraft>({ ...emptyThreadDraft });
   const [postDrafts, setPostDrafts] = useState<Record<string, PostDraft>>({});
-  if (route.kind === 'threads') return <ThreadList api={api} />;
+  if (route.kind === 'threads') return <ThreadList api={api} subscribe={subscribe} />;
   if (route.kind === 'newThread')
     return (
       <NewThread
@@ -620,6 +625,7 @@ export function ThreadPages({
     return (
       <ThreadPage
         api={api}
+        subscribe={subscribe}
         key={id}
         id={id}
         postId={route.postId}
