@@ -24,6 +24,12 @@ pnpm test:real:dsh --list  # 查看独立、按需运行的真实 dsh 验收场�
 
 - 设计和修改时，从头设计最佳方案，**不**考虑任何兼容性，**不**从现状出发、妥协
 
+## 提交标题
+
+提交主要改动一个模块时，用 `type(module): 简述改动`，括号里写主要改动的模块。随实现一起提交的测试和文档沿用该模块名。没有单一主模块时，用 `type: 简述改动`。
+
+Web UI 的模块名用 `webui`。
+
 ## 提交前检查
 
 修改代码后、提交前必须执行 `pnpm format`，并确保 `pnpm run format:check` 通过；格式化产生的改动必须一并提交。统一使用仓库锁定的 Prettier 与 Go 自带的 gofmt，具体规则见 `.prettierrc.json` 和 `.prettierignore`。
