@@ -6,7 +6,7 @@
 
 ## 决定
 
-单机版由一个本机 `amadeusd` 进程提供 Web、项目与 Thread 存储、任务调度和执行。Web 只监听回环地址，使用本机身份记录作者和发起人。多人协作仍在产品愿景里。 [单机架构](../../../../docs/architecture/architecture.md) · [云端协作场景](../../../../docs/vision.md#us-008)
+单机版由一个本机 `amadeusd` 进程提供 Web、项目与 Thread 存储、任务调度和执行。Web 只监听回环地址，使用本机身份记录作者和发起人。多人协作仍在产品愿景里。 [单机架构](../../../../docs/architecture/README.md) · [云端协作场景](../../../../docs/vision.md#us-008)
 
 `amadeusd` 保存项目、Thread/Post、参与者、逻辑 Session 和 Work，通过进程内链路向 Runtime 派发命令并接收结果。Runtime 持有本机工作区、引擎会话和执行账本。外部引擎和 Git 会产生进程外副作用，因此保留命令身份、持久执行记录、结果去重和停止证明。重启后未知的执行须先核实。 [发帖事务](../../../../services/amadeusd/internal/app/project/thread.go) · [进程内执行链路](../../../../services/amadeusd/internal/runtime/link.go)
 
