@@ -1,0 +1,4 @@
+interface:
+  display_name: 'Amadeus 提交说明'
+  short_description: '按 Amadeus 仓库规则选择提交类型和模块，撰写标题与正文'
+  default_prompt: '使用 $amadeus-commits 为这组改动拟定提交标题和正文。'
