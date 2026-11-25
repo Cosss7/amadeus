@@ -26,6 +26,7 @@ const version = "0.1.0"
 type API struct {
 	projects    *project.Service
 	local       project.User
+	events      *eventStream
 	executionMu sync.Mutex
 	execution   atomic.Pointer[executionPeer]
 }
@@ -50,6 +51,7 @@ func (a *API) handler(static fs.FS) http.Handler {
 	jsonUserRoute := func(pattern string, handler http.HandlerFunc) {
 		mux.HandleFunc(pattern, withJSONBodyReadDeadline(requestIdentity(handler)))
 	}
+	userRoute("GET /api/events", a.events.serve)
 	userRoute("GET /api/state", a.state)
 	userRoute("GET /api/agents", func(w http.ResponseWriter, r *http.Request) {
 		v, err := projects.Agents(r.Context())

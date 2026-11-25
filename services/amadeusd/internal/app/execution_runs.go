@@ -24,6 +24,7 @@ func (a *API) attachNodeExecution(ctx context.Context, peer *executionPeer) erro
 		return err
 	}
 	a.execution.Store(peer)
+	a.events.publish(project.ViewChanges{State: true})
 	return nil
 }
 
@@ -31,6 +32,7 @@ func (a *API) detachNodeExecution(peer *executionPeer) {
 	a.executionMu.Lock()
 	defer a.executionMu.Unlock()
 	if a.execution.CompareAndSwap(peer, nil) {
+		a.events.publish(project.ViewChanges{State: true})
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 		defer cancel()
 		if err := a.projects.MarkNodeUncertain(ctx, peer.registration.NodeID); err != nil {

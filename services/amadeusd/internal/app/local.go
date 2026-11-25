@@ -14,13 +14,16 @@ import (
 const LocalNodeID = "local-node"
 
 func NewLocal(ctx context.Context, db *sql.DB) (*API, error) {
-	projects := project.New(db)
+	events := newEventStream()
+	projects := project.New(db, events.publish)
 	user, err := projects.LocalIdentity(ctx, LocalNodeID)
 	if err != nil {
 		return nil, err
 	}
-	return &API{projects: projects, local: user}, nil
+	return &API{projects: projects, local: user, events: events}, nil
 }
+
+func (a *API) CloseEventStreams() { a.events.close() }
 
 func (a *API) Handler(static fs.FS) http.Handler {
 	handler := http.NewCrossOriginProtection().Handler(a.handler(static))

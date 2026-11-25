@@ -17,3 +17,9 @@ Web 服务按 `addr` 监听环回 IP，核对请求的 Host，并拒绝跨站写
 接收 JSON 正文的接口要求 `Content-Type: application/json`，允许附带参数。正文读取时限为 5 秒，大小上限为 1 MiB，包含对象前后的空白。媒体类型无效、正文超限和正文读取超时分别对应 `415`、`413` 和 `408`。正文必须恰好包含一个 JSON 对象，字段名区分大小写，未知字段、重复键、无效 UTF-8 和 `null` 均返回 `400`。必填字段由各路由声明，选填字段通过省略表达。 [HTTP 路由与解码](../../services/amadeusd/internal/app/api.go)
 
 业务路由按各自约定校验项目目录、提及目标和引擎选项，业务错误使用 `{error:{code,message}}` 表达参数或归属错误、名称或状态冲突、记录不存在及内部错误。 [项目创建和目录确认](app/project-node-binding.md#保存项目) · [提及目标校验](app/thread-posts.md#thread-参与者与会话) · [Agent 注册约束](agent-registration.md#归属与状态)
+
+### 变更通知
+
+`GET /api/events` 提供同源 SSE。服务注册订阅后立即发送响应。`change` 事件包含需要重读的范围，`state` 对应 `/api/state`，`threads` 对应 Thread 列表，`threadIds` 对应这些 Thread 的详情。同一事件可以包含多个范围。客户端在建立连接和重连后用对应的 GET 读取当前快照。 [Web 的订阅与重读](web.md#本机入口)
+
+协作事务提交成功后才发布其产生的变更。正式 Post 和待答问题会影响列表与详情。Work、工作区和关联的项目目录也可以独立影响详情。项目目录、注册 Agent 和本机执行端就绪状态会影响全局状态。通知可以合并，断线后的恢复以当前快照为准。这样浏览器可以跳过中间工作状态，同时读到由服务端统一组装的 Post、Work 和可用操作。 [Thread 读取](app/thread-posts.md#读取与-http-入口)

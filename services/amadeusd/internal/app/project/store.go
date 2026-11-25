@@ -80,7 +80,8 @@ create table if not exists work_stop (
 `
 
 type Service struct {
-	db *sql.DB
+	db           *sql.DB
+	viewsChanged func(ViewChanges)
 }
 
 func InitSchema(tx *sql.Tx) error {
@@ -94,10 +95,13 @@ func InitSchema(tx *sql.Tx) error {
 	if !hasDigest {
 		return errors.New("execution facts use an earlier development schema; use a new database path")
 	}
-	return nil
+	_, err := tx.Exec(viewChangeSchema)
+	return err
 }
 
-func New(db *sql.DB) *Service { return &Service{db: db} }
+func New(db *sql.DB, viewsChanged func(ViewChanges)) *Service {
+	return &Service{db: db, viewsChanged: viewsChanged}
+}
 
 func id(prefix string) string { return prefix + "-" + rand.Text() }
 func now() string             { return time.Now().UTC().Format(time.RFC3339Nano) }
@@ -159,5 +163,15 @@ func (s *Service) change(ctx context.Context, fn func(*sql.Tx) error) error {
 	if err := fn(tx); err != nil {
 		return err
 	}
-	return tx.Commit()
+	changes, err := takeViewChanges(ctx, tx)
+	if err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	if s.viewsChanged != nil && !changes.empty() {
+		s.viewsChanged(changes)
+	}
+	return nil
 }

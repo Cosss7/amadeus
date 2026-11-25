@@ -27,7 +27,7 @@ func testStore(t *testing.T, filename string) *projectFixture {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { database.Close() })
-	s := &projectFixture{Service: New(database.DB), database: database}
+	s := &projectFixture{Service: New(database.DB, nil), database: database}
 	if _, err := s.db.Exec(`insert into local_identity(id,display_name)
  values(?,?) on conflict(id) do nothing`, testUser.ID, testUser.DisplayName); err != nil {
 		t.Fatal(err)

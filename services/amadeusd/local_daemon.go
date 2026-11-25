@@ -92,6 +92,7 @@ func runLocal(ctx context.Context, config startup.Config, control <-chan error, 
 			continue
 		}
 		pauseDispatch()
+		api.CloseEventStreams()
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		if err := server.Shutdown(shutdownCtx); err != nil {
 			result = errors.Join(result, err, server.Close())
