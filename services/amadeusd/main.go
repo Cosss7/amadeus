@@ -29,7 +29,6 @@ func main() {
 	flag.StringVar(&options.Addr, "addr", "", "Local Web address")
 	flag.StringVar(&options.DB, "db", "", "Local database path")
 	flag.StringVar(&options.WorkDir, "work-dir", "", "Override the local work directory root")
-	flag.StringVar(&options.Engine, "engine", "", "Override the startup engine (fake or dsh)")
 	flag.StringVar(&options.NodeExecutable, "node-executable", "", "Node.js executable for the dsh entry point")
 	managed := flag.Bool("managed", false, "Read configuration and runtime commands from the launcher pipe")
 	resolve := flag.Bool("resolve-config", false, "Write the resolved configuration as JSON and exit")

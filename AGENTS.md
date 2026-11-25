@@ -9,7 +9,7 @@ Amadeus 是一个以 Thread 为核心的人机协作平台：人与 Agent 围绕
 ## Commands
 
 ```sh
-pnpm start      # 构建并启动本机 amadeusd（默认 fake）
+pnpm start      # 构建并启动本机 amadeusd
 pnpm stop       # 停止当前代码目录启动的本机实例
 pnpm demo       # 完整的离线演示，数据隔离在 .build
 pnpm format     # Go 用 gofmt，前端、脚本与配置用 Prettier

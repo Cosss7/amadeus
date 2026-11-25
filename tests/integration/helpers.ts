@@ -170,7 +170,6 @@ export function fixture(t: TestContext, label: string) {
         execution: {
           maxConcurrent: options.maxConcurrent ?? 1,
           roots: options.roots ?? [directory],
-          engine: 'fake',
           gitBin: gitExecutable(),
         },
       },

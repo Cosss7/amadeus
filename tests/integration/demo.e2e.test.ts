@@ -15,6 +15,7 @@ test('离线演示启动独立项目，发布回复，接续本 Thread 中原 Ag
     env: {
       ...process.env,
       AMADEUS_PORT: String(port),
+      AMADEUS_DSH_BIN: path.join(ROOT, '.build', 'must-not-enable-dsh.mjs'),
     },
     encoding: 'utf8',
     timeout: 35000,

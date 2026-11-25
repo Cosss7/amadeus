@@ -8,4 +8,6 @@
 
 ## 快照与通知
 
-读接口提供目录、Thread 列表或详情的当前快照。目录快照还区分已保存的执行端身份和当前连接的就绪状态。服务在协作变更提交后发出通知，指出哪些资源需要重读。通知允许合并，客户端通过重新读取快照取得当前值，包括重连期间发生的变化。[查询入口](../../../services/amadeusd/internal/app/api.go) · [提交后通知](../../../services/amadeusd/internal/app/project/store.go) · [浏览器客户端](../browser.md)
+读接口提供目录、Thread 列表或详情的当前快照。目录快照区分已保存的执行端身份和当前连接的就绪状态，并同时提供已保存的 Agent 注册（`agents`）、各引擎的可用状态及不可用原因（`engines`）。[查询入口](../../../services/amadeusd/internal/app/api.go)
+
+服务在协作变更提交后发出通知，指出哪些资源需要重读。通知允许合并，客户端通过重新读取快照取得当前值，包括重连期间发生的变化。[提交后通知](../../../services/amadeusd/internal/app/project/store.go) · [浏览器客户端](../browser.md)

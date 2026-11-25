@@ -253,7 +253,6 @@ export class Harness {
       execution: {
         maxConcurrent: 1,
         roots: [this.directory],
-        engine: 'dsh',
         gitBin: this.git,
         dsh: {
           ...this.config.dsh,

@@ -83,7 +83,6 @@ test('重启单机应用后，回答待处理问题可用本机历史和原工�
           roots: [repository],
           maxConcurrent: 1,
           gitBin: gitExecutable(),
-          engine: 'dsh',
           dsh: { command: [process.execPath, sdkFile], home },
         },
       },

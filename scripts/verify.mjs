@@ -1,5 +1,5 @@
 import { run, runGoTests, runNodeTests } from './commands.mjs';
-import { offlineEnvironment } from './offline-environment.mjs';
+import { offlineEnvironment } from './offline-environment.ts';
 
 const args = process.argv.slice(2);
 const verbose = args.length === 1 && args[0] === '--verbose';

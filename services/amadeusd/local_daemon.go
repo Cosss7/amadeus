@@ -116,16 +116,14 @@ func runLocal(ctx context.Context, config startup.Config, control <-chan error, 
 }
 
 func newExecutor(ctx context.Context, config startup.Execution, db *sql.DB) (*runtime.Runtime, error) {
-	var dshOptions dsh.Options
-	if config.Engine == "dsh" {
+	if len(config.Dsh.Command) > 0 {
 		if err := process.CheckExecutionIdentity(); err != nil {
 			return nil, err
 		}
-		dshOptions = dsh.Options(config.Dsh)
 	}
 	registry := &engine.Registry{}
 	var engines []p.EngineRegistration
-	for _, driver := range []engine.Driver{fake.NewScripted(), &dsh.Driver{Options: dshOptions}} {
+	for _, driver := range []engine.Driver{fake.NewScripted(), &dsh.Driver{Options: dsh.Options(config.Dsh)}} {
 		if err := registry.Register(driver); err != nil {
 			return nil, err
 		}

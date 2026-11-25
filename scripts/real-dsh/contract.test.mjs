@@ -471,7 +471,7 @@ test('each real scenario first Post passes actual publication rules with its eng
   const startApp = harness.startApp.bind(harness);
   harness.startApp = () => {
     // dsh registrations stay valid but unavailable, so their work cannot leave the queue.
-    harness.localConfig.execution.engine = 'fake';
+    harness.localConfig.execution.dsh.command = [];
     return startApp();
   };
   await withHarness(harness, async () => {

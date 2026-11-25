@@ -29,7 +29,6 @@ type Config struct {
 type Execution struct {
 	MaxConcurrent int      `json:"maxConcurrent" yaml:"maxConcurrent"`
 	Roots         []string `json:"roots" yaml:"roots"`
-	Engine        string   `json:"engine" yaml:"engine"`
 	GitBin        string   `json:"gitBin" yaml:"gitBin"`
 	Dsh           Dsh      `json:"dsh" yaml:"dsh"`
 }
@@ -51,7 +50,6 @@ type Options struct {
 	Addr              string
 	DB                string
 	WorkDir           string
-	Engine            string
 	NodeExecutable    string
 }
 
@@ -99,9 +97,6 @@ func Load(options Options) (Config, error) {
 		return Config{}, err
 	}
 	applyRootOverride(&config.Execution, cwd, options.WorkDir)
-	if options.Engine != "" {
-		config.Execution.Engine = options.Engine
-	}
 	if config.Execution.GitBin == "" {
 		config.Execution.GitBin = defaultGit()
 	}
@@ -124,7 +119,6 @@ func defaults(cwd string) Config {
 		Execution: Execution{
 			MaxConcurrent: 4,
 			Roots:         roots,
-			Engine:        "fake",
 			Dsh:           Dsh{Profile: "sdk-minimal", Provider: "deepseek-official", Model: "deepseek-flash", Home: dshHome},
 		},
 	}
@@ -188,7 +182,6 @@ func applyExecutionEnvironment(execution *Execution, cwd, nodeExecutable string)
 		name   string
 		target *string
 	}{
-		{"AMADEUS_ENGINE", &execution.Engine},
 		{"AMADEUS_DSH_PROFILE", &execution.Dsh.Profile},
 		{"AMADEUS_DSH_PROVIDER", &execution.Dsh.Provider},
 		{"AMADEUS_DSH_MODEL", &execution.Dsh.Model},
@@ -289,15 +282,16 @@ func (config Config) Validate() error {
 }
 
 func (execution Execution) validate() error {
-	switch {
-	case execution.MaxConcurrent < 1:
+	if execution.MaxConcurrent < 1 {
 		return errors.New("execution.maxConcurrent requires a positive integer")
-	case execution.Engine != "fake" && execution.Engine != "dsh":
-		return errors.New("execution.engine must be fake or dsh")
-	case execution.Engine == "dsh" && (len(execution.Dsh.Command) == 0 || strings.TrimSpace(execution.Dsh.Command[0]) == ""):
-		return errors.New("execution.dsh.command requires a launch command when execution.engine is dsh")
-	case execution.Engine == "dsh" && execution.Dsh.Home == "":
-		return errors.New("execution.dsh.home requires a directory when the system user home cannot be determined")
+	}
+	if len(execution.Dsh.Command) > 0 {
+		if strings.TrimSpace(execution.Dsh.Command[0]) == "" {
+			return errors.New("execution.dsh.command requires a launch program as its first entry")
+		}
+		if execution.Dsh.Home == "" {
+			return errors.New("execution.dsh.home requires a directory when the system user home cannot be determined")
+		}
 	}
 	return validateRoots(execution.Roots)
 }

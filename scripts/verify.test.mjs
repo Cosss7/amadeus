@@ -26,7 +26,6 @@ function fixture(t, failure, environment = {}) {
 export const settings = JSON.parse(readFileSync(new URL('./settings.json', import.meta.url), 'utf8'));
 export function stage(name, terminate = true) {
   appendFileSync(new URL('./stages.jsonl', import.meta.url), JSON.stringify({ name, args: process.argv.slice(2), environment: {
-    engine: process.env.AMADEUS_ENGINE,
     acceptance: process.env.AMADEUS_DSH_ACCEPTANCE_CONFIG,
     tools: process.env.AMADEUS_DSH_ACCEPTANCE_TOOLS,
     dsh: process.env.AMADEUS_DSH_BIN,
@@ -72,7 +71,7 @@ test('node case', () => { stage('test:node', false); assert.notEqual(settings.fa
     'commands.mjs',
     'go-test-failures.mjs',
     'failure-reporter.mjs',
-    'offline-environment.mjs',
+    'offline-environment.ts',
   ]) {
     if (existsSync(new URL(name, import.meta.url))) {
       copyFileSync(new URL(name, import.meta.url), path.join(root, 'scripts', name));
@@ -176,7 +175,6 @@ test('unsupported verification arguments fail before running checks', (t) => {
 
 test('verification isolates every child from real acceptance switches while preserving ordinary environment', (t) => {
   const { run, stages } = fixture(t, undefined, {
-    AMADEUS_ENGINE: 'dsh',
     AMADEUS_DSH_ACCEPTANCE_CONFIG: 'offline-test://must-not-open-acceptance-config',
     AMADEUS_DSH_ACCEPTANCE_TOOLS: '1',
     AMADEUS_DSH_BIN: 'offline-test://must-not-launch-dsh',
@@ -188,7 +186,7 @@ test('verification isolates every child from real acceptance switches while pres
   assert.equal(stages().length, names.length);
   for (const stage of stages()) {
     const { path: childPath, ...environment } = stage.environment;
-    assert.deepEqual(environment, { engine: 'fake', ordinary: 'ordinary-environment-preserved' }, stage.name);
+    assert.deepEqual(environment, { ordinary: 'ordinary-environment-preserved' }, stage.name);
     // go test may prepend its own tools directory before invoking its test binary.
     const originalPath = process.env.PATH ?? '';
     assert.ok(

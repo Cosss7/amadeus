@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { existsSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
+import { offlineEnvironment } from '../../scripts/offline-environment.ts';
 import { initializeRepository } from './git.ts';
 import { fixture, freePort, json, waitFor, waitForApp, ROOT, type RunningProcess } from './helpers.ts';
 
@@ -15,6 +16,7 @@ interface ProjectDirectory {
 
 interface State {
   defaultNodeId: string;
+  engines: Array<{ id: string; available: boolean; reason: string }>;
   projects: Array<{ id: string; directory?: ProjectDirectory }>;
   nodes: Array<{ id: string; ready: boolean }>;
 }
@@ -52,10 +54,10 @@ execution:
   const start = () =>
     env.launch(
       process.execPath,
-      [path.join(ROOT, 'apps/cli/src/main.ts'), 'up', '--config', path.basename(configPath), '--engine', 'fake'],
+      [path.join(ROOT, 'apps/cli/src/main.ts'), 'up', '--config', path.basename(configPath)],
       {
         cwd: env.directory,
-        env: { ...process.env, AMADEUS_ADDR: undefined, AMADEUS_DB: undefined, AMADEUS_WORK_DIR: undefined },
+        env: { ...offlineEnvironment(), AMADEUS_ADDR: undefined, AMADEUS_DB: undefined },
       },
     );
   let child = start();
@@ -79,6 +81,10 @@ execution:
     assert.ok(nodeId);
     assert.ok(existsSync(database));
     assert.deepEqual(initial.projects, []);
+    assert.equal(initial.engines.find((engine) => engine.id === 'fake')?.available, true);
+    const dsh = initial.engines.find((engine) => engine.id === 'dsh');
+    assert.equal(dsh?.available, false);
+    assert.match(dsh.reason, /dsh command is not configured/);
     assert.deepEqual(await json(base, '/api/agents'), []);
     assert.equal(readFileSync(configPath, 'utf8'), originalConfig);
     await json(base, '/api/agents', {
@@ -168,7 +174,7 @@ execution:
   }
 });
 
-test('dsh 覆盖逐项生效，子进程收到实际参数，临时 fake 启动保留 YAML', async (t) => {
+test('同一实例可使用 fake 和已配置的 dsh，dsh 子进程收到逐项覆盖的参数', async (t) => {
   const env = fixture(t, 'startup-dsh');
   const repository = path.join(env.directory, 'project with spaces');
   initializeRepository(repository);
@@ -217,19 +223,15 @@ execution:
     home: sdk data
 `;
   writeFileSync(configPath, configuration, { mode: 0o600 });
-  const start = async (engine: string, overlay: NodeJS.ProcessEnv = {}) => {
-    const child = env.launch(
-      process.execPath,
-      ['apps/cli/src/main.ts', 'up', '--config', configPath, '--engine', engine],
-      {
-        env: {
-          ...process.env,
-          AMADEUS_ADDR: undefined,
-          AMADEUS_DB: undefined,
-          ...overlay,
-        },
+  const start = async (overlay: NodeJS.ProcessEnv) => {
+    const child = env.launch(process.execPath, ['apps/cli/src/main.ts', 'up', '--config', configPath], {
+      env: {
+        ...offlineEnvironment(),
+        AMADEUS_ADDR: undefined,
+        AMADEUS_DB: undefined,
+        ...overlay,
       },
-    );
+    });
     t.after(async () => {
       await stopLauncher(env, child, port);
     });
@@ -249,15 +251,18 @@ execution:
     );
     return child;
   };
-  const first = await start('dsh', { AMADEUS_DSH_PROFILE: 'env-profile' });
+  const first = await start({ AMADEUS_DSH_PROFILE: 'env-profile' });
+  const { engines } = await json<State>(base, '/api/state');
+  assert.equal(engines.find((engine) => engine.id === 'fake')?.available, true);
+  assert.equal(engines.find((engine) => engine.id === 'dsh')?.available, true);
   const project = await json<{ id: string }>(base, '/api/projects', {
     name: 'dsh fixture',
     path: repository,
   });
-  const run = async (agent: string, model?: string) => {
+  const run = async (agent: string, engineId: 'fake' | 'dsh', reply: string, model?: string) => {
     const registration = await json<{ id: string }>(base, '/api/agents', {
       name: agent,
-      engineId: 'dsh',
+      engineId,
       ...(model ? { model } : {}),
     });
     const thread = await json<{ thread: { id: string } }>(base, '/api/threads', {
@@ -269,11 +274,13 @@ execution:
     });
     await waitFor(async () => {
       const detail = await json<{ posts: Array<{ body: string }> }>(base, `/api/threads/${thread.thread.id}`);
-      return detail.posts.some((post) => post.body === 'Offline configuration observed.') || undefined;
-    }, 'offline dsh fixture final Post');
-    return JSON.parse(readFileSync(observation, 'utf8'));
+      return detail.posts.some((post) => post.body === reply) || undefined;
+    }, `${engineId} fixture final Post`);
   };
-  assert.deepEqual(await run('registered-model', 'registered-choice'), {
+  const dshReply = 'Offline configuration observed.';
+  await run('offline-agent', 'fake', '已读取 Thread 背景并完成本轮离线执行。');
+  await run('registered-model', 'dsh', dshReply, 'registered-choice');
+  assert.deepEqual(JSON.parse(readFileSync(observation, 'utf8')), {
     bin: firstBin,
     args: ['file argument', '--profile', 'env-profile'],
     home,
@@ -281,13 +288,10 @@ execution:
     model: 'registered-choice',
   });
   await stopLauncher(env, first, port);
-  const fake = await start('fake');
-  const { engines } = await json<{ engines: Array<{ id: string; available: boolean }> }>(base, '/api/state');
-  assert.equal(engines.find((engine) => engine.id === 'dsh')?.available, false);
-  await stopLauncher(env, fake, port);
   assert.equal(readFileSync(configPath, 'utf8'), configuration);
-  const override = await start('dsh', { AMADEUS_DSH_BIN: overrideBin });
-  assert.deepEqual(await run('default-model'), {
+  const override = await start({ AMADEUS_DSH_BIN: overrideBin });
+  await run('default-model', 'dsh', dshReply);
+  assert.deepEqual(JSON.parse(readFileSync(observation, 'utf8')), {
     bin: overrideBin,
     args: ['--profile', 'file-profile'],
     home,

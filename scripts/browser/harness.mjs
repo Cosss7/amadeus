@@ -5,7 +5,7 @@ import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { freePort } from '../loopback-port.ts';
-import { offlineEnvironment } from '../offline-environment.mjs';
+import { offlineEnvironment } from '../offline-environment.ts';
 
 const root = fileURLToPath(new URL('../..', import.meta.url));
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -145,8 +145,6 @@ export async function runBrowserRegression(check) {
       database,
       '--work-dir',
       directory,
-      '--engine',
-      'fake',
     ]);
     await wait(async () => {
       try {
@@ -159,6 +157,7 @@ export async function runBrowserRegression(check) {
     }, 'local Amadeus health');
     return wait(async () => {
       const state = await request('/api/state');
+      assert.equal(state.engines.find((engine) => engine.id === 'dsh')?.available, false);
       return state.nodes?.find((entry) => entry.id === state.defaultNodeId && entry.ready)?.id;
     }, 'local execution ready');
   };

@@ -35,7 +35,6 @@ func TestLoadMergesFieldsAndResolvesPathsAtTheirSource(t *testing.T) {
 addr: '127.0.0.1:7802'
 database: 'data/projects.db'
 execution:
-  engine: dsh
   gitBin: './tools/my git'
   roots: ['stored repo']
   dsh:
@@ -77,12 +76,12 @@ execution:
 
 	t.Setenv("AMADEUS_DSH_HOME", "amadeus dsh home")
 	t.Setenv("AMADEUS_DSH_PROFILE", "")
-	config, err = Load(Options{File: filename, NodeExecutable: "custom-node", Engine: "fake"})
+	config, err = Load(Options{File: filename, NodeExecutable: "custom-node"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if config.Execution.Engine != "fake" || config.Execution.Dsh.Home != filepath.Join(cwd, "amadeus dsh home") || config.Execution.Dsh.Profile != "file-profile" {
-		t.Fatalf("explicit engine or restored profile: %s, %+v", config.Execution.Engine, config.Execution.Dsh)
+	if config.Execution.Dsh.Home != filepath.Join(cwd, "amadeus dsh home") || config.Execution.Dsh.Profile != "file-profile" {
+		t.Fatalf("home override or restored profile: %+v", config.Execution.Dsh)
 	}
 }
 
@@ -94,7 +93,7 @@ func TestLoadOptionalDefaultAndExplicitPath(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if config.Execution.Engine != "fake" || config.Database != filepath.Join(cwd, ".amadeus", "projects.db") || config.Execution.Roots[0] != cwd {
+	if len(config.Execution.Dsh.Command) != 0 || config.Database != filepath.Join(cwd, ".amadeus", "projects.db") || config.Execution.Roots[0] != cwd {
 		t.Fatalf("default configuration: %+v", config)
 	}
 	if _, err := Load(Options{File: DefaultFile}); err == nil {
@@ -108,7 +107,7 @@ func TestLoadOptionalDefaultAndExplicitPath(t *testing.T) {
 func TestAuthorizationReloadIgnoresUnrelatedExecutionSettings(t *testing.T) {
 	isolateEnvironment(t)
 	t.Setenv("AMADEUS_MAX_CONCURRENT", "invalid")
-	filename := writeConfiguration(t, "execution:\n  engine: dsh\n  roots: ['updated repo']\n")
+	filename := writeConfiguration(t, "execution:\n  roots: ['updated repo']\n  dsh:\n    command: ['']\n")
 	config, err := Load(Options{File: filename, AuthorizationOnly: true})
 	if err != nil {
 		t.Fatal(err)
@@ -121,7 +120,7 @@ func TestAuthorizationReloadIgnoresUnrelatedExecutionSettings(t *testing.T) {
 	}
 	t.Setenv("AMADEUS_MAX_CONCURRENT", "")
 	if _, err := Load(Options{File: filename}); err == nil || !strings.Contains(err.Error(), "execution.dsh.command") {
-		t.Fatalf("explicit dsh without command: %v", err)
+		t.Fatalf("dsh command with an empty launch program: %v", err)
 	}
 }
 

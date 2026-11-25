@@ -1,11 +1,10 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { offlineEnvironment } from './offline-environment.mjs';
+import { offlineEnvironment } from './offline-environment.ts';
 
 test('offline environment handles case variants without changing the caller or unrelated settings', () => {
   const source = Object.freeze({
-    AMADEUS_ENGINE: 'dsh',
-    amadeus_engine: 'dsh',
+    AMADEUS_DSH_BIN: 'offline-test://must-not-launch-dsh',
     AMADEUS_DSH_ACCEPTANCE_CONFIG: 'offline-test://must-not-open-config',
     amadeus_dsh_acceptance_tools: '1',
     AmAdEuS_ReAl_DsH_CoNfIg: 'offline-test://must-not-open-real-config',
@@ -31,9 +30,8 @@ test('offline environment handles case variants without changing the caller or u
     AMADEUS_GIT_BIN: source.AMADEUS_GIT_BIN,
     AMADEUS_CHROME_BIN: source.AMADEUS_CHROME_BIN,
     AMADEUS_CONTROL_DB: source.AMADEUS_CONTROL_DB,
-    AMADEUS_ENGINE: 'fake',
   });
-  assert.equal(source.AMADEUS_ENGINE, 'dsh');
+  assert.equal(source.AMADEUS_DSH_BIN, 'offline-test://must-not-launch-dsh');
   assert.equal(source.AMADEUS_DSH_ACCEPTANCE_CONFIG, 'offline-test://must-not-open-config');
   assert.deepEqual(offlineEnvironment(result), result);
 });

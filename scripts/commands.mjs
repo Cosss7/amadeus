@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { formatGoFailures } from './go-test-failures.mjs';
-import { offlineEnvironment } from './offline-environment.mjs';
+import { offlineEnvironment } from './offline-environment.ts';
 
 export const root = fileURLToPath(new URL('..', import.meta.url));
 

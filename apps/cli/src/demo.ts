@@ -6,6 +6,7 @@ import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 import { freePort } from '../../../scripts/loopback-port.ts';
+import { offlineEnvironment } from '../../../scripts/offline-environment.ts';
 import { stopInstance } from './instance-control.ts';
 
 const root = fileURLToPath(new URL('../../..', import.meta.url));
@@ -75,10 +76,8 @@ const child = spawn(
     configPath,
     '--work-dir',
     repository,
-    '--engine',
-    'fake',
   ],
-  { cwd: root, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] },
+  { cwd: root, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'], env: offlineEnvironment() },
 );
 child.on('error', (error) => {
   failure = error;
@@ -118,6 +117,8 @@ try {
   await wait('owned service startup', async () => log.includes(`Amadeus: ${base}\n`) || undefined);
   const nodeId = await wait('execution readiness', async () => {
     const state = await request('/api/state');
+    if (state.engines.some((engine: { id: string; available: boolean }) => engine.id === 'dsh' && engine.available))
+      throw new Error('The demo requires dsh to be unavailable');
     return state.nodes.some((item: any) => item.id === state.defaultNodeId && item.ready)
       ? (state.defaultNodeId as string)
       : undefined;

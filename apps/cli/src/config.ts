@@ -6,14 +6,13 @@ interface LaunchConfiguration {
   database: string;
   execution: {
     roots: string[];
-    engine: 'dsh' | 'fake';
     gitBin: string;
     maxConcurrent: number;
     dsh: { command: string[]; profile: string; provider: string; model: string; home: string };
   };
 }
 
-const valueOptions = new Set(['--config', '--addr', '--db', '--engine', '--work-dir']);
+const valueOptions = new Set(['--config', '--addr', '--db', '--work-dir']);
 
 export function launchConfiguration(binary: string, argv: string[]) {
   const args = ['-node-executable', process.execPath];

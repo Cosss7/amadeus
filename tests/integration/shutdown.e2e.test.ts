@@ -8,6 +8,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
 import { instanceFile } from '../../apps/cli/src/instance-control.ts';
+import { offlineEnvironment } from '../../scripts/offline-environment.ts';
 import { freePort, json } from './helpers.ts';
 
 const ROOT = fileURLToPath(new URL('../..', import.meta.url));
@@ -80,9 +81,10 @@ function launch(directory: string, port: number): Owner {
   writeFileSync(config, JSON.stringify({ execution: { roots: [ROOT] } }), { mode: 0o600 });
   const child = spawn(
     process.execPath,
-    [CLI, 'up', '--addr', `127.0.0.1:${port}`, '--db', database, '--config', config, '--engine', 'fake'],
+    [CLI, 'up', '--addr', `127.0.0.1:${port}`, '--db', database, '--config', config],
     {
       cwd: ROOT,
+      env: offlineEnvironment(),
       windowsHide: true,
       stdio: ['ignore', 'pipe', 'pipe'],
     },

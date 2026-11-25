@@ -11,7 +11,7 @@ pnpm install
 pnpm start
 ```
 
-打开 <http://127.0.0.1:7801>。在「项目」填写名称和已有本地目录的绝对路径。项目列表显示当前路径和准备状态，可以打开编辑以更换目录或重试失败的准备。在「Agent」注册要使用的引擎，然后创建 Thread。输入 `@` 或点击发帖框的 `@` 按钮，可邀请已注册的 Agent，也可选择当前 Thread 中已有的 Agent 接续会话。整个过程无需 Amadeus 账号或设备登记，默认使用离线 fake 引擎。
+打开 <http://127.0.0.1:7801>。在「项目」填写名称和已有本地目录的绝对路径。项目列表显示当前路径和准备状态，可以打开编辑以更换目录或重试失败的准备。在「Agent」填写注册名并为这个 Agent 选择引擎，然后创建 Thread。输入 `@` 或点击发帖框的 `@` 按钮，可邀请已注册的 Agent，也可选择当前 Thread 中已有的 Agent 接续会话。整个过程无需 Amadeus 账号或设备登记。想离线试用时，可以注册一个使用内置 `fake` 引擎的 Agent。
 
 Git 项目使用基于当前 HEAD 创建的 Thread worktree，普通目录使用该 Thread 的独立子目录。后续工作复用工作区和已有改动。准备失败时可以修正目录或环境后重试，Thread 仍可继续讨论。
 
@@ -61,7 +61,6 @@ Windows 启动器将构建产物复制到 `%LOCALAPPDATA%/Amadeus/runtime/`，�
 
 ```yaml
 execution:
-  engine: dsh
   dsh:
     command:
       - 'C:/Program Files/nodejs/node.exe'
@@ -70,9 +69,9 @@ execution:
     profile: sdk-minimal
 ```
 
-`AMADEUS_DSH_BIN` 可临时指定 JavaScript 入口，CLI 用当前 Node.js 执行该入口。`AMADEUS_DSH_PROFILE`、`AMADEUS_DSH_PROVIDER`、`AMADEUS_DSH_MODEL` 和 `AMADEUS_DSH_HOME` 分别覆盖对应字段。`home` 还可从 `DSH_HOME` 读取，默认使用 `~/.dsh`。可通过 `pnpm start --engine fake` 临时使用离线引擎。
+`AMADEUS_DSH_BIN` 可临时指定 JavaScript 入口，CLI 用当前 Node.js 执行该入口。`AMADEUS_DSH_PROFILE`、`AMADEUS_DSH_PROVIDER`、`AMADEUS_DSH_MODEL` 和 `AMADEUS_DSH_HOME` 分别覆盖对应字段。`home` 还可从 `DSH_HOME` 读取，默认使用 `~/.dsh`。
 
-启动方式、认证和原生历史目录由执行环境配置。每个 Agent 注册的模型与选项独立保存在本机。 [引擎适配器与原生历史](docs/architecture/runtime/engines.md#原生历史与实例)
+启动时会检查 dsh 的启动命令，并在「Agent」显示它的可用状态。同一实例可以注册使用 dsh 的 Agent，也可以注册使用内置 fake 的 Agent。启动方式、认证和原生历史目录由执行环境配置。每个 Agent 注册的引擎、模型和选项独立保存在本机。 [引擎适配器与原生历史](docs/architecture/runtime/engines.md)
 
 ## 测试与验收
 

@@ -24,7 +24,7 @@ function fixture(t) {
     rmSync(root, { recursive: true, force: true });
   });
   mkdirSync(path.join(root, 'scripts'));
-  for (const name of ['tasks.mjs', 'commands.mjs', 'go-test-failures.mjs', 'offline-environment.mjs']) {
+  for (const name of ['tasks.mjs', 'commands.mjs', 'go-test-failures.mjs', 'offline-environment.ts']) {
     if (existsSync(new URL(name, import.meta.url))) {
       copyFileSync(new URL(name, import.meta.url), path.join(root, 'scripts', name));
     }
@@ -84,7 +84,6 @@ await writeFile(path.join(output, 'assets/app.js'), 'new asset');
 });
 
 const realSentinels = {
-  AMADEUS_ENGINE: 'dsh',
   AMADEUS_DSH_ACCEPTANCE_CONFIG: 'offline-test://must-not-open-acceptance-config',
   AMADEUS_DSH_ACCEPTANCE_TOOLS: '1',
   AMADEUS_DSH_BIN: 'offline-test://must-not-launch-dsh',
@@ -100,7 +99,6 @@ test('Go test discovers nested packages under the offline environment', (t) => {
     `package offline
 import ("os"; "strings"; "testing")
 func TestOfflineEnvironment(t *testing.T) {
-  if os.Getenv("AMADEUS_ENGINE") != "fake" { t.Errorf("real engine leaked into Go test child") }
   for _, key := range []string{"AMADEUS_DSH_ACCEPTANCE_CONFIG", "AMADEUS_DSH_ACCEPTANCE_TOOLS", "AMADEUS_DSH_BIN", "AMADEUS_REAL_DSH_CONFIG"} {
     if _, set := os.LookupEnv(key); set { t.Errorf("real acceptance switch leaked: %s", key) }
   }
@@ -124,7 +122,6 @@ test('Node test task isolates inherited real switches and forwards targeted test
     `import assert from 'node:assert/strict';
 import { test } from 'node:test';
 test('offline environment case', () => {
-  assert.equal(process.env.AMADEUS_ENGINE, 'fake');
   for (const name of ['AMADEUS_DSH_ACCEPTANCE_CONFIG', 'AMADEUS_DSH_ACCEPTANCE_TOOLS', 'AMADEUS_DSH_BIN', 'AMADEUS_REAL_DSH_CONFIG']) {
     assert.equal(process.env[name], undefined, name);
   }
