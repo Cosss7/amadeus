@@ -49,7 +49,7 @@ export function selectedScenarios(name) {
 
 // Values supplied by dsh.Driver.open to the native initialize request.
 export function effectiveEngineConfiguration(agent) {
-  return { model: agent.model.trim(), options: { reasoningEffort: 'off', ...agent.options } };
+  return { model: agent.model.trim(), options: { ...agent.options } };
 }
 
 export function validateConfiguration(value) {

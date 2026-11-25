@@ -46,7 +46,15 @@ export async function runBrowserRegression(check) {
   initializeRepository(repository);
   const database = path.join(directory, 'projects.db');
   const config = path.join(directory, 'config.yaml');
-  const configContents = 'execution:\n  maxConcurrent: 1\n';
+  const configContents = `execution:
+  maxConcurrent: 1
+  dsh:
+    models:
+      sdk:
+        deepseek-flash: [off, high]
+        review-model: [low]
+        plain-model: []
+`;
   writeFileSync(config, configContents);
   const address = '127.0.0.1:' + (await freePort());
   const base = 'http://' + address;
@@ -332,21 +340,37 @@ export async function runBrowserRegression(check) {
     assert.equal(await evaluate(`Boolean(document.querySelector('#agent-profile'))`), false);
     await primary.select('#agent-engine', 'dsh');
     await wait(() => evaluate(`Boolean(document.querySelector('#agent-profile option[value="sdk"]'))`), 'dsh profiles');
+    const effortOptions = () =>
+      evaluate(`[...document.querySelector('#agent-reasoning').options].map(option => option.value)`);
+    assert.deepEqual(await effortOptions(), ['', 'off', 'low', 'high', 'max']);
+    await primary.select('#agent-reasoning', 'max');
     await primary.select('#agent-profile', 'sdk');
+    assert.equal(await evaluate(`document.querySelector('#agent-reasoning').value`), '');
+    assert.deepEqual(await effortOptions(), ['', 'off', 'high']);
+    await primary.select('#agent-model', 'model:plain-model');
+    assert.equal(await evaluate(`Boolean(document.querySelector('#agent-reasoning'))`), false);
+    await primary.select('#agent-model', 'model:deepseek-flash');
+    await primary.select('#agent-reasoning', 'high');
+    await primary.select('#agent-model', 'model:review-model');
+    assert.equal(await evaluate(`document.querySelector('#agent-reasoning').value`), '');
+    assert.deepEqual(await effortOptions(), ['', 'low']);
+    await primary.select('#agent-reasoning', 'low');
+    assert.equal(await evaluate(`Boolean(document.querySelector('[name="maxTokens"]'))`), false);
     await primary.fill('#agent-name', 'sdk-agent');
     await evaluate(`document.querySelector('#agent-name').form.requestSubmit()`);
     await wait(
       () =>
         evaluate(
-          `[...document.querySelectorAll('.agents-table tbody tr')].some(row => row.cells[0].textContent === 'sdk-agent' && row.cells[2].textContent.includes('profile: sdk'))`,
+          `[...document.querySelectorAll('.agents-table tbody tr')].some(row => row.cells[0].textContent === 'sdk-agent' && row.cells[2].textContent.includes('review-model') && row.cells[2].textContent.includes('reasoningEffort: low'))`,
         ),
-      'dsh registration displays the selected profile',
+      'dsh registration displays the selected model and reasoning effort',
     );
     const dshAgent = (await request('/api/agents')).find((agent) => agent.name === 'sdk-agent');
-    assert.equal(dshAgent?.options?.profile, 'sdk');
+    assert.equal(dshAgent?.model, 'review-model');
+    assert.deepEqual(dshAgent.options, { profile: 'sdk', reasoningEffort: 'low' });
     await primary.select('#agent-engine', 'fake');
     assert.equal(await evaluate(`Boolean(document.querySelector('#agent-profile'))`), false);
-    record('dsh-profile-registration');
+    record('dsh-model-registration');
 
     await primary.fill('#agent-name', 'helper');
     await evaluate(`document.querySelector('#agent-name').form.requestSubmit()`);

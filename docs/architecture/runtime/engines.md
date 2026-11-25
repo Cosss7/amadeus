@@ -12,6 +12,17 @@ dsh 自行决定最大输出 Token 数。Agent 注册和执行初始化均无此
 
 本机目录快照列出可用于注册的 dsh profile。内置 `sdk` 和 `sdk-minimal` 首次使用时由 dsh 初始化。Amadeus 只读检查有效 home 下的 profile 清单与补丁，识别直接声明 SDK 组合包或 JSON-RPC 服务的 profile。通过其他组合包间接提供 SDK 服务的 profile 可以通过实例配置指定。注册选中的 `options.profile` 在启动子进程时优先于实例默认值，子进程仍使用实例配置的 home。[发现 profile](../../../services/amadeusd/internal/engine/dsh/profiles.go) · [目录快照](../../../services/amadeusd/internal/app/api.go) · [dsh 启动](../../../services/amadeusd/internal/engine/dsh/dsh.go)
 
+目录快照按 profile 提供模型和对应的推理强度。SDK stdio 接口在初始化时校验实际模型及强度，目录使用内置 `deepseek-official` 路由的预置选项。实例可用 `execution.dsh.models` 覆盖指定 profile 的整份选项。修改了已有模型的能力时，可在这里声明实际支持的强度。空列表表示该模型只使用引擎默认强度。目录中的模型由 HTTP 注册入口校验组合，自定义模型在实际执行时由 dsh 校验。选择默认强度时，初始化请求省略该字段，由 dsh 解析默认值。[目录及校验](../../../services/amadeusd/internal/engine/dsh/models.go) · [组合校验与初始化用例](../../../tests/integration/startup.e2e.test.ts)
+
+```yaml
+execution:
+  dsh:
+    models:
+      custom-sdk:
+        review-model: [low, high]
+        plain-model: []
+```
+
 dsh 在提交 prompt 前准备原生会话。准备调用失败时，本轮输入可以确认为未提交。prompt 发送后的通用 JSON-RPC 错误保留为提交待核实，带有原生消息身份的回执可补充接收证据。等待执行结果出错时，驱动单独报告观测错误，并继续处理原会话能提供的事实。[提交和观测](../../../services/amadeusd/internal/engine/dsh/dsh.go) · [RPC 传输](../../../services/amadeusd/internal/engine/dsh/rpc.go)
 
 ## 原生历史与实例

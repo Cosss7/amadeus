@@ -13,7 +13,6 @@ import (
 	"mime"
 	"net/http"
 	"os"
-	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -71,10 +70,9 @@ func (a *API) handler(static fs.FS) http.Handler {
 		if !decodeBody(w, r, &input, "name", "engineId") {
 			return
 		}
-		if raw, selected := input.Options[dsh.ProfileOption]; selected && strings.TrimSpace(input.EngineID) == "dsh" && a.options.DshProfiles != nil {
-			name, err := dsh.ParseProfile(raw)
-			if err != nil || !slices.Contains(a.options.DshProfiles(), name) {
-				writeError(w, http.StatusBadRequest, "invalid_argument", "请选择可用的 dsh SDK profile")
+		if strings.TrimSpace(input.EngineID) == "dsh" {
+			if err := a.options.Dsh.ValidateRegistration(strings.TrimSpace(input.Model), input.Options); err != nil {
+				writeError(w, http.StatusBadRequest, "invalid_argument", err.Error())
 				return
 			}
 		}
@@ -230,21 +228,30 @@ func (a *API) nodeSnapshot(nodes []project.NodeIdentity) Snapshot {
 }
 
 type engineView struct {
-	ID             string   `json:"id"`
-	DefaultName    string   `json:"defaultName"`
-	Available      bool     `json:"available"`
-	Reason         string   `json:"reason"`
-	Profiles       []string `json:"profiles,omitempty"`
-	DefaultProfile string   `json:"defaultProfile,omitempty"`
+	ID              string                 `json:"id"`
+	DefaultName     string                 `json:"defaultName"`
+	Available       bool                   `json:"available"`
+	Reason          string                 `json:"reason"`
+	Profiles        []string               `json:"profiles,omitempty"`
+	DefaultProfile  string                 `json:"defaultProfile,omitempty"`
+	DefaultModel    string                 `json:"defaultModel,omitempty"`
+	ModelsByProfile map[string][]dsh.Model `json:"modelsByProfile,omitempty"`
 }
 
 func (a *API) engineViews(nodes []NodeView) []engineView {
 	views := []engineView{}
 	for _, id := range []string{"dsh", "fake"} {
 		view := engineView{ID: id, DefaultName: id, Reason: "尚未连接执行节点"}
-		if id == "dsh" && a.options.DshProfiles != nil {
-			view.Profiles = a.options.DshProfiles()
-			view.DefaultProfile = a.options.DshDefaultProfile
+		if id == "dsh" {
+			view.Profiles = a.options.Dsh.Profiles()
+			view.DefaultProfile = a.options.Dsh.Profile
+			view.DefaultModel = a.options.Dsh.Model
+			view.ModelsByProfile = make(map[string][]dsh.Model)
+			for _, profile := range view.Profiles {
+				if models := a.options.Dsh.Catalog(profile); len(models) != 0 {
+					view.ModelsByProfile[profile] = models
+				}
+			}
 		}
 		for _, node := range nodes {
 			if !node.Ready {

@@ -9,13 +9,13 @@ import (
 	"strings"
 
 	"github.com/Cosss7/amadeus/services/amadeusd/internal/app/project"
+	"github.com/Cosss7/amadeus/services/amadeusd/internal/engine/dsh"
 )
 
 const LocalNodeID = "local-node"
 
 type LocalOptions struct {
-	DshProfiles       func() []string
-	DshDefaultProfile string
+	Dsh dsh.Options
 }
 
 func NewLocal(ctx context.Context, db *sql.DB, options LocalOptions) (*API, error) {

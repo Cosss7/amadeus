@@ -34,11 +34,12 @@ type Execution struct {
 }
 
 type Dsh struct {
-	Command  []string `json:"command" yaml:"command"`
-	Profile  string   `json:"profile" yaml:"profile"`
-	Provider string   `json:"provider" yaml:"provider"`
-	Model    string   `json:"model" yaml:"model"`
-	Home     string   `json:"home" yaml:"home"`
+	Command  []string                       `json:"command" yaml:"command"`
+	Profile  string                         `json:"profile" yaml:"profile"`
+	Provider string                         `json:"provider" yaml:"provider"`
+	Model    string                         `json:"model" yaml:"model"`
+	Home     string                         `json:"home" yaml:"home"`
+	Models   map[string]map[string][]string `json:"models,omitempty" yaml:"models"`
 }
 
 // Options lists the explicit process entry overrides. An empty File selects
@@ -293,7 +294,28 @@ func (execution Execution) validate() error {
 			return errors.New("execution.dsh.home requires a directory when the system user home cannot be determined")
 		}
 	}
+	for profile, models := range execution.Dsh.Models {
+		if invalidCatalogValue(profile) {
+			return errors.New("execution.dsh.models requires a profile name")
+		}
+		for model, efforts := range models {
+			if invalidCatalogValue(model) {
+				return errors.New("execution.dsh.models requires a model ID")
+			}
+			seen := make(map[string]bool, len(efforts))
+			for _, effort := range efforts {
+				if invalidCatalogValue(effort) || seen[effort] {
+					return errors.New("execution.dsh.models requires distinct, nonempty reasoning efforts per model")
+				}
+				seen[effort] = true
+			}
+		}
+	}
 	return validateRoots(execution.Roots)
+}
+
+func invalidCatalogValue(value string) bool {
+	return value == "" || value != strings.TrimSpace(value)
 }
 
 func validateRoots(roots []string) error {

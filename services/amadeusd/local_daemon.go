@@ -37,10 +37,7 @@ func runLocal(ctx context.Context, config startup.Config, control <-chan error, 
 	if err != nil {
 		return err
 	}
-	dshOptions := dsh.Options(config.Execution.Dsh)
-	api, err := app.NewLocal(ctx, database.DB, app.LocalOptions{
-		DshProfiles: dshOptions.Profiles, DshDefaultProfile: dshOptions.Profile,
-	})
+	api, err := app.NewLocal(ctx, database.DB, app.LocalOptions{Dsh: dsh.Options(config.Execution.Dsh)})
 	if err != nil {
 		return fmt.Errorf("open local project store: %w", err)
 	}

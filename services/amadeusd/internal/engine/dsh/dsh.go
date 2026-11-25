@@ -20,11 +20,12 @@ import (
 )
 
 type Options struct {
-	Command  []string `json:"command"`
-	Profile  string   `json:"profile"`
-	Provider string   `json:"provider"`
-	Model    string   `json:"model"`
-	Home     string   `json:"home"`
+	Command  []string                       `json:"command"`
+	Profile  string                         `json:"profile"`
+	Provider string                         `json:"provider"`
+	Model    string                         `json:"model"`
+	Home     string                         `json:"home"`
+	Models   map[string]map[string][]string `json:"models,omitempty"`
 }
 type Driver struct{ Options Options }
 
@@ -142,13 +143,9 @@ func (d *Driver) open(ctx context.Context, o engine.OpenOptions, resume *p.Sessi
 	if model == "" {
 		model = d.Options.Model
 	}
-	init := map[string]any{"cwd": o.Config.Cwd, "provider": d.Options.Provider, "model": model, "reasoningEffort": "off"}
-	if raw, ok := o.Config.Options["reasoningEffort"]; ok {
-		var value string
-		if err := json.Unmarshal(raw, &value); err != nil {
-			return cleanup(err)
-		}
-		init["reasoningEffort"] = value
+	init := map[string]any{"cwd": o.Config.Cwd, "provider": d.Options.Provider, "model": model}
+	if raw, ok := o.Config.Options[ReasoningEffortOption]; ok {
+		init[ReasoningEffortOption] = raw
 	}
 	callCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
@@ -679,7 +676,10 @@ func (d *Driver) validateConfig(config p.SessionConfig) (string, error) {
 				return "", err
 			}
 			profile = selected
-		case "reasoningEffort":
+		case ReasoningEffortOption:
+			if _, err := ParseReasoningEffort(value); err != nil {
+				return "", err
+			}
 		case "maxTokens":
 			// Frozen dispatches may still carry the retired setting.
 		default:

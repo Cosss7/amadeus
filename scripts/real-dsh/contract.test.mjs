@@ -130,15 +130,15 @@ test('acceptance configuration rejects the retired output limit', (t) => {
   assert.throws(() => validateConfiguration(env.config), /agent.options has unsupported fields/);
 });
 
-test('independent configuration comparison normalizes actual adapter defaults', (t) => {
+test('independent configuration comparison distinguishes explicit effort from the engine default', (t) => {
   const env = fixture(t);
   delete env.config.agents[0].options;
-  env.config.agents[1].options = { reasoningEffort: 'off' };
+  env.config.agents[1].options = {};
   assert.throws(() => validateConfiguration(env.config), /different model\/options/);
   env.config.agents[0].model = ' ' + env.config.agents[0].model + ' ';
   assert.throws(() => validateConfiguration(env.config), /different model\/options/);
-  env.config.agents[1].model = 'another-offline-fixture';
-  assert.equal(validateConfiguration(env.config).agents[1].model, 'another-offline-fixture');
+  env.config.agents[1].options.reasoningEffort = 'off';
+  assert.equal(validateConfiguration(env.config).agents[1].options.reasoningEffort, 'off');
 });
 
 test('registration names follow the product Unicode letters and numbers rule', (t) => {
@@ -350,14 +350,14 @@ test('native evidence isolates this session and checks actual inputs, config and
   assert.throws(() => verifyNativeRun(emptyLast, env.run, env.post, 'offline-fixture'), /final text/);
 });
 
-test('native evidence checks actual adapter defaults when options are omitted', (t) => {
+test('native evidence checks explicit reasoning effort and accepts defaults supplied by dsh', (t) => {
   const env = nativeFixture(t);
-  delete env.run.dispatch.config.options;
   const header = env.records.find((record) => record.type === 'request/header').data.header.config;
   header.maxTokens = 32768;
-  verifyNativeRun(env.records, env.run, env.post, 'offline-fixture');
   header.reasoningEffort = 'high';
   assert.throws(() => verifyNativeRun(env.records, env.run, env.post, 'offline-fixture'));
+  delete env.run.dispatch.config.options;
+  verifyNativeRun(env.records, env.run, env.post, 'offline-fixture');
 });
 
 test('native evidence reads the final on-disk history after graceful shutdown', async (t) => {

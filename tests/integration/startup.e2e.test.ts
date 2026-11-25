@@ -5,7 +5,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { offlineEnvironment } from '../../scripts/offline-environment.ts';
 import { initializeRepository } from './git.ts';
-import { fixture, freePort, json, waitFor, waitForApp, ROOT, type RunningProcess } from './helpers.ts';
+import { fixture, freePort, json, response, waitFor, waitForApp, ROOT, type RunningProcess } from './helpers.ts';
 
 interface ProjectDirectory {
   path: string;
@@ -16,7 +16,15 @@ interface ProjectDirectory {
 
 interface State {
   defaultNodeId: string;
-  engines: Array<{ id: string; available: boolean; reason: string; profiles?: string[]; defaultProfile?: string }>;
+  engines: Array<{
+    id: string;
+    available: boolean;
+    reason: string;
+    profiles?: string[];
+    defaultProfile?: string;
+    defaultModel?: string;
+    modelsByProfile?: Record<string, Array<{ id: string; reasoningEfforts: string[] }>>;
+  }>;
   projects: Array<{ id: string; directory?: ProjectDirectory }>;
   nodes: Array<{ id: string; ready: boolean }>;
 }
@@ -214,7 +222,7 @@ const send = (message) => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', 
 for await (const line of createInterface({ input: process.stdin })) {
   const { id, method, params } = JSON.parse(line);
   if (method === 'initialize') {
-    writeFileSync(${JSON.stringify(observation)}, JSON.stringify({ bin: process.argv[1], args: process.argv.slice(2), home: process.env.DSH_HOME, model: params.model, provider: params.provider, reasoningEffort: params.reasoningEffort, maxTokens: params.maxTokens, profile: params.profile }));
+    writeFileSync(${JSON.stringify(observation)}, JSON.stringify({ bin: process.argv[1], args: process.argv.slice(2), home: process.env.DSH_HOME, model: params.model, provider: params.provider, reasoningEffort: params.reasoningEffort, hasMaxTokens: Object.hasOwn(params, 'maxTokens'), profile: params.profile }));
   }
   if (method === 'session/resume') {
     send({ id, error: { code: -32602, message: 'session/resume requires a non-empty sessionId string' } });
@@ -248,6 +256,10 @@ execution:
     provider: file-provider
     model: node-model
     home: sdk data
+    models:
+      review-sdk:
+        node-model: [high]
+        review-model: [low, high]
 `;
   writeFileSync(configPath, configuration, { mode: 0o600 });
   const start = async (overlay: NodeJS.ProcessEnv) => {
@@ -284,9 +296,23 @@ execution:
   const dsh = engines.find((engine) => engine.id === 'dsh');
   assert.ok(dsh?.available);
   assert.equal(dsh.defaultProfile, 'env-profile');
+  assert.equal(dsh.defaultModel, 'node-model');
   assert.deepEqual([...(dsh.profiles ?? [])].sort(), ['custom-sdk', 'env-profile', 'review-sdk', 'sdk', 'sdk-minimal']);
+  assert.deepEqual(dsh.modelsByProfile, {
+    'review-sdk': [
+      { id: 'node-model', reasoningEfforts: ['high'] },
+      { id: 'review-model', reasoningEfforts: ['low', 'high'] },
+    ],
+  });
   assert.equal(existsSync(path.join(home, 'profiles', 'sdk')), false);
   assert.equal(existsSync(path.join(home, 'profiles', 'sdk-minimal')), false);
+  const unsupported = await response(base, '/api/agents', {
+    name: 'unsupported-effort',
+    engineId: 'dsh',
+    options: { profile: 'review-sdk', reasoningEffort: 'low' },
+  });
+  assert.equal(unsupported.status, 400);
+  assert.match(await unsupported.text(), /所选模型不支持此推理强度/);
   const project = await json<{ id: string }>(base, '/api/projects', {
     name: 'dsh fixture',
     path: repository,
@@ -315,7 +341,7 @@ execution:
     }, `${engineId} fixture final Post`);
   };
   const dshReply = 'Offline configuration observed.';
-  const defaults = { home, provider: 'file-provider', reasoningEffort: 'off' };
+  const defaults = { home, provider: 'file-provider', hasMaxTokens: false };
   await run('offline-agent', 'fake', '已读取 Thread 背景并完成本轮离线执行。');
   await run('registered-model', 'dsh', dshReply, { model: 'registered-choice' });
   assert.deepEqual(JSON.parse(readFileSync(observation, 'utf8')), {
@@ -325,14 +351,15 @@ execution:
     model: 'registered-choice',
   });
   await run('registered-profile', 'dsh', dshReply, {
-    options: { profile: 'review-sdk', reasoningEffort: 'high' },
+    model: 'review-model',
+    options: { profile: 'review-sdk', reasoningEffort: 'low' },
   });
   assert.deepEqual(JSON.parse(readFileSync(observation, 'utf8')), {
     ...defaults,
     bin: firstBin,
     args: ['file argument', '--profile', 'review-sdk'],
-    model: 'node-model',
-    reasoningEffort: 'high',
+    model: 'review-model',
+    reasoningEffort: 'low',
   });
   await run('standard-profile', 'dsh', dshReply, { options: { profile: 'sdk' } });
   assert.deepEqual(JSON.parse(readFileSync(observation, 'utf8')), {

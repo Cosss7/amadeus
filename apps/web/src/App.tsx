@@ -22,7 +22,8 @@ function AgentForm({ api, engines, onCreated }: { api: WorkspaceAPI; engines: En
   const [engineId, setEngineId] = useState(initialEngine?.id ?? '');
   const [name, setName] = useState(initialEngine?.defaultName ?? '');
   const [selectedProfile, setSelectedProfile] = useState('');
-  const [model, setModel] = useState('');
+  const [modelChoice, setModelChoice] = useState('');
+  const [modelName, setModelName] = useState('');
   const [reasoningEffort, setReasoningEffort] = useState('');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
@@ -34,7 +35,21 @@ function AgentForm({ api, engines, onCreated }: { api: WorkspaceAPI; engines: En
   const defaultProfile = profiles.find((item) => item === engine?.defaultProfile) ?? profiles[0] ?? '';
   const profile = selectedProfile || defaultProfile;
   const profileAvailable = profiles.includes(profile);
-  const canRegister = Boolean(engine && (!isDsh || profileAvailable));
+  const models = engine?.modelsByProfile?.[profile] ?? [];
+  const showModelList = isDsh && models.length > 0;
+  const useModelName = !showModelList || modelChoice === 'custom';
+  const selectedModel = models.find((item) => modelChoice === `model:${item.id}`);
+  const model = useModelName ? modelName.trim() : (selectedModel?.id ?? '');
+  const modelInfo = models.find((item) => item.id === (model || engine?.defaultModel));
+  const effort = reasoningEffort.trim();
+  const selectedEffort = !modelInfo || modelInfo.reasoningEfforts.includes(effort) ? effort : '';
+  const canRegister = Boolean(engine && (!isDsh || profileAvailable) && (modelChoice !== 'custom' || model));
+
+  const resetModel = (choice = '') => {
+    setModelChoice(choice);
+    setModelName('');
+    setReasoningEffort('');
+  };
 
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -47,19 +62,18 @@ function AgentForm({ api, engines, onCreated }: { api: WorkspaceAPI; engines: En
       const options: Record<string, unknown> = {};
       if (isDsh) {
         options.profile = profile;
-        if (reasoningEffort.trim()) options.reasoningEffort = reasoningEffort.trim();
+        if (selectedEffort) options.reasoningEffort = selectedEffort;
       }
       const agent = await api.createAgent({
         name: name.trim(),
         engineId,
-        ...(model.trim() ? { model: model.trim() } : {}),
+        ...(model ? { model } : {}),
         ...(Object.keys(options).length ? { options } : {}),
       });
       onCreated();
       setName('');
       setSelectedProfile('');
-      setModel('');
-      setReasoningEffort('');
+      resetModel();
       setNotice(`已注册 ${agent.name}`);
     } catch (cause) {
       setError(errorMessage(cause));
@@ -84,8 +98,7 @@ function AgentForm({ api, engines, onCreated }: { api: WorkspaceAPI; engines: En
             if (!name || name === engine?.defaultName) setName(next?.defaultName ?? '');
             setEngineId(event.target.value);
             setSelectedProfile('');
-            setModel('');
-            setReasoningEffort('');
+            resetModel();
             setError('');
             setNotice('');
           }}
@@ -109,7 +122,10 @@ function AgentForm({ api, engines, onCreated }: { api: WorkspaceAPI; engines: En
               name="profile"
               value={profile}
               required
-              onChange={(event) => setSelectedProfile(event.target.value)}
+              onChange={(event) => {
+                setSelectedProfile(event.target.value);
+                resetModel();
+              }}
             >
               {!profileAvailable && (
                 <option value={profile} disabled>
@@ -134,31 +150,72 @@ function AgentForm({ api, engines, onCreated }: { api: WorkspaceAPI; engines: En
           autoComplete="off"
           onChange={(event) => setName(event.target.value)}
         />
-        <details>
-          <summary>模型与选项</summary>
-          <label htmlFor="agent-model">模型</label>
-          <input
-            id="agent-model"
-            name="model"
-            value={model}
-            placeholder="引擎默认"
-            autoComplete="off"
-            onChange={(event) => setModel(event.target.value)}
-          />
-          {isDsh && (
-            <>
-              <label htmlFor="agent-reasoning">推理强度</label>
-              <input
-                id="agent-reasoning"
-                name="reasoningEffort"
-                value={reasoningEffort}
-                placeholder="引擎默认"
-                autoComplete="off"
-                onChange={(event) => setReasoningEffort(event.target.value)}
-              />
-            </>
-          )}
-        </details>
+        {showModelList && (
+          <>
+            <label htmlFor="agent-model">模型</label>
+            <select
+              id="agent-model"
+              value={selectedModel || modelChoice === 'custom' ? modelChoice : ''}
+              onChange={(event) => resetModel(event.target.value)}
+            >
+              <option value="">{engine?.defaultModel ? `默认（${engine.defaultModel}）` : '引擎默认'}</option>
+              {models.map((item) => (
+                <option key={item.id} value={`model:${item.id}`}>
+                  {item.id}
+                </option>
+              ))}
+              <option value="custom">自定义模型</option>
+            </select>
+          </>
+        )}
+        {useModelName && (
+          <>
+            <label htmlFor="agent-model-name">{showModelList ? '模型名称' : '模型'}</label>
+            <input
+              id="agent-model-name"
+              name="model"
+              value={modelName}
+              placeholder={showModelList ? undefined : engine?.defaultModel || '引擎默认'}
+              required={showModelList}
+              autoComplete="off"
+              onChange={(event) => {
+                setModelName(event.target.value);
+                setReasoningEffort('');
+              }}
+            />
+          </>
+        )}
+        {isDsh && modelInfo && modelInfo.reasoningEfforts.length > 0 && (
+          <>
+            <label htmlFor="agent-reasoning">推理强度</label>
+            <select
+              id="agent-reasoning"
+              name="reasoningEffort"
+              value={selectedEffort}
+              onChange={(event) => setReasoningEffort(event.target.value)}
+            >
+              <option value="">引擎默认</option>
+              {modelInfo.reasoningEfforts.map((value) => (
+                <option key={value} value={value}>
+                  {value}
+                </option>
+              ))}
+            </select>
+          </>
+        )}
+        {isDsh && !modelInfo && (
+          <>
+            <label htmlFor="agent-reasoning">推理强度</label>
+            <input
+              id="agent-reasoning"
+              name="reasoningEffort"
+              value={reasoningEffort}
+              placeholder="引擎默认"
+              autoComplete="off"
+              onChange={(event) => setReasoningEffort(event.target.value)}
+            />
+          </>
+        )}
         <button className="primary" type="submit" disabled={!canRegister}>
           {saving ? '保存中…' : '注册 Agent'}
         </button>

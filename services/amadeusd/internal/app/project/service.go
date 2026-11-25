@@ -3,7 +3,6 @@ package project
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"regexp"
 	"strings"
 	"unicode/utf8"
@@ -34,10 +33,9 @@ func (s *Service) CreateAgent(ctx context.Context, input AgentInput) (Registered
 			if _, err := dsh.ParseProfile(raw); err != nil {
 				return a, problem("invalid_argument", err.Error())
 			}
-		case "reasoningEffort":
-			var value string
-			if json.Unmarshal(raw, &value) != nil || strings.TrimSpace(value) == "" {
-				return a, problem("invalid_argument", "reasoningEffort 必须是非空字符串")
+		case dsh.ReasoningEffortOption:
+			if _, err := dsh.ParseReasoningEffort(raw); err != nil {
+				return a, problem("invalid_argument", err.Error())
 			}
 		default:
 			return a, problem("invalid_argument", "不支持的 dsh 选项："+key)
