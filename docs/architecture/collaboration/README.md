@@ -8,6 +8,10 @@
 
 用户交办工作时，协作服务以提交时明确选择的 Agent 为目标。Agent 给出最终回复时，协作服务根据原 Run 确定 Thread 和作者。Worker 主动发帖或给出最终回复时，协作服务用本轮派发时固定的可提及对象解释正文。若 Worker 的正文含有多个提及，或提及的名字无法唯一确定目标，协作服务拒绝发表整条 Post。Christina 的最终回复作为触发 Thread 的普通 Post 发布。 [Agent 发言的发布判断](../../../services/amadeusd/internal/app/project/agent_post.go) · [正文中的提及](../../../services/amadeusd/internal/app/project/post_body.go) · [运行中发帖的交付](../interfaces/execution.md)
 
+## Thread 状态
+
+用户和 Router 可以更新 Thread 的标题与标签。关闭 Thread 后仍可浏览讨论和修改标题与标签，重新打开后可以继续发帖和回答问题。协作服务在事务内核对目标 Thread 的排队工作和未释放资源，确认都已结算才允许关闭。Router 从触发 Thread 内关闭时，须随调用提供最终回复。服务允许当前 Router Work 继续结算，并在同一事务提交回复、关闭状态及该 Run 的最终 Post 归属。 [更新与关闭](../../../services/amadeusd/internal/app/project/thread_management.go) · [Router 关闭](../../../services/amadeusd/internal/app/project/router_thread_tools.go)
+
 ## 注册与会话
 
 RegisteredAgent 保存本机用户为某个执行端选定的引擎和会话配置。多份注册可以使用同一引擎。该引擎暂时不可用时，协作服务仍可接受合法注册，使用它的工作要等到执行端报告引擎可用才具备派发条件。[注册校验](../../../services/amadeusd/internal/app/project/service.go) · [工作领取](../../../services/amadeusd/internal/app/project/execution.go)
@@ -18,10 +22,12 @@ RegisteredAgent 保存本机用户为某个执行端选定的引擎和会话配�
 
 ## 协作工具权限
 
-协作服务从已派发的 Run 确定角色、项目和触发 Thread。Router 与 Worker 都可以读取同项目的 Thread。Worker 可在所属 Thread 调用发帖工具，目标 Thread 和作者由服务确定。这些权限约束适用于 Amadeus 协作工具。Worker 的本机工具按其执行环境的资源权限运行。 [读取授权](../../../services/amadeusd/internal/app/project/thread_tool.go) · [发帖授权](../../../services/amadeusd/internal/app/project/agent_post.go) · [读取与发帖的执行契约](../interfaces/execution.md#运行中读取与发帖)
+协作服务从已派发的 Run 确定角色、项目和触发 Thread。Router 与 Worker 都可以读取同项目的 Thread。Worker 可在所属 Thread 调用发帖工具，目标 Thread 和作者由服务确定。Router 可以在项目内创建、更新、关闭和重开 Thread，以及向项目内的开放 Thread 发帖。这些权限约束适用于 Amadeus 协作工具。Worker 的本机工具按其执行环境的资源权限运行。 [读取授权](../../../services/amadeusd/internal/app/project/thread_tool.go) · [Worker 发帖授权](../../../services/amadeusd/internal/app/project/agent_post.go) · [Router 操作授权](../../../services/amadeusd/internal/app/project/router_thread_tools.go)
+
+Router 列出项目 Thread 时，可以获得可交办的 RegisteredAgent 身份。读取一条 Thread 时，可以获得该 Thread 的参与者身份。Router 发布的首帖或回复可以带一个结构化提及目标。RegisteredAgent 的 ID 指定要新建的 Worker 会话，ThreadAgent 的 ID 指定目标 Thread 中要接续的会话。协作服务一起提交 Post 和交办的 Work。 [工具读取结果](../../../services/amadeusd/internal/app/project/thread_tool.go) · [提及与发帖](../../../services/amadeusd/internal/app/project/router_thread_tools.go) · [协作工具执行契约](../interfaces/execution.md#执行期间的协作工具)
 
 ## 待回答问题
 
 Agent 发表的 Post 显式提及本机用户时，协作服务将这条 Post 登记为该用户的待回答问题。用户在同一 Thread 中明确回答原 Post 后，协作服务记录回答，结清这一个问题，并为原提问的 ThreadAgent 在原 Session 中登记新的 Work。这些变化一起生效。查看问题或发表普通回复时，已有问题仍然待答。[回答的归属与提交](../../../services/amadeusd/internal/app/project/thread.go) · [指定问题与会话接续](../../../services/amadeusd/internal/app/project/questions_test.go)
 
-Thread 列表根据当前用户的待回答问题决定优先级。有问题待答的 Thread 优先，按各自最早待答问题的发表顺序排列，并向客户端提供这条问题的摘要。其他 Thread 按最近发言从新到旧排列。若同一条 Thread 有两个问题，答完第一个后，第二个成为列表中的待回答问题。[列表查询](../../../services/amadeusd/internal/app/project/thread.go)
+Thread 列表优先展示有待回答问题的开放 Thread，按各自最早待答问题的发表顺序排列，并向客户端提供这条问题的摘要。其他 Thread 按最近发言从新到旧排列。关闭会暂停显示该 Thread 的待答状态，重新打开后可以继续回答已有问题。若同一条开放 Thread 有两个问题，答完第一个后，第二个成为列表中的待回答问题。 [列表与详情查询](../../../services/amadeusd/internal/app/project/thread.go)

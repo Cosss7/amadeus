@@ -193,11 +193,18 @@ type WorkStop struct {
 }
 
 type Thread struct {
-	ID        string `json:"id"`
-	ProjectID string `json:"projectId"`
-	CreatorID string `json:"creatorId"`
-	Title     string `json:"title"`
-	CreatedAt string `json:"createdAt"`
+	ID        string   `json:"id"`
+	ProjectID string   `json:"projectId"`
+	CreatorID string   `json:"creatorId"`
+	Title     string   `json:"title"`
+	Tags      []string `json:"tags,omitempty"`
+	ClosedAt  string   `json:"closedAt,omitempty"`
+	CreatedAt string   `json:"createdAt"`
+}
+
+type ThreadUpdate struct {
+	Title *string   `json:"title,omitempty"`
+	Tags  *[]string `json:"tags,omitempty"`
 }
 
 type PostPreview struct {
@@ -247,6 +254,7 @@ type CreateThreadInput struct {
 	ClientID  string        `json:"clientId"`
 	Title     string        `json:"title"`
 	ProjectID string        `json:"projectId"`
+	Tags      []string      `json:"tags,omitempty"`
 	Body      string        `json:"body"`
 	Mention   *MentionInput `json:"mention,omitempty"`
 }

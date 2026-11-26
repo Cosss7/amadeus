@@ -31,7 +31,7 @@ create table if not exists node_identity (
 create index if not exists node_owner on node_identity(owner_id);
 create table if not exists thread (
  id text primary key, project_id text not null references project(id),
- owner_id text not null,client_id text not null,body text not null,
+ owner_id text not null,client_id text not null,creation_input text not null,body text not null,
  unique(owner_id,client_id));
 create table if not exists post (
  publication_order integer primary key autoincrement,
@@ -80,6 +80,9 @@ create table if not exists execution_message (
 create table if not exists agent_post_operation (
  node_id text not null,request_id text not null,run_id text not null references execution_run(id),body text not null,
  primary key(node_id,request_id));
+create table if not exists thread_tool_operation (
+ run_id text not null references execution_run(id),operation_id text not null,body text not null,
+ primary key(run_id,operation_id));
 create table if not exists work_stop (
  id text primary key,work_id text not null unique references work(id),run_id text not null references execution_run(id),
  node_id text not null,state text not null,body text not null);
@@ -102,9 +105,10 @@ func InitSchema(tx *sql.Tx) error {
 	if _, err := tx.Exec(schema); err != nil {
 		return err
 	}
-	var hasDigest, hasProjectSession bool
+	var hasDigest, hasProjectSession, hasCreationInput bool
 	if err := tx.QueryRow(`select exists(select 1 from pragma_table_info('execution_fact') where name='body_digest'),
- exists(select 1 from pragma_table_info('session') where name='project_id')`).Scan(&hasDigest, &hasProjectSession); err != nil {
+ exists(select 1 from pragma_table_info('session') where name='project_id'),
+ exists(select 1 from pragma_table_info('thread') where name='creation_input')`).Scan(&hasDigest, &hasProjectSession, &hasCreationInput); err != nil {
 		return err
 	}
 	if !hasDigest {
@@ -112,6 +116,9 @@ func InitSchema(tx *sql.Tx) error {
 	}
 	if !hasProjectSession {
 		return errors.New("sessions use an earlier development schema; use a new database path")
+	}
+	if !hasCreationInput {
+		return errors.New("thread creation uses an earlier development schema; use a new database path")
 	}
 	_, err := tx.Exec(viewChangeSchema)
 	return err

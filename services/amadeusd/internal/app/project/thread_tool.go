@@ -18,6 +18,9 @@ type threadDiscussion struct {
 }
 
 func (s *Service) HandleThreadTool(ctx context.Context, request p.ThreadToolRequest) (any, error) {
+	if request.Action != "read_thread" && request.Action != "list_threads" {
+		return s.handleThreadToolWrite(ctx, request)
+	}
 	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return nil, err
@@ -27,8 +30,28 @@ func (s *Service) HandleThreadTool(ctx context.Context, request p.ThreadToolRequ
 	if err != nil {
 		return nil, threadToolError(err)
 	}
-	if request.Action != "read_thread" {
-		return nil, &p.ThreadToolError{Code: "forbidden", Message: "当前 Agent 无权调用此工具"}
+	if request.Action == "list_threads" {
+		if err := decodeThreadToolParams(request.Params, &struct{}{}); err != nil {
+			return nil, threadToolError(err)
+		}
+		threads, err := many[Thread](ctx, tx, "select body from thread where project_id=? and owner_id=? order by rowid", run.Dispatch.Execution.ProjectID, work.InitiatorID)
+		if err != nil {
+			return nil, err
+		}
+		var registered []Mention
+		if run.Dispatch.Config.Role == "router" {
+			configured, err := agents(ctx, tx, work.InitiatorID)
+			if err != nil {
+				return nil, err
+			}
+			for _, agent := range configured {
+				registered = append(registered, Mention{Kind: "registered_agent", ID: agent.ID, Name: agent.Name})
+			}
+		}
+		return struct {
+			Threads          []Thread  `json:"threads"`
+			RegisteredAgents []Mention `json:"registeredAgents,omitempty"`
+		}{threads, registered}, tx.Commit()
 	}
 	if request.ThreadID == "" {
 		return nil, &p.ThreadToolError{Code: "invalid_argument", Message: "读取 Thread 需要指定 threadId"}
