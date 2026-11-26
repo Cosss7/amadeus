@@ -4,7 +4,7 @@ import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import type { TestContext } from 'node:test';
 import { initializeRepository } from './git.ts';
-import { fixture, freePort, json, waitFor, type RunningProcess } from './helpers.ts';
+import { configureRouterAgent, fixture, freePort, json, waitFor, type RunningProcess } from './helpers.ts';
 
 export interface NativeHandle {
   engineId: string;
@@ -226,7 +226,11 @@ export async function crash(process: RunningProcess): Promise<void> {
   await process.closed;
 }
 
-export async function executionFixture(t: TestContext, label: string, maxConcurrent = 1) {
+export async function executionFixture(
+  t: TestContext,
+  label: string,
+  { maxConcurrent = 1, router }: { maxConcurrent?: number; router?: { name: string; model: string } } = {},
+) {
   const env = fixture(t, label);
   const repository = path.join(env.directory, 'repository');
   const head = initializeRepository(repository);
@@ -235,10 +239,6 @@ export async function executionFixture(t: TestContext, label: string, maxConcurr
   const startApp = () => env.startApp(port, database, { maxConcurrent });
   const app = await startApp();
   const { base } = app;
-  const project = await json<{ id: string }>(base, '/api/projects', {
-    name: '执行验收项目',
-    path: repository,
-  });
   const runs = () => readBodies<Run>(database, 'execution_run');
   const sessions = () => readBodies<Session>(database, 'session');
   const commands = () => readBodies<NodeCommand>(database, 'command');
@@ -255,6 +255,11 @@ export async function executionFixture(t: TestContext, label: string, maxConcurr
     registrations.set(name, registration);
     return registration;
   };
+  await configureRouterAgent(base, router && (await agent(router.name, router.model)));
+  const project = await json<{ id: string }>(base, '/api/projects', {
+    name: '执行验收项目',
+    path: repository,
+  });
   const invite = (name: string) => {
     const registration = registrations.get(name);
     assert.ok(registration, `missing fixture registration ${name}`);

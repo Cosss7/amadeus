@@ -4,6 +4,7 @@ import {
   type AgentView,
   type PostView,
   type ProjectView,
+  type RouterAgentView,
   type ThreadDetail,
   type WorkspaceAPI,
   type WorkspaceView,
@@ -69,7 +70,7 @@ function WorkspaceFeedback({
   onRetry,
 }: {
   workspace: WorkspaceView;
-  onRetry: (commandId: string) => Promise<void>;
+  onRetry: ((commandId: string) => Promise<void>) | undefined;
 }) {
   const [retrying, setRetrying] = useState(false);
   const [error, setError] = useState<{ commandId: string; message: string } | null>(null);
@@ -84,7 +85,7 @@ function WorkspaceFeedback({
         ? '正在准备工作区'
         : '工作区等待准备';
   const retry = async () => {
-    if (submitting.current || !failed) return;
+    if (submitting.current || !failed || !onRetry) return;
     submitting.current = true;
     setRetrying(true);
     setError(null);
@@ -106,7 +107,7 @@ function WorkspaceFeedback({
         {feedback}
       </span>
       {workspace.locationFailure && <a href="#projects">查看项目工作目录</a>}
-      {failed && (
+      {failed && onRetry && (
         <button type="button" disabled={retrying} onClick={() => void retry()}>
           {retrying ? '正在重试…' : '重试准备'}
         </button>
@@ -133,9 +134,13 @@ function queuedWorkLabels(detail: ThreadDetail | null) {
     if (work.state === 'queued') {
       queued.push(work);
       firstQueuedSequence = Math.min(firstQueuedSequence, work.sequence);
-    } else if (work.cleanupPending) {
+    } else if (work.cleanupPending && !work.routerAgentId) {
       cleanupPending = true;
-    } else if (work.canStop || !['completed', 'cancelled', 'failed', 'interrupted'].includes(work.state)) {
+    } else if (
+      work.cleanupPending ||
+      work.canStop ||
+      !['completed', 'cancelled', 'failed', 'interrupted'].includes(work.state)
+    ) {
       blockingWork = true;
     }
   }
@@ -146,7 +151,7 @@ function queuedWorkLabels(detail: ThreadDetail | null) {
   );
   for (const work of queued) {
     let label = '等待处理';
-    if (work.nodeId && unreadyNodes.has(work.nodeId)) {
+    if (!work.routerAgentId && work.nodeId && unreadyNodes.has(work.nodeId)) {
       label = '等待工作区准备';
     } else if (cleanupPending) {
       label = '等待工作区释放';
@@ -161,13 +166,11 @@ function queuedWorkLabels(detail: ThreadDetail | null) {
 function WorkFeedback({
   work,
   queuedLabel,
-  onCancel,
-  onStop,
+  onChange,
 }: {
   work: WorkView;
   queuedLabel: string;
-  onCancel: (workId: string) => Promise<void>;
-  onStop: (workId: string) => Promise<void>;
+  onChange: ((workId: string, action: 'cancel' | 'stop') => Promise<void>) | undefined;
 }) {
   const [pending, setPending] = useState(false);
   const [error, setError] = useState('');
@@ -191,12 +194,12 @@ function WorkFeedback({
   const failed = work.state === 'failed' || work.state === 'interrupted';
   const diagnostic = work.diagnostic?.message;
   const act = async (action: 'cancel' | 'stop') => {
-    if (submitting.current) return;
+    if (submitting.current || !onChange) return;
     submitting.current = true;
     setPending(true);
     setError('');
     try {
-      await (action === 'cancel' ? onCancel : onStop)(work.id);
+      await onChange(work.id, action);
     } catch (cause) {
       setError(message(cause));
     } finally {
@@ -210,7 +213,7 @@ function WorkFeedback({
         {work.threadAgentName} {label}
         {diagnostic && diagnostic !== label ? `：${diagnostic}` : ''}
       </span>
-      {work.state === 'queued' && (
+      {onChange && work.state === 'queued' && (
         <button
           type="button"
           disabled={pending}
@@ -220,7 +223,7 @@ function WorkFeedback({
           {pending ? '取消中…' : '取消'}
         </button>
       )}
-      {work.canStop && work.state !== 'queued' && work.state !== 'stopping' && (
+      {onChange && work.canStop && work.state !== 'queued' && work.state !== 'stopping' && (
         <button
           type="button"
           disabled={pending}
@@ -239,16 +242,26 @@ function WorkFeedback({
   );
 }
 
-function ThreadList({ api, subscribe }: { api: WorkspaceAPI; subscribe: SubscribeWorkspaceChanges }) {
+function ThreadList({
+  api,
+  subscribe,
+  canCreate,
+}: {
+  api: WorkspaceAPI;
+  subscribe: SubscribeWorkspaceChanges;
+  canCreate: boolean;
+}) {
   const { snapshot: threads, error } = useLiveSnapshot(subscribe, 'threads', api.threads);
 
   return (
     <div className="thread-container">
       <div className="page-heading">
         <h1>Threads</h1>
-        <a className="button primary" href="#threads/new">
-          新建 Thread
-        </a>
+        {canCreate && (
+          <a className="button primary" href="#threads/new">
+            新建 Thread
+          </a>
+        )}
       </div>
       {error && (
         <p className="error" role="alert">
@@ -294,6 +307,7 @@ function NewThread({
   api,
   projects,
   agents,
+  routerAgent,
   draft,
   updateDraft,
   onCreated,
@@ -301,6 +315,7 @@ function NewThread({
   api: WorkspaceAPI;
   projects: ProjectView[];
   agents: AgentView[];
+  routerAgent: RouterAgentView;
   draft: NewThreadDraft;
   updateDraft: (update: (draft: NewThreadDraft) => NewThreadDraft) => void;
   onCreated: (id: string) => void;
@@ -379,6 +394,7 @@ function NewThread({
             content={draft}
             canMention={Boolean(project)}
             agents={agents}
+            routerAgent={routerAgent}
             onEdit={edit}
           />
           <button className="primary" type="submit" disabled={projects.length === 0}>
@@ -401,6 +417,7 @@ function ThreadPage({
   id,
   postId,
   agents,
+  routerAgent,
   draft,
   updateDraft,
 }: {
@@ -409,6 +426,7 @@ function ThreadPage({
   id: string;
   postId: string | undefined;
   agents: AgentView[];
+  routerAgent: RouterAgentView | undefined;
   draft: PostDraft;
   updateDraft: UpdateDraft;
 }) {
@@ -434,7 +452,7 @@ function ThreadPage({
 
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (submitting.current || draft.pending) return;
+    if (!routerAgent || submitting.current || draft.pending) return;
     if (!draft.body.trim()) {
       updateDraft((current) => ({ ...current, error: '请输入回复内容' }));
       return;
@@ -532,66 +550,72 @@ function ThreadPage({
                       ))}
                     <Markdown skipHtml>{post.body}</Markdown>
                   </div>
-                  {post.needsReply && (
+                  {routerAgent && post.needsReply && (
                     <button type="button" className="answer-question" onClick={() => answer(post)}>
                       回答
                     </button>
                   )}
                   {index === 0 &&
                     workspaces.map((workspace) => (
-                      <WorkspaceFeedback key={workspace.nodeId} workspace={workspace} onRetry={retryWorkspace} />
+                      <WorkspaceFeedback
+                        key={workspace.nodeId}
+                        workspace={workspace}
+                        onRetry={routerAgent ? retryWorkspace : undefined}
+                      />
                     ))}
                   {work && (
                     <WorkFeedback
                       work={work}
                       queuedLabel={queuedLabels.get(work.id) ?? ''}
-                      onCancel={(workId) => changeWork(workId, 'cancel')}
-                      onStop={(workId) => changeWork(workId, 'stop')}
+                      onChange={routerAgent ? changeWork : undefined}
                     />
                   )}
                 </article>
               );
             })}
           </section>
-          <form className="post-composer" onSubmit={(event) => void submit(event)}>
-            {replyTo && (
-              <div className="selected-mention">
-                <a href={threadURL(id, replyTo.id)} onClick={(event) => followPostLink(event, replyTo.id)}>
-                  回答 @{replyTo.name}
-                </a>
-                <button
-                  type="button"
-                  aria-label="移除回答目标"
-                  onClick={() => {
-                    updateDraft((current) => editDraft(current, { replyTo: null }));
-                    document.getElementById('post-body')?.focus();
-                  }}
-                >
-                  ×
+          {routerAgent && (
+            <form className="post-composer" onSubmit={(event) => void submit(event)}>
+              {replyTo && (
+                <div className="selected-mention">
+                  <a href={threadURL(id, replyTo.id)} onClick={(event) => followPostLink(event, replyTo.id)}>
+                    回答 @{replyTo.name}
+                  </a>
+                  <button
+                    type="button"
+                    aria-label="移除回答目标"
+                    onClick={() => {
+                      updateDraft((current) => editDraft(current, { replyTo: null }));
+                      document.getElementById('post-body')?.focus();
+                    }}
+                  >
+                    ×
+                  </button>
+                </div>
+              )}
+              <PostComposerField
+                id="post-body"
+                label="回复"
+                rows={6}
+                content={draft}
+                canMention={!replyTo}
+                agents={agents}
+                routerAgent={routerAgent}
+                threadAgents={detail.threadAgents}
+                onEdit={(content) => updateDraft((current) => editDraft(current, content))}
+              />
+              <div className="composer-actions">
+                <button className="primary" type="submit" disabled={draft.pending}>
+                  {draft.pending ? '发布中…' : '发布 Post'}
                 </button>
               </div>
-            )}
-            <PostComposerField
-              id="post-body"
-              label="回复"
-              rows={6}
-              content={draft}
-              canMention={!replyTo}
-              agents={agents}
-              threadAgents={detail.threadAgents}
-              onEdit={(content) => updateDraft((current) => editDraft(current, content))}
-            />
-            <div className="composer-actions">
-              <button className="primary" type="submit" disabled={draft.pending}>
-                {draft.pending ? '发布中…' : '发布 Post'}
-              </button>
-            </div>
-            {draft.error && (
-              <p className="error" role="alert">
-                {draft.error}
-              </p>
-            )}
-          </form>
+              {draft.error && (
+                <p className="error" role="alert">
+                  {draft.error}
+                </p>
+              )}
+            </form>
+          )}
         </>
       )}
     </div>
@@ -604,28 +628,38 @@ export function ThreadPages({
   route,
   projects,
   agents,
+  routerAgent,
 }: {
   api: WorkspaceAPI;
   subscribe: SubscribeWorkspaceChanges;
   route: Route;
   projects: ProjectView[];
   agents: AgentView[];
+  routerAgent: RouterAgentView | undefined;
 }) {
   const [newDraft, setNewDraft] = useState<NewThreadDraft>({ ...emptyThreadDraft });
   const [postDrafts, setPostDrafts] = useState<Record<string, PostDraft>>({});
-  if (route.kind === 'threads') return <ThreadList api={api} subscribe={subscribe} />;
+  if (route.kind === 'threads') return <ThreadList api={api} subscribe={subscribe} canCreate={Boolean(routerAgent)} />;
   if (route.kind === 'newThread')
-    return (
+    return routerAgent ? (
       <NewThread
         api={api}
         projects={projects}
         agents={agents}
+        routerAgent={routerAgent}
         draft={newDraft}
         updateDraft={setNewDraft}
         onCreated={(id) => {
           if (currentRoute().kind === 'newThread') window.location.hash = threadURL(id);
         }}
       />
+    ) : (
+      <div className="thread-container">
+        <a className="back-link" href="#threads">
+          返回 Threads
+        </a>
+        <h1>新建 Thread</h1>
+      </div>
     );
   if (route.kind === 'thread') {
     const id = route.id;
@@ -637,6 +671,7 @@ export function ThreadPages({
         id={id}
         postId={route.postId}
         agents={agents}
+        routerAgent={routerAgent}
         draft={postDrafts[id] ?? emptyDraft}
         updateDraft={(update) => setPostDrafts((current) => ({ ...current, [id]: update(current[id] ?? emptyDraft) }))}
       />

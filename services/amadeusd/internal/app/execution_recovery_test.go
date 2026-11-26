@@ -40,6 +40,7 @@ func testExecutionAPI(t *testing.T) (*API, *httptest.Server, *sql.DB) {
 	}
 	server := httptest.NewServer(api.Handler(fstest.MapFS{"index.html": {Data: []byte("test")}}))
 	t.Cleanup(server.Close)
+	configureTestRouter(t, server)
 	return api, server, db.DB
 }
 

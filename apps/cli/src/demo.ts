@@ -88,13 +88,13 @@ child.stdout.on('data', (data: Buffer) => {
 child.stderr.on('data', (data: Buffer) => {
   log += data.toString();
 });
-async function request(endpoint: string, body?: unknown): Promise<any> {
+async function request(endpoint: string, body?: unknown, method = 'POST'): Promise<any> {
   const headers = new Headers();
   if (body !== undefined) headers.set('content-type', 'application/json');
   const response = await fetch(base + endpoint, {
     headers,
     signal: AbortSignal.timeout(3000),
-    ...(body === undefined ? {} : { method: 'POST', body: JSON.stringify(body) }),
+    ...(body === undefined ? {} : { method, body: JSON.stringify(body) }),
   });
   if (!response.ok) throw new Error(`${endpoint}: ${response.status} ${await response.text()}`);
   return await response.json();
@@ -124,6 +124,7 @@ try {
       : undefined;
   });
   const agent = await request('/api/agents', { name: 'fake', engineId: 'fake' });
+  await request('/api/router-agent', { registeredAgentId: agent.id }, 'PUT');
   const project = await request('/api/projects', {
     name: 'Amadeus 演示项目',
     path: repository,

@@ -24,6 +24,11 @@ func main() {
 		defer cancel()
 		os.Exit(posttool.Run(ctx, os.Args[2:], os.Getenv, os.Stdin, os.Stdout, os.Stderr))
 	}
+	if len(os.Args) > 1 && os.Args[1] == "read-thread" {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		os.Exit(posttool.RunReadThread(ctx, os.Args[2:], os.Getenv, os.Stdout, os.Stderr))
+	}
 	var options startup.Options
 	flag.StringVar(&options.File, "config", "", "Amadeus configuration (default .amadeus/config.yaml)")
 	flag.StringVar(&options.Addr, "addr", "", "Local Web address")

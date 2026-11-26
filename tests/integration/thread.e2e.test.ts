@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
-import { fixture, freePort, json, response, stop } from './helpers.ts';
+import { configureRouterAgent, fixture, freePort, json, response, stop } from './helpers.ts';
 
 interface Project {
   id: string;
@@ -39,7 +39,8 @@ interface Summary extends Thread {
   lastPost: { id: string; excerpt: string; author: Author; createdAt: string };
 }
 
-function createProject(app: { base: string; nodeId: string }, directory: string, name = 'Thread 项目') {
+async function createProject(app: { base: string; nodeId: string }, directory: string, name = 'Thread 项目') {
+  await configureRouterAgent(app.base);
   const repository = path.join(directory, randomUUID());
   mkdirSync(repository);
   return json<Project>(app.base, '/api/projects', {

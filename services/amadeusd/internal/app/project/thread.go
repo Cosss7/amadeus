@@ -104,18 +104,22 @@ func (s *Service) CreatePost(ctx context.Context, threadID string, input CreateP
 			return nil
 		}
 		if input.ReplyToPostID != "" {
-			var threadAgentID string
+			var authorID string
 			err := tx.QueryRowContext(ctx, `select post.author_id from pending_question
  join post on post.id=pending_question.post_id
  where pending_question.post_id=? and pending_question.thread_id=? and pending_question.user_id=?`,
-				input.ReplyToPostID, threadID, user.ID).Scan(&threadAgentID)
+				input.ReplyToPostID, threadID, user.ID).Scan(&authorID)
 			if errors.Is(err, sql.ErrNoRows) {
 				return problem("conflict", "待回答的问题不存在或已处理")
 			}
 			if err != nil {
 				return err
 			}
-			input.Mention = &MentionInput{Kind: "thread_agent", ID: threadAgentID}
+			kind := "thread_agent"
+			if authorID == "router-"+user.ID {
+				kind = "router_agent"
+			}
+			input.Mention = &MentionInput{Kind: kind, ID: authorID}
 		}
 		binding, err := selectMention(ctx, tx, threadID, user.ID, input.Mention, false)
 		if err != nil {
@@ -142,8 +146,8 @@ func selectMention(ctx context.Context, tx *sql.Tx, threadID, ownerID string, in
 	if input == nil {
 		return nil, nil
 	}
-	if firstPost && input.Kind != "registered_agent" {
-		return nil, problem("invalid_argument", "首条 Post 只能邀请注册 Agent")
+	if firstPost && input.Kind != "registered_agent" && input.Kind != "router_agent" {
+		return nil, problem("invalid_argument", "首条 Post 只能邀请注册 Agent 或提及 Christina")
 	}
 	binding, err := locateMention(ctx, tx, threadID, ownerID, *input)
 	return &binding, err
@@ -158,15 +162,10 @@ func publishPost(ctx context.Context, tx *sql.Tx, threadID string, author Author
 		post.Mention = &binding.Mention
 	}
 	if binding != nil && binding.Kind != "user" {
-		threadAgent, err := binding.threadAgentForWork(ctx, tx, threadID)
+		work, err := bindPostWork(ctx, tx, post, initiatorID, *binding)
 		if err != nil {
 			return post, err
 		}
-		session, err := one[Session](ctx, tx, "select body from session where id=?", threadAgent.SessionID)
-		if err != nil {
-			return post, err
-		}
-		work := Work{ID: id("work"), ThreadID: threadID, PostID: post.ID, InitiatorID: initiatorID, ThreadAgentID: threadAgent.ID, ThreadAgentName: threadAgent.Name, SessionID: threadAgent.SessionID, NodeID: session.NodeID, State: "queued", CreatedAt: now()}
 		if err := tx.QueryRowContext(ctx, "select coalesce(max(sequence),0)+1 from work where thread_id=?", threadID).Scan(&work.Sequence); err != nil {
 			return post, err
 		}
@@ -186,14 +185,44 @@ func publishPost(ctx context.Context, tx *sql.Tx, threadID string, author Author
 	}
 	if post.Work != nil {
 		work := post.Work
-		if err := save(ctx, tx, "insert into work(id,thread_id,post_id,thread_agent_id,session_id,node_id,sequence,state,body) values(?,?,?,?,?,?,?,?,?)", work, work.ID, threadID, post.ID, work.ThreadAgentID, work.SessionID, work.NodeID, work.Sequence, work.State); err != nil {
+		if err := save(ctx, tx, "insert into work(id,thread_id,post_id,thread_agent_id,session_id,node_id,sequence,state,body) values(?,?,?,nullif(?,''),?,?,?,?,?)", work, work.ID, threadID, post.ID, work.ThreadAgentID, work.SessionID, work.NodeID, work.Sequence, work.State); err != nil {
 			return post, err
 		}
-		if err := ensureWorkspace(ctx, tx, threadID, work.NodeID); err != nil {
-			return post, err
+		if work.RouterAgentID == "" {
+			if err := ensureWorkspace(ctx, tx, threadID, work.NodeID); err != nil {
+				return post, err
+			}
 		}
 	}
 	return post, nil
+}
+
+func bindPostWork(ctx context.Context, tx *sql.Tx, post Post, initiatorID string, binding mentionBinding) (Work, error) {
+	work := Work{ID: id("work"), ThreadID: post.ThreadID, PostID: post.ID, InitiatorID: initiatorID, State: "queued", CreatedAt: now()}
+	if binding.Kind == "router_agent" {
+		thread, err := ownedThread(ctx, tx, post.ThreadID, initiatorID)
+		if err != nil {
+			return work, err
+		}
+		session, err := routerSession(ctx, tx, thread.ProjectID, binding.router.RegisteredAgentID)
+		if err != nil {
+			return work, err
+		}
+		work.RouterAgentID, work.ThreadAgentName = binding.router.ID, binding.router.Name
+		work.SessionID, work.NodeID = session.ID, session.NodeID
+		return work, nil
+	}
+	threadAgent, err := binding.threadAgentForWork(ctx, tx, post.ThreadID)
+	if err != nil {
+		return work, err
+	}
+	session, err := one[Session](ctx, tx, "select body from session where id=?", threadAgent.SessionID)
+	if err != nil {
+		return work, err
+	}
+	work.ThreadAgentID, work.ThreadAgentName = threadAgent.ID, threadAgent.Name
+	work.SessionID, work.NodeID = session.ID, session.NodeID
+	return work, nil
 }
 
 func (s *Service) Thread(ctx context.Context, threadID string) (ThreadDetail, error) {

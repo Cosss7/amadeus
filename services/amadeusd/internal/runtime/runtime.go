@@ -49,6 +49,7 @@ type Runtime struct {
 	workspaceLocks     map[string]*sync.Mutex
 	projectPreparation sync.Mutex
 	postGateway        *postGateway
+	threadToolHandler  func(context.Context, p.ThreadToolRequest) (any, error)
 	factContext        context.Context
 	stopFacts          context.CancelFunc
 	factDrain          time.Duration
@@ -144,7 +145,11 @@ func (r *Runtime) Handle(ctx context.Context, message p.Message) error {
 	}
 }
 func (r *Runtime) allow(d p.Dispatch) error {
-	if err := r.allowRepository(d.Execution.NodeID, d.Execution.ProjectID, d.Config.Cwd); err != nil {
+	if d.Config.Role == "router" {
+		if d.Execution.NodeID != r.config.NodeID || d.Workspace != nil || filepath.Clean(d.Config.Cwd) != filepath.Clean(os.TempDir()) {
+			return fmt.Errorf("Router execution requires the local node and its temporary working directory")
+		}
+	} else if err := r.allowRepository(d.Execution.NodeID, d.Execution.ProjectID, d.Config.Cwd); err != nil {
 		return err
 	}
 	for _, registered := range r.registration.Engines {

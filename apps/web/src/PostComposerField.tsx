@@ -1,5 +1,5 @@
 import { useId, useRef, useState, type ChangeEvent, type KeyboardEvent } from 'react';
-import type { AgentView, MentionView, ThreadAgentView } from './api.ts';
+import type { AgentView, MentionView, RouterAgentView, ThreadAgentView } from './api.ts';
 
 export interface PostContent {
   body: string;
@@ -12,6 +12,7 @@ export function PostComposerField({
   rows,
   content,
   canMention,
+  routerAgent,
   agents,
   threadAgents = [],
   onEdit,
@@ -21,6 +22,7 @@ export function PostComposerField({
   rows: number;
   content: PostContent;
   canMention: boolean;
+  routerAgent: RouterAgentView;
   agents: AgentView[];
   threadAgents?: ThreadAgentView[];
   onEdit: (content: PostContent) => void;
@@ -29,7 +31,7 @@ export function PostComposerField({
   const textarea = useRef<HTMLTextAreaElement>(null);
   const popup = useRef<HTMLDivElement>(null);
   const optionsId = useId();
-  const canChoose = canMention && (agents.length > 0 || threadAgents.length > 0);
+  const canChoose = canMention;
   const open = canChoose && picker !== null;
 
   const changeBody = (event: ChangeEvent<HTMLTextAreaElement>) => {
@@ -103,6 +105,14 @@ export function PostComposerField({
             </button>
             {open && (
               <div id={optionsId} ref={popup} className="mention-options">
+                <button
+                  type="button"
+                  data-mention-kind="router_agent"
+                  data-mention-id={routerAgent.id}
+                  onClick={() => choose({ kind: 'router_agent', id: routerAgent.id, name: routerAgent.name })}
+                >
+                  @{routerAgent.name}
+                </button>
                 {threadAgents.length > 0 && (
                   <div role="group" aria-label="本 Thread 的 Agent">
                     <span className="mention-group-name">本 Thread 的 Agent</span>
@@ -143,7 +153,12 @@ export function PostComposerField({
       {canMention && content.mention && (
         <div className="selected-mention">
           <span>
-            {content.mention.kind === 'registered_agent' ? '邀请' : '接续'} @{content.mention.name}
+            {content.mention.kind === 'registered_agent'
+              ? '邀请 '
+              : content.mention.kind === 'thread_agent'
+                ? '接续 '
+                : ''}
+            @{content.mention.name}
           </span>
           <button
             type="button"

@@ -300,37 +300,25 @@ export async function runBrowserRegression(check) {
       deviceScaleFactor: 1,
     });
     await command('Page.navigate', { url: base + '/#projects' });
-    await wait(() => evaluate(`Boolean(document.querySelector('#project-name'))`), 'local project form');
+    await wait(
+      () => evaluate(`document.querySelector('.configuration-required a')?.textContent === '配置 Christina'`),
+      'projects require a Christina configuration',
+    );
+    assert.equal(await evaluate(`Boolean(document.querySelector('#project-name'))`), false);
     assert.deepEqual(await evaluate(`Array.from(document.querySelectorAll('nav a'), (link) => link.hash)`), [
       '#threads',
       '#projects',
       '#agents',
     ]);
     assert.equal(await evaluate(`Boolean(document.querySelector('input[type="password"]'))`), false);
-    const name = 'Browser regression';
-    await primary.fill('#project-name', name);
-    await primary.fill('#project-path', repository);
-    await evaluate(`document.querySelector('#project-name').form.requestSubmit()`);
-    const project = await wait(async () => {
-      const projects = await request('/api/projects');
-      return projects.find((entry) => entry.name === name);
-    }, 'project created directly from the local directory');
-    const directoryPath = '/api/projects/' + project.id + '/directory';
-    const location = await wait(async () => {
-      const location = await request(directoryPath);
-      return location?.state === 'ready' ? location : undefined;
-    }, 'project directory ready');
-    assert.equal(location.path, repository);
-    const projectRow = 'tr:has(.project-locations-toggle)';
+    await evaluate(`location.hash = 'threads/new'`);
     await wait(
-      () => evaluate(`document.querySelector(${JSON.stringify(projectRow)})?.textContent.includes('目录已就绪')`),
-      'project directory status is visible before opening settings',
+      () => evaluate(`document.querySelector('h1')?.textContent === '新建 Thread'`),
+      'the unconfigured instance can navigate to the new Thread page',
     );
-    assert.equal(await evaluate(`document.querySelector('${projectRow} code').textContent`), location.resolvedPath);
-    await evaluate(`document.querySelector('.project-locations-toggle').click()`);
-    assert.equal(await evaluate(`document.querySelector('#location-path').value`), repository);
+    assert.equal(await evaluate(`Boolean(document.querySelector('#thread-title'))`), false);
 
-    await evaluate(`location.hash = 'agents'`);
+    await evaluate(`document.querySelector('.configuration-required a').click()`);
     await wait(() => evaluate(`Boolean(document.querySelector('#agent-name'))`), 'local Agent form');
     assert.equal(await evaluate(`document.querySelector('#agent-engine').value`), 'fake');
     assert.deepEqual(
@@ -380,6 +368,47 @@ export async function runBrowserRegression(check) {
     }, 'Agent registered without node selection');
     assert.equal(helper.nodeId, nodeId);
     assert.equal(helper.options?.profile, undefined);
+    await wait(
+      () =>
+        evaluate(
+          `[...document.querySelectorAll('#router-agent-registration option')].some(option => option.value === ${JSON.stringify(helper.id)})`,
+        ),
+      'registered Agent is available as the Christina executor',
+    );
+    await primary.select('#router-agent-registration', helper.id);
+    await evaluate(`document.querySelector('#router-agent-registration').form.requestSubmit()`);
+    const routerAgent = await wait(async () => {
+      const { routerAgent } = await request('/api/state');
+      return routerAgent.registeredAgentId === helper.id ? routerAgent : undefined;
+    }, 'Christina uses the selected registered Agent');
+    assert.equal(routerAgent.name, 'Christina');
+    record('configure-christina-before-project-and-thread-writes', { routerAgentId: routerAgent.id });
+
+    await evaluate(`location.hash = 'projects'`);
+    await wait(() => evaluate(`Boolean(document.querySelector('#project-name'))`), 'local project form');
+    const name = 'Browser regression';
+    await primary.fill('#project-name', name);
+    await primary.fill('#project-path', repository);
+    await evaluate(`document.querySelector('#project-name').form.requestSubmit()`);
+    const project = await wait(async () => {
+      const projects = await request('/api/projects');
+      return projects.find((entry) => entry.name === name);
+    }, 'project created directly from the local directory');
+    const directoryPath = '/api/projects/' + project.id + '/directory';
+    const location = await wait(async () => {
+      const location = await request(directoryPath);
+      return location?.state === 'ready' ? location : undefined;
+    }, 'project directory ready');
+    assert.equal(location.path, repository);
+    const projectRow = 'tr:has(.project-locations-toggle)';
+    await wait(
+      () => evaluate(`document.querySelector(${JSON.stringify(projectRow)})?.textContent.includes('目录已就绪')`),
+      'project directory status is visible before opening settings',
+    );
+    assert.equal(await evaluate(`document.querySelector('${projectRow} code').textContent`), location.resolvedPath);
+    await evaluate(`document.querySelector('.project-locations-toggle').click()`);
+    assert.equal(await evaluate(`document.querySelector('#location-path').value`), repository);
+
     const agents = { helper };
     for (const [name, model] of [
       ['failer', 'test/fail-once'],
@@ -394,6 +423,7 @@ export async function runBrowserRegression(check) {
       base,
       repository,
       project,
+      routerAgent,
       agents,
       request,
       command,

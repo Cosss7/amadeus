@@ -4,18 +4,19 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
 import { threadAgentMention, registeredMention, work, type Detail } from './execution-fixture.ts';
-import { fixture, freePort, json, waitFor } from './helpers.ts';
+import { configureRouterAgent, fixture, freePort, json, waitFor } from './helpers.ts';
 
 test('本地普通目录按 Thread 隔离文件，接续时保留原工作区和改动', async (t) => {
   const env = fixture(t, 'local-directories');
   const directory = path.join(env.directory, 'ordinary-project');
   mkdirSync(directory);
   const { base } = await env.startApp(await freePort());
+  const agent = await json<{ id: string }>(base, '/api/agents', { name: 'helper', engineId: 'fake' });
+  await configureRouterAgent(base, agent);
   const project = await json<{ id: string }>(base, '/api/projects', {
     name: '普通目录',
     path: directory,
   });
-  const agent = await json<{ id: string }>(base, '/api/agents', { name: 'helper', engineId: 'fake' });
   const create = (title: string) =>
     json<Detail>(base, '/api/threads', {
       clientId: randomUUID(),

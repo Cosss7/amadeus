@@ -41,10 +41,12 @@ function assertPostDecisions(operations: AgentPostOperation[], detail: Detail, r
 }
 
 test('真实发帖工具发布进展、当场修正非法提及、排队交接，并在提问后以原会话接收回答', async (t) => {
-  const env = await executionFixture(t, 'agent-post-collaboration');
-  const registered = await env.agent('runner', 'test/post-collaboration/helper');
+  const env = await executionFixture(t, 'agent-post-collaboration', {
+    router: { name: 'runner', model: 'test/post-collaboration/helper' },
+  });
+  const registered = env.invite('runner');
   const helperAgent = await env.agent('helper', 'test/slow');
-  const created = await env.createThread('工作中的正式 Post 与提问接续', '@runner 开始协作。', env.invite('runner'));
+  const created = await env.createThread('工作中的正式 Post 与提问接续', '@runner 开始协作。', registered);
   const original = work(created.posts[0]!);
   const node = env.app;
   const started = await env.waitRun(original.id, (run) => run.started && !run.result, node);

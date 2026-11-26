@@ -54,3 +54,37 @@ func TestPostingCLITransportLossIsUnknown(t *testing.T) {
 		t.Fatal(code, output.String())
 	}
 }
+
+func TestReadThreadCLIUsesCursorAndAcceptsLargePage(t *testing.T) {
+	body := strings.Repeat("x", 3<<20)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var input p.ThreadToolInput
+		if err := json.NewDecoder(r.Body).Decode(&input); err != nil {
+			t.Error(err)
+		}
+		if input.Action != "read_thread" || input.ThreadID != "thread-1" || string(input.Params) != `{"afterSequence":42}` {
+			t.Errorf("unexpected thread tool request: %+v (%s)", input, input.Params)
+		}
+		json.NewEncoder(w).Encode(map[string]string{"body": body})
+	}))
+	defer server.Close()
+	file := filepath.Join(t.TempDir(), "invocation.json")
+	data, _ := json.Marshal(Invocation{Endpoint: server.URL, Credential: "scoped"})
+	if err := os.WriteFile(file, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	getenv := func(name string) string {
+		return map[string]string{"AMADEUS_INVOCATION_FILE": file, "AMADEUS_THREAD_TOOL_ENDPOINT": server.URL}[name]
+	}
+	var output, diagnostics bytes.Buffer
+	code := RunReadThread(t.Context(), []string{"--thread-id", "thread-1", "--after-sequence", "42"}, getenv, &output, &diagnostics)
+	var result map[string]string
+	if err := json.Unmarshal(output.Bytes(), &result); err != nil || code != 0 || result["body"] != body {
+		t.Fatalf("read-thread exited %d, returned %d bytes, stderr %q, JSON error %v", code, len(result["body"]), diagnostics.String(), err)
+	}
+	output.Reset()
+	code = RunReadThread(t.Context(), []string{"--thread-id", "thread-1", "--after-sequence", "-1"}, getenv, &output, &diagnostics)
+	if code != 1 || !strings.Contains(output.String(), `"invalid_argument"`) {
+		t.Fatal(code, output.String())
+	}
+}

@@ -107,7 +107,8 @@ type ThreadAgent struct {
 
 type Session struct {
 	ID                string           `json:"id"`
-	ThreadID          string           `json:"threadId"`
+	ThreadID          string           `json:"threadId,omitempty"`
+	ProjectID         string           `json:"projectId,omitempty"`
 	RegisteredAgentID string           `json:"registeredAgentId"`
 	CreatedAt         string           `json:"createdAt"`
 	NodeID            string           `json:"nodeId,omitempty"`
@@ -122,7 +123,8 @@ type Work struct {
 	ThreadID           string          `json:"threadId"`
 	PostID             string          `json:"postId"`
 	InitiatorID        string          `json:"initiatorId"`
-	ThreadAgentID      string          `json:"threadAgentId"`
+	ThreadAgentID      string          `json:"threadAgentId,omitempty"`
+	RouterAgentID      string          `json:"routerAgentId,omitempty"`
 	ThreadAgentName    string          `json:"threadAgentName"`
 	SessionID          string          `json:"sessionId"`
 	NodeID             string          `json:"nodeId"`

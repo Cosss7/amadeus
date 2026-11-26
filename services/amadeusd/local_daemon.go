@@ -51,6 +51,7 @@ func runLocal(ctx context.Context, config startup.Config, control <-chan error, 
 		return err
 	}
 	defer func() { result = errors.Join(result, node.Close()) }()
+	node.SetThreadToolHandler(api.HandleThreadTool)
 
 	linkCtx, cancelLink := context.WithCancel(context.Background())
 	defer cancelLink()

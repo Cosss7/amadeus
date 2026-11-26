@@ -11,12 +11,14 @@ erDiagram
     Thread ||--o{ ThreadAgent : "拥有"
     RegisteredAgent ||--o{ ThreadAgent : "提供注册配置"
     ThreadAgent ||--|| Session : "拥有逻辑会话"
+    Project ||--o{ Session : "保存 Router 会话"
     Post ||--o| Work : "交办"
     ThreadAgent ||--o{ Work : "承担"
+    RouterAgent ||--o{ Work : "承担"
     Work ||--o{ Run : "包含执行尝试"
 ```
 
-Post 记录 Thread 中谁发表了什么。一条 Post 可以只记录发言，也可以交办一项 Work。提及 RegisteredAgent 会用这份注册配置建立新的 ThreadAgent 和逻辑 Session，提及已有 ThreadAgent 则把工作交回原会话。一项 Work 可以有多次 Run，例如在同一项工作内修正未能发布的最终回复。[本机协作](collaboration/README.md) · [工作与执行尝试](collaboration/work.md)
+Post 记录 Thread 中谁发表了什么。一条 Post 可以只记录发言，也可以交办一项 Work。提及 RegisteredAgent 会用这份注册配置建立新的 ThreadAgent 和逻辑 Session，提及已有 ThreadAgent 会把工作交回原会话。提及 RouterAgent 会把工作交给该 Router 在触发 Thread 所属项目的当前 Session。一项 Work 可以有多次 Run，例如在同一项工作内修正未能发布的最终回复。 [本机协作](collaboration/README.md) · [工作与执行尝试](collaboration/work.md)
 
 ## 模块边界
 

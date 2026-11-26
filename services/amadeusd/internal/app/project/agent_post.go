@@ -61,6 +61,16 @@ func agentMentionTargets(ctx context.Context, tx *sql.Tx, threadID, ownerID stri
 // Agent-authored Posts use the directory frozen with the originating Run.
 // A name added after dispatch cannot authorize a mention on that Run.
 func publishRunPost(ctx context.Context, tx *sql.Tx, run Run, author Author, initiatorID, clientID, body string) (Post, error) {
+	if run.Dispatch.Config.Role == "router" {
+		thread, err := ownedThread(ctx, tx, run.ThreadID, initiatorID)
+		if err != nil {
+			return Post{}, err
+		}
+		if thread.ProjectID != run.Dispatch.Execution.ProjectID || author.ID != "router-"+initiatorID {
+			return Post{}, problem("forbidden", "原工作已无权在当前 Thread 发帖")
+		}
+		return publishPost(ctx, tx, run.ThreadID, author, initiatorID, clientID, body, nil, "")
+	}
 	var allowed bool
 	if err := tx.QueryRowContext(ctx, `select exists(select 1 from thread
  join thread_agent on thread_agent.thread_id=thread.id and thread_agent.id=? and thread_agent.session_id=?
@@ -106,6 +116,14 @@ func publishRunPost(ctx context.Context, tx *sql.Tx, run Run, author Author, ini
 		return Post{}, err
 	}
 	return publishPost(ctx, tx, run.ThreadID, author, initiatorID, clientID, body, binding, "")
+}
+
+func runAuthor(ctx context.Context, tx *sql.Tx, run Run) (Author, error) {
+	if run.Dispatch.Config.Role == "router" {
+		return Author{Kind: "agent", ID: run.Dispatch.Execution.AgentID, Name: routerAgentName}, nil
+	}
+	threadAgent, err := one[ThreadAgent](ctx, tx, "select body from thread_agent where id=? and thread_id=? and session_id=?", run.Dispatch.Execution.AgentID, run.ThreadID, run.Dispatch.Execution.SessionID)
+	return Author{Kind: "agent", ID: threadAgent.ID, Name: threadAgent.Name}, err
 }
 
 // The node admits new requests only in the originating activity's scope. Its
@@ -159,7 +177,7 @@ func (s *Service) AcceptPostRequest(ctx context.Context, nodeID, messageID strin
 		if err != nil {
 			return err
 		}
-		threadAgent, err := one[ThreadAgent](ctx, tx, "select body from thread_agent where id=? and thread_id=? and session_id=?", request.Execution.AgentID, run.ThreadID, request.Execution.SessionID)
+		author, err := runAuthor(ctx, tx, run)
 		if err != nil {
 			return err
 		}
@@ -178,7 +196,7 @@ func (s *Service) AcceptPostRequest(ctx context.Context, nodeID, messageID strin
 			return err
 		}
 		clientID := fmt.Sprintf("active:%x", sha256.Sum256(identity))
-		post, err := publishRunPost(ctx, tx, run, Author{Kind: "agent", ID: threadAgent.ID, Name: threadAgent.Name}, work.InitiatorID, clientID, request.Body)
+		post, err := publishRunPost(ctx, tx, run, author, work.InitiatorID, clientID, request.Body)
 		if err != nil {
 			var business *Error
 			if !errors.As(err, &business) || business.Code != "invalid_argument" && business.Code != "conflict" && business.Code != "forbidden" {

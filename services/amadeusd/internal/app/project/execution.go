@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"os"
 	"reflect"
 
 	p "github.com/Cosss7/amadeus/packages/protocol"
@@ -76,11 +77,13 @@ func (s *Service) ClaimNextRun(ctx context.Context, registration p.Register) (*R
 		if held >= registration.MaxConcurrent {
 			return nil
 		}
-		works, err := many[Work](ctx, tx, `select work.body from work join workspace on workspace.thread_id=work.thread_id and workspace.node_id=work.node_id
- where workspace.state='ready' and workspace.node_id=? and work.stop_id='' and (
- (work.state='queued' and not exists(select 1 from execution_run where execution_run.thread_id=work.thread_id and thread_held=1)
- and not exists(select 1 from work earlier where earlier.thread_id=work.thread_id and earlier.sequence<work.sequence and earlier.state='queued'
- and earlier.node_id=work.node_id))
+		works, err := many[Work](ctx, tx, `select work.body from work
+ left join workspace on workspace.thread_id=work.thread_id and workspace.node_id=work.node_id
+ where work.node_id=? and (work.thread_agent_id is null or workspace.state='ready') and work.stop_id='' and (
+ (work.state='queued' and not exists(select 1 from execution_run
+ where (execution_run.thread_id=work.thread_id or execution_run.session_id=work.session_id) and thread_held=1)
+ and not exists(select 1 from work earlier where earlier.rowid<work.rowid and earlier.state='queued'
+ and earlier.node_id=work.node_id and (earlier.thread_id=work.thread_id or earlier.session_id=work.session_id)))
  or (work.state='correcting' and not exists(select 1 from execution_run where execution_run.thread_id=work.thread_id and node_held=1)))
  order by work.rowid`, registration.NodeID)
 		if err != nil {
@@ -95,15 +98,11 @@ func (s *Service) ClaimNextRun(ctx context.Context, registration p.Register) (*R
 			if err != nil {
 				return err
 			}
-			workspace, err := one[Workspace](ctx, tx, "select body from workspace where thread_id=? and node_id=?", work.ThreadID, work.NodeID)
+			session, err := one[Session](ctx, tx, "select body from session where id=?", work.SessionID)
 			if err != nil {
 				return err
 			}
-			threadAgent, err := one[ThreadAgent](ctx, tx, "select body from thread_agent where id=?", work.ThreadAgentID)
-			if err != nil {
-				return err
-			}
-			agent, err := one[RegisteredAgent](ctx, tx, "select body from registered_agent where id=?", threadAgent.RegisteredAgentID)
+			agent, err := one[RegisteredAgent](ctx, tx, "select body from registered_agent where id=?", session.RegisteredAgentID)
 			if err != nil {
 				return err
 			}
@@ -116,12 +115,11 @@ func (s *Service) ClaimNextRun(ctx context.Context, registration p.Register) (*R
 			if !available {
 				continue
 			}
-			session, err := one[Session](ctx, tx, "select body from session where id=?", work.SessionID)
-			if err != nil {
-				return err
-			}
 			if session.MayExist && session.Handle == nil {
 				work.State, work.Failure = "failed", &p.Failure{Code: "session_unavailable", Message: "原工作会话没有可恢复句柄，请通过注册名邀请新的 Thread Agent"}
+				if work.RouterAgentID != "" {
+					work.Failure.Message = "Christina 的项目会话没有可恢复句柄"
+				}
 				work.Diagnostic = &WorkDiagnostic{Phase: string(p.PhasePrepare), Message: work.Failure.Message}
 				if work.PendingFeedbackFor != "" {
 					if err := failCorrection(ctx, tx, &work); err != nil {
@@ -144,39 +142,20 @@ func (s *Service) ClaimNextRun(ctx context.Context, registration p.Register) (*R
 				}
 				publicationError = &feedbackInput{RunID: source.ID, Code: source.PublicationFailure.Code, Message: source.PublicationFailure.Message, Instruction: "上一轮最终回复未发布，请修正上述错误并重新给出完整最终回复"}
 			}
-			posts, err := many[Post](ctx, tx, "select body from post where thread_id=? and sequence>? order by sequence", work.ThreadID, session.LastPostSequence)
-			if err != nil {
-				return err
-			}
 			trigger, err := one[Post](ctx, tx, "select body from post where id=?", work.PostID)
 			if err != nil {
 				return err
 			}
-			through := session.LastPostSequence
-			for _, post := range posts {
-				through = post.Sequence
+			run := Run{ID: id("run"), WorkID: work.ID, ThreadID: work.ThreadID, RegisteredAgentID: agent.ID, State: "prepared", NodeHeld: true, ThreadHeld: true, CreatedAt: now(), FeedbackFor: work.PendingFeedbackFor, SessionMayExistBefore: session.MayExist}
+			run.Dispatch = p.Dispatch{CommandID: id("command"), Execution: p.Execution{ProjectID: project.ID, RunID: run.ID, AgentID: work.ThreadAgentID, NodeID: registration.NodeID, SessionID: session.ID, ActivityID: id("activity")}, Config: p.SessionConfig{EngineID: agent.EngineID, Model: agent.Model, Options: agent.Options}, Resume: session.Handle}
+			if work.RouterAgentID != "" {
+				err = prepareRouterRun(&run, work, trigger, publicationError)
+			} else {
+				err = prepareWorkerRun(ctx, tx, &run, work, project, thread, session, agent, trigger, publicationError)
 			}
-			targets, err := agentMentionTargets(ctx, tx, work.ThreadID, agent.OwnerID)
 			if err != nil {
 				return err
 			}
-			input, err := json.Marshal(struct {
-				Project          Project                      `json:"project"`
-				WorkingDirectory string                       `json:"workingDirectory"`
-				Thread           Thread                       `json:"thread"`
-				ThreadAgent      ThreadAgent                  `json:"threadAgent"`
-				Trigger          Post                         `json:"triggerPost"`
-				Posts            []Post                       `json:"posts"`
-				PublicationError *feedbackInput               `json:"publicationError,omitempty"`
-				Tools            map[string]map[string]string `json:"tools"`
-				MentionTargets   []Mention                    `json:"mentionTargets"`
-			}{project, workspace.Cwd, thread, threadAgent, trigger, posts, publicationError,
-				map[string]map[string]string{"post": {"instructions": agentPostInstructions}}, targets})
-			if err != nil {
-				return err
-			}
-			run := Run{ID: id("run"), WorkID: work.ID, ThreadID: work.ThreadID, RegisteredAgentID: agent.ID, MentionTargets: targets, BackgroundFrom: session.LastPostSequence + 1, BackgroundThrough: through, State: "prepared", NodeHeld: true, ThreadHeld: true, CreatedAt: now(), FeedbackFor: work.PendingFeedbackFor, SessionMayExistBefore: session.MayExist}
-			run.Dispatch = p.Dispatch{CommandID: id("command"), Execution: p.Execution{ProjectID: project.ID, RunID: run.ID, AgentID: threadAgent.ID, NodeID: registration.NodeID, SessionID: session.ID, ActivityID: id("activity")}, Config: p.SessionConfig{EngineID: agent.EngineID, Cwd: workspace.Repository, Model: agent.Model, Options: agent.Options}, Input: string(input), Resume: session.Handle, Workspace: &p.WorkspaceRequest{ID: workspace.ID}}
 			if err := run.Dispatch.Validate(); err != nil {
 				return err
 			}
@@ -214,6 +193,64 @@ func (s *Service) ClaimNextRun(ctx context.Context, registration p.Register) (*R
 		return nil
 	})
 	return claimed, err
+}
+
+func prepareRouterRun(run *Run, work Work, trigger Post, publicationError *feedbackInput) error {
+	run.Dispatch.Execution.AgentID = work.RouterAgentID
+	run.Dispatch.Config.Role = "router"
+	run.Dispatch.Config.Cwd = os.TempDir()
+	input, err := json.Marshal(struct {
+		Instructions     string         `json:"instructions"`
+		ProjectID        string         `json:"projectId"`
+		Trigger          Post           `json:"triggerPost"`
+		PublicationError *feedbackInput `json:"publicationError,omitempty"`
+	}{"你是项目的 Router Agent Christina。当前只提供触发 Post。需要其他讨论时，使用 read_thread 读取本项目中的 Thread。你的最终回复会自动发布在触发 Thread。", run.Dispatch.Execution.ProjectID, trigger, publicationError})
+	run.Dispatch.Input = string(input)
+	return err
+}
+
+func prepareWorkerRun(ctx context.Context, tx *sql.Tx, run *Run, work Work, project Project, thread Thread, session Session, agent RegisteredAgent, trigger Post, publicationError *feedbackInput) error {
+	workspace, err := one[Workspace](ctx, tx, "select body from workspace where thread_id=? and node_id=?", work.ThreadID, work.NodeID)
+	if err != nil {
+		return err
+	}
+	threadAgent, err := one[ThreadAgent](ctx, tx, "select body from thread_agent where id=?", work.ThreadAgentID)
+	if err != nil {
+		return err
+	}
+	posts, err := many[Post](ctx, tx, "select body from post where thread_id=? and sequence>? order by sequence", work.ThreadID, session.LastPostSequence)
+	if err != nil {
+		return err
+	}
+	targets, err := agentMentionTargets(ctx, tx, work.ThreadID, agent.OwnerID)
+	if err != nil {
+		return err
+	}
+	input, err := json.Marshal(struct {
+		Project          Project                      `json:"project"`
+		WorkingDirectory string                       `json:"workingDirectory"`
+		Thread           Thread                       `json:"thread"`
+		ThreadAgent      ThreadAgent                  `json:"threadAgent"`
+		Trigger          Post                         `json:"triggerPost"`
+		Posts            []Post                       `json:"posts"`
+		PublicationError *feedbackInput               `json:"publicationError,omitempty"`
+		Tools            map[string]map[string]string `json:"tools"`
+		MentionTargets   []Mention                    `json:"mentionTargets"`
+	}{project, workspace.Cwd, thread, threadAgent, trigger, posts, publicationError,
+		map[string]map[string]string{
+			"post":        {"instructions": agentPostInstructions},
+			"read_thread": {"instructions": "运行 AMADEUS_POST_COMMAND 指向的程序，参数为 read-thread --thread-id <id>，可以读取同项目中指定 Thread 的讨论。若返回 nextAfterSequence，使用 --after-sequence 接着读取。"},
+		}, targets})
+	run.MentionTargets = targets
+	run.BackgroundFrom = session.LastPostSequence + 1
+	run.BackgroundThrough = session.LastPostSequence
+	for _, post := range posts {
+		run.BackgroundThrough = post.Sequence
+	}
+	run.Dispatch.Config.Cwd = workspace.Repository
+	run.Dispatch.Workspace = &p.WorkspaceRequest{ID: workspace.ID}
+	run.Dispatch.Input = string(input)
+	return err
 }
 
 func (s *Service) MarkRunDispatched(ctx context.Context, runID string) (bool, error) {
@@ -296,10 +333,13 @@ func bindHandle(session *Session, run Run, handle *p.SessionHandle) error {
 		return problem("conflict", "原生会话与执行关联不匹配")
 	}
 	if session.Handle != nil && !reflect.DeepEqual(session.Handle, handle) {
-		return problem("conflict", "Thread Agent 不能切换原生会话或历史位置")
+		return problem("conflict", "Agent 不能切换原生会话或历史位置")
 	}
 	session.Handle = handle
-	session.NodeID, session.WorkspaceID = run.Dispatch.Execution.NodeID, run.Dispatch.Workspace.ID
+	session.NodeID = run.Dispatch.Execution.NodeID
+	if run.Dispatch.Workspace != nil {
+		session.WorkspaceID = run.Dispatch.Workspace.ID
+	}
 	return nil
 }
 

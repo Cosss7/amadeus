@@ -12,6 +12,7 @@ type mentionBinding struct {
 	Mention
 	agent       RegisteredAgent
 	threadAgent ThreadAgent
+	router      RouterAgent
 }
 
 func locateMention(ctx context.Context, tx *sql.Tx, threadID, ownerID string, input MentionInput) (mentionBinding, error) {
@@ -22,6 +23,15 @@ func locateMention(ctx context.Context, tx *sql.Tx, threadID, ownerID string, in
 	binding.Mention = Mention{Kind: input.Kind, ID: input.ID}
 	var err error
 	switch input.Kind {
+	case "router_agent":
+		binding.router, err = routerAgent(ctx, tx, ownerID)
+		if err != nil {
+			return binding, err
+		}
+		if binding.router.ID != input.ID || binding.router.RegisteredAgentID == "" {
+			return binding, problem("forbidden", "当前 Thread 无权调用这个 Router Agent")
+		}
+		binding.Name = binding.router.Name
 	case "registered_agent":
 		binding.agent, err = one[RegisteredAgent](ctx, tx, "select body from registered_agent where id=? and owner_id=?", input.ID, ownerID)
 		binding.Name = binding.agent.Name

@@ -4,7 +4,7 @@ import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import { registeredMention } from './execution-fixture.ts';
-import { fixture, freePort, json, response, stop } from './helpers.ts';
+import { configureRouterAgent, fixture, freePort, json, response, stop } from './helpers.ts';
 
 interface Agent {
   id: string;
@@ -60,6 +60,7 @@ async function setup({ base }: { base: string }, directory: string) {
     model: 'review-model',
     options: { reasoningEffort: 'high' },
   });
+  await configureRouterAgent(base, primary);
   const project = await json<{ id: string }>(base, '/api/projects', {
     name: '多 Agent 协作项目',
     path: directory,

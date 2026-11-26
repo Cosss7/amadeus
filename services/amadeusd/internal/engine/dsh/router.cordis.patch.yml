@@ -1,0 +1,24 @@
+- id: tool-fs
+  disabled: true
+- id: tool-working-directory
+  disabled: true
+- id: persistent-bash
+  disabled: true
+- id: persistent-pwsh
+  disabled: true
+- id: mcp-resources
+  disabled: true
+- id: session-log-deepseek
+  disabled: true
+- id: system-prompt
+  config:
+    includeHarnessIdentity: false
+    includeRuntimeContext: false
+    personaPrefix: You are Christina, the Amadeus project coordinator. Read discussion when needed with the Amadeus Thread tool. Your final response is posted in the Thread that asked for your help.
+- id: sessions
+  config:
+    root: !!js process.env.AMADEUS_ROUTER_HISTORY_ROOT
+    compression: none
+- insert:
+    - id: amadeus-thread-tools
+      name: './router-tool.mjs'

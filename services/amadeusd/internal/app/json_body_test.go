@@ -138,8 +138,8 @@ func TestJSONBodyStrictFields(t *testing.T) {
 	}
 	var agents []project.RegisteredAgent
 	call(t, server, http.MethodGet, "/api/agents", "", http.StatusOK, &agents)
-	if len(agents) != 0 {
-		t.Fatalf("rejected requests left %d Agent records", len(agents))
+	if len(agents) != 1 || agents[0].Name != "router-executor" {
+		t.Fatalf("rejected requests changed Agent records: %+v", agents)
 	}
 	var threads []project.ThreadSummary
 	call(t, server, http.MethodGet, "/api/threads", "", http.StatusOK, &threads)
