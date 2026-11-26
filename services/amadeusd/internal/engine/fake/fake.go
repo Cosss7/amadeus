@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"sync"
 	"time"
@@ -41,6 +42,15 @@ func New() *Driver {
 
 func (*Driver) Definition() engine.Definition {
 	return engine.Definition{ID: "fake", Capabilities: capabilities}
+}
+
+func (*Driver) RegistrationChoices() engine.RegistrationChoices { return engine.RegistrationChoices{} }
+
+func (*Driver) ValidateRegistration(_ string, options map[string]json.RawMessage) error {
+	if len(options) != 0 {
+		return errors.New("fake 不支持额外引擎选项")
+	}
+	return nil
 }
 
 func (*Driver) Probe(ctx context.Context, _ protocol.SessionConfig) (engine.Probe, error) {

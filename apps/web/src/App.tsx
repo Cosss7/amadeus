@@ -17,8 +17,7 @@ function EngineStatus({ engine }: { engine: EngineView | undefined }) {
 }
 
 function AgentForm({ api, engines, onCreated }: { api: WorkspaceAPI; engines: EngineView[]; onCreated: () => void }) {
-  const dsh = engines.find((engine) => engine.id === 'dsh');
-  const initialEngine = dsh?.available ? dsh : (engines.find((engine) => engine.available) ?? dsh ?? engines[0]);
+  const initialEngine = engines.find((engine) => engine.available) ?? engines[0];
   const [engineId, setEngineId] = useState(initialEngine?.id ?? '');
   const [name, setName] = useState(initialEngine?.defaultName ?? '');
   const [selectedProfile, setSelectedProfile] = useState('');
@@ -30,20 +29,22 @@ function AgentForm({ api, engines, onCreated }: { api: WorkspaceAPI; engines: En
   const [notice, setNotice] = useState('');
   const submitting = useRef(false);
   const engine = engines.find((item) => item.id === engineId);
-  const isDsh = engineId === 'dsh';
   const profiles = engine?.profiles ?? [];
+  const hasProfiles = profiles.length > 0;
   const defaultProfile = profiles.find((item) => item === engine?.defaultProfile) ?? profiles[0] ?? '';
   const profile = selectedProfile || defaultProfile;
   const profileAvailable = profiles.includes(profile);
-  const models = engine?.modelsByProfile?.[profile] ?? [];
-  const showModelList = isDsh && models.length > 0;
+  const models = engine?.modelsByProfile?.[profile] ?? engine?.models ?? [];
+  const showModelList = models.length > 0;
   const useModelName = !showModelList || modelChoice === 'custom';
   const selectedModel = models.find((item) => modelChoice === `model:${item.id}`);
   const model = useModelName ? modelName.trim() : (selectedModel?.id ?? '');
   const modelInfo = models.find((item) => item.id === (model || engine?.defaultModel));
+  const supportsReasoningEffort = engine?.supportsReasoningEffort;
   const effort = reasoningEffort.trim();
-  const selectedEffort = !modelInfo || modelInfo.reasoningEfforts.includes(effort) ? effort : '';
-  const canRegister = Boolean(engine && (!isDsh || profileAvailable) && (modelChoice !== 'custom' || model));
+  const selectedEffort =
+    supportsReasoningEffort && (!modelInfo || modelInfo.reasoningEfforts.includes(effort)) ? effort : '';
+  const canRegister = Boolean(engine && (!hasProfiles || profileAvailable) && (modelChoice !== 'custom' || model));
 
   const resetModel = (choice = '') => {
     setModelChoice(choice);
@@ -60,10 +61,8 @@ function AgentForm({ api, engines, onCreated }: { api: WorkspaceAPI; engines: En
     setNotice('');
     try {
       const options: Record<string, unknown> = {};
-      if (isDsh) {
-        options.profile = profile;
-        if (selectedEffort) options.reasoningEffort = selectedEffort;
-      }
+      if (hasProfiles) options.profile = profile;
+      if (selectedEffort) options.reasoningEffort = selectedEffort;
       const agent = await api.createAgent({
         name: name.trim(),
         engineId,
@@ -114,7 +113,7 @@ function AgentForm({ api, engines, onCreated }: { api: WorkspaceAPI; engines: En
             <EngineStatus engine={engine} />
           </div>
         )}
-        {isDsh && (
+        {hasProfiles && (
           <>
             <label htmlFor="agent-profile">Profile</label>
             <select
@@ -185,7 +184,7 @@ function AgentForm({ api, engines, onCreated }: { api: WorkspaceAPI; engines: En
             />
           </>
         )}
-        {isDsh && modelInfo && modelInfo.reasoningEfforts.length > 0 && (
+        {supportsReasoningEffort && modelInfo && modelInfo.reasoningEfforts.length > 0 && (
           <>
             <label htmlFor="agent-reasoning">推理强度</label>
             <select
@@ -203,7 +202,7 @@ function AgentForm({ api, engines, onCreated }: { api: WorkspaceAPI; engines: En
             </select>
           </>
         )}
-        {isDsh && !modelInfo && (
+        {supportsReasoningEffort && !modelInfo && (
           <>
             <label htmlFor="agent-reasoning">推理强度</label>
             <input

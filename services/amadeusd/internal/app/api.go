@@ -13,14 +13,13 @@ import (
 	"mime"
 	"net/http"
 	"os"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
 	p "github.com/Cosss7/amadeus/packages/protocol"
 	"github.com/Cosss7/amadeus/services/amadeusd/internal/app/project"
-	"github.com/Cosss7/amadeus/services/amadeusd/internal/engine/dsh"
+	"github.com/Cosss7/amadeus/services/amadeusd/internal/engine"
 )
 
 const version = "0.1.0"
@@ -28,7 +27,7 @@ const version = "0.1.0"
 type API struct {
 	projects    *project.Service
 	local       project.User
-	options     LocalOptions
+	engines     *engine.Registry
 	events      *eventStream
 	executionMu sync.Mutex
 	execution   atomic.Pointer[executionPeer]
@@ -78,12 +77,6 @@ func (a *API) handler(static fs.FS) http.Handler {
 		}
 		if !decodeBody(w, r, &input, "name", "engineId") {
 			return
-		}
-		if strings.TrimSpace(input.EngineID) == "dsh" {
-			if err := a.options.Dsh.ValidateRegistration(strings.TrimSpace(input.Model), input.Options); err != nil {
-				writeError(w, http.StatusBadRequest, "invalid_argument", err.Error())
-				return
-			}
 		}
 		v, err := projects.CreateAgent(r.Context(), project.AgentInput{
 			Name: input.Name, EngineID: input.EngineID, Model: input.Model, Options: input.Options, NodeID: LocalNodeID,
@@ -276,30 +269,21 @@ func (a *API) nodeSnapshot(nodes []project.NodeIdentity) Snapshot {
 }
 
 type engineView struct {
-	ID              string                 `json:"id"`
-	DefaultName     string                 `json:"defaultName"`
-	Available       bool                   `json:"available"`
-	Reason          string                 `json:"reason"`
-	Profiles        []string               `json:"profiles,omitempty"`
-	DefaultProfile  string                 `json:"defaultProfile,omitempty"`
-	DefaultModel    string                 `json:"defaultModel,omitempty"`
-	ModelsByProfile map[string][]dsh.Model `json:"modelsByProfile,omitempty"`
+	ID          string `json:"id"`
+	DefaultName string `json:"defaultName"`
+	Available   bool   `json:"available"`
+	Reason      string `json:"reason"`
+	engine.RegistrationChoices
 }
 
 func (a *API) engineViews(nodes []NodeView) []engineView {
-	views := []engineView{}
-	for _, id := range []string{"dsh", "fake"} {
-		view := engineView{ID: id, DefaultName: id, Reason: "尚未连接执行节点"}
-		if id == "dsh" {
-			view.Profiles = a.options.Dsh.Profiles()
-			view.DefaultProfile = a.options.Dsh.Profile
-			view.DefaultModel = a.options.Dsh.Model
-			view.ModelsByProfile = make(map[string][]dsh.Model)
-			for _, profile := range view.Profiles {
-				if models := a.options.Dsh.Catalog(profile); len(models) != 0 {
-					view.ModelsByProfile[profile] = models
-				}
-			}
+	registrations := a.engines.Registrations()
+	views := make([]engineView, 0, len(registrations))
+	for _, registration := range registrations {
+		id := registration.Definition().ID
+		view := engineView{
+			ID: id, DefaultName: id, Reason: "尚未连接执行节点",
+			RegistrationChoices: registration.RegistrationChoices(),
 		}
 		for _, node := range nodes {
 			if !node.Ready {

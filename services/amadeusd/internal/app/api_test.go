@@ -2,14 +2,19 @@ package app
 
 import (
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"testing/fstest"
 
 	"github.com/Cosss7/amadeus/services/amadeusd/internal/app/project"
+	"github.com/Cosss7/amadeus/services/amadeusd/internal/engine"
+	"github.com/Cosss7/amadeus/services/amadeusd/internal/engine/dsh"
+	"github.com/Cosss7/amadeus/services/amadeusd/internal/engine/fake"
 	"github.com/Cosss7/amadeus/services/amadeusd/internal/localdb"
 )
 
@@ -20,20 +25,76 @@ func testAPI(t *testing.T) (*project.Service, *httptest.Server, project.User) {
 	return store, server, user
 }
 
-func testAPIUnconfigured(t *testing.T) (*project.Service, *httptest.Server, project.User) {
+func testAPIUnconfigured(t *testing.T, drivers ...engine.Driver) (*project.Service, *httptest.Server, project.User) {
 	t.Helper()
 	database, err := localdb.Open(":memory:", project.InitSchema)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { database.Close() })
-	api, err := NewLocal(t.Context(), database.DB, LocalOptions{})
+	api, err := NewLocal(t.Context(), database.DB, testEngineRegistry(t, drivers...))
 	if err != nil {
 		t.Fatal(err)
 	}
 	server := httptest.NewServer(api.Handler(fstest.MapFS{"index.html": {Data: []byte("test")}}))
 	t.Cleanup(server.Close)
 	return api.projects, server, api.local
+}
+
+func testEngineRegistry(t *testing.T, drivers ...engine.Driver) *engine.Registry {
+	t.Helper()
+	registry := &engine.Registry{}
+	for _, driver := range append([]engine.Driver{fake.New(), &dsh.Driver{}}, drivers...) {
+		if err := registry.Register(driver); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return registry
+}
+
+type reviewEngine struct{ *fake.Driver }
+
+func (d reviewEngine) Definition() engine.Definition {
+	definition := d.Driver.Definition()
+	definition.ID = "review"
+	return definition
+}
+
+func (reviewEngine) RegistrationChoices() engine.RegistrationChoices {
+	return engine.RegistrationChoices{
+		Models:                  []engine.Model{{ID: "review-model", ReasoningEfforts: []string{"high"}}},
+		SupportsReasoningEffort: true,
+	}
+}
+
+func (reviewEngine) ValidateRegistration(model string, options map[string]json.RawMessage) error {
+	if model != "review-model" || string(options["reasoningEffort"]) != `"high"` {
+		return errors.New("review requires review-model and high reasoning effort")
+	}
+	return nil
+}
+
+func TestAgentRegistrationUsesEachEngineCatalogAndValidationWhileOffline(t *testing.T) {
+	_, server, _ := testAPIUnconfigured(t, reviewEngine{fake.New()})
+	var state struct{ Engines []engineView }
+	call(t, server, "GET", "/api/state", "", 200, &state)
+	index := slices.IndexFunc(state.Engines, func(view engineView) bool { return view.ID == "review" })
+	if index == -1 {
+		t.Fatal("review engine missing from catalog")
+	}
+	view := state.Engines[index]
+	if view.Available || !view.SupportsReasoningEffort || len(view.Models) != 1 ||
+		view.Models[0].ID != "review-model" || !slices.Equal(view.Models[0].ReasoningEfforts, []string{"high"}) {
+		t.Fatalf("unexpected engine catalog: %+v", view)
+	}
+
+	call(t, server, "POST", "/api/agents", `{"name":"reviewer","engineId":"review","model":"review-model","options":{"reasoningEffort":"low"}}`, 400, nil)
+	call(t, server, "POST", "/api/agents", `{"name":"reviewer","engineId":" review ","model":" review-model ","options":{"reasoningEffort":"high"}}`, 201, nil)
+	var agents []project.RegisteredAgent
+	call(t, server, "GET", "/api/agents", "", 200, &agents)
+	if len(agents) != 1 || agents[0].EngineID != "review" || agents[0].Model != "review-model" || string(agents[0].Options["reasoningEffort"]) != `"high"` {
+		t.Fatalf("unexpected registered agents: %+v", agents)
+	}
 }
 
 func configureTestRouter(t *testing.T, server *httptest.Server) project.RouterAgent {

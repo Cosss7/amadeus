@@ -3,33 +3,45 @@ package dsh
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"maps"
 	"slices"
 	"strings"
+
+	"github.com/Cosss7/amadeus/services/amadeusd/internal/engine"
 )
 
 const ReasoningEffortOption = "reasoningEffort"
 
-type Model struct {
-	ID               string   `json:"id"`
-	ReasoningEfforts []string `json:"reasoningEfforts"`
+func (d *Driver) RegistrationChoices() engine.RegistrationChoices {
+	choices := engine.RegistrationChoices{
+		Profiles: d.Options.Profiles(), DefaultProfile: d.Options.Profile, DefaultModel: d.Options.Model,
+		SupportsReasoningEffort: true,
+		ModelsByProfile:         make(map[string][]engine.Model),
+	}
+	for _, profile := range choices.Profiles {
+		if models := d.Options.catalog(profile); len(models) != 0 {
+			choices.ModelsByProfile[profile] = models
+		}
+	}
+	return choices
 }
 
-// Catalog supplies registration choices for the selected SDK profile. The SDK
+// catalog supplies registration choices for the selected SDK profile. The SDK
 // stdio protocol has no discovery method and resolves the actual model at initialize.
-func (o Options) Catalog(profile string) []Model {
+func (o Options) catalog(profile string) []engine.Model {
 	if profile == "" {
 		profile = o.Profile
 	}
 	if models, configured := o.Models[profile]; configured {
-		catalog := make([]Model, 0, len(models))
+		catalog := make([]engine.Model, 0, len(models))
 		for _, id := range slices.Sorted(maps.Keys(models)) {
-			catalog = append(catalog, Model{ID: id, ReasoningEfforts: append([]string{}, models[id]...)})
+			catalog = append(catalog, engine.Model{ID: id, ReasoningEfforts: append([]string{}, models[id]...)})
 		}
 		return catalog
 	}
 	if o.Provider == "deepseek-official" && (profile == "sdk" || profile == "sdk-minimal") {
-		return []Model{
+		return []engine.Model{
 			{ID: "deepseek-flash", ReasoningEfforts: []string{"off", "low", "high", "max"}},
 			{ID: "deepseek-v4-pro", ReasoningEfforts: []string{"off", "low", "high", "max"}},
 		}
@@ -45,7 +57,13 @@ func ParseReasoningEffort(raw json.RawMessage) (string, error) {
 	return effort, nil
 }
 
-func (o Options) ValidateRegistration(model string, options map[string]json.RawMessage) error {
+func (d *Driver) ValidateRegistration(model string, options map[string]json.RawMessage) error {
+	for key := range options {
+		if key != ProfileOption && key != ReasoningEffortOption {
+			return fmt.Errorf("不支持的 dsh 选项：%s", key)
+		}
+	}
+	o := d.Options
 	profile := o.Profile
 	if raw, selected := options[ProfileOption]; selected {
 		name, err := ParseProfile(raw)
@@ -65,7 +83,7 @@ func (o Options) ValidateRegistration(model string, options map[string]json.RawM
 	if model == "" {
 		model = o.Model
 	}
-	for _, entry := range o.Catalog(profile) {
+	for _, entry := range o.catalog(profile) {
 		if entry.ID == model && !slices.Contains(entry.ReasoningEfforts, effort) {
 			return errors.New("所选模型不支持此推理强度")
 		}

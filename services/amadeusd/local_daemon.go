@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"database/sql"
 	"embed"
 	"errors"
 	"fmt"
@@ -37,7 +36,11 @@ func runLocal(ctx context.Context, config startup.Config, control <-chan error, 
 	if err != nil {
 		return err
 	}
-	api, err := app.NewLocal(ctx, database.DB, app.LocalOptions{Dsh: dsh.Options(config.Execution.Dsh)})
+	registry, engines, err := localEngines(ctx, dsh.Options(config.Execution.Dsh))
+	if err != nil {
+		return err
+	}
+	api, err := app.NewLocal(ctx, database.DB, registry)
 	if err != nil {
 		return fmt.Errorf("open local project store: %w", err)
 	}
@@ -46,7 +49,10 @@ func runLocal(ctx context.Context, config startup.Config, control <-chan error, 
 		return err
 	}
 	defer listener.Close()
-	node, err := newExecutor(ctx, config.Execution, database.DB)
+	node, err := runtime.NewWithDatabase(runtime.Config{
+		NodeID: app.LocalNodeID, Name: "本机",
+		MaxConcurrent: config.Execution.MaxConcurrent, GitBin: config.Execution.GitBin, Roots: config.Execution.Roots,
+	}, registry, engines, database.DB)
 	if err != nil {
 		return err
 	}
@@ -116,22 +122,19 @@ func runLocal(ctx context.Context, config startup.Config, control <-chan error, 
 	}
 }
 
-func newExecutor(ctx context.Context, config startup.Execution, db *sql.DB) (*runtime.Runtime, error) {
-	if len(config.Dsh.Command) > 0 {
+func localEngines(ctx context.Context, dshOptions dsh.Options) (*engine.Registry, []p.EngineRegistration, error) {
+	if len(dshOptions.Command) > 0 {
 		if err := process.CheckExecutionIdentity(); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 	}
 	registry := &engine.Registry{}
 	var engines []p.EngineRegistration
-	for _, driver := range []engine.Driver{fake.NewScripted(), &dsh.Driver{Options: dsh.Options(config.Dsh)}} {
+	for _, driver := range []engine.Driver{fake.NewScripted(), &dsh.Driver{Options: dshOptions}} {
 		if err := registry.Register(driver); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		engines = append(engines, probeEngine(ctx, driver))
 	}
-	return runtime.NewWithDatabase(runtime.Config{
-		NodeID: app.LocalNodeID, Name: "本机",
-		MaxConcurrent: config.MaxConcurrent, GitBin: config.GitBin, Roots: config.Roots,
-	}, registry, engines, db)
+	return registry, engines, nil
 }

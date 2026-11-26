@@ -6,15 +6,17 @@ Runtime 通过适配器打开或接续原生会话，向指定实例提交本轮
 
 同一执行端可以装配多个引擎。协作服务使用该端报告的可用性派发工作，Runtime 按 Agent 选定的引擎打开或接续会话，并依据本次配置探测驱动。Runtime 只在驱动声明、当前环境的探测结果和实例实际支持的范围内调用操作。[驱动装配](../../services/amadeusd/local_daemon.go) · [能力校验](../../services/amadeusd/internal/engine/registry.go) · [能力与实际操作不一致的用例](../../services/amadeusd/internal/engine/registry_test.go)
 
+引擎适配器提供注册目录，并在创建 Agent 时校验所选配置。注册校验与执行探测独立，引擎暂时不可用时仍可保存合法配置。浏览器按目录显示可选的模型和推理强度。 [注册接口](../../services/amadeusd/internal/engine/registration.go) · [创建 Agent](../../services/amadeusd/internal/app/project/service.go) · [注册表单](../../apps/web/src/App.tsx)
+
 当前内置 fake 引擎可离线运行。dsh 的可用性探测检查会话配置和本机能否找到启动程序，认证和模型访问要到执行时才能验证。[fake 驱动](../../services/amadeusd/internal/engine/fake/fake.go) · [dsh 探测](../../services/amadeusd/internal/engine/dsh/dsh.go)
 
-dsh 自行决定最大输出 Token 数。Agent 注册和执行初始化均无此设置。[注册校验](../../services/amadeusd/internal/app/project/service.go) · [dsh 初始化](../../services/amadeusd/internal/engine/dsh/dsh.go)
+dsh 自行决定最大输出 Token 数。Agent 注册和执行初始化均无此设置。[注册校验](../../services/amadeusd/internal/engine/dsh/models.go) · [dsh 初始化](../../services/amadeusd/internal/engine/dsh/dsh.go)
 
 本机目录快照列出可用于注册的 dsh profile。内置 `sdk` 和 `sdk-minimal` 首次使用时由 dsh 初始化。Amadeus 只读检查有效 home 下的 profile 清单与补丁，识别直接声明 SDK 组合包或 JSON-RPC 服务的 profile。通过其他组合包间接提供 SDK 服务的 profile 可以通过实例配置指定。注册选中的 `options.profile` 在启动子进程时优先于实例默认值，子进程仍使用实例配置的 home。[发现 profile](../../services/amadeusd/internal/engine/dsh/profiles.go) · [目录快照](../../services/amadeusd/internal/app/api.go) · [dsh 启动](../../services/amadeusd/internal/engine/dsh/dsh.go)
 
 Christina 的 dsh 派发使用专用 profile。驱动为此次启动准备专用 home 和可用于接续的原生历史目录，复用实例的认证配置及所选注册的模型配置。专用 profile 只向模型提供 Amadeus 项目讨论与 Thread 管理工具。启动过程核对工具目录就绪后才允许本轮输入。Worker 在所选 profile 下通过本地 Amadeus 命令请求本项目的讨论快照。 [Christina 的 dsh 配置](../../services/amadeusd/internal/engine/dsh/router.go) · [工具目录检查](../../services/amadeusd/internal/engine/dsh/router-tool.mjs) · [Worker 读取命令](../../services/amadeusd/internal/posttool/cli.go)
 
-目录快照按 profile 提供模型和对应的推理强度。SDK stdio 接口在初始化时校验实际模型及强度，目录使用内置 `deepseek-official` 路由的预置选项。实例可用 `execution.dsh.models` 覆盖指定 profile 的整份选项。修改了已有模型的能力时，可在这里声明实际支持的强度。空列表表示该模型只使用引擎默认强度。目录中的模型由 HTTP 注册入口校验组合，自定义模型在实际执行时由 dsh 校验。选择默认强度时，初始化请求省略该字段，由 dsh 解析默认值。[目录及校验](../../services/amadeusd/internal/engine/dsh/models.go) · [组合校验与初始化用例](../../tests/integration/startup.e2e.test.ts)
+目录快照按 profile 提供模型和对应的推理强度。SDK stdio 接口在初始化时校验实际模型及强度，目录使用内置 `deepseek-official` 路由的预置选项。实例可用 `execution.dsh.models` 覆盖指定 profile 的整份选项。修改了已有模型的能力时，可在这里声明实际支持的强度。空列表表示该模型只使用引擎默认强度。dsh 适配器在注册时校验目录中的模型和推理强度组合，自定义模型在实际执行时由 dsh 校验。选择默认强度时，初始化请求省略该字段，由 dsh 解析默认值。[目录及校验](../../services/amadeusd/internal/engine/dsh/models.go) · [组合校验与初始化用例](../../tests/integration/startup.e2e.test.ts)
 
 ```yaml
 execution:

@@ -10,23 +10,19 @@ import (
 
 	p "github.com/Cosss7/amadeus/packages/protocol"
 	"github.com/Cosss7/amadeus/services/amadeusd/internal/app/project"
-	"github.com/Cosss7/amadeus/services/amadeusd/internal/engine/dsh"
+	"github.com/Cosss7/amadeus/services/amadeusd/internal/engine"
 )
 
 const LocalNodeID = "local-node"
 
-type LocalOptions struct {
-	Dsh dsh.Options
-}
-
-func NewLocal(ctx context.Context, db *sql.DB, options LocalOptions) (*API, error) {
+func NewLocal(ctx context.Context, db *sql.DB, engines *engine.Registry) (*API, error) {
 	events := newEventStream()
-	projects := project.New(db, events.publish)
+	projects := project.New(db, engines, events.publish)
 	user, err := projects.LocalIdentity(ctx, LocalNodeID)
 	if err != nil {
 		return nil, err
 	}
-	return &API{projects: projects, local: user, events: events, options: options}, nil
+	return &API{projects: projects, local: user, events: events, engines: engines}, nil
 }
 
 func (a *API) CloseEventStreams() { a.events.close() }

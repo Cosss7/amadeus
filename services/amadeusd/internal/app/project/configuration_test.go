@@ -9,6 +9,9 @@ import (
 	"testing"
 
 	p "github.com/Cosss7/amadeus/packages/protocol"
+	"github.com/Cosss7/amadeus/services/amadeusd/internal/engine"
+	"github.com/Cosss7/amadeus/services/amadeusd/internal/engine/dsh"
+	"github.com/Cosss7/amadeus/services/amadeusd/internal/engine/fake"
 	"github.com/Cosss7/amadeus/services/amadeusd/internal/localdb"
 	"github.com/Cosss7/amadeus/services/amadeusd/internal/runtime"
 )
@@ -27,7 +30,13 @@ func testStore(t *testing.T, filename string) *projectFixture {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { database.Close() })
-	s := &projectFixture{Service: New(database.DB, nil), database: database}
+	registry := &engine.Registry{}
+	for _, driver := range []engine.Driver{fake.New(), &dsh.Driver{}} {
+		if err := registry.Register(driver); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s := &projectFixture{Service: New(database.DB, registry, nil), database: database}
 	if _, err := s.db.Exec(`insert into local_identity(id,display_name)
  values(?,?) on conflict(id) do nothing`, testUser.ID, testUser.DisplayName); err != nil {
 		t.Fatal(err)

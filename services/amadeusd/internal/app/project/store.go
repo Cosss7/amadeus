@@ -7,6 +7,8 @@ import (
 	"encoding/json"
 	"errors"
 	"time"
+
+	"github.com/Cosss7/amadeus/services/amadeusd/internal/engine"
 )
 
 const schema = `
@@ -101,6 +103,7 @@ create table if not exists work_stop (
 
 type Service struct {
 	db           *sql.DB
+	engines      *engine.Registry
 	viewsChanged func(ViewChanges)
 }
 
@@ -135,8 +138,8 @@ func InitSchema(tx *sql.Tx) error {
 	return err
 }
 
-func New(db *sql.DB, viewsChanged func(ViewChanges)) *Service {
-	return &Service{db: db, viewsChanged: viewsChanged}
+func New(db *sql.DB, engines *engine.Registry, viewsChanged func(ViewChanges)) *Service {
+	return &Service{db: db, engines: engines, viewsChanged: viewsChanged}
 }
 
 func id(prefix string) string { return prefix + "-" + rand.Text() }

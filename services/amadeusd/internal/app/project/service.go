@@ -6,8 +6,6 @@ import (
 	"regexp"
 	"strings"
 	"unicode/utf8"
-
-	"github.com/Cosss7/amadeus/services/amadeusd/internal/engine/dsh"
 )
 
 var agentName = regexp.MustCompile(`^[\p{L}\p{N}_-]+$`)
@@ -21,25 +19,12 @@ func (s *Service) CreateAgent(ctx context.Context, input AgentInput) (Registered
 	if a.Name == "" || !agentName.MatchString(a.Name) || utf8.RuneCountInString(a.Name) > 64 {
 		return a, problem("invalid_argument", "注册名须为 1～64 个字母、数字、下划线或连字符")
 	}
-	if a.EngineID != "dsh" && a.EngineID != "fake" {
+	registration, ok := s.engines.Registration(a.EngineID)
+	if !ok {
 		return a, problem("invalid_argument", "不支持的引擎")
 	}
-	for key, raw := range a.Options {
-		if a.EngineID != "dsh" {
-			return a, problem("invalid_argument", "fake 不支持额外引擎选项")
-		}
-		switch key {
-		case dsh.ProfileOption:
-			if _, err := dsh.ParseProfile(raw); err != nil {
-				return a, problem("invalid_argument", err.Error())
-			}
-		case dsh.ReasoningEffortOption:
-			if _, err := dsh.ParseReasoningEffort(raw); err != nil {
-				return a, problem("invalid_argument", err.Error())
-			}
-		default:
-			return a, problem("invalid_argument", "不支持的 dsh 选项："+key)
-		}
+	if err := registration.ValidateRegistration(a.Model, a.Options); err != nil {
+		return a, problem("invalid_argument", err.Error())
 	}
 	if a.NodeID == "" {
 		return a, problem("invalid_argument", "请选择自己的执行节点")

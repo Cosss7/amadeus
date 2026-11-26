@@ -1,0 +1,47 @@
+package engine
+
+import (
+	"encoding/json"
+	"maps"
+	"slices"
+)
+
+// Registration describes configuration that can be selected before a driver is available.
+type Registration interface {
+	Definition() Definition
+	RegistrationChoices() RegistrationChoices
+	ValidateRegistration(model string, options map[string]json.RawMessage) error
+}
+
+type RegistrationChoices struct {
+	Profiles                []string           `json:"profiles,omitempty"`
+	DefaultProfile          string             `json:"defaultProfile,omitempty"`
+	DefaultModel            string             `json:"defaultModel,omitempty"`
+	Models                  []Model            `json:"models,omitempty"`
+	ModelsByProfile         map[string][]Model `json:"modelsByProfile,omitempty"`
+	SupportsReasoningEffort bool               `json:"supportsReasoningEffort,omitempty"`
+}
+
+type Model struct {
+	ID               string   `json:"id"`
+	ReasoningEfforts []string `json:"reasoningEfforts"`
+}
+
+func (r *Registry) Registration(id string) (Registration, bool) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	registration, ok := r.drivers[id].(Registration)
+	return registration, ok
+}
+
+func (r *Registry) Registrations() []Registration {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	registrations := make([]Registration, 0, len(r.drivers))
+	for _, id := range slices.Sorted(maps.Keys(r.drivers)) {
+		if registration, ok := r.drivers[id].(Registration); ok {
+			registrations = append(registrations, registration)
+		}
+	}
+	return registrations
+}

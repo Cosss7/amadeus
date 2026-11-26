@@ -10,3 +10,9 @@
 - 自动重试可能产生副作用的操作，须有证据表明原操作未生效，或有协议保证可按原操作身份安全重放。交接独占资源前，须确认原持有者已释放该资源。需要跨重启恢复时，先保存释放证明，再交接。
 
 例如，引擎确认接收输入后，在返回结果前断线。接收状态仍然成立，执行结果需要核实。即使可以确认输入未提交，已启动的进程仍可能占用工作区。取得释放证明后可以交接工作区，原执行结果仍可能无法确认。 [协作与执行的交接](domain/execution-handoff.md) · [观测失败后保留接收事实的回归测试](../services/amadeusd/internal/app/project/execution_issue_test.go) · [重启后保留接收证据的回归测试](../services/amadeusd/internal/runtime/execution_evidence_test.go)
+
+## 配置目录和注册校验归引擎适配器
+
+当配置随引擎变化时，由同一个适配器提供选择目录和注册校验。注册校验依据已知的引擎配置，运行时探测负责判断当前能否执行。
+
+例如，添加一个提供模型和推理强度目录的引擎后，通用注册入口和表单可直接使用该目录。引擎离线时，用户仍能保存适配器认可的配置。 [注册接口](../services/amadeusd/internal/engine/registration.go) · [离线注册回归](../services/amadeusd/internal/app/api_test.go)

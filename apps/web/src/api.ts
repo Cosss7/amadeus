@@ -28,7 +28,14 @@ export interface EngineView {
   profiles?: string[];
   defaultProfile?: string;
   defaultModel?: string;
-  modelsByProfile?: Record<string, Array<{ id: string; reasoningEfforts: string[] }>>;
+  models?: ModelView[];
+  modelsByProfile?: Record<string, ModelView[]>;
+  supportsReasoningEffort?: boolean;
+}
+
+interface ModelView {
+  id: string;
+  reasoningEfforts: string[];
 }
 
 export interface AgentView {
