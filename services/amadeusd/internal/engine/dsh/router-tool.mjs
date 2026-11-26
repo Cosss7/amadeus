@@ -3,6 +3,102 @@ import { request } from 'node:http';
 
 export const inject = ['tools', 'agents'];
 
+const threadIdSchema = { type: 'string', minLength: 1, description: 'The Amadeus Thread ID.' };
+const textSchema = { type: 'string', minLength: 1 };
+const tagsSchema = { type: 'array', items: textSchema, description: 'The replacement list of Thread tags.' };
+
+function mentionSchema(kinds) {
+  return {
+    type: 'object',
+    properties: {
+      kind: { type: 'string', enum: kinds },
+      id: { type: 'string', minLength: 1, description: 'The exact ID of the target Agent.' },
+    },
+    required: ['kind', 'id'],
+    additionalProperties: false,
+  };
+}
+
+const tools = [
+  {
+    name: 'list_threads',
+    description: 'List Threads in the current project and find RegisteredAgent IDs in registeredAgents.',
+  },
+  {
+    name: 'read_thread',
+    description:
+      'Read a page of posts and find existing Worker IDs for this Thread in threadAgents. Pass nextAfterSequence as afterSequence to continue.',
+    scoped: true,
+    properties: { afterSequence: { type: 'integer', minimum: 0 } },
+  },
+  {
+    name: 'create_thread',
+    description: 'Create a Thread and its first Post. A RegisteredAgent mention creates a new Worker for this Thread.',
+    write: true,
+    properties: { title: textSchema, body: textSchema, tags: tagsSchema, mention: mentionSchema(['registered_agent']) },
+    required: ['title', 'body'],
+  },
+  {
+    name: 'update_thread',
+    description: 'Update the title or replace the tags of a Thread. Include at least one field to change.',
+    scoped: true,
+    write: true,
+    properties: { title: textSchema, tags: tagsSchema },
+  },
+  {
+    name: 'publish_post',
+    description:
+      'Publish a Post. Use a structured RegisteredAgent mention to create a new Worker, or a ThreadAgent mention to continue the session of an existing Worker in the target Thread.',
+    scoped: true,
+    write: true,
+    properties: { body: textSchema, mention: mentionSchema(['registered_agent', 'thread_agent']) },
+    required: ['body'],
+  },
+  {
+    name: 'close_thread',
+    description:
+      'Close a Thread so it can no longer receive Posts. To close the Thread that requested this run, include the final reply in finalBody. The reply and closure are saved together.',
+    scoped: true,
+    write: true,
+    properties: { finalBody: textSchema },
+  },
+  {
+    name: 'reopen_thread',
+    description: 'Reopen a closed Thread so it can receive Posts again.',
+    scoped: true,
+    write: true,
+  },
+];
+
+function registerTool(registry, tool, endpoint, credential) {
+  const properties = tool.scoped ? { threadId: threadIdSchema, ...tool.properties } : (tool.properties ?? {});
+  const required = tool.scoped ? ['threadId', ...(tool.required ?? [])] : (tool.required ?? []);
+  registry.register({
+    name: tool.name,
+    description: tool.description,
+    parameters: { type: 'object', properties, required, additionalProperties: false },
+    output: {
+      schema: { type: 'object' },
+      render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }],
+    },
+    execute: (args, exec) => {
+      let threadId;
+      let params = args ?? {};
+      if (tool.scoped) {
+        ({ threadId, ...params } = params);
+        if (typeof threadId !== 'string' || !threadId.trim()) {
+          throw new Error('A Thread ID is required');
+        }
+      }
+      const operationId = tool.write ? exec.callId : undefined;
+      if (tool.write && (typeof operationId !== 'string' || !operationId.trim())) {
+        throw new Error('A tool call ID is required');
+      }
+      return callThreadTool(endpoint, credential, { action: tool.name, threadId, params, operationId }, exec.signal);
+    },
+  });
+}
+
 export function apply(ctx) {
   const endpoint = new URL(process.env.AMADEUS_THREAD_TOOL_ENDPOINT);
   if (endpoint.protocol !== 'http:' || endpoint.hostname !== '127.0.0.1' || endpoint.username || endpoint.password) {
@@ -14,40 +110,11 @@ export function apply(ctx) {
   }
   ctx.on('agent/created', ({ agent }) => {
     agent.ctx.tools.restrict({ allow: [] });
-    agent.ctx.tools.register({
-      name: 'read_thread',
-      description: 'Read a page of posts in an Amadeus Thread. Pass nextAfterSequence as afterSequence to continue.',
-      parameters: {
-        type: 'object',
-        properties: {
-          threadId: { type: 'string', description: 'The Amadeus Thread ID.' },
-          afterSequence: { type: 'integer', minimum: 0 },
-        },
-        required: ['threadId'],
-        additionalProperties: false,
-      },
-      output: {
-        schema: { type: 'object' },
-        render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }],
-      },
-      execute: (args, exec) => {
-        if (typeof args?.threadId !== 'string' || !args.threadId.trim()) {
-          throw new Error('A Thread ID is required');
-        }
-        return callThreadTool(
-          endpoint,
-          invocation.credential,
-          {
-            action: 'read_thread',
-            threadId: args.threadId,
-            params: args.afterSequence === undefined ? undefined : { afterSequence: args.afterSequence },
-          },
-          exec.signal,
-        );
-      },
-    });
-    const names = ctx.tools.schemas(agent).map((tool) => tool.name);
-    if (names.length !== 1 || names[0] !== 'read_thread') {
+    for (const tool of tools) {
+      registerTool(agent.ctx.tools, tool, endpoint, invocation.credential);
+    }
+    const names = new Set(ctx.tools.schemas(agent).map((tool) => tool.name));
+    if (names.size !== tools.length || tools.some((tool) => !names.has(tool.name))) {
       throw new Error('The Christina tool configuration is invalid');
     }
   });
@@ -104,7 +171,7 @@ async function callThreadTool(endpoint, credential, input, cancellation) {
     typeof result.body !== 'object' ||
     Array.isArray(result.body)
   ) {
-    throw new Error('The Amadeus Thread tool did not return a Thread');
+    throw new Error('The Amadeus Thread tool did not return a valid result');
   }
   return result.body;
 }

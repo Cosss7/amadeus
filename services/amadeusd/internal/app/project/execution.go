@@ -204,7 +204,7 @@ func prepareRouterRun(run *Run, work Work, trigger Post, publicationError *feedb
 		ProjectID        string         `json:"projectId"`
 		Trigger          Post           `json:"triggerPost"`
 		PublicationError *feedbackInput `json:"publicationError,omitempty"`
-	}{"你是项目的 Router Agent Christina。当前只提供触发 Post。需要其他讨论时，使用 read_thread 读取本项目中的 Thread。你的最终回复会自动发布在触发 Thread。", run.Dispatch.Execution.ProjectID, trigger, publicationError})
+	}{"你是项目的 Router Agent Christina。当前只提供触发 Post。使用 list_threads 查找本项目的 Thread 和注册 Agent，使用 read_thread 读取讨论和该 Thread 的 Worker。创建、管理和交办工作使用对应工具。发帖时用结构化 mention 字段交办工作。你的最终回复会自动发布在触发 Thread。", run.Dispatch.Execution.ProjectID, trigger, publicationError})
 	run.Dispatch.Input = string(input)
 	return err
 }

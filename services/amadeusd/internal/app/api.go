@@ -155,6 +155,30 @@ func (a *API) handler(static fs.FS) http.Handler {
 		v, err := projects.Thread(r.Context(), r.PathValue("id"))
 		a.reply(w, v, err, 200)
 	})
+	projectWriteRoute("PATCH /api/threads/{id}", func(w http.ResponseWriter, r *http.Request) {
+		var input project.ThreadUpdate
+		if !decodeBody(w, r, &input) {
+			return
+		}
+		v, err := projects.UpdateThread(r.Context(), r.PathValue("id"), input)
+		a.reply(w, v, err, 200)
+	})
+	projectWriteRoute("POST /api/threads/{id}/close", func(w http.ResponseWriter, r *http.Request) {
+		var input struct{}
+		if !decodeBody(w, r, &input) {
+			return
+		}
+		v, err := projects.CloseThread(r.Context(), r.PathValue("id"))
+		a.reply(w, v, err, 200)
+	})
+	projectWriteRoute("POST /api/threads/{id}/reopen", func(w http.ResponseWriter, r *http.Request) {
+		var input struct{}
+		if !decodeBody(w, r, &input) {
+			return
+		}
+		v, err := projects.ReopenThread(r.Context(), r.PathValue("id"))
+		a.reply(w, v, err, 200)
+	})
 	projectWriteRoute("POST /api/threads/{id}/posts", func(w http.ResponseWriter, r *http.Request) {
 		var input project.CreatePostInput
 		if !decodeBody(w, r, &input, "clientId", "body") {

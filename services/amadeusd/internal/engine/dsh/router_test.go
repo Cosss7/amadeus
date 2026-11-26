@@ -38,13 +38,13 @@ func TestRouterDSHOffline(t *testing.T) {
 	var mu sync.Mutex
 	var requests []map[string]json.RawMessage
 	var credentials []string
-	var actions []map[string]string
+	var actions []p.ThreadToolInput
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		mu.Lock()
 		defer mu.Unlock()
 		switch {
 		case r.URL.Path == "/thread-tool":
-			var action map[string]string
+			var action p.ThreadToolInput
 			if err := json.NewDecoder(r.Body).Decode(&action); err != nil {
 				http.Error(w, err.Error(), http.StatusBadRequest)
 				return
@@ -67,8 +67,14 @@ func TestRouterDSHOffline(t *testing.T) {
 			stop := "end_turn"
 			if len(requests)%2 == 1 {
 				stop = "tool_use"
-				writeEvent("content_block_start", fmt.Sprintf(`"index":0,"content_block":{"type":"tool_use","id":"call_%d","name":"read_thread","input":{}}`, len(requests)))
-				writeEvent("content_block_delta", `"index":0,"delta":{"type":"input_json_delta","partial_json":"{\"threadId\":\"thread-1\"}"}`)
+				toolName := "read_thread"
+				toolInput := `{"threadId":"thread-1","afterSequence":12}`
+				if len(requests) == 3 {
+					toolName = "publish_post"
+					toolInput = `{"threadId":"thread-1","body":"Please review the plan","mention":{"kind":"thread_agent","id":"worker-1"}}`
+				}
+				writeEvent("content_block_start", fmt.Sprintf(`"index":0,"content_block":{"type":"tool_use","id":"call_%d","name":%q,"input":{}}`, len(requests), toolName))
+				writeEvent("content_block_delta", fmt.Sprintf(`"index":0,"delta":{"type":"input_json_delta","partial_json":%q}`, toolInput))
 			} else {
 				writeEvent("content_block_start", `"index":0,"content_block":{"type":"text","text":""}`)
 				writeEvent("content_block_delta", `"index":0,"delta":{"type":"text_delta","text":"offline final reply"}`)
@@ -150,20 +156,33 @@ func TestRouterDSHOffline(t *testing.T) {
 	if len(requests) != 4 || !slices.Equal(credentials, []string{"Bearer first", "Bearer second"}) {
 		t.Fatalf("want four model requests and both activities to call the tool, got %d model requests and %d tool calls", len(requests), len(credentials))
 	}
-	for _, action := range actions {
-		if len(action) != 2 || action["action"] != "read_thread" || action["threadId"] != "thread-1" {
-			t.Fatalf("unexpected Thread tool call: %v", action)
-		}
+	read, publish := actions[0], actions[1]
+	if read.Action != "read_thread" || read.ThreadID != "thread-1" || read.OperationID != "" ||
+		string(read.Params) != `{"afterSequence":12}` {
+		t.Fatalf("unexpected read request: %s %s %s %s", read.Action, read.ThreadID, read.OperationID, read.Params)
 	}
+	if publish.Action != "publish_post" || publish.ThreadID != "thread-1" || publish.OperationID != "call_3" ||
+		string(publish.Params) != `{"body":"Please review the plan","mention":{"kind":"thread_agent","id":"worker-1"}}` {
+		t.Fatalf("unexpected publication request: %s %s %s %s", publish.Action, publish.ThreadID, publish.OperationID, publish.Params)
+	}
+	wantTools := []string{"close_thread", "create_thread", "list_threads", "publish_post", "read_thread", "reopen_thread", "update_thread"}
 	for _, input := range requests {
 		var tools []struct {
 			Name string `json:"name"`
 		}
-		if err := json.Unmarshal(input["tools"], &tools); err != nil || len(tools) != 1 || tools[0].Name != "read_thread" {
-			t.Fatalf("unexpected model tools: %s", input["tools"])
+		if err := json.Unmarshal(input["tools"], &tools); err != nil {
+			t.Fatal(err)
+		}
+		names := make([]string, 0, len(tools))
+		for _, tool := range tools {
+			names = append(names, tool.Name)
+		}
+		slices.Sort(names)
+		if !slices.Equal(names, wantTools) {
+			t.Fatalf("unexpected model tools: %v", names)
 		}
 	}
-	if !strings.Contains(string(requests[2]["messages"]), "offline trigger first") || !strings.Contains(string(requests[3]["messages"]), "offline discussion") {
-		t.Fatal("resumed model inputs did not retain the first turn and receive the Thread tool response")
+	if !strings.Contains(string(requests[2]["messages"]), "offline trigger first") || !strings.Contains(string(requests[1]["messages"]), "offline discussion") {
+		t.Fatal("model inputs did not retain the first turn and receive the Thread tool response")
 	}
 }

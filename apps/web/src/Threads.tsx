@@ -5,7 +5,9 @@ import {
   type PostView,
   type ProjectView,
   type RouterAgentView,
+  type ThreadChanges,
   type ThreadDetail,
+  type ThreadView,
   type WorkspaceAPI,
   type WorkspaceView,
   type WorkView,
@@ -51,9 +53,10 @@ const emptyDraft: PostDraft = {
 };
 interface NewThreadDraft extends PostDraft {
   title: string;
+  tags: string;
   projectId: string;
 }
-const emptyThreadDraft: NewThreadDraft = { ...emptyDraft, title: '', projectId: '' };
+const emptyThreadDraft: NewThreadDraft = { ...emptyDraft, title: '', tags: '', projectId: '' };
 type UpdateDraft = (update: (draft: PostDraft) => PostDraft) => void;
 
 function editDraft<T extends PostDraft>(current: T, content: Partial<T>): T {
@@ -63,6 +66,42 @@ function editDraft<T extends PostDraft>(current: T, content: Partial<T>): T {
 function mentionInput(draft: PostDraft) {
   const mention = draft.mention;
   return mention ? { kind: mention.kind, id: mention.id } : undefined;
+}
+
+function parseTags(text: string) {
+  return text
+    .split('\n')
+    .map((tag) => tag.trim())
+    .filter(Boolean);
+}
+
+function TagsField({ id, text, onChange }: { id: string; text: string; onChange: (text: string) => void }) {
+  return (
+    <>
+      <label htmlFor={id}>标签</label>
+      <textarea
+        id={id}
+        rows={2}
+        value={text}
+        placeholder="每行一个标签"
+        onChange={(event) => onChange(event.target.value)}
+      />
+    </>
+  );
+}
+
+function ThreadLabels({ thread }: { thread: ThreadView }) {
+  if (!thread.closedAt && !thread.tags?.length) return null;
+  return (
+    <div className="thread-labels">
+      {thread.closedAt && <span className="status">已关闭</span>}
+      {thread.tags?.map((tag) => (
+        <span className="thread-tag" key={tag}>
+          {tag}
+        </span>
+      ))}
+    </div>
+  );
 }
 
 function WorkspaceFeedback({
@@ -279,7 +318,7 @@ function ThreadList({
       ) : (
         <ul className="thread-list">
           {threads.map((thread) => {
-            const question = thread.pendingQuestion;
+            const question = thread.closedAt ? undefined : thread.pendingQuestion;
             const preview = question ?? thread.lastPost;
             return (
               <li key={thread.id}>
@@ -289,6 +328,7 @@ function ThreadList({
                     <time dateTime={preview.createdAt}>{formatTime(preview.createdAt)}</time>
                   </div>
                   <span className="thread-project">{thread.projectName}</span>
+                  <ThreadLabels thread={thread} />
                   <p className="thread-excerpt">
                     {question && <strong className="thread-pending">待处理</strong>}
                     {preview.excerpt}
@@ -333,11 +373,13 @@ function NewThread({
     submitting.current = true;
     const clientId = draft.clientId ?? crypto.randomUUID();
     const mention = mentionInput(draft);
+    const tags = parseTags(draft.tags);
     updateDraft((current) => ({ ...current, clientId, pending: true, error: '' }));
     try {
       const created = await api.createThread({
         clientId,
         title: draft.title.trim(),
+        ...(tags.length ? { tags } : {}),
         projectId: draft.projectId,
         body: draft.body,
         ...(mention ? { mention } : {}),
@@ -387,6 +429,7 @@ function NewThread({
               <a href="#projects">先添加项目</a>
             </p>
           )}
+          <TagsField id="thread-tags" text={draft.tags} onChange={(tags) => edit({ tags })} />
           <PostComposerField
             id="thread-body"
             label="首条 Post"
@@ -408,6 +451,116 @@ function NewThread({
         )}
       </form>
     </div>
+  );
+}
+
+function ThreadManagement({
+  api,
+  thread,
+  refresh,
+}: {
+  api: WorkspaceAPI;
+  thread: ThreadView;
+  refresh: () => Promise<boolean>;
+}) {
+  const [draft, setDraft] = useState<{ title?: string; tags?: string } | null>(null);
+  const [pending, setPending] = useState<'edit' | 'close' | 'reopen' | null>(null);
+  const [error, setError] = useState('');
+  const submitting = useRef(false);
+  const savedTags = thread.tags?.join('\n') ?? '';
+  const title = draft?.title ?? thread.title;
+  const tags = draft?.tags ?? savedTags;
+  const updatedTags = parseTags(tags);
+  const changes: ThreadChanges = {};
+  if (title.trim() !== thread.title) changes.title = title.trim();
+  if (updatedTags.join('\n') !== savedTags) changes.tags = updatedTags;
+  const canSave = Boolean(title.trim() && Object.keys(changes).length);
+
+  const change = async (action: 'edit' | 'close' | 'reopen') => {
+    if (submitting.current) return;
+    submitting.current = true;
+    setPending(action);
+    setError('');
+    try {
+      if (action === 'edit') {
+        await api.updateThread(thread.id, changes);
+        setDraft(null);
+      } else if (action === 'close') {
+        await api.closeThread(thread.id);
+      } else {
+        await api.reopenThread(thread.id);
+      }
+      await refresh();
+    } catch (cause) {
+      setError(message(cause));
+    } finally {
+      submitting.current = false;
+      setPending(null);
+    }
+  };
+
+  const statusAction = thread.closedAt ? 'reopen' : 'close';
+  const statusLabel = thread.closedAt ? '重新打开 Thread' : '关闭 Thread';
+
+  return (
+    <>
+      {draft === null ? (
+        <div className="thread-actions">
+          <button
+            type="button"
+            disabled={pending !== null}
+            onClick={() => {
+              setError('');
+              setDraft({});
+            }}
+          >
+            编辑 Thread
+          </button>
+          <button type="button" disabled={pending !== null} onClick={() => void change(statusAction)}>
+            {pending === 'close' ? '关闭中…' : pending === 'reopen' ? '重新打开中…' : statusLabel}
+          </button>
+        </div>
+      ) : (
+        <form
+          className="thread-edit"
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (canSave) void change('edit');
+          }}
+        >
+          <fieldset disabled={pending !== null}>
+            <label htmlFor="edit-thread-title">标题</label>
+            <input
+              id="edit-thread-title"
+              value={title}
+              required
+              autoComplete="off"
+              onChange={(event) => setDraft({ ...draft, title: event.target.value })}
+            />
+            <TagsField id="edit-thread-tags" text={tags} onChange={(tags) => setDraft({ ...draft, tags })} />
+            <div className="thread-actions">
+              <button className="primary" type="submit" disabled={!canSave}>
+                {pending === 'edit' ? '保存中…' : '保存'}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setDraft(null);
+                  setError('');
+                }}
+              >
+                取消编辑
+              </button>
+            </div>
+          </fieldset>
+        </form>
+      )}
+      {error && (
+        <p className="error" role="alert">
+          {error}
+        </p>
+      )}
+    </>
   );
 }
 
@@ -435,6 +588,7 @@ function ThreadPage({
   const queuedLabels = useMemo(() => queuedWorkLabels(detail), [detail]);
   const submitting = useRef(false);
   const { replyTo } = draft;
+  const canReply = !detail?.thread.closedAt;
   const targetPostId = postId && detail?.posts.some((post) => post.id === postId) ? postId : undefined;
 
   useEffect(() => {
@@ -452,7 +606,7 @@ function ThreadPage({
 
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (!routerAgent || submitting.current || draft.pending) return;
+    if (!routerAgent || !canReply || submitting.current || draft.pending) return;
     if (!draft.body.trim()) {
       updateDraft((current) => ({ ...current, error: '请输入回复内容' }));
       return;
@@ -522,10 +676,16 @@ function ThreadPage({
           <header className="thread-heading">
             <span className="thread-project">{detail.project.name}</span>
             <h1>{detail.thread.title}</h1>
+            <ThreadLabels thread={detail.thread} />
+            {routerAgent && <ThreadManagement api={api} thread={detail.thread} refresh={refresh} />}
           </header>
           <section className="post-list" aria-label="Posts">
             {detail.posts.map((post: PostView, index) => {
-              const { work, replyToPostId } = post;
+              const { work, replyToPostId, mention } = post;
+              const showMention =
+                post.author.kind === 'user' ||
+                (post.author.id === routerAgent?.id &&
+                  (mention?.kind === 'registered_agent' || mention?.kind === 'thread_agent'));
               return (
                 <article className="post" key={post.id} id={`post-${post.id}`} tabIndex={-1}>
                   <header className="post-heading">
@@ -533,24 +693,24 @@ function ThreadPage({
                     <time dateTime={post.createdAt}>{formatTime(post.createdAt)}</time>
                   </header>
                   <div className="post-body">
-                    {post.author.kind === 'user' &&
-                      post.mention &&
+                    {showMention &&
+                      mention &&
                       (replyToPostId ? (
                         <a
                           className="post-mention"
                           href={threadURL(id, replyToPostId)}
                           onClick={(event) => followPostLink(event, replyToPostId)}
                         >
-                          回答 @{post.mention.name}
+                          回答 @{mention.name}
                         </a>
                       ) : (
-                        <span className="post-mention" aria-label={`提及 ${post.mention.name}`}>
-                          @{post.mention.name}
+                        <span className="post-mention" aria-label={`提及 ${mention.name}`}>
+                          @{mention.name}
                         </span>
                       ))}
                     <Markdown skipHtml>{post.body}</Markdown>
                   </div>
-                  {routerAgent && post.needsReply && (
+                  {routerAgent && canReply && post.needsReply && (
                     <button type="button" className="answer-question" onClick={() => answer(post)}>
                       回答
                     </button>
@@ -574,7 +734,7 @@ function ThreadPage({
               );
             })}
           </section>
-          {routerAgent && (
+          {routerAgent && canReply && (
             <form className="post-composer" onSubmit={(event) => void submit(event)}>
               {replyTo && (
                 <div className="selected-mention">

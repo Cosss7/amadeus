@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"strings"
-	"unicode/utf8"
 )
 
 func (s *Service) CreateThread(ctx context.Context, input CreateThreadInput) (ThreadDetail, error) {
@@ -16,36 +15,44 @@ func (s *Service) CreateThread(ctx context.Context, input CreateThreadInput) (Th
 		return detail, err
 	}
 	input.ClientID = strings.TrimSpace(input.ClientID)
-	input.Title = strings.TrimSpace(input.Title)
 	input.ProjectID = strings.TrimSpace(input.ProjectID)
 	if input.ClientID == "" {
 		return detail, problem("invalid_argument", "提交身份 clientId 不能为空")
 	}
-	if input.Title == "" || !utf8.ValidString(input.Title) || input.ProjectID == "" {
-		return detail, problem("invalid_argument", "标题和所属项目不能为空")
+	if input.ProjectID == "" {
+		return detail, problem("invalid_argument", "请选择 Thread 所属项目")
+	}
+	input.Title, err = validateThreadTitle(input.Title)
+	if err != nil {
+		return detail, err
+	}
+	input.Tags, err = normalizeThreadTags(input.Tags)
+	if err != nil {
+		return detail, err
+	}
+	creationInput, err := json.Marshal(input)
+	if err != nil {
+		return detail, err
 	}
 	err = s.change(ctx, func(tx *sql.Tx) error {
 		project, err := ownedProject(ctx, tx, input.ProjectID, user.ID)
 		if err != nil {
 			return err
 		}
-		prior, err := many[Thread](ctx, tx, "select body from thread where owner_id=? and client_id=?", user.ID, input.ClientID)
-		if err != nil {
-			return err
-		}
-		if len(prior) != 0 {
-			detail, err = threadDetail(ctx, tx, prior[0].ID, user.ID)
-			if err != nil {
-				return err
-			}
-			if detail.Thread.Title != input.Title || detail.Thread.ProjectID != input.ProjectID || len(detail.Posts) == 0 || detail.Posts[0].Body != input.Body || !sameMention(detail.Posts[0].Mention, input.Mention) {
+		var priorID, priorInput string
+		err = tx.QueryRowContext(ctx, "select id,creation_input from thread where owner_id=? and client_id=?", user.ID, input.ClientID).Scan(&priorID, &priorInput)
+		if err == nil {
+			if priorInput != string(creationInput) {
 				return problem("conflict", "同一提交身份不能用于不同的 Thread 内容或提及对象")
 			}
-			_, err = selectMention(ctx, tx, detail.Thread.ID, user.ID, input.Mention, true)
+			detail, err = threadDetail(ctx, tx, priorID, user.ID)
 			return err
 		}
-		thread := Thread{ID: id("thread"), ProjectID: project.ID, CreatorID: user.ID, Title: input.Title, CreatedAt: now()}
-		if err := save(ctx, tx, "insert into thread(id,project_id,owner_id,client_id,body) values(?,?,?,?,?)", thread, thread.ID, project.ID, user.ID, input.ClientID); err != nil {
+		if !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		thread := Thread{ID: id("thread"), ProjectID: project.ID, CreatorID: user.ID, Title: input.Title, Tags: input.Tags, CreatedAt: now()}
+		if err := save(ctx, tx, "insert into thread(id,project_id,owner_id,client_id,creation_input,body) values(?,?,?,?,?,?)", thread, thread.ID, project.ID, user.ID, input.ClientID, string(creationInput)); err != nil {
 			return err
 		}
 		// Thread creation and ordinary posting have independent operation identities.
@@ -155,6 +162,13 @@ func selectMention(ctx context.Context, tx *sql.Tx, threadID, ownerID string, in
 
 func publishPost(ctx context.Context, tx *sql.Tx, threadID string, author Author, initiatorID string, clientID any, body string, binding *mentionBinding, replyToPostID string) (Post, error) {
 	post := Post{ID: id("post"), ThreadID: threadID, Author: author, Body: body, CreatedAt: now(), ReplyToPostID: replyToPostID}
+	var closed bool
+	if err := tx.QueryRowContext(ctx, "select json_extract(body,'$.closedAt') is not null from thread where id=?", threadID).Scan(&closed); err != nil {
+		return post, err
+	}
+	if closed {
+		return post, problem("conflict", "Thread 已关闭，重开后才能发帖")
+	}
 	if err := validatePostBody(body); err != nil {
 		return post, err
 	}
@@ -259,8 +273,8 @@ func threadDetail(ctx context.Context, q queryer, threadID, userID string) (Thre
 	}
 	posts, err := many[Post](ctx, q, `select
  case when pending_question.post_id is null then post.body else json_patch(post.body,'{"needsReply":true}') end
- from post left join pending_question on pending_question.post_id=post.id and pending_question.user_id=?
- where post.thread_id=? order by post.sequence`, userID, threadID)
+ from post left join pending_question on pending_question.post_id=post.id and pending_question.user_id=? and ?
+ where post.thread_id=? order by post.sequence`, userID, thread.ClosedAt == "", threadID)
 	if err != nil {
 		return detail, err
 	}
@@ -301,7 +315,7 @@ func (s *Service) Threads(ctx context.Context) ([]ThreadSummary, error) {
 	rows, err := s.db.QueryContext(ctx, `select thread.body,project.body,latest.body,question.body
  from thread join project on project.id=thread.project_id
  join post latest on latest.thread_id=thread.id
- left join post question on question.publication_order=(
+ left join post question on json_extract(thread.body,'$.closedAt') is null and question.publication_order=(
    select min(question_post.publication_order) from pending_question
    join post question_post on question_post.id=pending_question.post_id
    where pending_question.thread_id=thread.id and pending_question.user_id=thread.owner_id)

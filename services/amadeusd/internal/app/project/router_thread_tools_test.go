@@ -1,0 +1,147 @@
+package project
+
+import (
+	"encoding/json"
+	"errors"
+	"testing"
+
+	p "github.com/Cosss7/amadeus/packages/protocol"
+)
+
+func activeRouter(t *testing.T, s *projectFixture) (Project, Run, ThreadDetail) {
+	t.Helper()
+	ctx := testUserContext()
+	project, registration := executionProject(t, s)
+	router, err := s.SetRouterAgent(ctx, registeredMention(t, s, "helper").ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	detail, err := s.CreateThread(ctx, CreateThreadInput{ClientID: "router-work", ProjectID: project.ID, Title: "Coordination", Body: "管理 Thread", Mention: &MentionInput{Kind: "router_agent", ID: router.ID}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := claim(t, s, registration)
+	sent(t, s, run)
+	return project, run, detail
+}
+
+func routerToolRequest(run Run, action, operation, target, params string) p.ThreadToolRequest {
+	return p.ThreadToolRequest{
+		Execution: run.Dispatch.Execution, CommandID: run.Dispatch.CommandID,
+		InstanceID: "instance-" + run.ID, Action: action, OperationID: operation, ThreadID: target, Params: json.RawMessage(params),
+	}
+}
+
+func requireToolCode(t *testing.T, err error, expected string) {
+	t.Helper()
+	var failure *p.ThreadToolError
+	if !errors.As(err, &failure) || failure.Code != expected {
+		t.Fatalf("want tool error %s, got %v", expected, err)
+	}
+}
+
+func toolValue[T any](t *testing.T, s *projectFixture, request p.ThreadToolRequest) T {
+	t.Helper()
+	var decoded T
+	value, err := s.HandleThreadTool(testUserContext(), request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := json.Marshal(value)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(data, &decoded); err != nil {
+		t.Fatal(err)
+	}
+	return decoded
+}
+
+func TestRouterCreatesThreadAndDelegatesToNewAndExistingWorker(t *testing.T) {
+	s := testStore(t, ":memory:")
+	ctx := testUserContext()
+	project, run, trigger := activeRouter(t, s)
+	registered := registeredMention(t, s, "helper")
+	create := routerToolRequest(run, "create_thread", "create", "", `{ "title":"Triage","tags":["issue"],"body":"请处理 <file>","mention":{"kind":"registered_agent","id":"`+registered.ID+`"}}`)
+	type createdThread struct {
+		Thread Thread `json:"thread"`
+		Post   Post   `json:"post"`
+	}
+	created := toolValue[createdThread](t, s, create)
+	replay := toolValue[createdThread](t, s, create)
+	if created.Thread.ProjectID != project.ID || len(created.Thread.Tags) != 1 || created.Post.Author.ID != run.Dispatch.Execution.AgentID || created.Post.Work == nil || replay.Post.ID != created.Post.ID {
+		t.Fatal(created, replay)
+	}
+	worker := created.Post.Work
+	follow := routerToolRequest(run, "publish_post", "continue", created.Thread.ID, `{"body":"继续","mention":{"kind":"thread_agent","id":"`+worker.ThreadAgentID+`"}}`)
+	continued := toolValue[Post](t, s, follow)
+	if continued.Work == nil || continued.Work.SessionID != worker.SessionID || continued.Mention == nil || continued.Mention.Kind != "thread_agent" {
+		t.Fatal(continued)
+	}
+	follow.ThreadID = trigger.Thread.ID
+	_, err := s.HandleThreadTool(ctx, follow)
+	requireToolCode(t, err, "conflict")
+	follow.OperationID = "outside-thread"
+	_, err = s.HandleThreadTool(ctx, follow)
+	requireToolCode(t, err, "forbidden")
+	delete := routerToolRequest(run, "delete_thread", "delete", created.Thread.ID, "")
+	_, err = s.HandleThreadTool(ctx, delete)
+	requireToolCode(t, err, "forbidden")
+	detail, err := s.Thread(ctx, created.Thread.ID)
+	if err != nil || len(detail.Posts) != 2 || len(detail.ThreadAgents) != 1 {
+		t.Fatal(detail, err)
+	}
+}
+
+func TestWorkerCannotMutateThreadThroughRouterTool(t *testing.T) {
+	s := testStore(t, ":memory:")
+	project, registration := executionProject(t, s)
+	thread := executionThread(t, s, project, "worker-thread")
+	run := claim(t, s, registration)
+	sent(t, s, run)
+	request := routerToolRequest(run, "update_thread", "edit", thread.Thread.ID, `{"title":"Changed"}`)
+	_, err := s.HandleThreadTool(testUserContext(), request)
+	requireToolCode(t, err, "forbidden")
+}
+
+func TestRouterClosesTriggerThreadWithExactlyOneFinalReply(t *testing.T) {
+	s := testStore(t, ":memory:")
+	ctx := testUserContext()
+	_, run, trigger := activeRouter(t, s)
+	threadID := trigger.Thread.ID
+	pending, err := s.CreatePost(ctx, threadID, CreatePostInput{ClientID: "pending", Body: "还有工作", Mention: registeredMention(t, s, "helper")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := routerToolRequest(run, "close_thread", "close-busy", threadID, `{"finalBody":"确认关闭"}`)
+	_, err = s.HandleThreadTool(ctx, request)
+	requireToolCode(t, err, "conflict")
+	detail, err := s.Thread(ctx, threadID)
+	if err != nil || detail.Thread.ClosedAt != "" || len(detail.Posts) != 2 {
+		t.Fatal(detail, err)
+	}
+	if _, err := s.CancelQueuedWork(ctx, threadID, pending.Work.ID); err != nil {
+		t.Fatal(err)
+	}
+	_, err = s.HandleThreadTool(ctx, request)
+	requireToolCode(t, err, "conflict")
+	request.OperationID = "close-idle"
+	if closed := toolValue[Thread](t, s, request); closed.ClosedAt == "" {
+		t.Fatal(closed)
+	}
+	result := terminal(run, 1, p.Completed)
+	result.Output, result.Stop = "第二条最终回复", provenStop()
+	accept(t, s, "router-completed", &result)
+	detail, err = s.Thread(ctx, threadID)
+	if err != nil || len(detail.Posts) != 3 || detail.Posts[2].Body != "确认关闭" || detail.Posts[2].Author.ID != run.Dispatch.Execution.AgentID || detail.Posts[0].Work.State != "completed" {
+		t.Fatal(detail, err)
+	}
+	_, err = s.CreatePost(ctx, threadID, CreatePostInput{ClientID: "closed", Body: "新回复"})
+	requireCode(t, err, "conflict")
+	if _, err := s.ReopenThread(ctx, threadID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.CreatePost(ctx, threadID, CreatePostInput{ClientID: "reopened", Body: "继续讨论"}); err != nil {
+		t.Fatal(err)
+	}
+}

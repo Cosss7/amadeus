@@ -217,6 +217,29 @@ time {
   margin: 0;
   overflow-wrap: anywhere;
 }
+.thread-labels,
+.thread-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 10px;
+}
+.thread-tag {
+  padding: 2px 6px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  color: var(--muted);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.thread-actions {
+  margin-top: 16px;
+}
+.thread-edit {
+  max-width: 460px;
+  margin-top: 16px;
+}
 .post {
   min-width: 0;
   padding: 26px 0;

@@ -62,7 +62,14 @@ export interface ThreadView {
   id: string;
   projectId: string;
   title: string;
+  tags?: string[];
+  closedAt?: string;
   createdAt: string;
+}
+
+export interface ThreadChanges {
+  title?: string;
+  tags?: string[];
 }
 
 export interface PostAuthor {
@@ -174,6 +181,7 @@ export interface WorkspaceView {
 export interface ThreadInput {
   clientId: string;
   title: string;
+  tags?: string[];
   projectId: string;
   body: string;
   mention?: MentionInput;
@@ -217,6 +225,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 const projectDirectoryPath = (projectId: string) => `/api/projects/${encodeURIComponent(projectId)}/directory`;
+const threadPath = (id: string) => `/api/threads/${encodeURIComponent(id)}`;
 
 export const workspaceAPI = {
   state: (signal?: AbortSignal) => request<StateView>('/api/state', signal ? { signal } : undefined),
@@ -242,8 +251,11 @@ export const workspaceAPI = {
   threads: (signal?: AbortSignal) => request<ThreadSummary[]>('/api/threads', signal ? { signal } : undefined),
   createThread: (input: ThreadInput) =>
     request<ThreadDetail>('/api/threads', { method: 'POST', body: JSON.stringify(input) }),
-  thread: (id: string, signal?: AbortSignal) =>
-    request<ThreadDetail>(`/api/threads/${encodeURIComponent(id)}`, signal ? { signal } : undefined),
+  thread: (id: string, signal?: AbortSignal) => request<ThreadDetail>(threadPath(id), signal ? { signal } : undefined),
+  updateThread: (id: string, changes: ThreadChanges) =>
+    request<ThreadView>(threadPath(id), { method: 'PATCH', body: JSON.stringify(changes) }),
+  closeThread: (id: string) => request<ThreadView>(`${threadPath(id)}/close`, { method: 'POST', body: '{}' }),
+  reopenThread: (id: string) => request<ThreadView>(`${threadPath(id)}/reopen`, { method: 'POST', body: '{}' }),
   createPost: (threadId: string, input: PostInput) =>
     request<PostView>(`/api/threads/${encodeURIComponent(threadId)}/posts`, {
       method: 'POST',
