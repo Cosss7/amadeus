@@ -1,0 +1,23 @@
+# 本机 HTTP 接口
+
+浏览器和其他本机客户端通过回环地址访问协作服务。服务核对本机主机名或地址，浏览器写请求还须通过同源检查。服务为请求绑定本机用户身份，协作模型以该身份校验资源归属和记录发言作者。[本机 HTTP 入口](../../services/amadeusd/internal/app/local.go) · [路由与身份绑定](../../services/amadeusd/internal/app/api.go) · [Thread 协作](../domain/collaboration/README.md)
+
+## 身份与提交
+
+客户端可以读取并保存本机用户的 Router 配置，用 RegisteredAgent 的 ID 指定配置。项目、Thread、发帖、重试、取消和停止等写接口执行[本机协作的准备条件](../domain/collaboration/agents.md#注册与本机准备)。[请求门禁](../../services/amadeusd/internal/app/api.go)
+
+创建 Thread 和发表用户 Post 使用客户端提交身份 `clientId`。客户端丢失响应后，按原身份重送原参数，适用[发布与重试规则](../domain/collaboration/threads.md#发布与重试)。写请求的成功响应确认本次操作已提交。停止请求可能返回停止待确认，客户端从后续 Work 快照读取进展。[提交实现](../../services/amadeusd/internal/app/project/thread.go) · [停止响应](../../services/amadeusd/internal/app/project/stop.go)
+
+## Thread 管理
+
+客户端创建 Thread 时可以填写标签。更新时只提交需要替换的标题或标签，空标签数组表示清空。关闭与重开接口返回 Thread 的最新状态，关闭条件和发帖限制见[关闭与重开](../domain/collaboration/threads.md#关闭与重开)。[管理接口](../../services/amadeusd/internal/app/api.go)
+
+## Post 版本
+
+Thread 详情提供 Post 的当前正文、原作者和发布时间。已编辑的 Post 还提供最近编辑的时间和编辑者。版本接口按发布顺序返回初次发表及后续版本，编辑与归属规则见[Post 修订](../domain/collaboration/threads.md#post-修订)。[版本读取接口](../../services/amadeusd/internal/app/api.go)
+
+## 快照与通知
+
+读接口提供目录、Thread 列表和单条 Thread 详情的快照。目录汇集已保存的项目、Agent 注册、Router 身份及其执行配置、执行端身份。执行端的连接状态与引擎可用性由本次连接的报告决定。[目录快照](../../services/amadeusd/internal/app/api.go)
+
+通知指出哪些快照需要重读。协作数据有变更时，只有事务提交后才通知订阅者。Thread 标题、标签、关闭状态和 Post 编辑变更通知 Thread 列表和对应详情。执行端连接或断开也会触发目录刷新。一次通知可以合并多次变化，恢复连接的客户端通过重读当前快照补齐中断期间的变化。[提交后的通知](../../services/amadeusd/internal/app/project/store.go) · [通知范围与合并用例](../../services/amadeusd/internal/app/events_test.go) · [浏览器视图刷新](browser.md#视图刷新)

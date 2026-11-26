@@ -1,10 +1,10 @@
-# 本机工作区与文件交付
+# 执行工作区与文件交付
 
-协作服务为 Thread 绑定工作区。Runtime 负责该工作区实际使用的本机目录、对它的独占使用，以及每次 Run 交付的文件快照。工作区可以跨 Run 复用，快照属于采集它的那次 Run。[协作侧的工作区绑定](../collaboration/directories.md) · [交付采集](../../../services/amadeusd/internal/runtime/terminal.go)
+Thread 协作为讨论绑定工作区。Agent 执行核实该工作区实际使用的本机目录，管理独占使用，并采集每次 Run 交付的文件快照。工作区可以跨 Run 复用，快照属于采集它的那次 Run。[协作侧的工作区绑定](../collaboration/workspaces.md) · [交付采集](../../../services/amadeusd/internal/runtime/terminal.go)
 
 ## 路径与归属
 
-一个实际项目目录在本执行端只能归属一个项目，同一项目可以先后绑定多个目录。准备或使用工作区时，Runtime 按目录实际指向的位置核对项目归属和当前授权。项目改选目录后，已经固定项目目录的工作区继续使用原处。[项目目录归属](../../../services/amadeusd/internal/runtime/project_directories.go) · [目录授权](../host.md#目录授权) · [更换项目目录后的工作区](../../../services/amadeusd/internal/runtime/project_directories_test.go)
+一个实际项目目录在本执行端只能归属一个项目，同一项目可以先后绑定多个目录。准备或使用工作区时，Runtime 按目录实际指向的位置核对项目归属和当前授权。项目改选目录后，已经固定项目目录的工作区继续使用原处。[项目目录归属](../../../services/amadeusd/internal/runtime/project_directories.go) · [目录授权](../../reference/local-instance.md#目录授权) · [更换项目目录后的工作区](../../../services/amadeusd/internal/runtime/project_directories_test.go)
 
 Git 工作区使用隔离的 worktree，准备时固定基准提交。普通项目使用 Thread 专属子目录。再次准备或使用时，Runtime 核验实际目录是否符合原有绑定。已就绪的目录丢失、重定向或指向其他仓库时，Runtime 将此次准备判为失败，以便在原处恢复已有工作。[工作区准备与复用](../../../services/amadeusd/internal/runtime/workspace_commands.go) · [目录核对](../../../services/amadeusd/internal/workspace/workspace.go)
 

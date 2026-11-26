@@ -10,7 +10,7 @@
 
 产品显示名统一为 Amadeus，技术名称使用 amadeus。CLI 命令为 `amadeus`，执行服务为 `amadeusd`，工作目录为 `.amadeus/`，环境变量使用 `AMADEUS_` 前缀，包名使用 `@amadeus/*`。Windows 运行快照保存在 `%LOCALAPPDATA%/Amadeus/runtime/`。
 
-同步更新 Go 模块与导入、构建和验收脚本、测试数据、日志、接口路径和请求头、文档与链接；执行服务源码位于 `services/amadeusd/`。控制库与节点库的 application_id 分别使用 AMAD 与 AMAJ。GitHub 仓库名更新为 `Cosss7/amadeus`，本地代码目录更新为 `C:/Users/cosss/code/ai/amadeus`。[执行服务文档](../../architecture/runtime/README.md)
+同步更新 Go 模块与导入、构建和验收脚本、测试数据、日志、接口路径和请求头、文档与链接；执行服务源码位于 `services/amadeusd/`。控制库与节点库的 application_id 分别使用 AMAD 与 AMAJ。GitHub 仓库名更新为 `Cosss7/amadeus`，本地代码目录更新为 `C:/Users/cosss/code/ai/amadeus`。[现行本机实例说明](../../reference/local-instance.md)
 
 本次直接采用新名称、配置和数据标识，不提供旧命令、环境变量、目录、接口或数据库的兼容与迁移。已有的人名和第三方标识按各自含义保留。
 

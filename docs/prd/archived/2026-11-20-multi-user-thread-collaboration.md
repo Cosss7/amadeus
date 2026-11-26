@@ -21,7 +21,7 @@ US-007 的工作交接和 US-008 的项目协作都需要成员打开同一个 T
 
 ### 提交与重试
 
-普通 Thread 与首条 Post 在同一事务中提交，可以在没有执行环境时创建。首帖或回复首次产生 Work 时，在同一事务内保存 Work 和[工作区准备请求](../../architecture/collaboration/directories.md#thread-工作区)。任一步骤写入失败时，整次提交回滚。
+普通 Thread 与首条 Post 在同一事务中提交，可以在没有执行环境时创建。首帖或回复首次产生 Work 时，在同一事务内保存 Work 和[工作区准备请求](../../domain/collaboration/workspaces.md#thread-工作区)。任一步骤写入失败时，整次提交回滚。
 
 创建 Thread 按创建者用户 ID 和 `clientId` 去重，回复按 Thread ID、作者用户 ID 和 `clientId` 去重。重放须先满足当前访问权限。原样重试返回原 Thread 或 Post 的 ID，返回的详情和 Work 状态可反映最新状态，系统不重复创建记录。同一操作范围内使用原 `clientId` 提交不同内容时，系统拒绝请求且不产生副作用。后续的显式 Agent 提及目标及其重放规则见[各自发起 Agent 工作](2026-11-20-multi-user-agent-work.md)。
 

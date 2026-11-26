@@ -14,7 +14,7 @@
 - 配置入口（`git show c63803a:services/control-plane/internal/project/service.go`） 维护不可修改的用户注册及独立项目执行配置，旧 Task、计划、审批与项目 Agent 业务入口随之移除。
 - 节点连接（`git show c63803a:services/control-plane/execution.go`） 已接通认证、项目仓库授权登记、心跳、独立工作区准备、Agent 派发、执行事实持久确认和断线重启核实。
 - [amadeusd 执行管理](../../../services/amadeusd/internal/runtime/runtime.go) 在结果回传后关闭会话运行实例，工作区快照采集也会关闭实例；后续接续必须处理真实原生会话恢复，不能更换会话冒充接续。
-- 首版 CLI 仅同步允许的 roots 内、绑定本机的项目仓库授权。现行职责见 [本机 CLI 与实例管理](../../architecture/host.md#目录授权)。
+- 首版 CLI 仅同步允许的 roots 内、绑定本机的项目仓库授权。现行职责见 [本机 CLI 与实例管理](../../reference/local-instance.md#目录授权)。
 
 不考虑任何数据、数据库结构、HTTP API、执行协议或配置的迁移兼容性。直接替换旧模型和入口，删除导入、旧协议读取、双套业务及历史配置升级逻辑。
 
@@ -79,7 +79,7 @@ Agent 主动 Post 使用薄的 Amadeus 发帖 CLI，由执行环境提供当前�
 2. **重建业务模型和基础入口。** 2A [解耦注册与项目配置](../archived/2026-11-16-agent-project-configuration.md)，同步清理旧业务入口、看板与审批页面。2B [接通 Thread 与 Post 基础入口](../archived/2026-11-16-thread-post-foundation.md)，覆盖事务创建、列表、详情和普通发帖。2C [接通提及、参与者和工作记录](../archived/2026-11-16-thread-mentions.md)，覆盖逻辑会话绑定、原子创建待执行工作及提交幂等。
 3. **接通工作区与参与者会话。** 拆为四步：3A [独立准备 Thread 工作区](../archived/2026-11-16-thread-workspace.md)，3B [可靠派发与会话执行基础](2026-11-16-thread-execution-foundation.md)，3C [最终回复发布、修正与工作结算](2026-11-16-thread-result-publication.md)，3D 在新链路上进行真实 dsh 多参与者和原生恢复验收。3B 验证执行基础，3C 后验收完整 fake FIFO 协作。
 4. **完成执行中的协作。** 4A 接通[主动发帖工具、工作中错误反馈与提问接续](2026-11-17-thread-agent-post-tool.md)。4B 取消控制面排队项，4C 停止当前工作及完整中断恢复，后两步共用[取消与停止技术需求](2026-11-17-thread-work-interruption.md)。问题用普通正文提出，用户提及原参与者名字回答；用户的提及名另行确定。各步包含必要的重复、离线和重启验收，真实 dsh 验证实际工具调用及停止后原生接续。最终回复自动发布仍使用 3C，未知执行先核实仍遵循 3B。
-5. **完成界面、演示与整体验收。** 在触发 Post 下落实等待、处理中和失败反馈，成功后移除临时状态，以正式回复呈现结果，完成 Post 浏览与协作操作；重写 Go fake 演示和集成测试场景，删除残留的旧卡片、计划、终审、报告提示词和无调用组件。README 与架构文档随最终实现更新。
+5. **完成界面、演示与整体验收。** 在触发 Post 下落实等待、处理中和失败反馈，成功后移除临时状态，以正式回复呈现结果，完成 Post 浏览与协作操作；重写 Go fake 演示和集成测试场景，删除残留的旧卡片、计划、终审、报告提示词和无调用组件。README 与[协作模型](../../domain/collaboration/README.md)随最终实现更新。
 
 阶段 1 所迁出的测试资产为 control-plane、demo、execution、offline、shutdown、startup、thread、web 八份系统测试；旧 config、service、closed-loop 和 migration 测试随旧实现删除。目录迁移不涉及业务数据迁移。
 

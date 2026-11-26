@@ -9,4 +9,4 @@
 - 证据不足时，只将对应的判断标为待核实。断线、超时和重启后保留已确认的事实与原始诊断。收到迟到的证据时，先核对它属于原来的操作和资源实例。
 - 自动重试可能产生副作用的操作，须有证据表明原操作未生效，或有协议保证可按原操作身份安全重放。交接独占资源前，须确认原持有者已释放该资源。需要跨重启恢复时，先保存释放证明，再交接。
 
-例如，引擎确认接收输入后，在返回结果前断线。接收状态仍然成立，执行结果需要核实。即使可以确认输入未提交，已启动的进程仍可能占用工作区。取得释放证明后可以交接工作区，原执行结果仍可能无法确认。 [执行契约](architecture/interfaces/execution.md) · [观测失败后保留接收事实的回归测试](../services/amadeusd/internal/app/project/execution_issue_test.go) · [重启后保留接收证据的回归测试](../services/amadeusd/internal/runtime/execution_evidence_test.go)
+例如，引擎确认接收输入后，在返回结果前断线。接收状态仍然成立，执行结果需要核实。即使可以确认输入未提交，已启动的进程仍可能占用工作区。取得释放证明后可以交接工作区，原执行结果仍可能无法确认。 [协作与执行的交接](domain/execution-handoff.md) · [观测失败后保留接收事实的回归测试](../services/amadeusd/internal/app/project/execution_issue_test.go) · [重启后保留接收证据的回归测试](../services/amadeusd/internal/runtime/execution_evidence_test.go)

@@ -4,7 +4,7 @@
 
 ## 实例归属
 
-启动器按代码目录和服务地址登记本次实例的身份。它核对健康检查确实来自自己启动的子进程，才报告服务就绪。各引擎当前能否工作由 Runtime 单独报告。停止请求也需要核对本次启动器的身份，地址上有服务应答但归属无法确认时，停止操作报错。[启动与就绪](../../apps/cli/src/main.ts) · [实例身份核对](../../apps/cli/src/instance-control.ts) · [执行端快照](interfaces/http.md#快照与通知)
+启动器按代码目录和服务地址登记本次实例的身份。它核对健康检查确实来自自己启动的子进程，才报告服务就绪。各引擎当前能否工作由 Runtime 单独报告。停止请求也需要核对本次启动器的身份，地址上有服务应答但归属无法确认时，停止操作报错。[启动与就绪](../../apps/cli/src/main.ts) · [实例身份核对](../../apps/cli/src/instance-control.ts) · [执行端快照](http.md#快照与通知)
 
 同一实例收到重复的停止请求，只执行一次关闭。子进程正常退出后，启动器才清理本次实例登记。调用方确认启动器已退出、其登记已清除，才能报告停止完成。[子进程退出与清理](../../apps/cli/src/main.ts) · [并发停止与归属核验用例](../../tests/integration/shutdown.e2e.test.ts)
 
@@ -16,4 +16,4 @@
 
 ## 目录授权
 
-本机配置决定本实例可使用哪些目录。运行中可以更新授权范围，Runtime 核实新范围内的每个根目录后才整体替换旧授权。随后准备或使用工作区时，即使项目目录早已登记，仍须按当前授权核实真实路径及项目归属。[目录授权更新](../../services/amadeusd/launcher.go) · [授权生效与执行前核验](../../services/amadeusd/internal/runtime/runtime.go) · [工作区使用条件](runtime/worktrees.md)
+本机配置决定本实例可使用哪些目录。运行中可以更新授权范围，Runtime 核实新范围内的每个根目录后才整体替换旧授权。随后准备或使用工作区时，即使项目目录早已登记，仍须按当前授权核实真实路径及项目归属。[目录授权更新](../../services/amadeusd/launcher.go) · [授权生效与执行前核验](../../services/amadeusd/internal/runtime/runtime.go) · [工作区使用条件](../domain/execution/workspaces.md)

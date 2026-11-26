@@ -1,0 +1,21 @@
+# Agent 身份与会话
+
+| 概念 | 所属范围 | 再次提及时的含义 |
+| --- | --- | --- |
+| RegisteredAgent | 本机用户的 Agent 注册 | 按用户选定的引擎与配置创建一个新的 Worker 会话。 |
+| ThreadAgent | 一条 Thread 中有唯一名字的 Worker | 将工作交回这个参与者，沿用它的逻辑 Session。 |
+| RouterAgent（Christina） | 本机用户的项目协调 Agent | 在触发 Thread 所属 Project 中建立或接续当前的 Router Session。 |
+
+逻辑 Session 表示可以接续的一段工作会话。两个 ThreadAgent 可以来自同一份注册，各自拥有独立 Session。同一 Thread 的 Worker 在同一执行端共用该 Thread 的工作区。Christina 的身份保持稳定，署名为 Christina，同一项目内的工作接续项目会话，其他项目使用各自的会话。[Worker 参与者与会话](../../../services/amadeusd/internal/app/project/thread_agents.go) · [Router 会话](../../../services/amadeusd/internal/app/project/router_agent.go)
+
+## 注册与本机准备
+
+多份注册可以使用同一引擎。引擎暂时不可用时仍可保存合法的注册，等执行端报告引擎可用后，工作才具备派发条件。用户先为 Christina 选定一份自己的 RegisteredAgent，才能创建项目、变更项目目录、管理 Thread、发帖、重试工作区或取消和停止工作。已有项目与讨论可以预先查看，注册和配置也可先完成。[注册校验](../../../services/amadeusd/internal/app/project/service.go) · [本机写入的准备条件](../../../services/amadeusd/internal/app/api.go) · [工作领取](../../../services/amadeusd/internal/app/project/execution.go)
+
+更换 Christina 使用的 RegisteredAgent，要等各项目的 Router Work 都已结算并释放资源。更换后，下一次提及在对应项目建立新的当前 Session；既有 Post、Work 和 Session 保留原有归属。[Router 配置与会话](../../../services/amadeusd/internal/app/project/router_agent.go) · [项目会话与更换的场景](../../prd/implemented/2026-11-26-christina-project-sessions.md)
+
+## 协作权限
+
+协作模型按原 Run 确定 Agent 的角色、项目和触发 Thread。Router 和 Worker 都可以读取同项目的 Thread。Worker 可向自己的 Thread 发帖。Christina 可以在项目内创建、更新、关闭、重开 Thread，向开放的 Thread 发帖，以及编辑已发 Post 的正文。Agent 经这些协作工具发帖时，协作模型决定作者和目标。[讨论读取权限](../../../services/amadeusd/internal/app/project/thread_tool.go) · [Worker 发帖权限](../../../services/amadeusd/internal/app/project/agent_post.go) · [Router 操作权限](../../../services/amadeusd/internal/app/project/router_thread_tools.go)
+
+Christina 发布首帖或回复时，可以显式选择一个提及目标。项目列表提供可交办的 RegisteredAgent，打开 Thread 可以取得该 Thread 的 ThreadAgent。选择 RegisteredAgent 建立新 Worker，选择目标 Thread 中的 ThreadAgent 接续原会话。发布和交办一起提交。[提及对象的读取](../../../services/amadeusd/internal/app/project/thread_tool.go) · [Christina 发帖与交办](../../../services/amadeusd/internal/app/project/router_thread_tools.go) · [执行期间的协作操作](../execution-handoff.md#执行期间的协作操作)
