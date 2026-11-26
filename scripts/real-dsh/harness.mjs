@@ -175,7 +175,7 @@ export class Harness {
     }
   }
 
-  async api(endpoint, body) {
+  async api(endpoint, body, method = 'POST') {
     this.signal?.throwIfAborted();
     const signals = [AbortSignal.timeout(10000), ...(this.signal ? [this.signal] : [])];
     const headers = new Headers();
@@ -183,7 +183,7 @@ export class Harness {
     const response = await fetch(this.base + endpoint, {
       signal: AbortSignal.any(signals),
       headers,
-      ...(body === undefined ? {} : { method: 'POST', body: JSON.stringify(body) }),
+      ...(body === undefined ? {} : { method, body: JSON.stringify(body) }),
     });
     if (!response.ok) throw new Error(`Acceptance API ${endpoint} returned ${response.status}`);
     return response.json();
@@ -262,13 +262,14 @@ export class Harness {
       },
     };
     this.nodeId = await this.startApp();
+    this.agents = [];
+    for (const agent of this.config.agents)
+      this.agents.push(await this.api('/api/agents', { ...agent, engineId: 'dsh' }));
+    await this.api('/api/router-agent', { registeredAgentId: this.agents[0].id }, 'PUT');
     this.project = await this.api('/api/projects', {
       name: this.scenario.name,
       path: this.repository,
     });
-    this.agents = [];
-    for (const agent of this.config.agents)
-      this.agents.push(await this.api('/api/agents', { ...agent, engineId: 'dsh' }));
   }
 
   async create(title, body, mention) {

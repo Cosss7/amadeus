@@ -1,10 +1,10 @@
 # 协作服务与 Runtime 的执行契约
 
-协作服务决定为哪项 Work 建立 Run、由哪个 Run 持有 Thread 内的执行权，以及哪些内容可以成为正式 Post。Runtime 决定本机是否接纳派发，并报告引擎执行和资源占用。双方通过 Run 将这些决定关联到同一次尝试。[工作与执行尝试](../collaboration/work.md) · [Runtime](../runtime/README.md)
+协作服务决定为哪项 Work 建立 Run、由哪个 Run 持有触发 Thread 和逻辑 Session 的执行权，以及哪些内容可以成为正式 Post。Runtime 决定本机是否接纳派发，并报告引擎执行和资源占用。双方通过 Run 将这些决定关联到同一次尝试。 [工作与执行尝试](../collaboration/work.md) · [Runtime](../runtime/README.md)
 
 ## 命令与执行身份
 
-一次派发为一个 Run 固定执行端、ThreadAgent 的逻辑 Session 和本轮输入。Runtime 登记派发后，再次收到相同命令时返回已记录的回执。同一命令身份对应不同输入或执行对象时，Runtime 拒绝此次交付。[命令接纳](../../../services/amadeusd/internal/runtime/runtime.go) · [跨重启重放派发](../../../services/amadeusd/internal/runtime/runtime_test.go)
+一次派发为一个 Run 固定执行端、Agent 角色、逻辑 Session 和本轮输入。Runtime 登记派发后，再次收到相同命令时返回已记录的回执。同一命令身份对应不同输入或执行对象时，Runtime 拒绝此次交付。 [命令接纳](../../../services/amadeusd/internal/runtime/runtime.go) · [跨重启重放派发](../../../services/amadeusd/internal/runtime/runtime_test.go)
 
 执行事实必须归属原派发。事实带有实例身份时，双方还需核对它与本轮已知的原生实例是否一致。停止有独立的命令身份，目标是原 Run 的活动及其已知实例。即使后续 Run 接续了同一份引擎历史，迟到的停止请求也只对原活动有效。[执行事实核对](../../../services/amadeusd/internal/app/project/execution.go) · [停止目标核对](../../../services/amadeusd/internal/runtime/cancellation.go)
 
@@ -18,9 +18,11 @@ Runtime 接纳命令表示已为本轮预留本机执行资源。协作服务要
 
 观测或清理出错时，Runtime 交付独立诊断，按原 Run 和已知实例核对。结果不可取得但确认资源已释放时，协作服务记录执行中断并解除占用。继续执行需要新的明确交办。原输入的接收待核实期间保留原命令身份。[诊断与状态投影](../../../services/amadeusd/internal/app/project/work_diagnostic.go) · [按原活动停止](../../../services/amadeusd/internal/runtime/cancellation.go)
 
-## 运行中发帖
+## 运行中读取与发帖
 
-Agent 可以在执行期间请求发表 Post。Runtime 在原活动尚在执行、已有实例且尚未请求停止时受理新请求，记录它的来源和正文。协作服务根据原 Run 确定作者、Thread 和发布决定。已受理的请求即使晚于模型终态送达，仍按原身份处理。重试同一次操作会取得同一发布决定，用原操作身份更换正文会产生冲突。[Runtime 受理发帖](../../../services/amadeusd/internal/runtime/agent_post.go) · [协作服务判定发布](../../../services/amadeusd/internal/app/project/agent_post.go)
+Agent 可以在执行期间读取 Thread。Runtime 用活动凭证确定原派发并核对活动仍在执行。协作服务从 Run 判断可读取的项目，返回指定 Thread 的讨论快照。 [Runtime 受理读取](../../../services/amadeusd/internal/runtime/thread_tool.go) · [协作服务读取授权](../../../services/amadeusd/internal/app/project/thread_tool.go)
+
+Worker 可以在执行期间请求发表 Post。Runtime 在原活动尚在执行、已有实例且尚未请求停止时受理新请求，记录它的来源和正文。协作服务根据原 Run 确定作者、Thread 和发布决定。已受理的请求即使晚于模型终态送达，仍按原身份处理。重试同一次操作会取得同一发布决定，用原操作身份更换正文会产生冲突。 [Runtime 受理发帖](../../../services/amadeusd/internal/runtime/agent_post.go) · [协作服务判定发布](../../../services/amadeusd/internal/app/project/agent_post.go)
 
 ## 重放与恢复
 

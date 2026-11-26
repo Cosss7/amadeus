@@ -57,6 +57,9 @@ type Dispatch struct {
 
 func (m Dispatch) Validate() error {
 	if m.Workspace != nil {
+		if m.Config.Role == "router" {
+			return fmt.Errorf("Router execution cannot use a Thread workspace")
+		}
 		if err := required("workspace.id", m.Workspace.ID); err != nil {
 			return err
 		}

@@ -5,7 +5,16 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { registeredMention, work, type Detail, type Post } from './execution-fixture.ts';
 import { gitExecutable, initializeRepository } from './git.ts';
-import { fixture, freePort, json, sendNodeControl, stop, waitFor, waitForApp } from './helpers.ts';
+import {
+  configureRouterAgent,
+  fixture,
+  freePort,
+  json,
+  sendNodeControl,
+  stop,
+  waitFor,
+  waitForApp,
+} from './helpers.ts';
 
 const firstPrompt = '在工作区保存这次进度。';
 const nextPrompt = '读取已有进度后继续。';
@@ -100,13 +109,14 @@ test('重启单机应用后，回答待处理问题可用本机历史和原工�
   };
 
   const initial = await start();
-  const project = await json<{ id: string }>(base, '/api/projects', {
-    name: '本地项目',
-    path: repository,
-  });
   const agent = await json<{ id: string }>(base, '/api/agents', {
     name: 'worker',
     engineId: 'dsh',
+  });
+  await configureRouterAgent(base, agent);
+  const project = await json<{ id: string }>(base, '/api/projects', {
+    name: '本地项目',
+    path: repository,
   });
   const created = await json<Detail>(base, '/api/threads', {
     clientId: randomUUID(),

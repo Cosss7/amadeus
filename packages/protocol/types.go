@@ -93,7 +93,7 @@ func (c Capabilities) Narrows(parent Capabilities) bool {
 type Execution struct {
 	ProjectID  string `json:"projectId"`
 	RunID      string `json:"runId"`
-	AgentID    string `json:"agentId"` // ID of the ThreadAgent performing this execution.
+	AgentID    string `json:"agentId"` // Identity of the agent performing this execution.
 	NodeID     string `json:"nodeId"`
 	SessionID  string `json:"sessionId"`
 	ActivityID string `json:"activityId"`
@@ -117,6 +117,7 @@ func (h SessionHandle) Validate() error {
 
 type SessionConfig struct {
 	EngineID     string                     `json:"engineId"`
+	Role         string                     `json:"role,omitempty"`
 	Cwd          string                     `json:"cwd"`
 	Model        string                     `json:"model,omitempty"`
 	SystemPrompt string                     `json:"systemPrompt,omitempty"`
@@ -126,6 +127,9 @@ type SessionConfig struct {
 func (c SessionConfig) Validate() error {
 	if err := required("engineId", c.EngineID, "cwd", c.Cwd); err != nil {
 		return err
+	}
+	if c.Role != "" && c.Role != "router" {
+		return fmt.Errorf("invalid execution role %q", c.Role)
 	}
 	for key, value := range c.Options {
 		if strings.TrimSpace(key) == "" || !json.Valid(value) {

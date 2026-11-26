@@ -24,6 +24,8 @@ create table if not exists project_directory (
 create table if not exists registered_agent (
  id text primary key, owner_id text not null, node_id text not null references node_identity(id), name text not null, body text not null,
  unique(owner_id,name));
+create table if not exists router_agent (
+ owner_id text primary key references local_identity(id), registered_agent_id text not null references registered_agent(id));
 create table if not exists node_identity (
  id text primary key,name text not null,owner_id text not null references local_identity(id));
 create index if not exists node_owner on node_identity(owner_id);
@@ -41,8 +43,11 @@ create table if not exists pending_question (
  user_id text not null references local_identity(id));
 create index if not exists pending_question_thread on pending_question(thread_id,user_id);
 create table if not exists session (
- id text primary key,thread_id text not null references thread(id),
- registered_agent_id text not null references registered_agent(id),body text not null);
+ id text primary key,thread_id text references thread(id),project_id text references project(id),
+ registered_agent_id text not null references registered_agent(id),body text not null,
+ check ((thread_id is null) != (project_id is null)));
+create table if not exists router_project_session (
+ project_id text primary key references project(id), session_id text not null unique references session(id));
 create table if not exists thread_agent (
  id text primary key,thread_id text not null references thread(id),
  registered_agent_id text not null references registered_agent(id),
@@ -50,7 +55,7 @@ create table if not exists thread_agent (
  unique(thread_id,name));
 create table if not exists work (
  id text primary key,thread_id text not null references thread(id),
- post_id text not null unique references post(id),thread_agent_id text not null references thread_agent(id),
+ post_id text not null unique references post(id),thread_agent_id text references thread_agent(id),
  session_id text not null references session(id),node_id text not null references node_identity(id),
  sequence integer not null,state text not null,stop_id text not null default '',body text not null,
  unique(thread_id,sequence));
@@ -67,6 +72,7 @@ create table if not exists execution_run (
  node_id text not null,command_id text not null unique,session_id text not null references session(id),
  node_held integer not null,thread_held integer not null,body text not null);
 create unique index if not exists execution_thread_owner on execution_run(thread_id) where thread_held=1;
+create unique index if not exists execution_session_owner on execution_run(session_id) where thread_held=1;
 create table if not exists execution_fact (
  fact_key text primary key,node_id text not null,body_digest blob not null);
 create table if not exists execution_message (
@@ -96,12 +102,16 @@ func InitSchema(tx *sql.Tx) error {
 	if _, err := tx.Exec(schema); err != nil {
 		return err
 	}
-	var hasDigest bool
-	if err := tx.QueryRow("select exists(select 1 from pragma_table_info('execution_fact') where name='body_digest')").Scan(&hasDigest); err != nil {
+	var hasDigest, hasProjectSession bool
+	if err := tx.QueryRow(`select exists(select 1 from pragma_table_info('execution_fact') where name='body_digest'),
+ exists(select 1 from pragma_table_info('session') where name='project_id')`).Scan(&hasDigest, &hasProjectSession); err != nil {
 		return err
 	}
 	if !hasDigest {
 		return errors.New("execution facts use an earlier development schema; use a new database path")
+	}
+	if !hasProjectSession {
+		return errors.New("sessions use an earlier development schema; use a new database path")
 	}
 	_, err := tx.Exec(viewChangeSchema)
 	return err

@@ -1,0 +1,169 @@
+package dsh
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	p "github.com/Cosss7/amadeus/packages/protocol"
+	"github.com/Cosss7/amadeus/services/amadeusd/internal/engine"
+)
+
+func TestRouterRequiresThreadToolEndpoint(t *testing.T) {
+	dir := t.TempDir()
+	driver := &Driver{Options: Options{Command: []string{os.Args[0]}, Home: dir}}
+	_, err := driver.Create(context.Background(), engine.OpenOptions{SessionID: "router", Config: p.SessionConfig{EngineID: "dsh", Cwd: dir, Role: "router"}})
+	if err == nil || !strings.Contains(err.Error(), "activity-scoped Thread tool endpoint") {
+		t.Fatalf("expected the router launch to reject missing tool credentials, got %v", err)
+	}
+}
+
+// A real installed dsh runtime can exercise this composition against an offline
+// model endpoint. The optional binary is the JavaScript entry point of dsh.
+func TestRouterDSHOffline(t *testing.T) {
+	bin := os.Getenv("AMADEUS_DSH_OFFLINE_BIN")
+	if bin == "" {
+		t.Skip("set AMADEUS_DSH_OFFLINE_BIN to validate the installed dsh runtime offline")
+	}
+	const model = "deepseek-v5"
+	var mu sync.Mutex
+	var requests []map[string]json.RawMessage
+	var credentials []string
+	var actions []map[string]string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		switch {
+		case r.URL.Path == "/thread-tool":
+			var action map[string]string
+			if err := json.NewDecoder(r.Body).Decode(&action); err != nil {
+				http.Error(w, err.Error(), http.StatusBadRequest)
+				return
+			}
+			actions = append(actions, action)
+			credentials = append(credentials, r.Header.Get("Authorization"))
+			json.NewEncoder(w).Encode(map[string]string{"body": "offline discussion"})
+		case strings.HasSuffix(r.URL.Path, "/messages"):
+			var input map[string]json.RawMessage
+			if err := json.NewDecoder(r.Body).Decode(&input); err != nil {
+				http.Error(w, err.Error(), http.StatusBadRequest)
+				return
+			}
+			requests = append(requests, input)
+			w.Header().Set("Content-Type", "text/event-stream")
+			writeEvent := func(kind, body string) {
+				fmt.Fprintf(w, "event: %s\ndata: {\"type\":%q,%s}\n\n", kind, kind, body)
+			}
+			writeEvent("message_start", `"message":{"id":"msg_offline","model":"`+model+`","usage":{"input_tokens":2,"output_tokens":0}}`)
+			stop := "end_turn"
+			if len(requests)%2 == 1 {
+				stop = "tool_use"
+				writeEvent("content_block_start", fmt.Sprintf(`"index":0,"content_block":{"type":"tool_use","id":"call_%d","name":"read_thread","input":{}}`, len(requests)))
+				writeEvent("content_block_delta", `"index":0,"delta":{"type":"input_json_delta","partial_json":"{\"threadId\":\"thread-1\"}"}`)
+			} else {
+				writeEvent("content_block_start", `"index":0,"content_block":{"type":"text","text":""}`)
+				writeEvent("content_block_delta", `"index":0,"delta":{"type":"text_delta","text":"offline final reply"}`)
+			}
+			writeEvent("content_block_stop", `"index":0`)
+			writeEvent("message_delta", fmt.Sprintf(`"delta":{"stop_reason":%q},"usage":{"output_tokens":2}`, stop))
+			fmt.Fprint(w, "event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n")
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	t.Setenv("DEEPSEEK_BASE_URL", server.URL+"/anthropic")
+	t.Setenv("DEEPSEEK_API_KEY", "")
+	if err := os.Unsetenv("DEEPSEEK_API_KEY"); err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	cwd := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, ".env"), []byte("DEEPSEEK_API_KEY=offline-model-fixture\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	driver := &Driver{Options: Options{Command: []string{"node", bin}, Home: dir, Provider: "deepseek-official", Profile: "ignored-worker-profile"}}
+	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+	defer cancel()
+	var handle *p.SessionHandle
+	for _, turn := range []string{"first", "second"} {
+		invocation := filepath.Join(dir, turn+".json")
+		if err := os.WriteFile(invocation, []byte(fmt.Sprintf(`{"credential":%q}`, turn)), 0600); err != nil {
+			t.Fatal(err)
+		}
+		options := engine.OpenOptions{
+			SessionID:       "router-session",
+			Config:          p.SessionConfig{EngineID: "dsh", Cwd: cwd, Role: "router", Model: model},
+			ToolEnvironment: map[string]string{"AMADEUS_THREAD_TOOL_ENDPOINT": server.URL + "/thread-tool", "AMADEUS_INVOCATION_FILE": invocation},
+		}
+		var session engine.Session
+		var err error
+		if handle == nil {
+			session, err = driver.Create(ctx, options)
+		} else {
+			session, err = driver.Resume(ctx, *handle, options)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() {
+			cleanup, release := context.WithTimeout(context.Background(), 3*time.Second)
+			defer release()
+			session.Close(cleanup)
+		})
+		input := p.Input{CommandID: turn, Execution: p.Execution{ProjectID: "project", RunID: turn, AgentID: "christina", NodeID: "local", SessionID: options.SessionID, ActivityID: turn}, InstanceID: session.Info().InstanceID, Text: "offline trigger " + turn}
+		receipt, err := session.Submit(ctx, input)
+		if err != nil || receipt.Admission != p.Accepted {
+			t.Fatal(receipt, err)
+		}
+		var terminal *p.Result
+		for terminal == nil {
+			select {
+			case update, ok := <-session.Updates():
+				if !ok {
+					t.Fatal("dsh closed before returning a result")
+				}
+				terminal = update.Result
+			case <-ctx.Done():
+				t.Fatal(ctx.Err())
+			}
+		}
+		if terminal.State != p.Completed || terminal.Output != "offline final reply" || terminal.Handle == nil {
+			t.Fatalf("unexpected terminal result: %+v", terminal)
+		}
+		handle = terminal.Handle
+		if _, err := session.Close(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(requests) != 4 || !slices.Equal(credentials, []string{"Bearer first", "Bearer second"}) {
+		t.Fatalf("want four model requests and both activities to call the tool, got %d model requests and %d tool calls", len(requests), len(credentials))
+	}
+	for _, action := range actions {
+		if len(action) != 2 || action["action"] != "read_thread" || action["threadId"] != "thread-1" {
+			t.Fatalf("unexpected Thread tool call: %v", action)
+		}
+	}
+	for _, input := range requests {
+		var tools []struct {
+			Name string `json:"name"`
+		}
+		if err := json.Unmarshal(input["tools"], &tools); err != nil || len(tools) != 1 || tools[0].Name != "read_thread" {
+			t.Fatalf("unexpected model tools: %s", input["tools"])
+		}
+	}
+	if !strings.Contains(string(requests[2]["messages"]), "offline trigger first") || !strings.Contains(string(requests[3]["messages"]), "offline discussion") {
+		t.Fatal("resumed model inputs did not retain the first turn and receive the Thread tool response")
+	}
+}

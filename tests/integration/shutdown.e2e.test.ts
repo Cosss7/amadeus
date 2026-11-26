@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
 import { instanceFile } from '../../apps/cli/src/instance-control.ts';
 import { offlineEnvironment } from '../../scripts/offline-environment.ts';
-import { freePort, json } from './helpers.ts';
+import { configureRouterAgent, freePort, json } from './helpers.ts';
 
 const ROOT = fileURLToPath(new URL('../..', import.meta.url));
 const CLI = path.join(ROOT, 'apps/cli/src/main.ts');
@@ -232,14 +232,15 @@ test(
     const b = env.launch(await freePort(), 'second');
     await Promise.all([ready(a), ready(b)]);
     const { defaultNodeId: nodeId } = await request(a.base, '/api/state');
-    const project = await request(a.base, '/api/projects', {
-      name: 'shutdown preserves this project',
-      path: ROOT,
-    });
     const agent = await request(a.base, '/api/agents', {
       name: 'dsh',
       engineId: 'dsh',
       model: 'preserved-model',
+    });
+    await configureRouterAgent(a.base, agent);
+    const project = await request(a.base, '/api/projects', {
+      name: 'shutdown preserves this project',
+      path: ROOT,
     });
 
     const configuration = readFileSync(a.config);

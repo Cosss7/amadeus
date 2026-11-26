@@ -65,12 +65,13 @@ func TestThreadAPITransactionsAndReadOnlyAuthors(t *testing.T) {
 }
 
 func TestMentionAPIKeepsThreadAgentBindingsAndCannotForgeAgentAuthors(t *testing.T) {
-	store, server, user := testAPI(t)
+	store, server, user := testAPIUnconfigured(t)
 	ctx := project.WithUser(context.Background(), user)
 	registered, err := store.CreateAgent(ctx, project.AgentInput{Name: "dsh", EngineID: "dsh", NodeID: LocalNodeID})
 	if err != nil {
 		t.Fatal(err)
 	}
+	call(t, server, "PUT", "/api/router-agent", `{"registeredAgentId":"`+registered.ID+`"}`, 200, nil)
 	p, err := store.CreateProject(ctx, project.ProjectInput{Name: "A", NodeID: LocalNodeID, Path: "/repo"})
 	if err != nil {
 		t.Fatal(err)

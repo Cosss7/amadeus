@@ -5,7 +5,17 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { offlineEnvironment } from '../../scripts/offline-environment.ts';
 import { initializeRepository } from './git.ts';
-import { fixture, freePort, json, response, waitFor, waitForApp, ROOT, type RunningProcess } from './helpers.ts';
+import {
+  configureRouterAgent,
+  fixture,
+  freePort,
+  json,
+  response,
+  waitFor,
+  waitForApp,
+  ROOT,
+  type RunningProcess,
+} from './helpers.ts';
 
 interface ProjectDirectory {
   path: string;
@@ -95,7 +105,7 @@ execution:
     assert.match(dsh.reason, /dsh command is not configured/);
     assert.deepEqual(await json(base, '/api/agents'), []);
     assert.equal(readFileSync(configPath, 'utf8'), originalConfig);
-    await json(base, '/api/agents', {
+    const primary = await json<{ id: string }>(base, '/api/agents', {
       name: 'dsh',
       engineId: 'dsh',
       model: 'first-model',
@@ -108,6 +118,7 @@ execution:
       options: { reasoningEffort: 'high' },
     });
     const registered = await json(base, '/api/agents');
+    await configureRouterAgent(base, primary);
     const stateOf = (project: { id: string }) => json<ProjectDirectory>(base, `/api/projects/${project.id}/directory`);
     const settled = (project: { id: string }, expected: string) =>
       waitFor(async () => {
@@ -313,6 +324,7 @@ execution:
   });
   assert.equal(unsupported.status, 400);
   assert.match(await unsupported.text(), /所选模型不支持此推理强度/);
+  await configureRouterAgent(base);
   const project = await json<{ id: string }>(base, '/api/projects', {
     name: 'dsh fixture',
     path: repository,

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import type { AgentView, EngineView, WorkspaceAPI } from './api.ts';
+import type { AgentView, EngineView, RouterAgentView, WorkspaceAPI } from './api.ts';
 import { ProjectForm, Projects } from './Projects.tsx';
 import { ThreadPages } from './Threads.tsx';
 import { currentRoute, type Route } from './thread-route.ts';
@@ -274,6 +274,84 @@ function Agents({ agents, engines }: { agents: AgentView[]; engines: EngineView[
   );
 }
 
+function RouterAgentForm({
+  api,
+  routerAgent,
+  agents,
+  refresh,
+}: {
+  api: WorkspaceAPI;
+  routerAgent: RouterAgentView;
+  agents: AgentView[];
+  refresh: () => Promise<boolean>;
+}) {
+  const [selection, setSelection] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+  const submitting = useRef(false);
+  const registeredAgentId = selection ?? routerAgent.registeredAgentId ?? '';
+  const changed = Boolean(registeredAgentId && registeredAgentId !== routerAgent.registeredAgentId);
+
+  const submit = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (submitting.current || !changed) return;
+    submitting.current = true;
+    setSaving(true);
+    setError('');
+    setNotice('');
+    try {
+      const saved = await api.saveRouterAgent(registeredAgentId);
+      if (await refresh()) setSelection(null);
+      setNotice(`已配置 ${saved.name}`);
+    } catch (cause) {
+      setError(errorMessage(cause));
+    } finally {
+      submitting.current = false;
+      setSaving(false);
+    }
+  };
+
+  return (
+    <form className="create-form router-agent-settings" onSubmit={(event) => void submit(event)}>
+      <h2>{routerAgent.name}</h2>
+      <fieldset disabled={saving || !agents.length}>
+        <label htmlFor="router-agent-registration">执行 Agent</label>
+        <select
+          id="router-agent-registration"
+          value={registeredAgentId}
+          required
+          onChange={(event) => {
+            setSelection(event.target.value);
+            setError('');
+            setNotice('');
+          }}
+        >
+          <option value="">{agents.length ? '选择已注册的 Agent' : '请先注册 Agent'}</option>
+          {agents.map((agent) => (
+            <option key={agent.id} value={agent.id}>
+              {agent.name}
+            </option>
+          ))}
+        </select>
+        <button className="primary" type="submit" disabled={!changed}>
+          {saving ? '保存中…' : '保存'}
+        </button>
+      </fieldset>
+      {error && (
+        <p className="error" role="alert">
+          {error}
+        </p>
+      )}
+      {notice && (
+        <p className="notice" role="status">
+          {notice}
+        </p>
+      )}
+    </form>
+  );
+}
+
 export function App({ api }: { api: WorkspaceAPI }) {
   const [route, setRoute] = useState<Route>(currentRoute);
   const { subscribe, streamError } = useWorkspaceChanges();
@@ -289,6 +367,8 @@ export function App({ api }: { api: WorkspaceAPI }) {
 
   const settingsPage = route.kind === 'projects' || route.kind === 'agents' ? route.kind : null;
   const threadSection = route.kind === 'threads' || route.kind === 'newThread' || route.kind === 'thread';
+  const routerAgent = directory?.routerAgent;
+  const configuredRouter = routerAgent?.registeredAgentId ? routerAgent : undefined;
 
   return (
     <div className="app">
@@ -314,12 +394,18 @@ export function App({ api }: { api: WorkspaceAPI }) {
             {connectionError}
           </p>
         )}
+        {routerAgent && !configuredRouter && (threadSection || settingsPage === 'projects') && (
+          <p className={threadSection ? 'configuration-required thread-container' : 'configuration-required'}>
+            <a href="#agents">配置 {routerAgent.name}</a> 后可操作项目和 Thread。
+          </p>
+        )}
         <ThreadPages
           api={api}
           subscribe={subscribe}
           route={route}
           projects={directory?.projects ?? []}
           agents={directory?.agents ?? []}
+          routerAgent={configuredRouter}
         />
         {settingsPage && (
           <>
@@ -330,17 +416,35 @@ export function App({ api }: { api: WorkspaceAPI }) {
               </p>
             ) : (
               <div className="workspace">
-                <section className="collection" aria-label={settingsPage === 'projects' ? '项目列表' : '已注册 Agent'}>
-                  {settingsPage === 'projects' ? (
-                    <Projects api={api} projects={directory.projects} refresh={refresh} />
-                  ) : (
-                    <Agents agents={directory.agents} engines={directory.engines} />
-                  )}
-                </section>
                 {settingsPage === 'projects' ? (
-                  <ProjectForm api={api} onCreated={directoryChanged} />
+                  <>
+                    <section className="collection" aria-label="项目列表">
+                      <Projects
+                        api={api}
+                        projects={directory.projects}
+                        canEdit={Boolean(configuredRouter)}
+                        refresh={refresh}
+                      />
+                    </section>
+                    {configuredRouter && <ProjectForm api={api} onCreated={directoryChanged} />}
+                  </>
                 ) : (
-                  <AgentForm api={api} engines={directory.engines} onCreated={directoryChanged} />
+                  <>
+                    <div className="collection">
+                      {routerAgent && (
+                        <RouterAgentForm
+                          api={api}
+                          routerAgent={routerAgent}
+                          agents={directory.agents}
+                          refresh={refresh}
+                        />
+                      )}
+                      <section aria-label="已注册 Agent">
+                        <Agents agents={directory.agents} engines={directory.engines} />
+                      </section>
+                    </div>
+                    <AgentForm api={api} engines={directory.engines} onCreated={directoryChanged} />
+                  </>
                 )}
               </div>
             )}

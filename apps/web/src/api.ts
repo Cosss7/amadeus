@@ -17,6 +17,7 @@ export interface StateView {
   projects: ProjectView[];
   engines: EngineView[];
   agents: AgentView[];
+  routerAgent: RouterAgentView;
 }
 
 export interface EngineView {
@@ -37,6 +38,12 @@ export interface AgentView {
   model?: string;
   options?: Record<string, unknown>;
   createdAt: string;
+}
+
+export interface RouterAgentView {
+  id: string;
+  name: string;
+  registeredAgentId?: string;
 }
 
 export interface AgentInput {
@@ -74,7 +81,7 @@ export interface ThreadAgentView {
 }
 
 export interface MentionInput {
-  kind: 'registered_agent' | 'thread_agent';
+  kind: 'registered_agent' | 'thread_agent' | 'router_agent';
   id: string;
 }
 
@@ -86,7 +93,8 @@ export interface WorkView {
   id: string;
   threadId: string;
   postId: string;
-  threadAgentId: string;
+  threadAgentId?: string;
+  routerAgentId?: string;
   threadAgentName: string;
   sessionId: string;
   nodeId?: string;
@@ -214,6 +222,11 @@ export const workspaceAPI = {
   state: (signal?: AbortSignal) => request<StateView>('/api/state', signal ? { signal } : undefined),
   createAgent: (input: AgentInput) =>
     request<AgentView>('/api/agents', { method: 'POST', body: JSON.stringify(input) }),
+  saveRouterAgent: (registeredAgentId: string) =>
+    request<RouterAgentView>('/api/router-agent', {
+      method: 'PUT',
+      body: JSON.stringify({ registeredAgentId }),
+    }),
   createProject: (input: ProjectInput) =>
     request<ProjectView>('/api/projects', { method: 'POST', body: JSON.stringify(input) }),
   saveProjectDirectory: (projectId: string, path: string) =>

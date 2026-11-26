@@ -79,6 +79,21 @@ func (d *Driver) open(ctx context.Context, o engine.OpenOptions, resume *p.Sessi
 	if err != nil {
 		return nil, engine.BeforeOpen(err)
 	}
+	launchHome := home
+	var router routerLaunch
+	if o.Config.Role == "router" {
+		router, err = prepareRouterLaunch(home, o.ToolEnvironment)
+		if err != nil {
+			return nil, engine.BeforeOpen(err)
+		}
+		launchHome, home, profile = router.home, router.historyRoot, routerProfileName
+	}
+	started := false
+	defer func() {
+		if router.home != "" && !started {
+			os.RemoveAll(router.home)
+		}
+	}()
 	args := append([]string(nil), d.Options.Command[1:]...)
 	if profile != "" {
 		args = append(args, "--profile", profile)
@@ -89,7 +104,10 @@ func (d *Driver) open(ctx context.Context, o engine.OpenOptions, resume *p.Sessi
 	for key, value := range o.ToolEnvironment {
 		cmd.Env = append(cmd.Env, key+"="+value)
 	}
-	cmd.Env = append(cmd.Env, "DSH_HOME="+home)
+	cmd.Env = append(cmd.Env, "DSH_HOME="+launchHome)
+	if router.home != "" {
+		cmd.Env = append(cmd.Env, "AMADEUS_ROUTER_HISTORY_ROOT="+router.historyRoot, "AMADEUS_ROUTER_READY_FILE="+router.readyFile)
+	}
 	stdinRead, stdin, err := os.Pipe()
 	if err != nil {
 		return nil, engine.BeforeOpen(err)
@@ -129,6 +147,13 @@ func (d *Driver) open(ctx context.Context, o engine.OpenOptions, resume *p.Sessi
 		}
 		return nil, cause
 	}
+	started = true
+	if router.home != "" {
+		go func() {
+			<-scope.Done()
+			os.RemoveAll(router.home)
+		}()
+	}
 	s := &Session{scope: scope, stdin: stdin, updates: make(chan engine.Update, 256), nativeID: "amadeus-" + rand.Text(), info: engine.SessionInfo{SessionID: o.SessionID, InstanceID: rand.Text(), Capabilities: p.Capabilities{Interrupt: p.InterruptProcess}}, commands: map[string]p.Receipt{}, fingerprints: map[string]string{}}
 	s.cwd = o.Config.Cwd
 	s.home = home
@@ -151,6 +176,11 @@ func (d *Driver) open(ctx context.Context, o engine.OpenOptions, resume *p.Sessi
 	defer cancel()
 	if err := s.rpc.call(callCtx, "initialize", init, nil); err != nil {
 		return cleanup(fmt.Errorf("initialize dsh: %w", err))
+	}
+	if router.readyFile != "" {
+		if marker, err := os.ReadFile(router.readyFile); err != nil || string(marker) != "ready" {
+			return cleanup(fmt.Errorf("dsh did not install Christina's Thread tool"))
+		}
 	}
 	// An invalid argument probes method availability without opening a session or
 	// submitting input. Older SDKs report unknown method; their handles remain

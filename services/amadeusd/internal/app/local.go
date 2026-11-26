@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"strings"
 
+	p "github.com/Cosss7/amadeus/packages/protocol"
 	"github.com/Cosss7/amadeus/services/amadeusd/internal/app/project"
 	"github.com/Cosss7/amadeus/services/amadeusd/internal/engine/dsh"
 )
@@ -29,6 +30,10 @@ func NewLocal(ctx context.Context, db *sql.DB, options LocalOptions) (*API, erro
 }
 
 func (a *API) CloseEventStreams() { a.events.close() }
+
+func (a *API) HandleThreadTool(ctx context.Context, request p.ThreadToolRequest) (any, error) {
+	return a.projects.HandleThreadTool(ctx, request)
+}
 
 func (a *API) Handler(static fs.FS) http.Handler {
 	handler := http.NewCrossOriginProtection().Handler(a.handler(static))

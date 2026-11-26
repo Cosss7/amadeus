@@ -15,6 +15,13 @@ import (
 
 func testAPI(t *testing.T) (*project.Service, *httptest.Server, project.User) {
 	t.Helper()
+	store, server, user := testAPIUnconfigured(t)
+	configureTestRouter(t, server)
+	return store, server, user
+}
+
+func testAPIUnconfigured(t *testing.T) (*project.Service, *httptest.Server, project.User) {
+	t.Helper()
 	database, err := localdb.Open(":memory:", project.InitSchema)
 	if err != nil {
 		t.Fatal(err)
@@ -27,6 +34,15 @@ func testAPI(t *testing.T) (*project.Service, *httptest.Server, project.User) {
 	server := httptest.NewServer(api.Handler(fstest.MapFS{"index.html": {Data: []byte("test")}}))
 	t.Cleanup(server.Close)
 	return api.projects, server, api.local
+}
+
+func configureTestRouter(t *testing.T, server *httptest.Server) project.RouterAgent {
+	t.Helper()
+	var agent project.RegisteredAgent
+	call(t, server, "POST", "/api/agents", `{"name":"router-executor","engineId":"fake"}`, 201, &agent)
+	var router project.RouterAgent
+	call(t, server, "PUT", "/api/router-agent", `{"registeredAgentId":"`+agent.ID+`"}`, 200, &router)
+	return router
 }
 
 func call(t *testing.T, server *httptest.Server, method, path, body string, status int, target any) {
@@ -56,7 +72,7 @@ func call(t *testing.T, server *httptest.Server, method, path, body string, stat
 }
 
 func TestRegistryAPIRejectsInvalidWritesWithoutChangingRecords(t *testing.T) {
-	_, server, _ := testAPI(t)
+	_, server, _ := testAPIUnconfigured(t)
 	var agent project.RegisteredAgent
 	call(t, server, "POST", "/api/agents", `{"name":"dsh","engineId":"dsh","model":"model-a"}`, 201, &agent)
 	for _, body := range []string{

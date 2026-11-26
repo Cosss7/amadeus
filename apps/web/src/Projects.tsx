@@ -174,14 +174,16 @@ function DirectorySummary({ directory }: { directory: ProjectDirectoryView | und
 export function Projects({
   api,
   projects,
+  canEdit,
   refresh,
 }: {
   api: WorkspaceAPI;
   projects: ProjectView[];
+  canEdit: boolean;
   refresh: () => Promise<boolean>;
 }) {
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const selected = projects.find((project) => project.id === selectedId);
+  const selected = canEdit ? projects.find((project) => project.id === selectedId) : undefined;
   if (!projects.length) return <p className="empty">还没有项目</p>;
   return (
     <>
@@ -201,16 +203,18 @@ export function Projects({
                   <td className="name-cell">{project.name}</td>
                   <td>
                     <DirectorySummary directory={project.directory} />
-                    <button
-                      type="button"
-                      className="project-locations-toggle"
-                      aria-label={`${project.name}的工作目录`}
-                      aria-expanded={open}
-                      aria-controls={open ? 'project-locations' : undefined}
-                      onClick={() => setSelectedId(open ? null : project.id)}
-                    >
-                      编辑
-                    </button>
+                    {canEdit && (
+                      <button
+                        type="button"
+                        className="project-locations-toggle"
+                        aria-label={`${project.name}的工作目录`}
+                        aria-expanded={open}
+                        aria-controls={open ? 'project-locations' : undefined}
+                        onClick={() => setSelectedId(open ? null : project.id)}
+                      >
+                        编辑
+                      </button>
+                    )}
                   </td>
                 </tr>
               );

@@ -79,13 +79,14 @@ type postScope struct {
 }
 
 type postGateway struct {
-	server    *http.Server
-	endpoint  string
-	directory string
-	command   string
-	scopes    map[string]postScope // protected by Runtime.mu
-	closeOnce sync.Once
-	closeErr  error
+	server             *http.Server
+	endpoint           string
+	threadToolEndpoint string
+	directory          string
+	command            string
+	scopes             map[string]postScope // protected by Runtime.mu
+	closeOnce          sync.Once
+	closeErr           error
 }
 
 func (r *Runtime) startPostGateway() error {
@@ -110,8 +111,15 @@ func (r *Runtime) startPostGateway() error {
 		os.Remove(directory)
 		return err
 	}
-	gateway := &postGateway{endpoint: "http://" + listener.Addr().String() + "/post", directory: directory, command: command, scopes: map[string]postScope{}}
-	gateway.server = &http.Server{Handler: http.HandlerFunc(r.serveAgentPost), ReadHeaderTimeout: 3 * time.Second, IdleTimeout: 5 * time.Second}
+	base := "http://" + listener.Addr().String()
+	gateway := &postGateway{
+		endpoint: base + "/post", threadToolEndpoint: base + "/thread-tool",
+		directory: directory, command: command, scopes: map[string]postScope{},
+	}
+	handler := http.NewServeMux()
+	handler.HandleFunc("/thread-tool", r.serveThreadTool)
+	handler.HandleFunc("/", r.serveAgentPost)
+	gateway.server = &http.Server{Handler: handler, ReadHeaderTimeout: 3 * time.Second, IdleTimeout: 5 * time.Second}
 	r.postGateway = gateway
 	go gateway.server.Serve(listener)
 	return nil
@@ -142,7 +150,23 @@ func (r *Runtime) postEnvironment(dispatch p.Dispatch) (map[string]string, error
 		return nil, err
 	}
 	gateway.scopes[credential] = postScope{CommandID: dispatch.CommandID, Execution: dispatch.Execution, File: file}
-	return map[string]string{"AMADEUS_POST_COMMAND": gateway.command, "AMADEUS_INVOCATION_FILE": file}, nil
+	return map[string]string{
+		"AMADEUS_POST_COMMAND":         gateway.command,
+		"AMADEUS_INVOCATION_FILE":      file,
+		"AMADEUS_THREAD_TOOL_ENDPOINT": gateway.threadToolEndpoint,
+	}, nil
+}
+
+// activeToolInstance checks whether the scope can admit a new operation. Runtime.mu must be held.
+func (r *Runtime) activeToolInstance(scope postScope) (string, error) {
+	record, found, err := r.journal.get(scope.CommandID)
+	if err != nil {
+		return "", err
+	}
+	if !found || r.closed || !r.active[scope.CommandID] || record.Execution != scope.Execution || record.Result != nil || record.ObservedResult != nil || r.terminals[scope.CommandID] != nil || record.CancelRequested || record.Stage != "submitting" {
+		return "", nil
+	}
+	return record.Receipt.InstanceID, nil
 }
 
 func localPostError(w http.ResponseWriter, status int, code, message string) {
@@ -186,15 +210,15 @@ func (r *Runtime) serveAgentPost(w http.ResponseWriter, request *http.Request) {
 		return
 	}
 	if err == nil && !prior {
-		record, found, readErr := r.journal.get(scope.CommandID)
-		err = readErr
-		if err == nil && (!found || r.closed || !r.active[scope.CommandID] || record.Execution != scope.Execution || record.Result != nil || record.ObservedResult != nil || r.terminals[scope.CommandID] != nil || record.CancelRequested || record.Stage != "submitting" || record.Receipt.InstanceID == "") {
+		instanceID, instanceErr := r.activeToolInstance(scope)
+		err = instanceErr
+		if err == nil && instanceID == "" {
 			r.mu.Unlock()
 			localPostError(w, 409, "activity_inactive", "this activity no longer accepts new posts")
 			return
 		}
 		if err == nil {
-			operation.Request = p.AgentPostRequest{RequestID: id, CommandID: scope.CommandID, Execution: scope.Execution, InstanceID: record.Receipt.InstanceID, Body: input.Body}
+			operation.Request = p.AgentPostRequest{RequestID: id, CommandID: scope.CommandID, Execution: scope.Execution, InstanceID: instanceID, Body: input.Body}
 			err = r.journal.putAgentPost(operation)
 		}
 	}

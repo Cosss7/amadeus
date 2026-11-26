@@ -5,6 +5,44 @@ import path from 'node:path';
 import { git, initializeRepository } from '../../tests/integration/git.ts';
 import { mentionButton, removeMention, selectMention } from './mentions.mjs';
 
+export async function routerMentionRegression(browser) {
+  const { project, routerAgent, request, evaluate, fill, select, submit, route, heading, wait, record } = browser;
+  const title = '浏览器回归：Christina';
+  await route('#threads/new');
+  await wait(() => evaluate(`Boolean(document.querySelector('#thread-title'))`), 'new Thread form');
+  await fill('#thread-title', title);
+  await select('#thread-project', project.id);
+  await fill('#thread-body', '请帮我协调这一项工作。');
+  await selectMention(browser, wait, 'router_agent', routerAgent.id);
+  assert.equal(await evaluate(`document.querySelector('.selected-mention span').textContent.trim()`), '@Christina');
+  await submit();
+  await wait(async () => (await heading()) === title, 'Thread created with a Christina mention');
+  const thread = (await request('/api/threads')).find((entry) => entry.title === title);
+  const threadPath = '/api/threads/' + thread.id;
+  const read = () => request(threadPath);
+  const first = await wait(async () => {
+    const detail = await read();
+    return detail.posts[0].work?.state === 'completed' ? detail : undefined;
+  }, 'Christina replies to the first Post');
+  assert.equal(first.posts[0].mention.kind, 'router_agent');
+  assert.equal(first.posts[0].mention.id, routerAgent.id);
+  assert.equal(first.posts[0].work.routerAgentId, routerAgent.id);
+  assert.deepEqual(first.threadAgents, []);
+
+  await fill('#post-body', '请补充下一步安排。');
+  await selectMention(browser, wait, 'router_agent', routerAgent.id);
+  await submit('.post-composer');
+  const reply = await wait(async () => {
+    const detail = await read();
+    return detail.posts[2]?.work?.state === 'completed' ? detail : undefined;
+  }, 'Christina replies to the follow-up Post');
+  assert.equal(reply.posts[2].work.sessionId, first.posts[0].work.sessionId);
+  assert.equal(reply.posts[3].author.id, routerAgent.id);
+  assert.equal(reply.posts[3].author.name, 'Christina');
+  assert.deepEqual(reply.threadAgents, []);
+  record('mention-christina-on-first-post-and-reply', { threadId: thread.id });
+}
+
 export async function collaborationRegression(browser) {
   const {
     base,

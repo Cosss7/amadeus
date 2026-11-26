@@ -106,6 +106,18 @@ export async function json<T>(base: string, endpoint: string, body?: unknown, me
   return result.json() as Promise<T>;
 }
 
+export async function configureRouterAgent(base: string, registration?: { id: string }): Promise<void> {
+  if (registration === undefined) {
+    const state = await json<{ routerAgent: { registeredAgentId?: string } }>(base, '/api/state');
+    if (state.routerAgent.registeredAgentId) return;
+    registration = await json<{ id: string }>(base, '/api/agents', {
+      name: 'fixture-router',
+      engineId: 'fake',
+    });
+  }
+  await json(base, '/api/router-agent', { registeredAgentId: registration.id }, 'PUT');
+}
+
 export function fixture(t: TestContext, label: string) {
   const parent = path.resolve(ROOT, '.build');
   mkdirSync(parent, { recursive: true });

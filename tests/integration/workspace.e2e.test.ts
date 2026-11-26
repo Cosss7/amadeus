@@ -6,7 +6,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { test, type TestContext } from 'node:test';
 import { registeredMention } from './execution-fixture.ts';
 import { git, initializeRepository } from './git.ts';
-import { fixture, freePort, json, stop, waitFor, type RunningProcess } from './helpers.ts';
+import { configureRouterAgent, fixture, freePort, json, stop, waitFor, type RunningProcess } from './helpers.ts';
 
 interface Workspace {
   id: string;
@@ -44,11 +44,12 @@ async function environment(t: TestContext, name: string, initialize = true) {
   const database = path.join(env.directory, 'projects.db');
   const startApp = () => env.startApp(port, database, { maxConcurrent: 2 });
   const app = await startApp();
+  const dsh = await json<{ id: string }>(app.base, '/api/agents', { name: 'dsh', engineId: 'dsh' });
+  await configureRouterAgent(app.base, dsh);
   const project = await json<{ id: string }>(app.base, '/api/projects', {
     name: '隔离工作区项目',
     path: repository,
   });
-  const dsh = await json<{ id: string }>(app.base, '/api/agents', { name: 'dsh', engineId: 'dsh' });
   return {
     ...env,
     repository,
