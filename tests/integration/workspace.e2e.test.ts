@@ -45,7 +45,7 @@ async function environment(t: TestContext, name: string, initialize = true) {
   const startApp = () => env.startApp(port, database, { maxConcurrent: 2 });
   const app = await startApp();
   const dsh = await json<{ id: string }>(app.base, '/api/agents', { name: 'dsh', engineId: 'dsh' });
-  await configureRouterAgent(app.base, dsh);
+  await configureRouterAgent(app.base, { engineId: 'dsh' });
   const project = await json<{ id: string }>(app.base, '/api/projects', {
     name: '隔离工作区项目',
     path: repository,

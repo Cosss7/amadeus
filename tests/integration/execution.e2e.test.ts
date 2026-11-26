@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import { executionFixture, snapshot, work } from './execution-fixture.ts';
 
 test('Christina 先准备首轮交办，Worker 凭触发帖开始并在原生会话接续', async (t) => {
-  const env = await executionFixture(t, 'execution-background');
+  const env = await executionFixture(t, 'execution-background', { routerModel: 'context-model' });
   const runner = await env.agent('runner', 'test/slow');
   const helper = await env.agent('helper', 'independent-config');
   const first = await env.createThread('背景冻结与排队', '@runner 分析登录问题。', env.invite('runner'));
@@ -35,11 +35,14 @@ test('Christina 先准备首轮交办，Worker 凭触发帖开始并在原生会
   const [preparation, worker] = env.allRuns();
   assert.ok(preparation && worker);
   assert.equal(preparation.dispatch.config.role, 'router');
+  assert.equal(preparation.dispatch.config.model, 'context-model');
+  assert.equal(preparation.registeredAgentId, undefined);
   assert.equal((JSON.parse(preparation.dispatch.input) as { task: string }).task, 'prepare_worker_context');
   assert.equal(preparation.state, 'completed');
   assert.equal(preparation.threadHeld, false);
   assert.equal(preparation.finalPostId, undefined);
   assert.equal(worker.id, started.id);
+  assert.equal(worker.dispatch.config.model, 'test/slow');
   assert.equal(started.backgroundFrom, 1);
   assert.equal(started.backgroundThrough, 0);
   const afterStart = await env.post(first.thread.id, '开始以后才补充：下一轮再读取这条内容。');

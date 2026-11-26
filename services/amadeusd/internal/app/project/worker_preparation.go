@@ -23,12 +23,12 @@ func insertPostWork(ctx context.Context, tx *sql.Tx, post *Post) error {
 		if err != nil {
 			return err
 		}
-		if router.RegisteredAgentID != "" {
+		if router.Config != nil {
 			thread, err := ownedThread(ctx, tx, work.ThreadID, work.InitiatorID)
 			if err != nil {
 				return err
 			}
-			session, err := routerSession(ctx, tx, thread.ProjectID, router.RegisteredAgentID)
+			session, err := routerSession(ctx, tx, thread.ProjectID, router)
 			if err != nil {
 				return err
 			}
@@ -148,10 +148,9 @@ func expireWorkerPreparations(ctx context.Context, tx *sql.Tx, registration p.Re
 	preparations, err := many[Work](ctx, tx, `select preparation.body from worker_initial_context initial
  join work preparation on preparation.id=initial.preparation_work_id
  join session on session.id=preparation.session_id
- join registered_agent agent on agent.id=session.registered_agent_id
  where preparation.node_id=? and preparation.stop_id='' and (
    initial.deadline<=? and preparation.state in ('queued','dispatching','running','unknown','awaiting_post')
-   or preparation.state='queued' and json_extract(agent.body,'$.engineId') not in
+   or preparation.state='queued' and json_extract(session.body,'$.routerConfig.engineId') not in
      (select value from json_each(?)))`, registration.NodeID, now, string(engineIDs))
 	if err != nil {
 		return err

@@ -84,13 +84,11 @@ func (a *API) handler(static fs.FS) http.Handler {
 		a.reply(w, v, err, 201)
 	})
 	jsonUserRoute("PUT /api/router-agent", func(w http.ResponseWriter, r *http.Request) {
-		var input struct {
-			RegisteredAgentID string `json:"registeredAgentId"`
-		}
-		if !decodeBody(w, r, &input, "registeredAgentId") {
+		var input project.RouterExecutionConfig
+		if !decodeBody(w, r, &input, "engineId") {
 			return
 		}
-		router, err := projects.SetRouterAgent(r.Context(), input.RegisteredAgentID)
+		router, err := projects.SetRouterAgent(r.Context(), input, LocalNodeID)
 		a.reply(w, router, err, 200)
 	})
 	userRoute("GET /api/projects", func(w http.ResponseWriter, r *http.Request) {
@@ -234,8 +232,9 @@ func (a *API) state(w http.ResponseWriter, r *http.Request) {
 		Agents        []project.RegisteredAgent      `json:"agents"`
 		RouterAgent   project.RouterAgent            `json:"routerAgent"`
 		Engines       []engineView                   `json:"engines"`
+		RouterEngines []engineView                   `json:"routerEngines"`
 		DefaultNodeID string                         `json:"defaultNodeId"`
-	}{snapshot, directory.Projects, directory.Agents, directory.Router, a.engineViews(snapshot.Nodes), defaultNodeID}, nil, 200)
+	}{snapshot, directory.Projects, directory.Agents, directory.Router, a.engineViews(snapshot.Nodes), a.routerEngineViews(snapshot.Nodes), defaultNodeID}, nil, 200)
 }
 
 type Snapshot struct {
@@ -280,39 +279,45 @@ func (a *API) engineViews(nodes []NodeView) []engineView {
 	registrations := a.engines.Registrations()
 	views := make([]engineView, 0, len(registrations))
 	for _, registration := range registrations {
-		id := registration.Definition().ID
-		view := engineView{
-			ID: id, DefaultName: id, Reason: "尚未连接执行节点",
-			RegistrationChoices: registration.RegistrationChoices(),
-		}
-		for _, node := range nodes {
-			if !node.Ready {
-				continue
-			}
-			if view.Reason == "尚未连接执行节点" {
-				view.Reason = "已连接节点未提供该引擎"
-			}
-			for _, engine := range node.Engines {
-				if engine.ID != id {
-					continue
-				}
-				if engine.Available {
-					view.Available = true
-					view.Reason = ""
-					break
-				}
-				view.Reason = engine.Diagnostic
-				if view.Reason == "" {
-					view.Reason = "引擎当前不可用"
-				}
-			}
-			if view.Available {
-				break
-			}
-		}
-		views = append(views, view)
+		views = append(views, engineViewFor(nodes, registration.Definition().ID, registration.RegistrationChoices()))
 	}
 	return views
+}
+
+func (a *API) routerEngineViews(nodes []NodeView) []engineView {
+	registrations := a.engines.RouterRegistrations()
+	views := make([]engineView, 0, len(registrations))
+	for _, registration := range registrations {
+		views = append(views, engineViewFor(nodes, registration.Definition().ID, registration.RouterRegistrationChoices()))
+	}
+	return views
+}
+
+func engineViewFor(nodes []NodeView, id string, choices engine.RegistrationChoices) engineView {
+	view := engineView{ID: id, DefaultName: id, Reason: "尚未连接执行节点", RegistrationChoices: choices}
+	for _, node := range nodes {
+		if !node.Ready {
+			continue
+		}
+		if view.Reason == "尚未连接执行节点" {
+			view.Reason = "已连接节点未提供该引擎"
+		}
+		for _, engine := range node.Engines {
+			if engine.ID != id {
+				continue
+			}
+			if engine.Available {
+				view.Available = true
+				view.Reason = ""
+				return view
+			}
+			view.Reason = engine.Diagnostic
+			if view.Reason == "" {
+				view.Reason = "引擎当前不可用"
+			}
+		}
+	}
+	return view
 }
 
 func (a *API) reply(w http.ResponseWriter, value any, err error, status int) {

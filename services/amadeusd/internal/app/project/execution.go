@@ -116,13 +116,23 @@ func (s *Service) ClaimNextRun(ctx context.Context, registration p.Register) (*R
 			if err != nil {
 				return err
 			}
-			agent, err := one[RegisteredAgent](ctx, tx, "select body from registered_agent where id=?", session.RegisteredAgentID)
-			if err != nil {
-				return err
+			var agent RegisteredAgent
+			var config p.SessionConfig
+			if work.RouterAgentID != "" {
+				if session.RouterConfig == nil {
+					return problem("conflict", "Christina 的项目会话缺少执行配置")
+				}
+				config = p.SessionConfig{EngineID: session.RouterConfig.EngineID, Model: session.RouterConfig.Model, Options: session.RouterConfig.Options}
+			} else {
+				agent, err = one[RegisteredAgent](ctx, tx, "select body from registered_agent where id=?", session.RegisteredAgentID)
+				if err != nil {
+					return err
+				}
+				config = p.SessionConfig{EngineID: agent.EngineID, Model: agent.Model, Options: agent.Options}
 			}
 			available := false
 			for _, engine := range registration.Engines {
-				if engine.ID == agent.EngineID && engine.Available {
+				if engine.ID == config.EngineID && engine.Available {
 					available = true
 				}
 			}
@@ -166,7 +176,7 @@ func (s *Service) ClaimNextRun(ctx context.Context, registration p.Register) (*R
 				return err
 			}
 			run := Run{ID: id("run"), WorkID: work.ID, ThreadID: work.ThreadID, RegisteredAgentID: agent.ID, State: "prepared", NodeHeld: true, ThreadHeld: true, CreatedAt: now(), FeedbackFor: work.PendingFeedbackFor, SessionMayExistBefore: session.MayExist}
-			run.Dispatch = p.Dispatch{CommandID: id("command"), Execution: p.Execution{ProjectID: project.ID, RunID: run.ID, AgentID: work.ThreadAgentID, NodeID: registration.NodeID, SessionID: session.ID, ActivityID: id("activity")}, Config: p.SessionConfig{EngineID: agent.EngineID, Model: agent.Model, Options: agent.Options}, Resume: session.Handle}
+			run.Dispatch = p.Dispatch{CommandID: id("command"), Execution: p.Execution{ProjectID: project.ID, RunID: run.ID, AgentID: work.ThreadAgentID, NodeID: registration.NodeID, SessionID: session.ID, ActivityID: id("activity")}, Config: config, Resume: session.Handle}
 			if work.RouterAgentID != "" {
 				err = prepareRouterRun(&run, work, trigger, publicationError)
 			} else {

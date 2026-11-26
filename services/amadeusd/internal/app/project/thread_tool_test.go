@@ -16,8 +16,7 @@ func TestThreadToolAllowsProjectReadsForEitherRole(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	regAgent := registeredMention(t, s, "helper")
-	router, err := s.SetRouterAgent(ctx, regAgent.ID)
+	router, err := s.SetRouterAgent(ctx, RouterExecutionConfig{EngineID: "fake"}, registration.NodeID)
 	if err != nil {
 		t.Fatal(err)
 	}

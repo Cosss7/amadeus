@@ -14,7 +14,7 @@ func TestInitialWorkerInputUsesOnlyChristinasSelectionAndResumesWithUnseenPosts(
 	ctx := testUserContext()
 	project, registration := executionProject(t, s)
 	registration.MaxConcurrent = 2
-	router, err := s.SetRouterAgent(ctx, registeredMention(t, s, "helper").ID)
+	router, err := s.SetRouterAgent(ctx, RouterExecutionConfig{EngineID: "fake"}, registration.NodeID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -131,7 +131,7 @@ func TestWorkerPreparationFallbackAndCancellation(t *testing.T) {
 			s := testStore(t, ":memory:")
 			ctx := testUserContext()
 			project, registration := executionProject(t, s)
-			if _, err := s.SetRouterAgent(ctx, registeredMention(t, s, "helper").ID); err != nil {
+			if _, err := s.SetRouterAgent(ctx, RouterExecutionConfig{EngineID: "fake"}, registration.NodeID); err != nil {
 				t.Fatal(err)
 			}
 			detail := executionThread(t, s, project, name)

@@ -237,7 +237,7 @@ test(
       engineId: 'dsh',
       model: 'preserved-model',
     });
-    await configureRouterAgent(a.base, agent);
+    await configureRouterAgent(a.base, { engineId: 'dsh', model: 'router-model' });
     const project = await request(a.base, '/api/projects', {
       name: 'shutdown preserves this project',
       path: ROOT,

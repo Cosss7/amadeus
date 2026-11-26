@@ -54,6 +54,8 @@ export async function runBrowserRegression(check) {
         deepseek-flash: [off, high]
         review-model: [low]
         plain-model: []
+      amadeus-router:
+        router-model: [high]
 `;
   writeFileSync(config, configContents);
   const address = '127.0.0.1:' + (await freePort());
@@ -320,6 +322,37 @@ export async function runBrowserRegression(check) {
 
     await evaluate(`document.querySelector('.configuration-required a').click()`);
     await wait(() => evaluate(`Boolean(document.querySelector('#agent-name'))`), 'local Agent form');
+    assert.deepEqual(await request('/api/agents'), []);
+    assert.equal(await evaluate(`document.querySelector('#router-agent-engine').value`), 'fake');
+    await primary.select('#router-agent-engine', 'dsh');
+    assert.equal(await evaluate(`Boolean(document.querySelector('#router-agent-profile'))`), false);
+    assert.equal(await evaluate(`Boolean(document.querySelector('.router-agent-settings [name="name"]'))`), false);
+    await primary.select('#router-agent-model', 'model:router-model');
+    await primary.select('#router-agent-reasoning', 'high');
+    const saveRouter = async () => {
+      await evaluate(`document.querySelector('.router-agent-settings').requestSubmit()`);
+      await wait(
+        () => evaluate(`Boolean(document.querySelector('.router-agent-settings .notice'))`),
+        'Christina configuration confirmed in the browser',
+      );
+      const { routerAgent } = await request('/api/state');
+      return routerAgent;
+    };
+    const dshRouter = await saveRouter();
+    assert.deepEqual(dshRouter.config, {
+      engineId: 'dsh',
+      model: 'router-model',
+      options: { reasoningEffort: 'high' },
+    });
+    await primary.select('#router-agent-engine', 'fake');
+    await primary.fill('#router-agent-model-name', 'test/router');
+    const routerAgent = await saveRouter();
+    assert.equal(routerAgent.id, dshRouter.id);
+    assert.equal(routerAgent.name, 'Christina');
+    assert.deepEqual(routerAgent.config, { engineId: 'fake', model: 'test/router' });
+    assert.deepEqual(await request('/api/agents'), []);
+    record('configure-christina-before-project-and-thread-writes', { routerAgentId: routerAgent.id });
+
     assert.equal(await evaluate(`document.querySelector('#agent-engine').value`), 'fake');
     assert.deepEqual(
       await evaluate(`[...document.querySelector('#agent-engine').options].map(option => option.value).sort()`),
@@ -368,22 +401,6 @@ export async function runBrowserRegression(check) {
     }, 'Agent registered without node selection');
     assert.equal(helper.nodeId, nodeId);
     assert.equal(helper.options?.profile, undefined);
-    await wait(
-      () =>
-        evaluate(
-          `[...document.querySelectorAll('#router-agent-registration option')].some(option => option.value === ${JSON.stringify(helper.id)})`,
-        ),
-      'registered Agent is available as the Christina executor',
-    );
-    await primary.select('#router-agent-registration', helper.id);
-    await evaluate(`document.querySelector('#router-agent-registration').form.requestSubmit()`);
-    const routerAgent = await wait(async () => {
-      const { routerAgent } = await request('/api/state');
-      return routerAgent.registeredAgentId === helper.id ? routerAgent : undefined;
-    }, 'Christina uses the selected registered Agent');
-    assert.equal(routerAgent.name, 'Christina');
-    record('configure-christina-before-project-and-thread-writes', { routerAgentId: routerAgent.id });
-
     await evaluate(`location.hash = 'projects'`);
     await wait(() => evaluate(`Boolean(document.querySelector('#project-name'))`), 'local project form');
     const name = 'Browser regression';

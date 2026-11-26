@@ -9,6 +9,8 @@
 
 ## 需求描述
 
+本需求首次交付时通过 Worker 注册指定执行配置。现行注册和更换方式见[单独注册 Christina 的执行 Agent](2026-12-02-christina-execution-registration.md)。
+
 本机用户在 Agent 设置里从自己已注册的 Agent 中为 Router 选择执行 Agent。这份配置适用于用户的各个项目，并在实例重启后继续生效。Router 有独立身份，首版统一显示为 Christina。提及与署名使用 Router 身份，与显示名和所选执行 Agent 无关。
 
 用户尚未配置 Christina 时，可以浏览已有 Project 和 Thread，注册 Agent 并完成配置。创建项目、修改或重试项目目录、创建 Thread、发帖、重试工作区、取消排队工作和停止执行均需先完成配置。

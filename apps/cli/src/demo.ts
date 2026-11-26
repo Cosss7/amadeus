@@ -123,8 +123,8 @@ try {
       ? (state.defaultNodeId as string)
       : undefined;
   });
+  await request('/api/router-agent', { engineId: 'fake' }, 'PUT');
   const agent = await request('/api/agents', { name: 'fake', engineId: 'fake' });
-  await request('/api/router-agent', { registeredAgentId: agent.id }, 'PUT');
   const project = await request('/api/projects', {
     name: 'Amadeus 演示项目',
     path: repository,

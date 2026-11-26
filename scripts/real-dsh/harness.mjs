@@ -262,10 +262,11 @@ export class Harness {
       },
     };
     this.nodeId = await this.startApp();
+    const { model, options } = this.config.agents[0];
+    await this.api('/api/router-agent', { engineId: 'dsh', model, options }, 'PUT');
     this.agents = [];
     for (const agent of this.config.agents)
       this.agents.push(await this.api('/api/agents', { ...agent, engineId: 'dsh' }));
-    await this.api('/api/router-agent', { registeredAgentId: this.agents[0].id }, 'PUT');
     this.project = await this.api('/api/projects', {
       name: this.scenario.name,
       path: this.repository,

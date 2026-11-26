@@ -33,7 +33,7 @@ create trigger if not exists view_change_router_agent_added after insert on rout
  insert into view_change(scope) values('state') on conflict do nothing;
 end;
 create trigger if not exists view_change_router_agent_changed after update on router_agent
-when old.registered_agent_id is not new.registered_agent_id begin
+when old.body is not new.body or old.node_id is not new.node_id begin
  insert into view_change(scope) values('state') on conflict do nothing;
 end;
 create trigger if not exists view_change_directory after insert on project_directory begin

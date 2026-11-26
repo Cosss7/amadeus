@@ -27,7 +27,7 @@ create table if not exists registered_agent (
  id text primary key, owner_id text not null, node_id text not null references node_identity(id), name text not null, body text not null,
  unique(owner_id,name));
 create table if not exists router_agent (
- owner_id text primary key references local_identity(id), registered_agent_id text not null references registered_agent(id));
+ owner_id text primary key references local_identity(id), node_id text not null references node_identity(id), body text not null);
 create table if not exists node_identity (
  id text primary key,name text not null,owner_id text not null references local_identity(id));
 create index if not exists node_owner on node_identity(owner_id);
@@ -57,8 +57,9 @@ create table if not exists pending_question (
 create index if not exists pending_question_thread on pending_question(thread_id,user_id);
 create table if not exists session (
  id text primary key,thread_id text references thread(id),project_id text references project(id),
- registered_agent_id text not null references registered_agent(id),body text not null,
- check ((thread_id is null) != (project_id is null)));
+ registered_agent_id text references registered_agent(id),body text not null,
+ check ((thread_id is null) != (project_id is null)),
+ check ((thread_id is null) = (registered_agent_id is null)));
 create table if not exists router_project_session (
  project_id text primary key references project(id), session_id text not null unique references session(id));
 create table if not exists thread_agent (

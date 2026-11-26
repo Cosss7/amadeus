@@ -12,7 +12,7 @@ test('本地普通目录按 Thread 隔离文件，接续时保留原工作区和
   mkdirSync(directory);
   const { base } = await env.startApp(await freePort());
   const agent = await json<{ id: string }>(base, '/api/agents', { name: 'helper', engineId: 'fake' });
-  await configureRouterAgent(base, agent);
+  await configureRouterAgent(base);
   const project = await json<{ id: string }>(base, '/api/projects', {
     name: '普通目录',
     path: directory,

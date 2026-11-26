@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import type { AgentView, EngineView, RouterAgentView, WorkspaceAPI } from './api.ts';
+import type { AgentExecutionConfig, AgentView, EngineView, RouterAgentView, WorkspaceAPI } from './api.ts';
 import { ProjectForm, Projects } from './Projects.tsx';
 import { ThreadPages } from './Threads.tsx';
 import { currentRoute, type Route } from './thread-route.ts';
@@ -16,45 +16,76 @@ function EngineStatus({ engine }: { engine: EngineView | undefined }) {
   );
 }
 
-function AgentForm({ api, engines, onCreated }: { api: WorkspaceAPI; engines: EngineView[]; onCreated: () => void }) {
+type AgentFormDraft = {
+  engineId: string;
+  profile?: string | undefined;
+  modelName: string;
+  customModel?: boolean | undefined;
+  reasoningEffort: string;
+};
+
+function AgentForm({
+  api,
+  engines,
+  routerAgent,
+  refresh,
+}: {
+  api: WorkspaceAPI;
+  engines: EngineView[];
+  routerAgent?: RouterAgentView;
+  refresh: () => Promise<boolean>;
+}) {
   const initialEngine = engines.find((engine) => engine.available) ?? engines[0];
-  const [engineId, setEngineId] = useState(initialEngine?.id ?? '');
+  const savedConfig = routerAgent?.config;
+  const savedEffort = savedConfig?.options?.reasoningEffort;
+  const initialValues: AgentFormDraft = {
+    engineId: savedConfig?.engineId ?? initialEngine?.id ?? '',
+    modelName: savedConfig?.model ?? '',
+    reasoningEffort: typeof savedEffort === 'string' ? savedEffort : '',
+  };
   const [name, setName] = useState(initialEngine?.defaultName ?? '');
-  const [selectedProfile, setSelectedProfile] = useState('');
-  const [modelChoice, setModelChoice] = useState('');
-  const [modelName, setModelName] = useState('');
-  const [reasoningEffort, setReasoningEffort] = useState('');
+  const [draft, setDraft] = useState<AgentFormDraft | null>(routerAgent ? null : initialValues);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const submitting = useRef(false);
+  const fieldId = routerAgent ? 'router-agent' : 'agent';
+  const values = draft ?? initialValues;
+  const { engineId, modelName, reasoningEffort } = values;
   const engine = engines.find((item) => item.id === engineId);
   const profiles = engine?.profiles ?? [];
   const hasProfiles = profiles.length > 0;
   const defaultProfile = profiles.find((item) => item === engine?.defaultProfile) ?? profiles[0] ?? '';
-  const profile = selectedProfile || defaultProfile;
+  const profile = values.profile ?? defaultProfile;
   const profileAvailable = profiles.includes(profile);
   const models = engine?.modelsByProfile?.[profile] ?? engine?.models ?? [];
   const showModelList = models.length > 0;
-  const useModelName = !showModelList || modelChoice === 'custom';
-  const selectedModel = models.find((item) => modelChoice === `model:${item.id}`);
-  const model = useModelName ? modelName.trim() : (selectedModel?.id ?? '');
+  const model = modelName.trim();
+  const customModel = values.customModel ?? Boolean(model && !models.some((item) => item.id === model));
+  const useModelName = !showModelList || customModel;
   const modelInfo = models.find((item) => item.id === (model || engine?.defaultModel));
   const supportsReasoningEffort = engine?.supportsReasoningEffort;
   const effort = reasoningEffort.trim();
   const selectedEffort =
     supportsReasoningEffort && (!modelInfo || modelInfo.reasoningEfforts.includes(effort)) ? effort : '';
-  const canRegister = Boolean(engine && (!hasProfiles || profileAvailable) && (modelChoice !== 'custom' || model));
+  const changed =
+    !savedConfig ||
+    savedConfig.engineId !== engineId ||
+    (savedConfig.model ?? '') !== model ||
+    (savedEffort ?? '') !== selectedEffort;
+  const canSave = Boolean(
+    engine && (!hasProfiles || profileAvailable) && (!showModelList || !customModel || model) && changed,
+  );
 
-  const resetModel = (choice = '') => {
-    setModelChoice(choice);
-    setModelName('');
-    setReasoningEffort('');
+  const edit = (changes: Partial<AgentFormDraft>) => {
+    setDraft({ ...values, ...changes });
+    setError('');
+    setNotice('');
   };
 
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (submitting.current || !canRegister) return;
+    if (submitting.current || !canSave) return;
     submitting.current = true;
     setSaving(true);
     setError('');
@@ -63,17 +94,22 @@ function AgentForm({ api, engines, onCreated }: { api: WorkspaceAPI; engines: En
       const options: Record<string, unknown> = {};
       if (hasProfiles) options.profile = profile;
       if (selectedEffort) options.reasoningEffort = selectedEffort;
-      const agent = await api.createAgent({
-        name: name.trim(),
+      const config: AgentExecutionConfig = {
         engineId,
         ...(model ? { model } : {}),
         ...(Object.keys(options).length ? { options } : {}),
-      });
-      onCreated();
-      setName('');
-      setSelectedProfile('');
-      resetModel();
-      setNotice(`已注册 ${agent.name}`);
+      };
+      if (routerAgent) {
+        const saved = await api.saveRouterAgent(config);
+        if (await refresh()) setDraft(null);
+        setNotice(`已配置 ${saved.name}`);
+      } else {
+        const agent = await api.createAgent({ name: name.trim(), ...config });
+        void refresh();
+        setName('');
+        setDraft({ engineId, modelName: '', reasoningEffort: '' });
+        setNotice(`已注册 ${agent.name}`);
+      }
     } catch (cause) {
       setError(errorMessage(cause));
     } finally {
@@ -83,25 +119,31 @@ function AgentForm({ api, engines, onCreated }: { api: WorkspaceAPI; engines: En
   };
 
   return (
-    <form className="create-form" onSubmit={(event) => void submit(event)}>
-      <h2>注册 Agent</h2>
+    <form
+      className={routerAgent ? 'create-form router-agent-settings' : 'create-form'}
+      onSubmit={(event) => void submit(event)}
+    >
+      <h2>{routerAgent?.name ?? '注册 Agent'}</h2>
       <fieldset disabled={saving}>
-        <label htmlFor="agent-engine">引擎</label>
+        <label htmlFor={`${fieldId}-engine`}>引擎</label>
         <select
-          id="agent-engine"
+          id={`${fieldId}-engine`}
           name="engineId"
           value={engineId}
           required
           onChange={(event) => {
-            const next = engines.find((item) => item.id === event.target.value);
-            if (!name || name === engine?.defaultName) setName(next?.defaultName ?? '');
-            setEngineId(event.target.value);
-            setSelectedProfile('');
-            resetModel();
-            setError('');
-            setNotice('');
+            const nextId = event.target.value;
+            if (!routerAgent && (!name || name === engine?.defaultName)) {
+              setName(engines.find((item) => item.id === nextId)?.defaultName ?? '');
+            }
+            edit({ engineId: nextId, profile: undefined, modelName: '', customModel: undefined, reasoningEffort: '' });
           }}
         >
+          {!engine && (
+            <option value={engineId} disabled>
+              {engineId || '暂无可选引擎'}
+            </option>
+          )}
           {engines.map((item) => (
             <option key={item.id} value={item.id}>
               {item.id}
@@ -115,16 +157,15 @@ function AgentForm({ api, engines, onCreated }: { api: WorkspaceAPI; engines: En
         )}
         {hasProfiles && (
           <>
-            <label htmlFor="agent-profile">Profile</label>
+            <label htmlFor={`${fieldId}-profile`}>Profile</label>
             <select
-              id="agent-profile"
+              id={`${fieldId}-profile`}
               name="profile"
               value={profile}
               required
-              onChange={(event) => {
-                setSelectedProfile(event.target.value);
-                resetModel();
-              }}
+              onChange={(event) =>
+                edit({ profile: event.target.value, modelName: '', customModel: undefined, reasoningEffort: '' })
+              }
             >
               {!profileAvailable && (
                 <option value={profile} disabled>
@@ -139,23 +180,34 @@ function AgentForm({ api, engines, onCreated }: { api: WorkspaceAPI; engines: En
             </select>
           </>
         )}
-        <label htmlFor="agent-name">注册名</label>
-        <input
-          id="agent-name"
-          name="name"
-          value={name}
-          required
-          maxLength={64}
-          autoComplete="off"
-          onChange={(event) => setName(event.target.value)}
-        />
+        {!routerAgent && (
+          <>
+            <label htmlFor="agent-name">注册名</label>
+            <input
+              id="agent-name"
+              name="name"
+              value={name}
+              required
+              maxLength={64}
+              autoComplete="off"
+              onChange={(event) => setName(event.target.value)}
+            />
+          </>
+        )}
         {showModelList && (
           <>
-            <label htmlFor="agent-model">模型</label>
+            <label htmlFor={`${fieldId}-model`}>模型</label>
             <select
-              id="agent-model"
-              value={selectedModel || modelChoice === 'custom' ? modelChoice : ''}
-              onChange={(event) => resetModel(event.target.value)}
+              id={`${fieldId}-model`}
+              value={customModel ? 'custom' : model ? `model:${model}` : ''}
+              onChange={(event) => {
+                const choice = event.target.value;
+                edit({
+                  modelName: choice.startsWith('model:') ? choice.slice('model:'.length) : '',
+                  customModel: choice === 'custom',
+                  reasoningEffort: '',
+                });
+              }}
             >
               <option value="">{engine?.defaultModel ? `默认（${engine.defaultModel}）` : '引擎默认'}</option>
               {models.map((item) => (
@@ -169,29 +221,26 @@ function AgentForm({ api, engines, onCreated }: { api: WorkspaceAPI; engines: En
         )}
         {useModelName && (
           <>
-            <label htmlFor="agent-model-name">{showModelList ? '模型名称' : '模型'}</label>
+            <label htmlFor={`${fieldId}-model-name`}>{showModelList ? '模型名称' : '模型'}</label>
             <input
-              id="agent-model-name"
+              id={`${fieldId}-model-name`}
               name="model"
               value={modelName}
               placeholder={showModelList ? undefined : engine?.defaultModel || '引擎默认'}
               required={showModelList}
               autoComplete="off"
-              onChange={(event) => {
-                setModelName(event.target.value);
-                setReasoningEffort('');
-              }}
+              onChange={(event) => edit({ modelName: event.target.value, reasoningEffort: '' })}
             />
           </>
         )}
         {supportsReasoningEffort && modelInfo && modelInfo.reasoningEfforts.length > 0 && (
           <>
-            <label htmlFor="agent-reasoning">推理强度</label>
+            <label htmlFor={`${fieldId}-reasoning`}>推理强度</label>
             <select
-              id="agent-reasoning"
+              id={`${fieldId}-reasoning`}
               name="reasoningEffort"
               value={selectedEffort}
-              onChange={(event) => setReasoningEffort(event.target.value)}
+              onChange={(event) => edit({ reasoningEffort: event.target.value })}
             >
               <option value="">引擎默认</option>
               {modelInfo.reasoningEfforts.map((value) => (
@@ -204,19 +253,19 @@ function AgentForm({ api, engines, onCreated }: { api: WorkspaceAPI; engines: En
         )}
         {supportsReasoningEffort && !modelInfo && (
           <>
-            <label htmlFor="agent-reasoning">推理强度</label>
+            <label htmlFor={`${fieldId}-reasoning`}>推理强度</label>
             <input
-              id="agent-reasoning"
+              id={`${fieldId}-reasoning`}
               name="reasoningEffort"
               value={reasoningEffort}
               placeholder="引擎默认"
               autoComplete="off"
-              onChange={(event) => setReasoningEffort(event.target.value)}
+              onChange={(event) => edit({ reasoningEffort: event.target.value })}
             />
           </>
         )}
-        <button className="primary" type="submit" disabled={!canRegister}>
-          {saving ? '保存中…' : '注册 Agent'}
+        <button className="primary" type="submit" disabled={!canSave}>
+          {saving ? '保存中…' : routerAgent ? '保存' : '注册 Agent'}
         </button>
       </fieldset>
       {error && (
@@ -273,84 +322,6 @@ function Agents({ agents, engines }: { agents: AgentView[]; engines: EngineView[
   );
 }
 
-function RouterAgentForm({
-  api,
-  routerAgent,
-  agents,
-  refresh,
-}: {
-  api: WorkspaceAPI;
-  routerAgent: RouterAgentView;
-  agents: AgentView[];
-  refresh: () => Promise<boolean>;
-}) {
-  const [selection, setSelection] = useState<string | null>(null);
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState('');
-  const [notice, setNotice] = useState('');
-  const submitting = useRef(false);
-  const registeredAgentId = selection ?? routerAgent.registeredAgentId ?? '';
-  const changed = Boolean(registeredAgentId && registeredAgentId !== routerAgent.registeredAgentId);
-
-  const submit = async (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    if (submitting.current || !changed) return;
-    submitting.current = true;
-    setSaving(true);
-    setError('');
-    setNotice('');
-    try {
-      const saved = await api.saveRouterAgent(registeredAgentId);
-      if (await refresh()) setSelection(null);
-      setNotice(`已配置 ${saved.name}`);
-    } catch (cause) {
-      setError(errorMessage(cause));
-    } finally {
-      submitting.current = false;
-      setSaving(false);
-    }
-  };
-
-  return (
-    <form className="create-form router-agent-settings" onSubmit={(event) => void submit(event)}>
-      <h2>{routerAgent.name}</h2>
-      <fieldset disabled={saving || !agents.length}>
-        <label htmlFor="router-agent-registration">执行 Agent</label>
-        <select
-          id="router-agent-registration"
-          value={registeredAgentId}
-          required
-          onChange={(event) => {
-            setSelection(event.target.value);
-            setError('');
-            setNotice('');
-          }}
-        >
-          <option value="">{agents.length ? '选择已注册的 Agent' : '请先注册 Agent'}</option>
-          {agents.map((agent) => (
-            <option key={agent.id} value={agent.id}>
-              {agent.name}
-            </option>
-          ))}
-        </select>
-        <button className="primary" type="submit" disabled={!changed}>
-          {saving ? '保存中…' : '保存'}
-        </button>
-      </fieldset>
-      {error && (
-        <p className="error" role="alert">
-          {error}
-        </p>
-      )}
-      {notice && (
-        <p className="notice" role="status">
-          {notice}
-        </p>
-      )}
-    </form>
-  );
-}
-
 export function App({ api }: { api: WorkspaceAPI }) {
   const [route, setRoute] = useState<Route>(currentRoute);
   const { subscribe, streamError } = useWorkspaceChanges();
@@ -367,7 +338,7 @@ export function App({ api }: { api: WorkspaceAPI }) {
   const settingsPage = route.kind === 'projects' || route.kind === 'agents' ? route.kind : null;
   const threadSection = route.kind === 'threads' || route.kind === 'newThread' || route.kind === 'thread';
   const routerAgent = directory?.routerAgent;
-  const configuredRouter = routerAgent?.registeredAgentId ? routerAgent : undefined;
+  const configuredRouter = routerAgent?.config ? routerAgent : undefined;
 
   return (
     <div className="app">
@@ -431,10 +402,10 @@ export function App({ api }: { api: WorkspaceAPI }) {
                   <>
                     <div className="collection">
                       {routerAgent && (
-                        <RouterAgentForm
+                        <AgentForm
                           api={api}
                           routerAgent={routerAgent}
-                          agents={directory.agents}
+                          engines={directory.routerEngines}
                           refresh={refresh}
                         />
                       )}
@@ -442,7 +413,7 @@ export function App({ api }: { api: WorkspaceAPI }) {
                         <Agents agents={directory.agents} engines={directory.engines} />
                       </section>
                     </div>
-                    <AgentForm api={api} engines={directory.engines} onCreated={directoryChanged} />
+                    <AgentForm api={api} engines={directory.engines} refresh={refresh} />
                   </>
                 )}
               </div>

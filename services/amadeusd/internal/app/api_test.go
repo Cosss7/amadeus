@@ -99,10 +99,8 @@ func TestAgentRegistrationUsesEachEngineCatalogAndValidationWhileOffline(t *test
 
 func configureTestRouter(t *testing.T, server *httptest.Server) project.RouterAgent {
 	t.Helper()
-	var agent project.RegisteredAgent
-	call(t, server, "POST", "/api/agents", `{"name":"router-executor","engineId":"fake"}`, 201, &agent)
 	var router project.RouterAgent
-	call(t, server, "PUT", "/api/router-agent", `{"registeredAgentId":"`+agent.ID+`"}`, 200, &router)
+	call(t, server, "PUT", "/api/router-agent", `{"engineId":"fake"}`, 200, &router)
 	return router
 }
 

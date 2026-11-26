@@ -60,7 +60,7 @@ async function setup({ base }: { base: string }, directory: string) {
     model: 'review-model',
     options: { reasoningEffort: 'high' },
   });
-  await configureRouterAgent(base, primary);
+  await configureRouterAgent(base, { engineId: 'dsh', model: 'router-model' });
   const project = await json<{ id: string }>(base, '/api/projects', {
     name: '多 Agent 协作项目',
     path: directory,

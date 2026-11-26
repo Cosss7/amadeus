@@ -105,7 +105,7 @@ execution:
     assert.match(dsh.reason, /dsh command is not configured/);
     assert.deepEqual(await json(base, '/api/agents'), []);
     assert.equal(readFileSync(configPath, 'utf8'), originalConfig);
-    const primary = await json<{ id: string }>(base, '/api/agents', {
+    await json(base, '/api/agents', {
       name: 'dsh',
       engineId: 'dsh',
       model: 'first-model',
@@ -118,7 +118,7 @@ execution:
       options: { reasoningEffort: 'high' },
     });
     const registered = await json(base, '/api/agents');
-    await configureRouterAgent(base, primary);
+    await configureRouterAgent(base, { engineId: 'dsh', model: 'router-model' });
     const stateOf = (project: { id: string }) => json<ProjectDirectory>(base, `/api/projects/${project.id}/directory`);
     const settled = (project: { id: string }, expected: string) =>
       waitFor(async () => {

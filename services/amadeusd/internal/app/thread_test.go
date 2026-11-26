@@ -71,7 +71,7 @@ func TestMentionAPIKeepsThreadAgentBindingsAndCannotForgeAgentAuthors(t *testing
 	if err != nil {
 		t.Fatal(err)
 	}
-	call(t, server, "PUT", "/api/router-agent", `{"registeredAgentId":"`+registered.ID+`"}`, 200, nil)
+	configureTestRouter(t, server)
 	p, err := store.CreateProject(ctx, project.ProjectInput{Name: "A", NodeID: LocalNodeID, Path: "/repo"})
 	if err != nil {
 		t.Fatal(err)

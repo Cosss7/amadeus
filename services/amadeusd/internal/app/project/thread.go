@@ -210,7 +210,7 @@ func bindPostWork(ctx context.Context, tx *sql.Tx, post Post, initiatorID string
 		if err != nil {
 			return work, err
 		}
-		session, err := routerSession(ctx, tx, thread.ProjectID, binding.router.RegisteredAgentID)
+		session, err := routerSession(ctx, tx, thread.ProjectID, binding.router)
 		if err != nil {
 			return work, err
 		}

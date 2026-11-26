@@ -28,7 +28,7 @@ func locateMention(ctx context.Context, tx *sql.Tx, threadID, ownerID string, in
 		if err != nil {
 			return binding, err
 		}
-		if binding.router.ID != input.ID || binding.router.RegisteredAgentID == "" {
+		if binding.router.ID != input.ID || binding.router.Config == nil {
 			return binding, problem("forbidden", "当前 Thread 无权调用这个 Router Agent")
 		}
 		binding.Name = binding.router.Name

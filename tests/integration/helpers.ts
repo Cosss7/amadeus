@@ -106,16 +106,25 @@ export async function json<T>(base: string, endpoint: string, body?: unknown, me
   return result.json() as Promise<T>;
 }
 
-export async function configureRouterAgent(base: string, registration?: { id: string }): Promise<void> {
-  if (registration === undefined) {
-    const state = await json<{ routerAgent: { registeredAgentId?: string } }>(base, '/api/state');
-    if (state.routerAgent.registeredAgentId) return;
-    registration = await json<{ id: string }>(base, '/api/agents', {
-      name: 'fixture-router',
-      engineId: 'fake',
-    });
+export interface RouterExecutionConfig {
+  engineId: string;
+  model?: string;
+  options?: Record<string, unknown>;
+}
+
+export interface RouterAgent {
+  id: string;
+  name: string;
+  config?: RouterExecutionConfig;
+}
+
+export async function configureRouterAgent(base: string, config?: RouterExecutionConfig): Promise<RouterAgent> {
+  if (config === undefined) {
+    const { routerAgent } = await json<{ routerAgent: RouterAgent }>(base, '/api/state');
+    if (routerAgent.config) return routerAgent;
+    config = { engineId: 'fake' };
   }
-  await json(base, '/api/router-agent', { registeredAgentId: registration.id }, 'PUT');
+  return json<RouterAgent>(base, '/api/router-agent', config, 'PUT');
 }
 
 export function fixture(t: TestContext, label: string) {

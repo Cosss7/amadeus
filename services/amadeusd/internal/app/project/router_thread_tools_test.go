@@ -12,7 +12,7 @@ func activeRouter(t *testing.T, s *projectFixture) (Project, Run, ThreadDetail) 
 	t.Helper()
 	ctx := testUserContext()
 	project, registration := executionProject(t, s)
-	router, err := s.SetRouterAgent(ctx, registeredMention(t, s, "helper").ID)
+	router, err := s.SetRouterAgent(ctx, RouterExecutionConfig{EngineID: "fake", Model: "router-model"}, registration.NodeID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -23,6 +23,29 @@ func activeRouter(t *testing.T, s *projectFixture) (Project, Run, ThreadDetail) 
 	run := claim(t, s, registration)
 	sent(t, s, run)
 	return project, run, detail
+}
+
+func TestRouterConfigurationChangeWaitsForResourceRelease(t *testing.T) {
+	s := testStore(t, ":memory:")
+	ctx := testUserContext()
+	_, run, _ := activeRouter(t, s)
+	config := RouterExecutionConfig{EngineID: "fake", Model: "another-model"}
+	accept(t, s, "result", terminal(run, 4, p.Completed))
+	loaded, err := s.Run(ctx, run.ID)
+	if err != nil || loaded.FinalPostID == "" || !loaded.NodeHeld || !loaded.ThreadHeld {
+		t.Fatal(loaded, err)
+	}
+	_, err = s.SetRouterAgent(ctx, config, run.Dispatch.Execution.NodeID)
+	var conflict *Error
+	if !errors.As(err, &conflict) || conflict.Code != "conflict" {
+		t.Fatalf("changed configuration before resource release: %v", err)
+	}
+	stop := event(run, 5, p.StopReported)
+	stop.Stop = provenStop()
+	accept(t, s, "stop", stop)
+	if _, err := s.SetRouterAgent(ctx, config, run.Dispatch.Execution.NodeID); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func routerToolRequest(run Run, action, operation, target, params string) p.ThreadToolRequest {

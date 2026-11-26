@@ -114,17 +114,18 @@ type ThreadAgent struct {
 }
 
 type Session struct {
-	ID                    string           `json:"id"`
-	ThreadID              string           `json:"threadId,omitempty"`
-	ProjectID             string           `json:"projectId,omitempty"`
-	RegisteredAgentID     string           `json:"registeredAgentId"`
-	CreatedAt             string           `json:"createdAt"`
-	NodeID                string           `json:"nodeId,omitempty"`
-	WorkspaceID           string           `json:"workspaceId,omitempty"`
-	Handle                *p.SessionHandle `json:"handle,omitempty"`
-	MayExist              bool             `json:"mayExist,omitempty"`
-	LastPostSequence      int64            `json:"lastPostSequence,omitempty"`
-	ReceivedPostSequences []int64          `json:"receivedPostSequences,omitempty"`
+	ID                    string                 `json:"id"`
+	ThreadID              string                 `json:"threadId,omitempty"`
+	ProjectID             string                 `json:"projectId,omitempty"`
+	RegisteredAgentID     string                 `json:"registeredAgentId,omitempty"`
+	RouterConfig          *RouterExecutionConfig `json:"routerConfig,omitempty"`
+	CreatedAt             string                 `json:"createdAt"`
+	NodeID                string                 `json:"nodeId,omitempty"`
+	WorkspaceID           string                 `json:"workspaceId,omitempty"`
+	Handle                *p.SessionHandle       `json:"handle,omitempty"`
+	MayExist              bool                   `json:"mayExist,omitempty"`
+	LastPostSequence      int64                  `json:"lastPostSequence,omitempty"`
+	ReceivedPostSequences []int64                `json:"receivedPostSequences,omitempty"`
 }
 
 type Work struct {
@@ -159,7 +160,7 @@ type Run struct {
 	ID                    string                         `json:"id"`
 	WorkID                string                         `json:"workId"`
 	ThreadID              string                         `json:"threadId"`
-	RegisteredAgentID     string                         `json:"registeredAgentId"`
+	RegisteredAgentID     string                         `json:"registeredAgentId,omitempty"`
 	Dispatch              p.Dispatch                     `json:"dispatch"`
 	MentionTargets        []Mention                      `json:"mentionTargets"`
 	BackgroundFrom        int64                          `json:"backgroundFrom"`

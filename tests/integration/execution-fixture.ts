@@ -51,7 +51,7 @@ export interface Run {
   id: string;
   workId: string;
   threadId: string;
-  registeredAgentId: string;
+  registeredAgentId?: string;
   dispatch: Dispatch;
   backgroundFrom: number;
   backgroundThrough: number;
@@ -74,7 +74,7 @@ export interface Run {
 export interface Session {
   id: string;
   threadId?: string;
-  registeredAgentId: string;
+  registeredAgentId?: string;
   handle?: NativeHandle;
   lastPostSequence?: number;
   mayExist?: boolean;
@@ -122,7 +122,7 @@ export interface Post {
   work?: Work;
 }
 export interface Mention {
-  kind: 'registered_agent' | 'thread_agent';
+  kind: 'registered_agent' | 'thread_agent' | 'router_agent';
   id: string;
 }
 export const registeredMention = ({ id }: { id: string }): Mention => ({ kind: 'registered_agent', id });
@@ -232,7 +232,7 @@ export async function crash(process: RunningProcess): Promise<void> {
 export async function executionFixture(
   t: TestContext,
   label: string,
-  { maxConcurrent = 1, router }: { maxConcurrent?: number; router?: { name: string; model: string } } = {},
+  { maxConcurrent = 1, routerModel }: { maxConcurrent?: number; routerModel?: string } = {},
 ) {
   const env = fixture(t, label);
   const repository = path.join(env.directory, 'repository');
@@ -258,8 +258,10 @@ export async function executionFixture(
     registrations.set(name, registration);
     return registration;
   };
-  await configureRouterAgent(base, router && (await agent(router.name, router.model)));
-  const { routerAgent } = await json<{ routerAgent: { id: string } }>(base, '/api/state');
+  const routerAgent = await configureRouterAgent(
+    base,
+    routerModel ? { engineId: 'fake', model: routerModel } : undefined,
+  );
   const commands = () =>
     readBodies<NodeCommand>(database, 'command').filter((command) => command.execution.agentId !== routerAgent.id);
   const project = await json<{ id: string }>(base, '/api/projects', {

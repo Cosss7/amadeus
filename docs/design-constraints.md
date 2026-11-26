@@ -16,3 +16,5 @@
 当配置随引擎变化时，由同一个适配器提供选择目录和注册校验。注册校验依据已知的引擎配置，运行时探测负责判断当前能否执行。
 
 例如，添加一个提供模型和推理强度目录的引擎后，通用注册入口和表单可直接使用该目录。引擎离线时，用户仍能保存适配器认可的配置。 [注册接口](../services/amadeusd/internal/engine/registration.go) · [离线注册回归](../services/amadeusd/internal/app/api_test.go)
+
+同一引擎按角色使用不同启动配置时，注册目录和校验依据该角色实际使用的启动配置。例如，同一个 dsh 模型在 Worker profile 和 `amadeus-router` 中可以支持不同推理强度。Christina 的注册只提供专用 profile 支持的值。[dsh 配置校验](../services/amadeusd/internal/engine/dsh/models.go) · [角色专用配置回归](../services/amadeusd/internal/engine/dsh/router_test.go)
