@@ -118,7 +118,7 @@ test('重启单机应用后，回答待处理问题可用本机历史和原工�
     name: 'worker',
     engineId: 'dsh',
   });
-  await configureRouterAgent(base, agent);
+  await configureRouterAgent(base);
   const project = await json<{ id: string }>(base, '/api/projects', {
     name: '本地项目',
     path: repository,

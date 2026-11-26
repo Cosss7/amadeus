@@ -19,3 +19,5 @@
 协作模型按原 Run 确定 Agent 的角色、项目和触发 Thread。Router 和 Worker 都可以读取同项目的 Thread。Worker 可向自己的 Thread 发帖。Christina 可以在项目内创建、更新、关闭、重开 Thread，向开放的 Thread 发帖，以及编辑已发 Post 的正文。Agent 经这些协作工具发帖时，协作模型决定作者和目标。[讨论读取权限](../../../services/amadeusd/internal/app/project/thread_tool.go) · [Worker 发帖权限](../../../services/amadeusd/internal/app/project/agent_post.go) · [Router 操作权限](../../../services/amadeusd/internal/app/project/router_thread_tools.go)
 
 Christina 发布首帖或回复时，可以显式选择一个提及目标。项目列表提供可交办的 RegisteredAgent，打开 Thread 可以取得该 Thread 的 ThreadAgent。选择 RegisteredAgent 建立新 Worker，选择目标 Thread 中的 ThreadAgent 接续原会话。发布和交办一起提交。[提及对象的读取](../../../services/amadeusd/internal/app/project/thread_tool.go) · [Christina 发帖与交办](../../../services/amadeusd/internal/app/project/router_thread_tools.go) · [执行期间的协作操作](../execution-handoff.md#执行期间的协作操作)
+
+用户或 Worker 提及注册名后，Christina 在项目 Session 中为新 Worker 准备首轮上下文。准备工作可以读取讨论和提交选择，最终文本由协作服务收录为执行结果。Christina 自己发帖交办给新 Worker 时，可以直接附上选择。[首轮上下文准备](../../../services/amadeusd/internal/app/project/worker_preparation.go)

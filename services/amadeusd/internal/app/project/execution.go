@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"reflect"
+	"slices"
 
 	p "github.com/Cosss7/amadeus/packages/protocol"
 )
@@ -60,6 +61,15 @@ func saveRunWork(ctx context.Context, tx *sql.Tx, run Run, work Work) error {
 	if latest != run.ID {
 		return nil
 	}
+	if work.PreparesWorkID != "" && !run.NodeHeld && !run.ThreadHeld && run.State != "abandoned" {
+		if err := finishWorkerPreparation(ctx, tx, work.ID); err != nil {
+			return err
+		}
+		if work.State == "queued" {
+			work.State = "failed"
+			work.Failure = run.Failure
+		}
+	}
 	projectWorkDiagnostic(run, &work)
 	return saveWork(ctx, tx, work)
 }
@@ -70,6 +80,9 @@ func (s *Service) ClaimNextRun(ctx context.Context, registration p.Register) (*R
 	}
 	var claimed *Run
 	err := s.change(ctx, func(tx *sql.Tx) error {
+		if err := expireWorkerPreparations(ctx, tx, registration); err != nil {
+			return err
+		}
 		var held int
 		if err := tx.QueryRowContext(ctx, "select count(*) from execution_run where node_id=? and node_held=1", registration.NodeID).Scan(&held); err != nil {
 			return err
@@ -79,7 +92,8 @@ func (s *Service) ClaimNextRun(ctx context.Context, registration p.Register) (*R
 		}
 		works, err := many[Work](ctx, tx, `select work.body from work
  left join workspace on workspace.thread_id=work.thread_id and workspace.node_id=work.node_id
- where work.node_id=? and (work.thread_agent_id is null or workspace.state='ready') and work.stop_id='' and (
+ where work.node_id=? and (work.thread_agent_id is null or workspace.state='ready') and work.stop_id=''
+ and not exists(select 1 from worker_initial_context where work_id=work.id and selection is null) and (
  (work.state='queued' and not exists(select 1 from execution_run
  where (execution_run.thread_id=work.thread_id or execution_run.session_id=work.session_id) and thread_held=1)
  and not exists(select 1 from work earlier where earlier.rowid<work.rowid and earlier.state='queued'
@@ -128,6 +142,11 @@ func (s *Service) ClaimNextRun(ctx context.Context, registration p.Register) (*R
 				}
 				if err := saveWork(ctx, tx, work); err != nil {
 					return err
+				}
+				if work.PreparesWorkID != "" {
+					if err := finishWorkerPreparation(ctx, tx, work.ID); err != nil {
+						return err
+					}
 				}
 				continue
 			}
@@ -199,12 +218,19 @@ func prepareRouterRun(run *Run, work Work, trigger Post, publicationError *feedb
 	run.Dispatch.Execution.AgentID = work.RouterAgentID
 	run.Dispatch.Config.Role = "router"
 	run.Dispatch.Config.Cwd = os.TempDir()
+	instructions := "你是项目的 Router Agent Christina。当前只提供触发 Post。使用 list_threads 查找本项目的 Thread 和注册 Agent，使用 read_thread 读取讨论和该 Thread 的 Worker。创建、管理和交办工作使用对应工具。使用 edit_post 修改已发布的正文，发新帖时用结构化 mention 字段交办工作。你的最终回复会自动发布在触发 Thread。"
+	task := ""
+	if work.PreparesWorkID != "" {
+		task = "prepare_worker_context"
+		instructions = "你是项目的 Router Agent Christina。为触发 Post 已交办的 Worker 准备首轮上下文，目标由 Post 的 mention 指定。必要时调用 read_thread 读取这条 Thread，再用 prepare_worker_context 提交相关 Post 的 ID 和版本、简短说明，或者传入空对象表示什么都不加。触发 Post 会直接交给 Worker。提交后结束本轮。"
+	}
 	input, err := json.Marshal(struct {
 		Instructions     string         `json:"instructions"`
+		Task             string         `json:"task,omitempty"`
 		ProjectID        string         `json:"projectId"`
 		Trigger          Post           `json:"triggerPost"`
 		PublicationError *feedbackInput `json:"publicationError,omitempty"`
-	}{"你是项目的 Router Agent Christina。当前只提供触发 Post。使用 list_threads 查找本项目的 Thread 和注册 Agent，使用 read_thread 读取讨论和该 Thread 的 Worker。创建、管理和交办工作使用对应工具。使用 edit_post 修改已发布的正文，发新帖时用结构化 mention 字段交办工作。你的最终回复会自动发布在触发 Thread。", run.Dispatch.Execution.ProjectID, trigger, publicationError})
+	}{instructions, task, run.Dispatch.Execution.ProjectID, trigger, publicationError})
 	run.Dispatch.Input = string(input)
 	return err
 }
@@ -218,25 +244,41 @@ func prepareWorkerRun(ctx context.Context, tx *sql.Tx, run *Run, work Work, proj
 	if err != nil {
 		return err
 	}
-	posts, err := many[Post](ctx, tx, `select case when id=? then (select body from post where id=?) else body end
- from current_post where thread_id=? and sequence>? order by sequence`, trigger.ID, trigger.ID, work.ThreadID, session.LastPostSequence)
+	initial, err := loadInitialWorkerContext(ctx, tx, work.ID)
 	if err != nil {
 		return err
+	}
+	var posts []Post
+	var routerNote string
+	run.BackgroundFrom = session.LastPostSequence + 1
+	run.BackgroundThrough = session.LastPostSequence
+	if initial != nil && publicationError == nil {
+		posts, routerNote = initial.Posts, initial.Note
+		run.InitialPostSequences = []int64{trigger.Sequence}
+		for _, post := range posts {
+			run.InitialPostSequences = append(run.InitialPostSequences, post.Sequence)
+		}
+	} else {
+		posts, err = many[Post](ctx, tx, "select body from current_post where thread_id=? and sequence>? order by sequence", work.ThreadID, session.LastPostSequence)
+		if err != nil {
+			return err
+		}
+		for _, post := range posts {
+			run.BackgroundThrough = post.Sequence
+		}
+		posts = slices.DeleteFunc(posts, func(post Post) bool {
+			return post.ID == trigger.ID || slices.Contains(session.ReceivedPostSequences, post.Sequence)
+		})
 	}
 	targets, err := agentMentionTargets(ctx, tx, work.ThreadID, agent.OwnerID)
 	if err != nil {
 		return err
 	}
-	input, err := renderWorkerPrompt(project, thread, threadAgent, workspace.Cwd, targets, trigger, posts, "", publicationError)
+	input, err := renderWorkerPrompt(project, thread, threadAgent, workspace.Cwd, targets, trigger, posts, routerNote, publicationError)
 	if err != nil {
 		return err
 	}
 	run.MentionTargets = targets
-	run.BackgroundFrom = session.LastPostSequence + 1
-	run.BackgroundThrough = session.LastPostSequence
-	for _, post := range posts {
-		run.BackgroundThrough = post.Sequence
-	}
 	run.Dispatch.Config.Cwd = workspace.Repository
 	run.Dispatch.Workspace = &p.WorkspaceRequest{ID: workspace.ID}
 	run.Dispatch.Input = input
@@ -525,9 +567,7 @@ func acceptExecutionFactTx(ctx context.Context, tx *sql.Tx, nodeID, messageID st
 	if seq > run.LastSeq {
 		run.LastSeq = seq
 	}
-	if run.InputAccepted && run.BackgroundThrough > session.LastPostSequence {
-		session.LastPostSequence = run.BackgroundThrough
-	}
+	applyAcceptedPostSequences(&session, run)
 	if run.Result != nil {
 		if err := updateResultWork(ctx, tx, &run, &work); err != nil {
 			return err

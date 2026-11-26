@@ -23,7 +23,7 @@ export interface Execution {
 export interface Dispatch {
   commandId: string;
   execution: Execution;
-  config: { engineId: string; cwd: string; model?: string; options?: Record<string, unknown> };
+  config: { engineId: string; cwd: string; role?: string; model?: string; options?: Record<string, unknown> };
   input: string;
   resume?: NativeHandle;
   workspace: { id: string };
@@ -73,7 +73,7 @@ export interface Run {
 }
 export interface Session {
   id: string;
-  threadId: string;
+  threadId?: string;
   registeredAgentId: string;
   handle?: NativeHandle;
   lastPostSequence?: number;
@@ -242,9 +242,9 @@ export async function executionFixture(
   const startApp = () => env.startApp(port, database, { maxConcurrent });
   const app = await startApp();
   const { base } = app;
-  const runs = () => readBodies<Run>(database, 'execution_run');
-  const sessions = () => readBodies<Session>(database, 'session');
-  const commands = () => readBodies<NodeCommand>(database, 'command');
+  const allRuns = () => readBodies<Run>(database, 'execution_run');
+  const runs = () => allRuns().filter((run) => run.dispatch.config.role !== 'router');
+  const sessions = () => readBodies<Session>(database, 'session').filter((session) => session.threadId);
   const postOperations = () => readBodies<AgentPostOperation>(database, 'agent_post_operation');
   const nodePosts = () => readBodies<NodeAgentPost>(database, 'agent_post');
   const stops = () => readBodies<WorkStop>(database, 'work_stop');
@@ -259,6 +259,9 @@ export async function executionFixture(
     return registration;
   };
   await configureRouterAgent(base, router && (await agent(router.name, router.model)));
+  const { routerAgent } = await json<{ routerAgent: { id: string } }>(base, '/api/state');
+  const commands = () =>
+    readBodies<NodeCommand>(database, 'command').filter((command) => command.execution.agentId !== routerAgent.id);
   const project = await json<{ id: string }>(base, '/api/projects', {
     name: '执行验收项目',
     path: repository,
@@ -289,6 +292,7 @@ export async function executionFixture(
     port,
     app,
     project,
+    routerAgent,
     database,
     startApp,
     agent,
@@ -296,6 +300,7 @@ export async function executionFixture(
     createThread,
     post,
     detail,
+    allRuns,
     runs,
     sessions,
     commands,

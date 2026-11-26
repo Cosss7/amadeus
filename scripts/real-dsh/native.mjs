@@ -51,10 +51,16 @@ export function nativeSpan(records, run) {
 
 export function verifyNativeRun(records, run, post, provider) {
   const span = nativeSpan(records, run);
-  const context = run.dispatch.input.match(/<execution_context>\n(.+)\n<\/execution_context>/)?.[1];
-  assert.ok(context, 'Worker prompt must include execution context');
-  const frozen = JSON.parse(context);
-  assert.ok(samePath(records[0].cwd, frozen.workingDirectory), 'native cwd must be the Thread worktree');
+  const router = run.dispatch.config.role === 'router';
+  if (router) {
+    assert.ok(samePath(records[0].cwd, run.dispatch.config.cwd), 'Router cwd must match its dispatch');
+    assert.equal(run.finalPostId, undefined, 'context preparation has no final Post');
+  } else {
+    const context = run.dispatch.input.match(/<execution_context>\n(.+)\n<\/execution_context>/)?.[1];
+    assert.ok(context, 'Worker prompt must include execution context');
+    const frozen = JSON.parse(context);
+    assert.ok(samePath(records[0].cwd, frozen.workingDirectory), 'native cwd must be the Thread worktree');
+  }
   const header = span.find((record) => record.type === 'request/header')?.data?.header?.config;
   assert.ok(header, 'native request configuration must be observable');
   assert.equal(header.provider, provider);
@@ -64,10 +70,14 @@ export function verifyNativeRun(records, run, post, provider) {
     assert.equal(header.reasoningEffort, effective.options.reasoningEffort);
   if (run.result?.state === 'completed') {
     const assistant = span.filter((record) => record.type === 'assistant/message').at(-1);
-    assert.ok(assistant, 'completed native work must have a final assistant message');
-    assert.equal(nativeText(assistant), run.result.output, 'native final text must exactly match Result.Output');
-    assert.equal(post?.body, run.result.output, 'the final Post must retain the raw final text');
-    assert.equal(post?.author.id, run.dispatch.execution.agentId);
+    if (!router || run.result.output) {
+      assert.ok(assistant, 'completed native work must have a final assistant message');
+      assert.equal(nativeText(assistant), run.result.output, 'native final text must exactly match Result.Output');
+    }
+    if (!router) {
+      assert.equal(post?.body, run.result.output, 'the final Post must retain the raw final text');
+      assert.equal(post?.author.id, run.dispatch.execution.agentId);
+    }
     assert.equal(span.filter((record) => record.type === 'turn/end').at(-1)?.data?.reason?.kind, 'completed');
   }
   return span;

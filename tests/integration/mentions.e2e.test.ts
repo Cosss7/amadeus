@@ -177,8 +177,8 @@ test('按注册名邀请 Agent 加入 Thread，按临时名接续原会话，工
     thread: 1,
     post: 6,
     thread_agent: 3,
-    session: 3,
-    work: 4,
+    session: 4,
+    work: 7,
     registered_agent: 2,
   });
 });
@@ -255,8 +255,8 @@ test('拒绝无效目标及其他 Thread 的 Agent，区分同名的注册 Agent
     thread: 2,
     post: 4,
     thread_agent: 3,
-    session: 3,
-    work: 3,
+    session: 4,
+    work: 6,
     registered_agent: 2,
   });
   const collision = await json<Agent>(control.base, '/api/agents', { name: foreign.name, engineId: 'dsh' });
@@ -338,7 +338,11 @@ test('并发重放不重复邀请，重启后名字、会话及排队记录保�
   assert.deepEqual(recordCounts(env.directory), counts);
   await stop(control);
   const restored = await env.startApp(port);
-  assert.deepEqual(await json(restored.base, `/api/threads/${first.thread.id}`), before);
+  const { thread, posts, threadAgents } = await json<Detail>(restored.base, `/api/threads/${first.thread.id}`);
+  assert.deepEqual(
+    { thread, posts, threadAgents },
+    { thread: before.thread, posts: before.posts, threadAgents: before.threadAgents },
+  );
   const restoredCreate = await json<Detail>(restored.base, '/api/threads', create);
   assert.equal(restoredCreate.thread.id, first.thread.id);
   assert.deepEqual(restoredCreate.posts[0], first.posts[0]);

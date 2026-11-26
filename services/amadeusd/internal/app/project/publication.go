@@ -86,8 +86,10 @@ func publishFinalResult(ctx context.Context, tx *sql.Tx, run *Run, initiatorID s
 }
 
 func updateResultWork(ctx context.Context, tx *sql.Tx, run *Run, work *Work) error {
-	if err := publishFinalResult(ctx, tx, run, work.InitiatorID); err != nil {
-		return err
+	if work.PreparesWorkID == "" {
+		if err := publishFinalResult(ctx, tx, run, work.InitiatorID); err != nil {
+			return err
+		}
 	}
 	if work.StopID != "" {
 		return projectStoppedWork(ctx, tx, run, work)

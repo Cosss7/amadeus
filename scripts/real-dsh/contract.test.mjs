@@ -68,9 +68,9 @@ test('listing has no live dependency and describes Amadeus input counts', () => 
   assert.deepEqual(
     output.scenarios.map((item) => [item.name, item.expectedEngineInputs]),
     [
-      ['collaboration', 5],
-      ['posting', 2],
-      ['stop-resume', 2],
+      ['collaboration', 8],
+      ['posting', 3],
+      ['stop-resume', 3],
     ],
   );
   assert.match(output.unit, /additional model API requests/);
@@ -358,6 +358,19 @@ test('native evidence checks explicit reasoning effort and accepts defaults supp
   assert.throws(() => verifyNativeRun(env.records, env.run, env.post, 'offline-fixture'));
   delete env.run.dispatch.config.options;
   verifyNativeRun(env.records, env.run, env.post, 'offline-fixture');
+});
+
+test('native evidence verifies Christina preparation without expecting a public reply', (t) => {
+  const { records, run } = nativeFixture(t);
+  run.dispatch.input = JSON.stringify({ task: 'prepare_worker_context' });
+  Object.assign(run.dispatch.config, { role: 'router', cwd: records[0].cwd });
+  records[1].data.content[0].text = run.dispatch.input;
+  assert.equal(verifyNativeInputs(records, [run]), 1);
+  assert.equal(verifyNativeRun(records, run, undefined, 'offline-fixture').length, 5);
+  assert.throws(
+    () => verifyNativeRun(records, { ...run, finalPostId: 'unexpected-post' }, undefined, 'offline-fixture'),
+    /no final Post/,
+  );
 });
 
 test('native evidence reads the final on-disk history after graceful shutdown', async (t) => {

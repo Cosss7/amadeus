@@ -161,7 +161,10 @@ try {
   const database = new DatabaseSync(db, { readOnly: true });
   try {
     const runs = database
-      .prepare('select body from execution_run where thread_id=? order by rowid')
+      .prepare(
+        `select execution_run.body from execution_run join work on work.id=execution_run.work_id
+         where execution_run.thread_id=? and work.post_id is not null order by execution_run.rowid`,
+      )
       .all(thread.thread.id)
       .map((row) => {
         const run = JSON.parse(String(row.body));

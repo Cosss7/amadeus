@@ -32,10 +32,7 @@ func TestAgentPostDecisionSurvivesLostResponseAndActivityEnd(t *testing.T) {
 		return connectExecution(t, ctx, api, db, registration)
 	}
 	wire := connect()
-	dispatch, ok := wire.read().(*p.Dispatch)
-	if !ok {
-		t.Fatal("missing execution dispatch")
-	}
+	dispatch := wire.readNewWorkerDispatch(store)
 	wire.persistDispatch(dispatch)
 	handle := &p.SessionHandle{EngineID: "fake", SessionID: dispatch.Execution.SessionID, NativeID: "native"}
 	wire.publishFact("accepted", p.Receipt{Execution: dispatch.Execution, CommandID: dispatch.CommandID, InstanceID: "instance", Admission: p.Accepted, Handle: handle})

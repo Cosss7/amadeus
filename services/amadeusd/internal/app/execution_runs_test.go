@@ -39,8 +39,8 @@ func TestExecutionConnectionPublishesOnceAndAdvancesFIFOAfterStop(t *testing.T) 
 	}
 	registration := p.Register{NodeID: LocalNodeID, Name: "Local", Version: "test", MaxConcurrent: 1, Engines: []p.EngineRegistration{{ID: "fake", Available: true, Capabilities: p.Capabilities{Resume: true, Interrupt: p.InterruptTurn}}}}
 	wire := connectExecution(t, ctx, api, db, registration)
-	dispatch, ok := wire.read().(*p.Dispatch)
-	if !ok || dispatch.Execution.AgentID != thread.ThreadAgents[0].ID || dispatch.Execution.SessionID != thread.ThreadAgents[0].SessionID || dispatch.Config.Model != configuration.Model || dispatch.Workspace == nil || dispatch.Workspace.ID != thread.Workspaces[0].ID || !strings.Contains(dispatch.Input, "排队期间补充背景") {
+	dispatch := wire.readNewWorkerDispatch(store)
+	if dispatch.Execution.AgentID != thread.ThreadAgents[0].ID || dispatch.Execution.SessionID != thread.ThreadAgents[0].SessionID || dispatch.Config.Model != configuration.Model || dispatch.Workspace == nil || dispatch.Workspace.ID != thread.Workspaces[0].ID || strings.Contains(dispatch.Input, "排队期间补充背景") {
 		t.Fatal("incorrect dispatch", dispatch)
 	}
 	if _, err := store.CreatePost(ctx, thread.Thread.ID, project.CreatePostInput{ClientID: "next", Body: "第二项", Mention: threadAgentTarget(thread.ThreadAgents[0].ID)}); err != nil {
@@ -62,7 +62,7 @@ func TestExecutionConnectionPublishesOnceAndAdvancesFIFOAfterStop(t *testing.T) 
 	stop := p.Event{Execution: dispatch.Execution, CommandID: dispatch.CommandID, InstanceID: "instance", Seq: 4, OccurredAt: time.Now().UTC(), Kind: p.StopReported, Stop: &p.StopEvidence{Mode: p.InterruptProcess, ActivityStopped: true, Root: p.ExitNotApplicable, Workload: p.ExitNotApplicable}}
 	wire.publishFact("stop", stop)
 	next, _ := wire.read().(*p.Dispatch)
-	if next == nil || next.Workspace.ID != thread.Workspaces[0].ID || next.Execution.AgentID != dispatch.Execution.AgentID || next.Resume == nil || next.Resume.NativeID != result.Handle.NativeID {
+	if next == nil || next.Workspace.ID != thread.Workspaces[0].ID || next.Execution.AgentID != dispatch.Execution.AgentID || next.Resume == nil || next.Resume.NativeID != result.Handle.NativeID || !strings.Contains(next.Input, "排队期间补充背景") {
 		t.Fatal("confirmed stop did not release the next FIFO work", next)
 	}
 	saved, err = store.Run(ctx, dispatch.Execution.RunID)

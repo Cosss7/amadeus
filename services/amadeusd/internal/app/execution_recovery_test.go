@@ -198,6 +198,37 @@ func (wire *recoveryWire) read() p.Message {
 	return wire.readFrame().Message
 }
 
+func (wire *recoveryWire) readNewWorkerDispatch(store *project.Service) *p.Dispatch {
+	wire.t.Helper()
+	preparation, ok := wire.read().(*p.Dispatch)
+	if !ok || preparation.Config.Role != "router" {
+		wire.t.Fatal("missing Worker preparation dispatch", preparation)
+	}
+	// Model a Router that chooses to let the Worker start with the trigger Post alone.
+	wire.persistDispatch(preparation)
+	instance := "preparation-" + preparation.Execution.RunID
+	if _, err := store.HandleThreadTool(wire.ctx, p.ThreadToolRequest{
+		Execution: preparation.Execution, CommandID: preparation.CommandID, InstanceID: instance,
+		Action: "prepare_worker_context", OperationID: "empty-selection", Params: json.RawMessage(`{}`),
+	}); err != nil {
+		wire.t.Fatal(err)
+	}
+	handle := preparation.Resume
+	if handle == nil {
+		handle = &p.SessionHandle{EngineID: preparation.Config.EngineID, SessionID: preparation.Execution.SessionID, NativeID: "router-native"}
+	}
+	wire.publishResult("prepared-"+preparation.CommandID, p.Result{
+		Execution: preparation.Execution, CommandID: preparation.CommandID, InstanceID: instance,
+		Seq: 1, OccurredAt: time.Now().UTC(), State: p.Completed, Handle: handle,
+		Stop: &p.StopEvidence{Mode: p.InterruptProcess, ActivityStopped: true, Root: p.ExitNotApplicable, Workload: p.ExitNotApplicable},
+	})
+	dispatch, ok := wire.read().(*p.Dispatch)
+	if !ok || dispatch.Config.Role == "router" {
+		wire.t.Fatal("missing Worker dispatch after preparation", dispatch)
+	}
+	return dispatch
+}
+
 func (wire *recoveryWire) readFrame() p.Frame {
 	wire.t.Helper()
 	frame, err := wire.link.Read(wire.ctx)
@@ -242,10 +273,7 @@ func TestConnectionRecoveryAppliesOnlyCurrentObservationsAndReplaysCommittedResu
 		}
 	}
 	wire := connectExecution(t, ctx, api, db, registration)
-	dispatch, ok := wire.read().(*p.Dispatch)
-	if !ok {
-		t.Fatal("missing initial dispatch")
-	}
+	dispatch := wire.readNewWorkerDispatch(store)
 	wire.persistDispatch(dispatch)
 	// A crash can occur after admission and before even its first receipt.
 	wire.close()

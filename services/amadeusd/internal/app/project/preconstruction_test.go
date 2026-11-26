@@ -70,7 +70,7 @@ func TestBeforeConstructionRefusalReleasesOnlyThisAttemptWhenNativeHistoryExists
 			accept(t, s, "refused-before-resume", refusedBeforeConstruction(run, code, "resume was not entered", false))
 			stored, _ := s.Run(ctx, run.ID)
 			session, _ := s.Session(ctx, run.Dispatch.Execution.SessionID)
-			if stored.NodeHeld || stored.ThreadHeld || stored.Retryable || !session.MayExist || session.Handle == nil || session.Handle.NativeID != "original-native" || session.LastPostSequence != first.BackgroundThrough {
+			if stored.NodeHeld || stored.ThreadHeld || stored.Retryable || !session.MayExist || session.Handle == nil || session.Handle.NativeID != "original-native" || session.LastPostSequence != detail.Posts[0].Sequence {
 				t.Fatal("a refused resume lost existing history or retained this attempt's capacity", stored.NodeHeld, stored.ThreadHeld, session)
 			}
 			_, err = s.CreatePost(ctx, detail.Thread.ID, CreatePostInput{ClientID: "retry-resume", Mention: threadAgentMention(detail.ThreadAgents[0].ID), Body: "环境已恢复，接续原会话。"})

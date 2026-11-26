@@ -68,10 +68,16 @@ create table if not exists thread_agent (
  unique(thread_id,name));
 create table if not exists work (
  id text primary key,thread_id text not null references thread(id),
- post_id text not null unique references post(id),thread_agent_id text references thread_agent(id),
+ post_id text unique references post(id),thread_agent_id text references thread_agent(id),
  session_id text not null references session(id),node_id text not null references node_identity(id),
- sequence integer not null,state text not null,stop_id text not null default '',body text not null,
- unique(thread_id,sequence));
+ sequence integer not null,state text not null,stop_id text not null default '',body text not null);
+create unique index if not exists published_work_sequence on work(thread_id,sequence) where post_id is not null;
+create table if not exists worker_initial_context (
+ work_id text primary key not null references work(id),
+ preparation_work_id text unique references work(id),
+ deadline integer,
+ selection text,
+ check (preparation_work_id is not null or selection is not null));
 create table if not exists workspace (
  id text primary key,thread_id text not null references thread(id),
  node_id text not null references node_identity(id),location_command_id text not null references project_directory_attempt(command_id),
@@ -133,6 +139,13 @@ func InitSchema(tx *sql.Tx) error {
 	}
 	if !hasCreationInput {
 		return errors.New("thread creation uses an earlier development schema; use a new database path")
+	}
+	var postRequired bool
+	if err := tx.QueryRow(`select "notnull" from pragma_table_info('work') where name='post_id'`).Scan(&postRequired); err != nil {
+		return err
+	}
+	if postRequired {
+		return errors.New("worker context preparation requires a new development database path")
 	}
 	_, err := tx.Exec(viewChangeSchema)
 	return err

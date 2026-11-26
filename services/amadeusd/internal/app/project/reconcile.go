@@ -205,9 +205,7 @@ func (s *Service) ApplyObservations(ctx context.Context, nodeID string, observat
 			if observation.LastSeq > run.LastSeq {
 				run.LastSeq = observation.LastSeq
 			}
-			if run.InputAccepted && run.BackgroundThrough > session.LastPostSequence {
-				session.LastPostSequence = run.BackgroundThrough
-			}
+			applyAcceptedPostSequences(&session, run)
 			if err := saveSession(ctx, tx, session); err != nil {
 				return err
 			}

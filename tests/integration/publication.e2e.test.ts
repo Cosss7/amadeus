@@ -139,5 +139,5 @@ test('两次非法最终回复反馈原会话，修正期间不发布正文或�
   assert.equal(final.threadAgents.length, 2);
   assert.equal(env.sessions().length, 2);
   assert.equal(env.commands().length, 4);
-  assert.ok(snapshot(env.runs().at(-1)!).posts.some((post) => post.id === replies[0]!.id));
+  assert.deepEqual(snapshot(env.runs().at(-1)!).posts, []);
 });

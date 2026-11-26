@@ -6,6 +6,28 @@ export const inject = ['tools', 'agents'];
 const threadIdSchema = { type: 'string', minLength: 1, description: 'The Amadeus Thread ID.' };
 const textSchema = { type: 'string', minLength: 1 };
 const tagsSchema = { type: 'array', items: textSchema, description: 'The replacement list of Thread tags.' };
+const workerContextProperties = {
+  posts: {
+    type: 'array',
+    description: 'Relevant posts in the Thread being assigned. Use the Post ID and revision returned by read_thread.',
+    items: {
+      type: 'object',
+      properties: {
+        postId: { type: 'string', minLength: 1 },
+        revision: { type: 'integer', minimum: 1 },
+      },
+      required: ['postId', 'revision'],
+      additionalProperties: false,
+    },
+  },
+  note: { ...textSchema, description: 'A brief note from Christina for the Worker.' },
+};
+const workerContextSchema = {
+  type: 'object',
+  description: 'Optional context for a new Worker assigned through a RegisteredAgent mention.',
+  properties: workerContextProperties,
+  additionalProperties: false,
+};
 
 function mentionSchema(kinds) {
   return {
@@ -27,15 +49,28 @@ const tools = [
   {
     name: 'read_thread',
     description:
-      'Read a page of posts and find existing Worker IDs for this Thread in threadAgents. Pass nextAfterSequence as afterSequence to continue.',
+      'Read a page of posts including their revision numbers and find existing Worker IDs in threadAgents. Pass nextAfterSequence as afterSequence to continue.',
     scoped: true,
     properties: { afterSequence: { type: 'integer', minimum: 0 } },
+  },
+  {
+    name: 'prepare_worker_context',
+    description:
+      'During Worker context preparation, submit additional posts from the triggering Thread, a brief note, both, or an empty object for no additions. The triggering Post is already included.',
+    write: true,
+    properties: workerContextProperties,
   },
   {
     name: 'create_thread',
     description: 'Create a Thread and its first Post. A RegisteredAgent mention creates a new Worker for this Thread.',
     write: true,
-    properties: { title: textSchema, body: textSchema, tags: tagsSchema, mention: mentionSchema(['registered_agent']) },
+    properties: {
+      title: textSchema,
+      body: textSchema,
+      tags: tagsSchema,
+      mention: mentionSchema(['registered_agent']),
+      workerContext: workerContextSchema,
+    },
     required: ['title', 'body'],
   },
   {
@@ -51,7 +86,11 @@ const tools = [
       'Publish a Post. Use a structured RegisteredAgent mention to create a new Worker, or a ThreadAgent mention to continue the session of an existing Worker in the target Thread.',
     scoped: true,
     write: true,
-    properties: { body: textSchema, mention: mentionSchema(['registered_agent', 'thread_agent']) },
+    properties: {
+      body: textSchema,
+      mention: mentionSchema(['registered_agent', 'thread_agent']),
+      workerContext: workerContextSchema,
+    },
     required: ['body'],
   },
   {

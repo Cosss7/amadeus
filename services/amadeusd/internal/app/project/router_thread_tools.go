@@ -84,6 +84,22 @@ func (s *Service) handleThreadToolWrite(ctx context.Context, request p.ThreadToo
 }
 
 func applyRouterThreadTool(ctx context.Context, tx *sql.Tx, run Run, work Work, input p.ThreadToolInput) (any, error) {
+	if input.Action == "prepare_worker_context" {
+		if work.PreparesWorkID == "" {
+			return nil, problem("forbidden", "只有准备 Worker 上下文的工作可以提交选择")
+		}
+		if input.ThreadID != "" {
+			return nil, problem("invalid_argument", "上下文准备使用原交办的 Thread，请省略 threadId")
+		}
+		var selection workerContextSelection
+		if err := decodeThreadToolParams(input.Params, &selection); err != nil {
+			return nil, err
+		}
+		return prepareWorkerContext(ctx, tx, work, selection)
+	}
+	if work.PreparesWorkID != "" {
+		return nil, problem("forbidden", "本轮只能读取讨论并提交 Worker 的上下文选择")
+	}
 	projectID := run.Dispatch.Execution.ProjectID
 	author := Author{Kind: "agent", ID: run.Dispatch.Execution.AgentID, Name: routerAgentName}
 	if input.Action == "create_thread" {
@@ -105,8 +121,9 @@ func applyRouterThreadTool(ctx context.Context, tx *sql.Tx, run Run, work Work, 
 		return updateThread(ctx, tx, thread, update)
 	case "publish_post":
 		var params struct {
-			Body    string        `json:"body"`
-			Mention *MentionInput `json:"mention"`
+			Body          string                  `json:"body"`
+			Mention       *MentionInput           `json:"mention"`
+			WorkerContext *workerContextSelection `json:"workerContext"`
 		}
 		if err := decodeThreadToolParams(input.Params, &params); err != nil {
 			return nil, err
@@ -115,7 +132,11 @@ func applyRouterThreadTool(ctx context.Context, tx *sql.Tx, run Run, work Work, 
 		if err != nil {
 			return nil, err
 		}
-		return publishPost(ctx, tx, thread.ID, author, work.InitiatorID, nil, params.Body, binding, "")
+		post, err := publishPost(ctx, tx, thread.ID, author, work.InitiatorID, nil, params.Body, binding, "")
+		if err != nil {
+			return nil, err
+		}
+		return post, setPostedWorkerContext(ctx, tx, post, params.WorkerContext)
 	case "edit_post":
 		var params struct {
 			PostID string `json:"postId"`
@@ -148,10 +169,11 @@ func applyRouterThreadTool(ctx context.Context, tx *sql.Tx, run Run, work Work, 
 
 func createRouterThread(ctx context.Context, tx *sql.Tx, projectID, ownerID string, author Author, raw json.RawMessage) (any, error) {
 	var params struct {
-		Title   string        `json:"title"`
-		Tags    []string      `json:"tags"`
-		Body    string        `json:"body"`
-		Mention *MentionInput `json:"mention"`
+		Title         string                  `json:"title"`
+		Tags          []string                `json:"tags"`
+		Body          string                  `json:"body"`
+		Mention       *MentionInput           `json:"mention"`
+		WorkerContext *workerContextSelection `json:"workerContext"`
 	}
 	if err := decodeThreadToolParams(raw, &params); err != nil {
 		return nil, err
@@ -182,6 +204,9 @@ func createRouterThread(ctx context.Context, tx *sql.Tx, projectID, ownerID stri
 	}
 	post, err := publishPost(ctx, tx, thread.ID, author, ownerID, nil, params.Body, binding, "")
 	if err != nil {
+		return nil, err
+	}
+	if err := setPostedWorkerContext(ctx, tx, post, params.WorkerContext); err != nil {
 		return nil, err
 	}
 	return struct {

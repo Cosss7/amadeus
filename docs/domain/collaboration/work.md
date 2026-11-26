@@ -6,7 +6,9 @@ Work 表示一条 Post 交办的工作，记录其发起人、承接的 ThreadAg
 
 派发 Work 需要执行端有并发名额并报告所选引擎可用。Worker 还需要所属 Thread 的工作区就绪，Router 使用临时工作目录。同一触发 Thread 或同一逻辑 Session 同时至多由一个 Run 持有执行权。在同一执行端，排队的 Work 按触发 Thread 或 Session 内的交办次序领取。来自同一项目不同 Thread 的 Router Work 因此仍在该项目会话内顺序执行。 [工作领取](../../../services/amadeusd/internal/app/project/execution.go) · [执行权约束](../../../services/amadeusd/internal/app/project/store.go)
 
-协作服务在领取工作时为该 Run 固定输入。触发 Post 使用初次发布的版本，已交办的任务据此执行。Router 的新输入包括触发 Post、定位信息和工作说明，其他讨论由 Router 按需读取。Worker 还会收到 Session 尚未确认收到的讨论和本轮可提及的对象，讨论中除触发 Post 外的正文采用领取时的最新版本。排队期间发表的补充说明可以进入 Worker 的本轮输入，领取之后发表的新 Post 留给后续尝试。收到迟到的执行事实时，协作服务按原 Run 核对、记录。只有这项 Work 最近的一次尝试可以更新它当前的执行进度。 [输入与进度判断](../../../services/amadeusd/internal/app/project/execution.go) · [旧 Run 的迟到事实](../../../services/amadeusd/internal/app/project/reconcile_test.go)
+协作服务在领取工作时为该 Run 固定输入。触发 Post 使用初次发布的版本，已交办的任务据此执行。Router 收到触发 Post、定位信息和工作说明，其他讨论按需读取。新 Worker 首轮中，触发 Post 是唯一必带的发言。Christina 可以选入本 Thread 的特定 Post 版本和一段说明，也可以提交空选择。准备完成且所需资源已释放后，Worker 可以领取原 Work。如果有效选择尚未提交而 Christina 不可用、失败或超时，Worker 依据触发 Post 开始。准备中有效提交的选择固定到原 Work，可用于尚未接收输入的重试。[输入与进度判断](../../../services/amadeusd/internal/app/project/execution.go) · [首轮准备与超时](../../../services/amadeusd/internal/app/project/worker_preparation.go)
+
+Worker 接续会话时收到尚未交付的讨论，正文使用领取时的最新版本。本轮触发 Post 以初次发布的版本单独呈现一次。收到迟到的执行事实时，协作服务按原 Run 核对、记录。只有这项 Work 最近的一次尝试可以更新它当前的执行进度。[首轮与接续输入](../../../services/amadeusd/internal/app/project/worker_preparation_test.go) · [旧 Run 的迟到事实](../../../services/amadeusd/internal/app/project/reconcile_test.go)
 
 ## 结果与占用
 
@@ -16,7 +18,7 @@ Work 表示一条 Post 交办的工作，记录其发起人、承接的 ThreadAg
 
 ## 执行证据
 
-协作服务为 Session 保存指向引擎原生历史的句柄。引擎打开会话时就可能报告句柄。Worker 的 Session 还记录引擎已接收的讨论背景覆盖到哪一条 Post。只有确认本轮输入已被接受，协作服务才将 Worker 的讨论进度推进到本轮输入的末尾。若原生历史可能已存在，却缺少可恢复的句柄，要求接续该 Session 的 Work 会失败。 [会话与执行事实的核对](../../../services/amadeusd/internal/app/project/execution.go) · [会话接续与讨论进度](../../../services/amadeusd/internal/app/project/execution_test.go)
+协作服务为 Session 保存指向引擎原生历史的句柄。引擎打开会话时就可能报告句柄。确认本轮输入已被接受后，协作服务登记 Worker Session 实际收到的 Post。首轮只收到部分背景时，较早的未交付发言可在接续时补入。若原生历史可能已存在，却缺少可恢复的句柄，要求接续该 Session 的 Work 会失败。[会话与执行事实的核对](../../../services/amadeusd/internal/app/project/execution.go) · [讨论接收记录](../../../services/amadeusd/internal/app/project/worker_background.go)
 
 ## 取消与停止
 

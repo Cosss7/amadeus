@@ -76,7 +76,7 @@ test('真实发帖工具发布进展、当场修正非法提及、排队交接�
   assert.equal(env.runs()[0]!.dispatch.input, started.dispatch.input);
   assert.equal(
     env.sessions().find((session) => session.id === original.sessionId)?.lastPostSequence,
-    started.backgroundThrough,
+    created.posts[0]!.sequence,
   );
   const listed = await json<Array<{ id: string; lastPost: { id: string; author: { id: string } } }>>(
     env.app.base,
@@ -110,7 +110,8 @@ test('真实发帖工具发布进展、当场修正非法提及、排队交接�
     node,
   );
   const helperStarted = await env.waitRun(work(handoff).id, (run) => run.started && !run.result, node);
-  assert.ok(snapshot(helperStarted).posts.some((post) => post.id === question.id));
+  assert.equal(snapshot(helperStarted).triggerPost.id, handoff.id);
+  assert.deepEqual(snapshot(helperStarted).posts, []);
   const answer = await env.post(
     created.thread.id,
     `@${original.threadAgentName} 我的回答：采用方案一，请沿用原会话继续。`,
@@ -148,7 +149,7 @@ test('真实发帖工具发布进展、当场修正非法提及、排队交接�
   assert.equal(resumed.dispatch.resume?.nativeId, first.result?.handle?.nativeId);
   assert.equal(resumed.result?.handle?.nativeId, first.result?.handle?.nativeId);
   assert.notEqual(resumed.instanceId, first.instanceId);
-  assert.equal(resumed.backgroundFrom, first.backgroundThrough + 1);
+  assert.equal(resumed.backgroundFrom, created.posts[0]!.sequence + 1);
   assert.ok(snapshot(resumed).posts.some((post) => post.id === ordinary.id));
   assert.ok(snapshot(resumed).posts.some((post) => post.id === question.id));
   assert.equal(snapshot(resumed).triggerPost.id, answer.id);

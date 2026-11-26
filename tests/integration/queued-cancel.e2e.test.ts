@@ -54,10 +54,7 @@ test('只取消 B 排队项，保留 A/C，原 B 名字之后沿原 Session 首�
   );
   assert.ok(!env.commands().some((command) => command.execution.sessionId === bWork.sessionId));
   assert.equal(env.sessions().find((session) => session.id === bWork.sessionId)?.handle, undefined);
-  assert.ok(
-    snapshot(third).posts.some((post) => post.id === b.id),
-    '取消工作不删除原协作正文',
-  );
+  assert.deepEqual(snapshot(third).posts, []);
   const later = await env.post(created.thread.id, `@${bWork.threadAgentName} 现在请首次开始处理。`, {
     kind: 'thread_agent',
     id: bWork.threadAgentId,

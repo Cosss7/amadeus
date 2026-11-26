@@ -12,7 +12,7 @@ func observationFor(run Run, state string, seq uint64) p.Observation {
 	return p.Observation{Execution: run.Dispatch.Execution, InstanceID: "instance-" + run.ID, LastSeq: seq, State: state}
 }
 
-func TestRequeueUnsentRunRefreezesNewPostsAfterRestart(t *testing.T) {
+func TestRequeueUnsentRunPreservesInitialInputAfterRestart(t *testing.T) {
 	ctx := testUserContext()
 	filename := filepath.Join(t.TempDir(), "run.db")
 	s := testStore(t, filename)
@@ -34,7 +34,7 @@ func TestRequeueUnsentRunRefreezesNewPostsAfterRestart(t *testing.T) {
 		t.Fatal(abandoned)
 	}
 	current := claim(t, s, registration)
-	if current.ID == old.ID || current.WorkID != old.WorkID || current.Dispatch.Input == old.Dispatch.Input || !strings.Contains(current.Dispatch.Input, "恢复后新增加的背景") {
+	if current.ID == old.ID || current.Dispatch.CommandID == old.Dispatch.CommandID || current.WorkID != old.WorkID || current.Dispatch.Input != old.Dispatch.Input {
 		t.Fatal(current)
 	}
 }

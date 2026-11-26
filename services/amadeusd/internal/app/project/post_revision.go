@@ -5,6 +5,9 @@ import (
 	"database/sql"
 )
 
+const selectPostRevisions = `select json_object('body',content,'author',json(editor),'createdAt',created_at)
+ from post_revision where post_id=? order by revision_order`
+
 func editPost(ctx context.Context, tx *sql.Tx, thread Thread, postID, body string, editor Author) (Post, error) {
 	if err := validatePostBody(body); err != nil {
 		return Post{}, err
@@ -35,8 +38,7 @@ func (s *Service) PostRevisions(ctx context.Context, threadID, postID string) ([
 	if err != nil {
 		return nil, err
 	}
-	changes, err := many[PostRevision](ctx, tx, `select json_object('body',content,'author',json(editor),'createdAt',created_at)
- from post_revision where post_id=? order by revision_order`, postID)
+	changes, err := many[PostRevision](ctx, tx, selectPostRevisions, postID)
 	if err != nil {
 		return nil, err
 	}

@@ -4,6 +4,10 @@ import { test } from 'node:test';
 import { assertRunning, executionFixture, work } from './execution-fixture.ts';
 import { sendNodeControl, waitFor } from './helpers.ts';
 
+// Router context preparation must settle before these tests inject Worker execution faults.
+const workerDispatch = (row: string) =>
+  `json_extract(json_extract(${row}.body, '$.fingerprint'), '$.payload.config.role') is not 'router'`;
+
 test('派发已标记发送但接纳入账失败，重启后重新领取并完成工作', async (t) => {
   const env = await executionFixture(t, 'dispatch-admission-restart');
   await env.agent('runner');
@@ -13,7 +17,7 @@ test('派发已标记发送但接纳入账失败，重启后重新领取并完�
   try {
     database.exec(`
       create trigger reject_dispatch_admission before insert on command
-      when json_extract(new.body, '$.kind') = 'dispatch'
+      when json_extract(new.body, '$.kind') = 'dispatch' and ${workerDispatch('new')}
       begin select raise(abort, '${failure}'); end;
     `);
     const thread = await env.createThread('接纳入账失败后恢复工作', '@runner 完成本轮。', env.invite('runner'));
@@ -80,14 +84,14 @@ for (const fault of ['checkpoint-and-result', 'result-outbox'] as const) {
       if (fault === 'checkpoint-and-result') {
         database.exec(`
           create trigger reject_terminal_checkpoint before update on command
-          when json_extract(new.body, '$.observedResult') is not null
-            or json_extract(new.body, '$.result') is not null
+          when ${workerDispatch('new')} and (json_extract(new.body, '$.observedResult') is not null
+            or json_extract(new.body, '$.result') is not null)
           begin select raise(fail, '${persistenceFailure}'); end;
         `);
       } else {
         database.exec(`
           create trigger reject_result_outbox before insert on outbox
-          when new.result_command_id is not null
+          when exists (select 1 from command where id=new.result_command_id and ${workerDispatch('command')})
           begin select raise(fail, '${persistenceFailure}'); end;
         `);
       }
@@ -189,7 +193,7 @@ test('清除待处理结果失败时回滚发布，重启后沿用已保存的�
   try {
     database.exec(`
       create trigger reject_result_consumption before delete on outbox
-      when old.result_command_id is not null
+      when exists (select 1 from command where id=old.result_command_id and ${workerDispatch('command')})
       begin select raise(abort, '${failure}'); end;
     `);
     const created = await env.createThread('结果发布事务失败后恢复', '@runner 完成本轮。', env.invite('runner'));
@@ -266,8 +270,8 @@ test('终态持续无法保存时有界关闭并报错，不将未保存事实�
   try {
     database.exec(`
       create trigger reject_terminal_checkpoint before update on command
-      when json_extract(new.body, '$.observedResult') is not null
-        or json_extract(new.body, '$.result') is not null
+      when ${workerDispatch('new')} and (json_extract(new.body, '$.observedResult') is not null
+        or json_extract(new.body, '$.result') is not null)
       begin select raise(fail, '${persistenceFailure}'); end;
     `);
     const created = await env.createThread('持久终态保存故障时关闭', '@runner 完成本轮。', env.invite('runner'));

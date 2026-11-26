@@ -114,16 +114,17 @@ type ThreadAgent struct {
 }
 
 type Session struct {
-	ID                string           `json:"id"`
-	ThreadID          string           `json:"threadId,omitempty"`
-	ProjectID         string           `json:"projectId,omitempty"`
-	RegisteredAgentID string           `json:"registeredAgentId"`
-	CreatedAt         string           `json:"createdAt"`
-	NodeID            string           `json:"nodeId,omitempty"`
-	WorkspaceID       string           `json:"workspaceId,omitempty"`
-	Handle            *p.SessionHandle `json:"handle,omitempty"`
-	MayExist          bool             `json:"mayExist,omitempty"`
-	LastPostSequence  int64            `json:"lastPostSequence,omitempty"`
+	ID                    string           `json:"id"`
+	ThreadID              string           `json:"threadId,omitempty"`
+	ProjectID             string           `json:"projectId,omitempty"`
+	RegisteredAgentID     string           `json:"registeredAgentId"`
+	CreatedAt             string           `json:"createdAt"`
+	NodeID                string           `json:"nodeId,omitempty"`
+	WorkspaceID           string           `json:"workspaceId,omitempty"`
+	Handle                *p.SessionHandle `json:"handle,omitempty"`
+	MayExist              bool             `json:"mayExist,omitempty"`
+	LastPostSequence      int64            `json:"lastPostSequence,omitempty"`
+	ReceivedPostSequences []int64          `json:"receivedPostSequences,omitempty"`
 }
 
 type Work struct {
@@ -133,6 +134,7 @@ type Work struct {
 	InitiatorID        string          `json:"initiatorId"`
 	ThreadAgentID      string          `json:"threadAgentId,omitempty"`
 	RouterAgentID      string          `json:"routerAgentId,omitempty"`
+	PreparesWorkID     string          `json:"preparesWorkId,omitempty"`
 	ThreadAgentName    string          `json:"threadAgentName"`
 	SessionID          string          `json:"sessionId"`
 	NodeID             string          `json:"nodeId"`
@@ -162,6 +164,7 @@ type Run struct {
 	MentionTargets        []Mention                      `json:"mentionTargets"`
 	BackgroundFrom        int64                          `json:"backgroundFrom"`
 	BackgroundThrough     int64                          `json:"backgroundThrough"`
+	InitialPostSequences  []int64                        `json:"initialPostSequences,omitempty"`
 	State                 string                         `json:"state"`
 	Sent                  bool                           `json:"sent"`
 	InstanceID            string                         `json:"instanceId,omitempty"`

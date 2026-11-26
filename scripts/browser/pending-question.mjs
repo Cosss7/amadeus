@@ -61,7 +61,9 @@ export async function pendingQuestionRegression(browser) {
     assert.ok(!detail.posts.find((post) => post.id === question.id)?.needsReply);
     return reply;
   }, 'answer is published, clears the question, and finishes with the original thread agent');
-  const [original, resumed] = runs(first.thread.id);
+  const threadRuns = runs(first.thread.id);
+  const original = threadRuns.find((run) => run.workId === first.posts[0].work.id);
+  const resumed = threadRuns.find((run) => run.workId === answer.work.id);
   assert.equal(answer.work.threadAgentId, question.author.id);
   assert.equal(original.dispatch.execution.sessionId, resumed.dispatch.execution.sessionId);
   assert.equal(original.result.handle.nativeId, resumed.result.handle.nativeId);

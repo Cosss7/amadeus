@@ -198,15 +198,7 @@ func publishPost(ctx context.Context, tx *sql.Tx, threadID string, author Author
 		return post, err
 	}
 	if post.Work != nil {
-		work := post.Work
-		if err := save(ctx, tx, "insert into work(id,thread_id,post_id,thread_agent_id,session_id,node_id,sequence,state,body) values(?,?,?,nullif(?,''),?,?,?,?,?)", work, work.ID, threadID, post.ID, work.ThreadAgentID, work.SessionID, work.NodeID, work.Sequence, work.State); err != nil {
-			return post, err
-		}
-		if work.RouterAgentID == "" {
-			if err := ensureWorkspace(ctx, tx, threadID, work.NodeID); err != nil {
-				return post, err
-			}
-		}
+		return post, insertPostWork(ctx, tx, &post)
 	}
 	return post, nil
 }
@@ -278,7 +270,7 @@ func threadDetail(ctx context.Context, q queryer, threadID, userID string) (Thre
 	if err != nil {
 		return detail, err
 	}
-	works, err := many[Work](ctx, q, "select body from work where thread_id=? order by sequence", threadID)
+	works, err := many[Work](ctx, q, "select body from work where thread_id=? and post_id is not null order by sequence", threadID)
 	if err != nil {
 		return detail, err
 	}

@@ -4,7 +4,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { executionFixture, snapshot, work } from './execution-fixture.ts';
 
-test('开工时冻结排队背景，结果自动发布后依次执行并接续原生会话', async (t) => {
+test('Christina 先准备首轮交办，Worker 凭触发帖开始并在原生会话接续', async (t) => {
   const env = await executionFixture(t, 'execution-background');
   const runner = await env.agent('runner', 'test/slow');
   const helper = await env.agent('helper', 'independent-config');
@@ -31,12 +31,17 @@ test('开工时冻结排队背景，结果自动发布后依次执行并接续�
   assert.equal(started.dispatch.workspace.id, first.workspaces[0]!.id);
   assert.equal(started.dispatch.config.cwd, env.repository);
   assert.equal(atStart.triggerPost.id, first.posts[0]!.id);
-  assert.deepEqual(
-    atStart.posts.map((post) => post.id),
-    [ordinary.id, secondInvitation.id, continuation.id],
-  );
+  assert.deepEqual(atStart.posts, []);
+  const [preparation, worker] = env.allRuns();
+  assert.ok(preparation && worker);
+  assert.equal(preparation.dispatch.config.role, 'router');
+  assert.equal((JSON.parse(preparation.dispatch.input) as { task: string }).task, 'prepare_worker_context');
+  assert.equal(preparation.state, 'completed');
+  assert.equal(preparation.threadHeld, false);
+  assert.equal(preparation.finalPostId, undefined);
+  assert.equal(worker.id, started.id);
   assert.equal(started.backgroundFrom, 1);
-  assert.equal(started.backgroundThrough, continuation.sequence);
+  assert.equal(started.backgroundThrough, 0);
   const afterStart = await env.post(first.thread.id, '开始以后才补充：下一轮再读取这条内容。');
   const busy = await env.detail(first.thread.id);
   assert.equal(work(busy.posts.find((post) => post.id === secondInvitation.id)!).state, 'queued');
@@ -73,10 +78,11 @@ test('开工时冻结排队背景，结果自动发布后依次执行并接续�
   assert.equal(resumed.result?.handle?.nativeId, completed.result?.handle?.nativeId);
   assert.equal(resumed.dispatch.execution.sessionId, completed.dispatch.execution.sessionId);
   assert.notEqual(resumed.instanceId, completed.instanceId);
-  assert.ok(snapshot(second).posts.some((post) => post.id === afterStart.id));
-  assert.ok(snapshot(second).posts.some((post) => post.author === firstWork.threadAgentName));
+  assert.deepEqual(snapshot(second).posts, []);
+  assert.equal(snapshot(second).triggerPost.id, secondInvitation.id);
+  assert.ok(snapshot(resumed).posts.some((post) => post.id === ordinary.id));
   assert.ok(snapshot(resumed).posts.some((post) => post.id === afterStart.id));
-  assert.equal(resumed.backgroundFrom, completed.backgroundThrough + 1);
+  assert.equal(resumed.backgroundFrom, first.posts[0]!.sequence + 1);
   const bound = env.sessions().find((session) => session.id === firstWork.sessionId);
   assert.equal(bound?.handle?.nativeId, completed.result?.handle?.nativeId);
   assert.equal(bound?.lastPostSequence, resumed.backgroundThrough);
@@ -162,13 +168,14 @@ test('确认失败后按序运行本 Thread 的其他 Agent，原 Agent 以原 n
   assert.equal(secondFailed.registeredAgentId, registered.id);
   assert.equal(resumed.registeredAgentId, registered.id);
   assert.equal(failed.dispatch.input, first.dispatch.input);
-  assert.equal(resumed.backgroundFrom, failed.backgroundThrough + 1);
+  assert.equal(resumed.backgroundFrom, created.posts[0]!.sequence + 1);
   assert.deepEqual(
     snapshot(resumed).posts.map((post) => post.id),
     [newBackground.id, invited.id],
   );
   assert.equal(snapshot(resumed).triggerPost.id, continued.id);
-  assert.equal(snapshot(secondFailed).posts[0]!.id, created.posts[0]!.id, '新加入 Thread 的 Agent 需要完整背景');
+  assert.deepEqual(snapshot(secondFailed).posts, [], '新会话只有当前交办');
+  assert.equal(snapshot(secondFailed).triggerPost.id, invited.id);
   assert.deepEqual(
     env.runs().map((run) => run.workId),
     [firstWork.id, work(invited).id, work(continued).id],

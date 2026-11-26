@@ -41,8 +41,9 @@ func TestRouterDSHOffline(t *testing.T) {
 	var actions []p.ThreadToolInput
 	toolCalls := map[int]struct{ name, input string }{
 		1: {name: "read_thread", input: `{"threadId":"thread-1","afterSequence":12}`},
-		3: {name: "publish_post", input: `{"threadId":"thread-1","body":"Please review the plan","mention":{"kind":"thread_agent","id":"worker-1"}}`},
-		4: {name: "edit_post", input: `{"threadId":"thread-1","postId":"post-1","body":"Please review the revised plan"}`},
+		2: {name: "prepare_worker_context", input: `{}`},
+		4: {name: "publish_post", input: `{"threadId":"thread-1","body":"Please review the plan","mention":{"kind":"registered_agent","id":"agent-1"},"workerContext":{"posts":[{"postId":"post-1","revision":2}],"note":"Review the revised example"}}`},
+		5: {name: "edit_post", input: `{"threadId":"thread-1","postId":"post-1","body":"Please review the revised plan"}`},
 	}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		mu.Lock()
@@ -59,6 +60,8 @@ func TestRouterDSHOffline(t *testing.T) {
 			switch action.Action {
 			case "read_thread":
 				json.NewEncoder(w).Encode(map[string]string{"body": "offline discussion"})
+			case "prepare_worker_context":
+				json.NewEncoder(w).Encode(map[string]bool{"prepared": true})
 			case "publish_post":
 				json.NewEncoder(w).Encode(map[string]string{"id": "post-1", "body": "Please review the plan"})
 			case "edit_post":
@@ -161,29 +164,33 @@ func TestRouterDSHOffline(t *testing.T) {
 	}
 	mu.Lock()
 	defer mu.Unlock()
-	if len(requests) != 5 || !slices.Equal(credentials, []string{"Bearer first", "Bearer second", "Bearer second"}) {
-		t.Fatalf("want five model requests and both activities to call the tool, got %d model requests and %d tool calls", len(requests), len(credentials))
+	if len(requests) != 6 || !slices.Equal(credentials, []string{"Bearer first", "Bearer first", "Bearer second", "Bearer second"}) {
+		t.Fatalf("want six model requests and both activities to call the tool, got %d model requests and %d tool calls", len(requests), len(credentials))
 	}
-	read, publish, edit := actions[0], actions[1], actions[2]
+	read, prepare, publish, edit := actions[0], actions[1], actions[2], actions[3]
 	if read.Action != "read_thread" || read.ThreadID != "thread-1" || read.OperationID != "" ||
 		string(read.Params) != `{"afterSequence":12}` {
 		t.Fatalf("unexpected read request: %s %s %s %s", read.Action, read.ThreadID, read.OperationID, read.Params)
 	}
-	if publish.Action != "publish_post" || publish.ThreadID != "thread-1" || publish.OperationID != "call_3" ||
-		string(publish.Params) != `{"body":"Please review the plan","mention":{"kind":"thread_agent","id":"worker-1"}}` {
+	if prepare.Action != "prepare_worker_context" || prepare.ThreadID != "" || prepare.OperationID != "call_2" || string(prepare.Params) != `{}` {
+		t.Fatalf("unexpected context preparation: %+v", prepare)
+	}
+	if publish.Action != "publish_post" || publish.ThreadID != "thread-1" || publish.OperationID != "call_4" ||
+		string(publish.Params) != `{"body":"Please review the plan","mention":{"kind":"registered_agent","id":"agent-1"},"workerContext":{"posts":[{"postId":"post-1","revision":2}],"note":"Review the revised example"}}` {
 		t.Fatalf("unexpected publication request: %s %s %s %s", publish.Action, publish.ThreadID, publish.OperationID, publish.Params)
 	}
-	if edit.Action != "edit_post" || edit.ThreadID != "thread-1" || edit.OperationID != "call_4" ||
+	if edit.Action != "edit_post" || edit.ThreadID != "thread-1" || edit.OperationID != "call_5" ||
 		string(edit.Params) != `{"postId":"post-1","body":"Please review the revised plan"}` {
 		t.Fatalf("unexpected edit request: %s %s %s %s", edit.Action, edit.ThreadID, edit.OperationID, edit.Params)
 	}
-	wantTools := []string{"close_thread", "create_thread", "edit_post", "list_threads", "publish_post", "read_thread", "reopen_thread", "update_thread"}
+	wantTools := []string{"close_thread", "create_thread", "edit_post", "list_threads", "prepare_worker_context", "publish_post", "read_thread", "reopen_thread", "update_thread"}
 	wantEditArgs := []string{"threadId", "postId", "body"}
 	for _, input := range requests {
 		var tools []struct {
 			Name        string `json:"name"`
 			InputSchema struct {
-				Required []string `json:"required"`
+				Required   []string                   `json:"required"`
+				Properties map[string]json.RawMessage `json:"properties"`
 			} `json:"input_schema"`
 		}
 		if err := json.Unmarshal(input["tools"], &tools); err != nil {
@@ -195,16 +202,22 @@ func TestRouterDSHOffline(t *testing.T) {
 			if tool.Name == "edit_post" && !slices.Equal(tool.InputSchema.Required, wantEditArgs) {
 				t.Fatalf("unexpected required edit arguments: %v", tool.InputSchema.Required)
 			}
+			if tool.Name == "prepare_worker_context" && (len(tool.InputSchema.Required) != 0 || len(tool.InputSchema.Properties) != 2 || tool.InputSchema.Properties["posts"] == nil || tool.InputSchema.Properties["note"] == nil) {
+				t.Fatalf("unexpected context preparation schema: %+v", tool.InputSchema)
+			}
+			if (tool.Name == "create_thread" || tool.Name == "publish_post") && tool.InputSchema.Properties["workerContext"] == nil {
+				t.Fatalf("%s should accept workerContext selection", tool.Name)
+			}
 		}
 		slices.Sort(names)
 		if !slices.Equal(names, wantTools) {
 			t.Fatalf("unexpected model tools: %v", names)
 		}
 	}
-	if !strings.Contains(string(requests[2]["messages"]), "offline trigger first") || !strings.Contains(string(requests[1]["messages"]), "offline discussion") {
+	if !strings.Contains(string(requests[3]["messages"]), "offline trigger first") || !strings.Contains(string(requests[1]["messages"]), "offline discussion") {
 		t.Fatal("model inputs did not retain the first turn and receive the Thread tool response")
 	}
-	if !strings.Contains(string(requests[4]["messages"]), "offline edited Post") {
+	if !strings.Contains(string(requests[5]["messages"]), "offline edited Post") {
 		t.Fatal("model input did not receive the latest Post after editing")
 	}
 }

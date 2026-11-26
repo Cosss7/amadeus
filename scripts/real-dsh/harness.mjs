@@ -334,7 +334,11 @@ export class Harness {
             this.bodies('session').find((session) => session.id === run.dispatch.execution.sessionId)?.handle
               ?.nativeId) === nativeId,
       );
-      const records = readNativeHistory(this.config.dsh.home, nativeId);
+      const home =
+        group[0].dispatch.config.role === 'router'
+          ? path.join(this.config.dsh.home, 'amadeus-router')
+          : this.config.dsh.home;
+      const records = readNativeHistory(home, nativeId);
       actualEngineInputs += verifyNativeInputs(records, group);
       for (const run of group)
         spans.set(

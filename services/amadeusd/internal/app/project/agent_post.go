@@ -196,7 +196,12 @@ func (s *Service) AcceptPostRequest(ctx context.Context, nodeID, messageID strin
 			return err
 		}
 		clientID := fmt.Sprintf("active:%x", sha256.Sum256(identity))
-		post, err := publishRunPost(ctx, tx, run, author, work.InitiatorID, clientID, request.Body)
+		var post Post
+		if work.PreparesWorkID != "" {
+			err = problem("forbidden", "准备 Worker 上下文时只能提交上下文选择")
+		} else {
+			post, err = publishRunPost(ctx, tx, run, author, work.InitiatorID, clientID, request.Body)
+		}
 		if err != nil {
 			var business *Error
 			if !errors.As(err, &business) || business.Code != "invalid_argument" && business.Code != "conflict" && business.Code != "forbidden" {

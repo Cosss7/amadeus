@@ -32,10 +32,7 @@ func TestStopReceiptNeedsProofAndSurvivesReplayWithoutInventingResult(t *testing
 		return connectExecution(t, ctx, api, db, registration)
 	}
 	wire := connect()
-	dispatch, ok := wire.read().(*p.Dispatch)
-	if !ok {
-		t.Fatal("missing first dispatch")
-	}
+	dispatch := wire.readNewWorkerDispatch(store)
 	wire.persistDispatch(dispatch)
 	handle := &p.SessionHandle{EngineID: "fake", SessionID: dispatch.Execution.SessionID, NativeID: "native"}
 	wire.publishFact("opened", p.Event{Execution: dispatch.Execution, CommandID: dispatch.CommandID, InstanceID: "instance", Seq: 1, OccurredAt: time.Now().UTC(), Kind: p.SessionOpened, Handle: handle})
@@ -87,10 +84,7 @@ func TestStopReceiptNeedsProofAndSurvivesReplayWithoutInventingResult(t *testing
 	if err != nil {
 		t.Fatal(err)
 	}
-	next, ok := wire.read().(*p.Dispatch)
-	if !ok {
-		t.Fatal("missing dispatch after confirmed stop")
-	}
+	next := wire.readNewWorkerDispatch(store)
 	if next.Execution.AgentID != continued.Work.ThreadAgentID {
 		t.Fatal("wrong queued item advanced", next)
 	}

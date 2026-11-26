@@ -26,7 +26,12 @@ func executionProject(t *testing.T, s *projectFixture) (Project, p.Register) {
 
 func executionThread(t *testing.T, s *projectFixture, project Project, clientID string) ThreadDetail {
 	t.Helper()
-	detail, err := s.CreateThread(testUserContext(), CreateThreadInput{ClientID: clientID, ProjectID: project.ID, Title: clientID, Mention: registeredMention(t, s, "helper"), Body: "第一项"})
+	return executionThreadWithBody(t, s, project, clientID, "第一项")
+}
+
+func executionThreadWithBody(t *testing.T, s *projectFixture, project Project, clientID, body string) ThreadDetail {
+	t.Helper()
+	detail, err := s.CreateThread(testUserContext(), CreateThreadInput{ClientID: clientID, ProjectID: project.ID, Title: clientID, Mention: registeredMention(t, s, "helper"), Body: body})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -179,10 +184,12 @@ func TestFrozenBackgroundAndNativeSessionBindingSurviveRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	run := claim(t, s, registration)
-	if run.BackgroundFrom != 1 || run.BackgroundThrough != ordinary.Sequence || !strings.Contains(run.Dispatch.Input, "排队期间补充背景") || !strings.Contains(run.Dispatch.Input, `"workingDirectory":"/repo/.amadeus/`) {
-		t.Fatal(run)
+	initial := inspectWorkerPrompt(t, run.Dispatch.Input)
+	if initial.Trigger.ID != detail.Posts[0].ID || len(initial.Posts) != 0 || !strings.Contains(initial.Metadata, `"workingDirectory":"/repo/.amadeus/`) {
+		t.Fatal(initial)
 	}
-	if _, err := s.CreatePost(testUserContext(), detail.Thread.ID, CreatePostInput{ClientID: "late", Body: "启动后补充"}); err != nil {
+	late, err := s.CreatePost(testUserContext(), detail.Thread.ID, CreatePostInput{ClientID: "late", Body: "启动后补充"})
+	if err != nil {
 		t.Fatal(err)
 	}
 	loaded, _ := s.Run(testUserContext(), run.ID)
@@ -202,16 +209,17 @@ func TestFrozenBackgroundAndNativeSessionBindingSurviveRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	s = testStore(t, filename)
-	_, err = s.CreatePost(testUserContext(), detail.Thread.ID, CreatePostInput{ClientID: "continue", Mention: threadAgentMention(detail.ThreadAgents[0].ID), Body: "继续"})
+	continued, err := s.CreatePost(testUserContext(), detail.Thread.ID, CreatePostInput{ClientID: "continue", Mention: threadAgentMention(detail.ThreadAgents[0].ID), Body: "继续"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	next := claim(t, s, registration)
-	if next.Dispatch.Resume == nil || next.Dispatch.Resume.NativeID != "native-one" || next.Dispatch.Execution.SessionID != run.Dispatch.Execution.SessionID || next.BackgroundFrom != 3 || !strings.Contains(next.Dispatch.Input, "启动后补充") {
+	if next.Dispatch.Resume == nil || next.Dispatch.Resume.NativeID != "native-one" || next.Dispatch.Execution.SessionID != run.Dispatch.Execution.SessionID {
 		t.Fatal(next)
 	}
-	if strings.Contains(next.Dispatch.Input, "排队期间补充背景") {
-		t.Fatal("previous background repeated", next.Dispatch.Input)
+	resumed := inspectWorkerPrompt(t, next.Dispatch.Input)
+	if resumed.Trigger.ID != continued.ID || len(resumed.Posts) != 2 || resumed.Posts[0].ID != ordinary.ID || resumed.Posts[1].ID != late.ID {
+		t.Fatal("resume must include both Posts that were previously omitted", resumed)
 	}
 	if next.Dispatch.CommandID == run.Dispatch.CommandID || next.Dispatch.Execution.ActivityID == run.Dispatch.Execution.ActivityID {
 		t.Fatal("input identity reused")
@@ -379,11 +387,7 @@ func TestFactTransactionFailureAndNodeRestartKeepOwnership(t *testing.T) {
 func TestHugeInputFailsBeforeDispatchAndDoesNotConsumeCapacity(t *testing.T) {
 	s := testStore(t, ":memory:")
 	project, registration := executionProject(t, s)
-	detail := executionThread(t, s, project, "first")
-	_, err := s.CreatePost(testUserContext(), detail.Thread.ID, CreatePostInput{ClientID: "huge", Body: strings.Repeat("x", 4<<20)})
-	if err != nil {
-		t.Fatal(err)
-	}
+	detail := executionThreadWithBody(t, s, project, "first", strings.Repeat("x", 4<<20))
 	if run, err := s.ClaimNextRun(testUserContext(), registration); err != nil || run != nil {
 		t.Fatal(run, err)
 	}

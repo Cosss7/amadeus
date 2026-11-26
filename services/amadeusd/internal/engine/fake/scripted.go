@@ -67,6 +67,13 @@ func (s *scriptedSession) Submit(ctx context.Context, in p.Input) (p.Receipt, er
 	s.scheduled[in.CommandID] = true
 	s.mu.Unlock()
 	round := s.driver.inputCount(s.info.Handle.NativeID)
+	var routerTask struct {
+		Task string `json:"task"`
+	}
+	if strings.HasPrefix(in.Text, "{") {
+		json.Unmarshal([]byte(in.Text), &routerTask)
+	}
+	preparingContext := routerTask.Task == "prepare_worker_context"
 	delay := 100
 	json.Unmarshal(s.options["delayMs"], &delay)
 	if s.model == "test/slow" || s.model == "test/fail-once" || s.model == "test/correct-twice" {
@@ -76,7 +83,10 @@ func (s *scriptedSession) Submit(ctx context.Context, in p.Input) (p.Receipt, er
 		delay = 1000
 	}
 	if s.model == "test/wait" {
-		return r, nil
+		delay = -1
+	}
+	if preparingContext {
+		delay = 10
 	}
 	if delay < 0 {
 		return r, nil
@@ -109,6 +119,10 @@ func (s *scriptedSession) Submit(ctx context.Context, in p.Input) (p.Receipt, er
 		case <-taskContext.Done():
 			return
 		case <-timer.C:
+		}
+		if preparingContext {
+			s.Complete(in.Execution.ActivityID, "已准备 Worker 首轮上下文。")
+			return
 		}
 		if s.model == "test/fail-once" && round == 1 {
 			s.Fail(in.Execution.ActivityID, p.Failure{Code: "fake_first_input_failed", Message: "离线测试的首轮执行失败，可在原会话继续"})

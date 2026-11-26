@@ -93,6 +93,45 @@ func TestRouterCreatesThreadAndDelegatesToNewAndExistingWorker(t *testing.T) {
 	}
 }
 
+func TestRouterPublishesNewWorkerWithPreparedContext(t *testing.T) {
+	s := testStore(t, ":memory:")
+	ctx := testUserContext()
+	project, router, source := activeRouter(t, s)
+	registered := registeredMention(t, s, "helper")
+	_, err := s.HandleThreadTool(ctx, routerToolRequest(router, "prepare_worker_context", "wrong-mode", "", `{}`))
+	requireToolCode(t, err, "forbidden")
+
+	target, err := s.CreateThread(ctx, CreateThreadInput{ClientID: "review-thread", ProjectID: project.ID, Title: "Review", Body: "交接原文"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	selection := func(postID string) string {
+		return `{"body":"请评审","mention":{"kind":"registered_agent","id":"` + registered.ID + `"},"workerContext":{"posts":[{"postId":"` + postID + `","revision":1}],"note":"核对交接内容"}}`
+	}
+	_, err = s.HandleThreadTool(ctx, routerToolRequest(router, "publish_post", "outside-context", target.Thread.ID, selection(source.Posts[0].ID)))
+	requireToolCode(t, err, "not_found")
+	published := toolValue[Post](t, s, routerToolRequest(router, "publish_post", "selected-context", target.Thread.ID, selection(target.Posts[0].ID)))
+	detail, err := s.Thread(ctx, target.Thread.ID)
+	if err != nil || len(detail.Posts) != 2 || len(detail.ThreadAgents) != 1 || published.Work == nil {
+		t.Fatal(detail, published, err)
+	}
+	workspace := pendingTestWorkspace(t, s, detail)
+	if _, err := s.MarkWorkspaceDispatched(ctx, workspace); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.AcceptWorkspaceResult(ctx, workspace.NodeID, "review-ready", workspaceResult(workspace, "ready")); err != nil {
+		t.Fatal(err)
+	}
+	result := terminal(router, 1, p.Completed)
+	result.Stop = provenStop()
+	accept(t, s, "source-completed", &result)
+	worker := claim(t, s, p.Register{NodeID: "node", Name: "Local", Version: "test", MaxConcurrent: 1, Engines: []p.EngineRegistration{{ID: "fake", Available: true, Capabilities: p.Capabilities{Interrupt: p.InterruptNone}}}})
+	prompt := inspectWorkerPrompt(t, worker.Dispatch.Input)
+	if worker.WorkID != published.Work.ID || prompt.Trigger.ID != published.ID || len(prompt.Posts) != 1 || prompt.Posts[0].ID != target.Posts[0].ID || prompt.Note != "\n核对交接内容\n" {
+		t.Fatal(worker.WorkID, prompt)
+	}
+}
+
 func TestWorkerCannotMutateThreadThroughRouterTool(t *testing.T) {
 	s := testStore(t, ":memory:")
 	project, registration := executionProject(t, s)

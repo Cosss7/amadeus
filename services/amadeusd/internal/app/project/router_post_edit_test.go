@@ -34,9 +34,19 @@ func TestRouterPostEditPreservesOriginalWorkInput(t *testing.T) {
 		t.Fatal(versions, err)
 	}
 	result := terminal(router, 1, p.Completed)
+	result.Handle = &p.SessionHandle{EngineID: "fake", SessionID: router.Dispatch.Execution.SessionID, NativeID: "router-history"}
 	result.Stop = provenStop()
 	accept(t, s, "router-done", &result)
-	worker := claim(t, s, p.Register{NodeID: "node", Name: "本机", Version: "test", MaxConcurrent: 1, Engines: []p.EngineRegistration{{ID: "fake", Available: true, Capabilities: p.Capabilities{Interrupt: p.InterruptNone}}}})
+	registration := p.Register{NodeID: "node", Name: "本机", Version: "test", MaxConcurrent: 1, Engines: []p.EngineRegistration{{ID: "fake", Available: true, Capabilities: p.Capabilities{Resume: true, Interrupt: p.InterruptNone}}}}
+	preparation := claim(t, s, registration)
+	sent(t, s, preparation)
+	if _, err := s.HandleThreadTool(ctx, routerToolRequest(preparation, "prepare_worker_context", "no-context", "", "{}")); err != nil {
+		t.Fatal(err)
+	}
+	prepared := terminal(preparation, 1, p.Completed)
+	prepared.Stop = provenStop()
+	accept(t, s, "worker-context-prepared", &prepared)
+	worker := claim(t, s, registration)
 	input := inspectWorkerPrompt(t, worker.Dispatch.Input)
 	if worker.WorkID != original.Work.ID || input.Trigger.Body != "\n"+original.Body+"\n" || len(input.Posts) != 0 {
 		t.Fatal(worker.WorkID, input)

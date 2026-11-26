@@ -71,7 +71,7 @@ create trigger if not exists view_change_question_removed after delete on pendin
  insert into view_change(scope,id) values('threads',''),('thread',old.thread_id) on conflict do nothing;
 end;
 create trigger if not exists view_change_work after update of body on work
-when old.body is not new.body begin
+when new.post_id is not null and old.body is not new.body begin
  insert into view_change(scope,id) values('thread',new.thread_id) on conflict do nothing;
 end;
 create trigger if not exists view_change_workspace after update of body, location_command_id on workspace
@@ -79,7 +79,8 @@ when old.body is not new.body or old.location_command_id is not new.location_com
  insert into view_change(scope,id) values('thread',new.thread_id) on conflict do nothing;
 end;
 create trigger if not exists view_change_run after update of node_held, thread_held on execution_run
-when (old.node_held or old.thread_held) is not (new.node_held or new.thread_held) begin
+when (old.node_held or old.thread_held) is not (new.node_held or new.thread_held)
+ and exists(select 1 from work where id=new.work_id and post_id is not null) begin
  insert into view_change(scope,id) values('thread',new.thread_id) on conflict do nothing;
 end;
 `

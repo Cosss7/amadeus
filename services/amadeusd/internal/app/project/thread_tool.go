@@ -6,15 +6,21 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"strconv"
 
 	p "github.com/Cosss7/amadeus/packages/protocol"
 )
 
 type threadDiscussion struct {
-	Thread            Thread        `json:"thread"`
-	Posts             []Post        `json:"posts"`
-	ThreadAgents      []ThreadAgent `json:"threadAgents"`
-	NextAfterSequence int64         `json:"nextAfterSequence,omitempty"`
+	Thread            Thread           `json:"thread"`
+	Posts             []discussionPost `json:"posts"`
+	ThreadAgents      []ThreadAgent    `json:"threadAgents"`
+	NextAfterSequence int64            `json:"nextAfterSequence,omitempty"`
+}
+
+type discussionPost struct {
+	Post
+	Revision int64 `json:"revision"`
 }
 
 func (s *Service) HandleThreadTool(ctx context.Context, request p.ThreadToolRequest) (any, error) {
@@ -99,30 +105,32 @@ func decodeThreadToolParams(raw json.RawMessage, target any) error {
 	return nil
 }
 
-func discussionPage(ctx context.Context, tx *sql.Tx, threadID string, after int64) ([]Post, int64, error) {
+func discussionPage(ctx context.Context, tx *sql.Tx, threadID string, after int64) ([]discussionPost, int64, error) {
 	const postLimit = 25
 	const byteLimit = 1 << 20
-	rows, err := tx.QueryContext(ctx, `select body from current_post where thread_id=? and sequence>? order by sequence limit ?`, threadID, after, postLimit+1)
+	rows, err := tx.QueryContext(ctx, `select body, 1+(select count(*) from post_revision where post_id=current_post.id)
+ from current_post where thread_id=? and sequence>? order by sequence limit ?`, threadID, after, postLimit+1)
 	if err != nil {
 		return nil, 0, err
 	}
 	defer rows.Close()
-	posts := make([]Post, 0, postLimit)
+	posts := make([]discussionPost, 0, postLimit)
 	size := 0
 	for rows.Next() {
 		var data []byte
-		if err := rows.Scan(&data); err != nil {
+		var post discussionPost
+		if err := rows.Scan(&data, &post.Revision); err != nil {
 			return nil, 0, err
 		}
-		if len(posts) > 0 && (len(posts) == postLimit || size+len(data) > byteLimit) {
+		postSize := len(data) + len(`,"revision":`) + len(strconv.FormatInt(post.Revision, 10))
+		if len(posts) > 0 && (len(posts) == postLimit || size+postSize > byteLimit) {
 			return posts, posts[len(posts)-1].Sequence, nil
 		}
-		var post Post
-		if err := json.Unmarshal(data, &post); err != nil {
+		if err := json.Unmarshal(data, &post.Post); err != nil {
 			return nil, 0, err
 		}
 		posts = append(posts, post)
-		size += len(data)
+		size += postSize
 	}
 	return posts, 0, rows.Err()
 }

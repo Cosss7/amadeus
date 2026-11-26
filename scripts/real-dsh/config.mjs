@@ -3,9 +3,9 @@ import path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 
 export const scenarios = [
-  { name: 'collaboration', expectedEngineInputs: 5, description: '独立注册、重复邀请、共享文件与应用重启后的原生历史' },
-  { name: 'posting', expectedEngineInputs: 2, description: '真实发帖 CLI、工具结果错误反馈与提问接续' },
-  { name: 'stop-resume', expectedEngineInputs: 2, description: '受管工具退出、文件保留与停止后的原生恢复' },
+  { name: 'collaboration', expectedEngineInputs: 8, description: '独立注册、重复邀请、共享文件与应用重启后的原生历史' },
+  { name: 'posting', expectedEngineInputs: 3, description: '真实发帖 CLI、工具结果错误反馈与提问接续' },
+  { name: 'stop-resume', expectedEngineInputs: 3, description: '受管工具退出、文件保留与停止后的原生恢复' },
 ];
 
 function object(value, label, keys) {
