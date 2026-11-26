@@ -79,10 +79,18 @@ type Post struct {
 	Author        Author   `json:"author"`
 	Body          string   `json:"body"`
 	CreatedAt     string   `json:"createdAt"`
+	EditedAt      string   `json:"editedAt,omitempty"`
+	EditedBy      *Author  `json:"editedBy,omitempty"`
 	Mention       *Mention `json:"mention,omitempty"`
 	ReplyToPostID string   `json:"replyToPostId,omitempty"`
 	NeedsReply    bool     `json:"needsReply,omitempty"`
 	Work          *Work    `json:"work,omitempty"`
+}
+
+type PostRevision struct {
+	Body      string `json:"body"`
+	Author    Author `json:"author"`
+	CreatedAt string `json:"createdAt"`
 }
 
 type Mention struct {

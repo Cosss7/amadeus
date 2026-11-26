@@ -116,6 +116,18 @@ func applyRouterThreadTool(ctx context.Context, tx *sql.Tx, run Run, work Work, 
 			return nil, err
 		}
 		return publishPost(ctx, tx, thread.ID, author, work.InitiatorID, nil, params.Body, binding, "")
+	case "edit_post":
+		var params struct {
+			PostID string `json:"postId"`
+			Body   string `json:"body"`
+		}
+		if err := decodeThreadToolParams(input.Params, &params); err != nil {
+			return nil, err
+		}
+		if params.PostID == "" {
+			return nil, problem("invalid_argument", "编辑 Post 需要指定 postId")
+		}
+		return editPost(ctx, tx, thread, params.PostID, params.Body, author)
 	case "close_thread":
 		var params struct {
 			FinalBody string `json:"finalBody"`

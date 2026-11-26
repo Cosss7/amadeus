@@ -420,6 +420,7 @@ export async function runBrowserRegression(check) {
     const browser = {
       root,
       directory,
+      database,
       base,
       repository,
       project,

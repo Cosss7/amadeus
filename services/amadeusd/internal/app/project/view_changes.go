@@ -56,6 +56,10 @@ end;
 create trigger if not exists view_change_post after insert on post begin
  insert into view_change(scope,id) values('threads',''),('thread',new.thread_id) on conflict do nothing;
 end;
+create trigger if not exists view_change_post_revision after insert on post_revision begin
+ insert into view_change(scope,id) values('threads','') on conflict do nothing;
+ insert into view_change(scope,id) select 'thread',thread_id from post where id=new.post_id on conflict do nothing;
+end;
 create trigger if not exists view_change_thread after update of body on thread
 when old.body is not new.body begin
  insert into view_change(scope,id) values('threads',''),('thread',new.id) on conflict do nothing;

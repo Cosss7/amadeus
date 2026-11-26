@@ -256,6 +256,28 @@ time {
   min-width: 0;
   overflow-wrap: anywhere;
 }
+.post-revisions {
+  margin-top: 12px;
+}
+.post-revision-list {
+  padding: 0;
+  margin: 8px 0 0;
+  list-style: none;
+}
+.post-revision-list li {
+  margin: 0 0 12px;
+  padding: 8px 0 8px 12px;
+  border-left: 2px solid var(--line);
+}
+.post-revision-heading {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  margin-bottom: 8px;
+  color: var(--muted);
+  font-size: 12px;
+}
 .post-body {
   min-width: 0;
   overflow-wrap: anywhere;

@@ -39,6 +39,11 @@ func TestRouterDSHOffline(t *testing.T) {
 	var requests []map[string]json.RawMessage
 	var credentials []string
 	var actions []p.ThreadToolInput
+	toolCalls := map[int]struct{ name, input string }{
+		1: {name: "read_thread", input: `{"threadId":"thread-1","afterSequence":12}`},
+		3: {name: "publish_post", input: `{"threadId":"thread-1","body":"Please review the plan","mention":{"kind":"thread_agent","id":"worker-1"}}`},
+		4: {name: "edit_post", input: `{"threadId":"thread-1","postId":"post-1","body":"Please review the revised plan"}`},
+	}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		mu.Lock()
 		defer mu.Unlock()
@@ -51,7 +56,16 @@ func TestRouterDSHOffline(t *testing.T) {
 			}
 			actions = append(actions, action)
 			credentials = append(credentials, r.Header.Get("Authorization"))
-			json.NewEncoder(w).Encode(map[string]string{"body": "offline discussion"})
+			switch action.Action {
+			case "read_thread":
+				json.NewEncoder(w).Encode(map[string]string{"body": "offline discussion"})
+			case "publish_post":
+				json.NewEncoder(w).Encode(map[string]string{"id": "post-1", "body": "Please review the plan"})
+			case "edit_post":
+				json.NewEncoder(w).Encode(map[string]string{"id": "post-1", "body": "offline edited Post"})
+			default:
+				http.NotFound(w, r)
+			}
 		case strings.HasSuffix(r.URL.Path, "/messages"):
 			var input map[string]json.RawMessage
 			if err := json.NewDecoder(r.Body).Decode(&input); err != nil {
@@ -65,16 +79,10 @@ func TestRouterDSHOffline(t *testing.T) {
 			}
 			writeEvent("message_start", `"message":{"id":"msg_offline","model":"`+model+`","usage":{"input_tokens":2,"output_tokens":0}}`)
 			stop := "end_turn"
-			if len(requests)%2 == 1 {
+			if tool, ok := toolCalls[len(requests)]; ok {
 				stop = "tool_use"
-				toolName := "read_thread"
-				toolInput := `{"threadId":"thread-1","afterSequence":12}`
-				if len(requests) == 3 {
-					toolName = "publish_post"
-					toolInput = `{"threadId":"thread-1","body":"Please review the plan","mention":{"kind":"thread_agent","id":"worker-1"}}`
-				}
-				writeEvent("content_block_start", fmt.Sprintf(`"index":0,"content_block":{"type":"tool_use","id":"call_%d","name":%q,"input":{}}`, len(requests), toolName))
-				writeEvent("content_block_delta", fmt.Sprintf(`"index":0,"delta":{"type":"input_json_delta","partial_json":%q}`, toolInput))
+				writeEvent("content_block_start", fmt.Sprintf(`"index":0,"content_block":{"type":"tool_use","id":"call_%d","name":%q,"input":{}}`, len(requests), tool.name))
+				writeEvent("content_block_delta", fmt.Sprintf(`"index":0,"delta":{"type":"input_json_delta","partial_json":%q}`, tool.input))
 			} else {
 				writeEvent("content_block_start", `"index":0,"content_block":{"type":"text","text":""}`)
 				writeEvent("content_block_delta", `"index":0,"delta":{"type":"text_delta","text":"offline final reply"}`)
@@ -153,10 +161,10 @@ func TestRouterDSHOffline(t *testing.T) {
 	}
 	mu.Lock()
 	defer mu.Unlock()
-	if len(requests) != 4 || !slices.Equal(credentials, []string{"Bearer first", "Bearer second"}) {
-		t.Fatalf("want four model requests and both activities to call the tool, got %d model requests and %d tool calls", len(requests), len(credentials))
+	if len(requests) != 5 || !slices.Equal(credentials, []string{"Bearer first", "Bearer second", "Bearer second"}) {
+		t.Fatalf("want five model requests and both activities to call the tool, got %d model requests and %d tool calls", len(requests), len(credentials))
 	}
-	read, publish := actions[0], actions[1]
+	read, publish, edit := actions[0], actions[1], actions[2]
 	if read.Action != "read_thread" || read.ThreadID != "thread-1" || read.OperationID != "" ||
 		string(read.Params) != `{"afterSequence":12}` {
 		t.Fatalf("unexpected read request: %s %s %s %s", read.Action, read.ThreadID, read.OperationID, read.Params)
@@ -165,10 +173,18 @@ func TestRouterDSHOffline(t *testing.T) {
 		string(publish.Params) != `{"body":"Please review the plan","mention":{"kind":"thread_agent","id":"worker-1"}}` {
 		t.Fatalf("unexpected publication request: %s %s %s %s", publish.Action, publish.ThreadID, publish.OperationID, publish.Params)
 	}
-	wantTools := []string{"close_thread", "create_thread", "list_threads", "publish_post", "read_thread", "reopen_thread", "update_thread"}
+	if edit.Action != "edit_post" || edit.ThreadID != "thread-1" || edit.OperationID != "call_4" ||
+		string(edit.Params) != `{"postId":"post-1","body":"Please review the revised plan"}` {
+		t.Fatalf("unexpected edit request: %s %s %s %s", edit.Action, edit.ThreadID, edit.OperationID, edit.Params)
+	}
+	wantTools := []string{"close_thread", "create_thread", "edit_post", "list_threads", "publish_post", "read_thread", "reopen_thread", "update_thread"}
+	wantEditArgs := []string{"threadId", "postId", "body"}
 	for _, input := range requests {
 		var tools []struct {
-			Name string `json:"name"`
+			Name        string `json:"name"`
+			InputSchema struct {
+				Required []string `json:"required"`
+			} `json:"input_schema"`
 		}
 		if err := json.Unmarshal(input["tools"], &tools); err != nil {
 			t.Fatal(err)
@@ -176,6 +192,9 @@ func TestRouterDSHOffline(t *testing.T) {
 		names := make([]string, 0, len(tools))
 		for _, tool := range tools {
 			names = append(names, tool.Name)
+			if tool.Name == "edit_post" && !slices.Equal(tool.InputSchema.Required, wantEditArgs) {
+				t.Fatalf("unexpected required edit arguments: %v", tool.InputSchema.Required)
+			}
 		}
 		slices.Sort(names)
 		if !slices.Equal(names, wantTools) {
@@ -184,5 +203,8 @@ func TestRouterDSHOffline(t *testing.T) {
 	}
 	if !strings.Contains(string(requests[2]["messages"]), "offline trigger first") || !strings.Contains(string(requests[1]["messages"]), "offline discussion") {
 		t.Fatal("model inputs did not retain the first turn and receive the Thread tool response")
+	}
+	if !strings.Contains(string(requests[4]["messages"]), "offline edited Post") {
+		t.Fatal("model input did not receive the latest Post after editing")
 	}
 }

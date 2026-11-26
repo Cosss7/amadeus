@@ -272,9 +272,9 @@ func threadDetail(ctx context.Context, q queryer, threadID, userID string) (Thre
 		return detail, err
 	}
 	posts, err := many[Post](ctx, q, `select
- case when pending_question.post_id is null then post.body else json_patch(post.body,'{"needsReply":true}') end
- from post left join pending_question on pending_question.post_id=post.id and pending_question.user_id=? and ?
- where post.thread_id=? order by post.sequence`, userID, thread.ClosedAt == "", threadID)
+	case when pending_question.post_id is null then current_post.body else json_patch(current_post.body,'{"needsReply":true}') end
+ from current_post left join pending_question on pending_question.post_id=current_post.id and pending_question.user_id=? and ?
+ where current_post.thread_id=? order by current_post.sequence`, userID, thread.ClosedAt == "", threadID)
 	if err != nil {
 		return detail, err
 	}
@@ -314,8 +314,8 @@ func (s *Service) Threads(ctx context.Context) ([]ThreadSummary, error) {
 	}
 	rows, err := s.db.QueryContext(ctx, `select thread.body,project.body,latest.body,question.body
  from thread join project on project.id=thread.project_id
- join post latest on latest.thread_id=thread.id
- left join post question on json_extract(thread.body,'$.closedAt') is null and question.publication_order=(
+ join current_post latest on latest.thread_id=thread.id
+ left join current_post question on json_extract(thread.body,'$.closedAt') is null and question.publication_order=(
    select min(question_post.publication_order) from pending_question
    join post question_post on question_post.id=pending_question.post_id
    where pending_question.thread_id=thread.id and pending_question.user_id=thread.owner_id)

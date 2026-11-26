@@ -55,6 +55,15 @@ const tools = [
     required: ['body'],
   },
   {
+    name: 'edit_post',
+    description:
+      'Edit the body of a published Post. Preserve its original author, previous versions, existing mentions, and any work already created by those mentions.',
+    scoped: true,
+    write: true,
+    properties: { postId: { type: 'string', minLength: 1, description: 'The Amadeus Post ID.' }, body: textSchema },
+    required: ['postId', 'body'],
+  },
+  {
     name: 'close_thread',
     description:
       'Close a Thread so it can no longer receive Posts. To close the Thread that requested this run, include the final reply in finalBody. The reply and closure are saved together.',
