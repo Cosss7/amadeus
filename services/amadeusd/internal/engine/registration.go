@@ -13,6 +13,13 @@ type Registration interface {
 	ValidateRegistration(model string, options map[string]json.RawMessage) error
 }
 
+// RouterRegistration describes the configuration supported for Router execution.
+type RouterRegistration interface {
+	Definition() Definition
+	RouterRegistrationChoices() RegistrationChoices
+	ValidateRouterRegistration(model string, options map[string]json.RawMessage) error
+}
+
 type RegistrationChoices struct {
 	Profiles                []string           `json:"profiles,omitempty"`
 	DefaultProfile          string             `json:"defaultProfile,omitempty"`
@@ -40,6 +47,25 @@ func (r *Registry) Registrations() []Registration {
 	registrations := make([]Registration, 0, len(r.drivers))
 	for _, id := range slices.Sorted(maps.Keys(r.drivers)) {
 		if registration, ok := r.drivers[id].(Registration); ok {
+			registrations = append(registrations, registration)
+		}
+	}
+	return registrations
+}
+
+func (r *Registry) RouterRegistration(id string) (RouterRegistration, bool) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	registration, ok := r.drivers[id].(RouterRegistration)
+	return registration, ok
+}
+
+func (r *Registry) RouterRegistrations() []RouterRegistration {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	registrations := make([]RouterRegistration, 0, len(r.drivers))
+	for _, id := range slices.Sorted(maps.Keys(r.drivers)) {
+		if registration, ok := r.drivers[id].(RouterRegistration); ok {
 			registrations = append(registrations, registration)
 		}
 	}

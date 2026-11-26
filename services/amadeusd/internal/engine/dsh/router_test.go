@@ -18,6 +18,38 @@ import (
 	"github.com/Cosss7/amadeus/services/amadeusd/internal/engine"
 )
 
+func TestRouterRegistrationUsesDedicatedProfile(t *testing.T) {
+	driver := &Driver{Options: Options{
+		Profile: "sdk",
+		Model:   "shared-model",
+		Models: map[string]map[string][]string{
+			"sdk":             {"shared-model": {"high"}},
+			routerProfileName: {"shared-model": {"low"}},
+		},
+	}}
+	choices := driver.RouterRegistrationChoices()
+	if len(choices.Profiles) != 0 || choices.DefaultProfile != "" || len(choices.ModelsByProfile) != 0 ||
+		choices.DefaultModel != "shared-model" || !choices.SupportsReasoningEffort || len(choices.Models) != 1 ||
+		choices.Models[0].ID != "shared-model" || !slices.Equal(choices.Models[0].ReasoningEfforts, []string{"low"}) {
+		t.Fatalf("unexpected Router choices: %+v", choices)
+	}
+	options := map[string]json.RawMessage{ReasoningEffortOption: json.RawMessage(`"low"`)}
+	if err := driver.ValidateRouterRegistration("", options); err != nil {
+		t.Fatalf("cannot set Router effort for default model: %v", err)
+	}
+	options[ReasoningEffortOption] = json.RawMessage(`"high"`)
+	if err := driver.ValidateRouterRegistration("", options); err == nil {
+		t.Fatal("Router registration accepted effort from Worker model catalog")
+	}
+	options[ProfileOption] = json.RawMessage(`"sdk"`)
+	if err := driver.ValidateRegistration("", options); err != nil {
+		t.Fatalf("cannot set Worker profile and effort: %v", err)
+	}
+	if err := driver.ValidateRouterRegistration("custom-model", options); err == nil || !strings.Contains(err.Error(), ProfileOption) {
+		t.Fatalf("Router registration did not reject Worker profile: %v", err)
+	}
+}
+
 func TestRouterRequiresThreadToolEndpoint(t *testing.T) {
 	dir := t.TempDir()
 	driver := &Driver{Options: Options{Command: []string{os.Args[0]}, Home: dir}}

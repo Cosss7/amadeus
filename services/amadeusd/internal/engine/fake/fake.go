@@ -53,6 +53,14 @@ func (*Driver) ValidateRegistration(_ string, options map[string]json.RawMessage
 	return nil
 }
 
+func (d *Driver) RouterRegistrationChoices() engine.RegistrationChoices {
+	return d.RegistrationChoices()
+}
+
+func (d *Driver) ValidateRouterRegistration(model string, options map[string]json.RawMessage) error {
+	return d.ValidateRegistration(model, options)
+}
+
 func (*Driver) Probe(ctx context.Context, _ protocol.SessionConfig) (engine.Probe, error) {
 	if err := ctx.Err(); err != nil {
 		return engine.Probe{}, err

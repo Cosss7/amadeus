@@ -27,6 +27,14 @@ func (d *Driver) RegistrationChoices() engine.RegistrationChoices {
 	return choices
 }
 
+func (d *Driver) RouterRegistrationChoices() engine.RegistrationChoices {
+	return engine.RegistrationChoices{
+		DefaultModel:            d.Options.Model,
+		Models:                  d.Options.catalog(routerProfileName),
+		SupportsReasoningEffort: true,
+	}
+}
+
 // catalog supplies registration choices for the selected SDK profile. The SDK
 // stdio protocol has no discovery method and resolves the actual model at initialize.
 func (o Options) catalog(profile string) []engine.Model {
@@ -40,7 +48,7 @@ func (o Options) catalog(profile string) []engine.Model {
 		}
 		return catalog
 	}
-	if o.Provider == "deepseek-official" && (profile == "sdk" || profile == "sdk-minimal") {
+	if o.Provider == "deepseek-official" && (profile == "sdk" || profile == "sdk-minimal" || profile == routerProfileName) {
 		return []engine.Model{
 			{ID: "deepseek-flash", ReasoningEfforts: []string{"off", "low", "high", "max"}},
 			{ID: "deepseek-v4-pro", ReasoningEfforts: []string{"off", "low", "high", "max"}},
@@ -72,6 +80,19 @@ func (d *Driver) ValidateRegistration(model string, options map[string]json.RawM
 		}
 		profile = name
 	}
+	return o.validateReasoningEffort(profile, model, options)
+}
+
+func (d *Driver) ValidateRouterRegistration(model string, options map[string]json.RawMessage) error {
+	for key := range options {
+		if key != ReasoningEffortOption {
+			return fmt.Errorf("不支持的 Christina dsh 选项：%s", key)
+		}
+	}
+	return d.Options.validateReasoningEffort(routerProfileName, model, options)
+}
+
+func (o Options) validateReasoningEffort(profile, model string, options map[string]json.RawMessage) error {
 	raw, selected := options[ReasoningEffortOption]
 	if !selected {
 		return nil
