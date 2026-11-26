@@ -14,7 +14,7 @@ func TestInitialWorkerInputUsesOnlyChristinasSelectionAndResumesWithUnseenPosts(
 	ctx := testUserContext()
 	project, registration := executionProject(t, s)
 	registration.MaxConcurrent = 2
-	router, err := s.SetRouterAgent(ctx, RouterExecutionConfig{EngineID: "fake"}, registration.NodeID)
+	router, err := s.SetRouterAgent(ctx, RouterExecutionConfig{EngineID: "fake"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -54,7 +54,7 @@ func TestInitialWorkerInputUsesOnlyChristinasSelectionAndResumesWithUnseenPosts(
 	}
 	result := workspaceResult(request, "ready")
 	result.Cwd = "/repo/.amadeus/" + threadID
-	if err := s.AcceptWorkspaceResult(ctx, request.NodeID, "workspace-ready", result); err != nil {
+	if err := s.AcceptWorkspaceResult(ctx, "workspace-ready", result); err != nil {
 		t.Fatal(err)
 	}
 
@@ -80,7 +80,7 @@ func TestInitialWorkerInputUsesOnlyChristinasSelectionAndResumesWithUnseenPosts(
 	tooLate.OperationID = "change"
 	_, err = s.HandleThreadTool(ctx, tooLate)
 	requireToolCode(t, err, "conflict")
-	if run, err := s.ClaimNextRun(ctx, registration); err != nil || run != nil {
+	if run, err := s.ClaimNextRun(ctx, registration.MaxConcurrent, registration.Engines); err != nil || run != nil {
 		t.Fatal("worker claimed before context preparation released the Thread", run, err)
 	}
 	post("waiting", "排队时的普通发言", nil)
@@ -131,7 +131,7 @@ func TestWorkerPreparationFallbackAndCancellation(t *testing.T) {
 			s := testStore(t, ":memory:")
 			ctx := testUserContext()
 			project, registration := executionProject(t, s)
-			if _, err := s.SetRouterAgent(ctx, RouterExecutionConfig{EngineID: "fake"}, registration.NodeID); err != nil {
+			if _, err := s.SetRouterAgent(ctx, RouterExecutionConfig{EngineID: "fake"}); err != nil {
 				t.Fatal(err)
 			}
 			detail := executionThread(t, s, project, name)
@@ -150,12 +150,12 @@ func TestWorkerPreparationFallbackAndCancellation(t *testing.T) {
 				if _, err := s.db.Exec("update worker_initial_context set deadline=0 where work_id=?", trigger.Work.ID); err != nil {
 					t.Fatal(err)
 				}
-				if run, err := s.ClaimNextRun(ctx, registration); err != nil || run != nil {
+				if run, err := s.ClaimNextRun(ctx, registration.MaxConcurrent, registration.Engines); err != nil || run != nil {
 					t.Fatal("expired preparation still owns the Thread", run, err)
 				}
 			}
 			if name == "cancelled" || name == "timeout" {
-				stops, err := s.PendingStops(ctx, registration.NodeID)
+				stops, err := s.PendingStops(ctx)
 				if err != nil || len(stops) != 1 || stops[0].RunID != preparation.ID {
 					t.Fatal(stops, err)
 				}
@@ -170,7 +170,7 @@ func TestWorkerPreparationFallbackAndCancellation(t *testing.T) {
 			completion.Stop = provenStop()
 			accept(t, s, "prepared", &completion)
 			if name == "cancelled" {
-				if worker, err := s.ClaimNextRun(ctx, registration); err != nil || worker != nil {
+				if worker, err := s.ClaimNextRun(ctx, registration.MaxConcurrent, registration.Engines); err != nil || worker != nil {
 					t.Fatal("cancelled worker was dispatched", worker, err)
 				}
 				return

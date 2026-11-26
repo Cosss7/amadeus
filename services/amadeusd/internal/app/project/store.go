@@ -17,20 +17,16 @@ create table if not exists local_identity (
 create table if not exists project (
  id text primary key, name text not null, creator_id text not null references local_identity(id), body text not null);
 create table if not exists project_directory_attempt (
- command_id text primary key, project_id text not null references project(id), node_id text not null references node_identity(id),
+ command_id text primary key, project_id text not null references project(id),
  state text not null, request text not null, body text not null, result text, result_message_id text unique);
-create index if not exists project_directory_attempt_node on project_directory_attempt(node_id,state);
 create table if not exists project_directory (
- project_id text not null references project(id), node_id text not null references node_identity(id),
- command_id text not null references project_directory_attempt(command_id), primary key(project_id,node_id));
+ project_id text primary key not null references project(id),
+ command_id text not null references project_directory_attempt(command_id));
 create table if not exists registered_agent (
- id text primary key, owner_id text not null, node_id text not null references node_identity(id), name text not null, body text not null,
+ id text primary key, owner_id text not null, name text not null, body text not null,
  unique(owner_id,name));
 create table if not exists router_agent (
- owner_id text primary key references local_identity(id), node_id text not null references node_identity(id), body text not null);
-create table if not exists node_identity (
- id text primary key,name text not null,owner_id text not null references local_identity(id));
-create index if not exists node_owner on node_identity(owner_id);
+ owner_id text primary key references local_identity(id), body text not null);
 create table if not exists thread (
  id text primary key, project_id text not null references project(id),
  owner_id text not null,client_id text not null,creation_input text not null,body text not null,
@@ -70,7 +66,7 @@ create table if not exists thread_agent (
 create table if not exists work (
  id text primary key,thread_id text not null references thread(id),
  post_id text unique references post(id),thread_agent_id text references thread_agent(id),
- session_id text not null references session(id),node_id text not null references node_identity(id),
+ session_id text not null references session(id),
  sequence integer not null,state text not null,stop_id text not null default '',body text not null);
 create unique index if not exists published_work_sequence on work(thread_id,sequence) where post_id is not null;
 create table if not exists worker_initial_context (
@@ -81,31 +77,30 @@ create table if not exists worker_initial_context (
  check (preparation_work_id is not null or selection is not null));
 create table if not exists workspace (
  id text primary key,thread_id text not null references thread(id),
- node_id text not null references node_identity(id),location_command_id text not null references project_directory_attempt(command_id),
- command_id text not null unique,state text not null,body text not null,unique(thread_id,node_id));
+ location_command_id text not null references project_directory_attempt(command_id),
+ command_id text not null unique,state text not null,body text not null,unique(thread_id));
 create table if not exists workspace_attempt (
  command_id text primary key,workspace_id text not null references workspace(id),
  dispatched integer not null default 0,request text not null,
  result text,result_message_id text unique);
 create table if not exists execution_run (
  id text primary key,work_id text not null references work(id),thread_id text not null references thread(id),
- node_id text not null,command_id text not null unique,session_id text not null references session(id),
- node_held integer not null,thread_held integer not null,body text not null);
+ command_id text not null unique,session_id text not null references session(id),
+ capacity_held integer not null,thread_held integer not null,body text not null);
 create unique index if not exists execution_thread_owner on execution_run(thread_id) where thread_held=1;
 create unique index if not exists execution_session_owner on execution_run(session_id) where thread_held=1;
 create table if not exists execution_fact (
- fact_key text primary key,node_id text not null,body_digest blob not null);
+ fact_key text primary key,body_digest blob not null);
 create table if not exists execution_message (
  message_id text primary key,fact_key text not null references execution_fact(fact_key));
 create table if not exists agent_post_operation (
- node_id text not null,request_id text not null,run_id text not null references execution_run(id),body text not null,
- primary key(node_id,request_id));
+ request_id text primary key not null,run_id text not null references execution_run(id),body text not null);
 create table if not exists thread_tool_operation (
  run_id text not null references execution_run(id),operation_id text not null,body text not null,
  primary key(run_id,operation_id));
 create table if not exists work_stop (
  id text primary key,work_id text not null unique references work(id),run_id text not null references execution_run(id),
- node_id text not null,state text not null,body text not null);
+ state text not null,body text not null);
 `
 
 type Service struct {
@@ -115,13 +110,17 @@ type Service struct {
 }
 
 func InitSchema(tx *sql.Tx) error {
-	var previousThreadAgentSchema bool
+	var previousThreadAgentSchema, previousNodeSchema bool
 	if err := tx.QueryRow(`select exists(select 1 from sqlite_master where type='table' and name='participant')
- or exists(select 1 from pragma_table_info('work') where name='participant_id')`).Scan(&previousThreadAgentSchema); err != nil {
+ or exists(select 1 from pragma_table_info('work') where name='participant_id'),
+ exists(select 1 from sqlite_master where type='table' and name='node_identity')`).Scan(&previousThreadAgentSchema, &previousNodeSchema); err != nil {
 		return err
 	}
 	if previousThreadAgentSchema {
 		return errors.New("thread agents use an earlier development schema; use a new database path")
+	}
+	if previousNodeSchema {
+		return errors.New("execution nodes use an earlier development schema; use a new database path")
 	}
 	if _, err := tx.Exec(schema); err != nil {
 		return err

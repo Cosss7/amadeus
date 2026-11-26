@@ -8,7 +8,7 @@ import (
 )
 
 func TestAgentPostWireCarriesActivityAndDurableDecision(t *testing.T) {
-	execution := p.Execution{ProjectID: "p", RunID: "r", AgentID: "a", NodeID: "n", SessionID: "s", ActivityID: "t"}
+	execution := p.Execution{ProjectID: "p", RunID: "r", AgentID: "a", SessionID: "s", ActivityID: "t"}
 	request := p.AgentPostRequest{RequestID: "operation", CommandID: "dispatch", Execution: execution, InstanceID: "instance", Body: ""}
 	result := p.AgentPostResult{RequestID: request.RequestID, CommandID: request.CommandID, Execution: execution, InstanceID: request.InstanceID, Failure: &p.Failure{Code: "invalid_argument", Message: "empty body"}}
 	for _, message := range []p.Message{&request, &result} {

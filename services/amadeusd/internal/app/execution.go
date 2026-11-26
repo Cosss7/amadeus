@@ -10,7 +10,8 @@ import (
 )
 
 type executionPeer struct {
-	registration       p.Register
+	maxConcurrent      int
+	engines            []p.EngineRegistration
 	link               p.Link
 	observe            observeRuns
 	lastReconciliation time.Time
@@ -19,26 +20,16 @@ type executionPeer struct {
 
 type observeRuns func(context.Context, []string) ([]p.Observation, error)
 
-// RunLocal dispatches work and accepts durable execution facts. Dispatch can
+// RunExecution dispatches work and accepts durable execution facts. Dispatch can
 // stop independently while the executor flushes its pending facts.
-func (a *API) RunLocal(lifetime, dispatchLifetime context.Context, nodeID string, link p.Link, observe observeRuns) (linkErr error) {
+func (a *API) RunExecution(lifetime, dispatchLifetime context.Context, link p.Link, observe observeRuns, maxConcurrent int, engines []p.EngineRegistration) (linkErr error) {
 	ctx, cancel := context.WithCancel(lifetime)
 	defer cancel()
-	firstCtx, firstCancel := context.WithTimeout(ctx, 5*time.Second)
-	frame, err := link.Read(firstCtx)
-	firstCancel()
-	if err != nil {
-		return err
-	}
-	registration, ok := frame.Message.(*p.Register)
-	if !ok || registration.NodeID != nodeID {
-		return fmt.Errorf("expected registration for node %s", nodeID)
-	}
-	peer := &executionPeer{registration: *registration, link: link, observe: observe}
-	if err := a.attachNodeExecution(ctx, peer); err != nil {
+	peer := &executionPeer{maxConcurrent: maxConcurrent, engines: engines, link: link, observe: observe}
+	if err := a.attachExecution(ctx, peer); err != nil {
 		return fmt.Errorf("execution recovery: %w", err)
 	}
-	defer a.detachNodeExecution(peer)
+	defer a.detachExecution(peer)
 
 	dispatchCtx, cancelDispatch := context.WithCancel(ctx)
 	afterDispatch := context.AfterFunc(dispatchLifetime, cancelDispatch)
@@ -76,30 +67,29 @@ type executionPolicyError string
 func (e executionPolicyError) Error() string { return string(e) }
 
 func (a *API) receiveExecution(ctx context.Context, peer *executionPeer, frame p.Frame) error {
-	nodeID := peer.registration.NodeID
 	switch message := frame.Message.(type) {
 	case *p.WorkspacePrepared:
-		if err := a.projects.AcceptWorkspaceResult(ctx, nodeID, frame.ID, *message); err != nil {
+		if err := a.projects.AcceptWorkspaceResult(ctx, frame.ID, *message); err != nil {
 			return fmt.Errorf("%w: %v", executionPolicyError("Workspace result does not match a persisted request"), err)
 		}
 	case *p.ProjectPrepared:
-		if err := a.projects.AcceptProjectLocationResult(ctx, nodeID, frame.ID, *message); err != nil {
+		if err := a.projects.AcceptProjectLocationResult(ctx, frame.ID, *message); err != nil {
 			return fmt.Errorf("%w: %v", executionPolicyError("Project directory result does not match a persisted request"), err)
 		}
 	case *p.LocalResultReady:
-		if err := a.projects.AcceptPendingResult(ctx, nodeID, frame.ID, *message); err != nil {
+		if err := a.projects.AcceptPendingResult(ctx, frame.ID, *message); err != nil {
 			return fmt.Errorf("apply pending execution result: %w", err)
 		}
 	case *p.Receipt, *p.Event, *p.ExecutionIssue:
-		if err := a.projects.AcceptExecutionFact(ctx, nodeID, frame.ID, message); err != nil {
+		if err := a.projects.AcceptExecutionFact(ctx, frame.ID, message); err != nil {
 			return fmt.Errorf("%w: %v", executionPolicyError("Execution fact does not match a persisted command"), err)
 		}
 	case *p.AgentPostRequest:
-		result, err := a.projects.AcceptPostRequest(ctx, nodeID, frame.ID, *message)
+		result, err := a.projects.AcceptPostRequest(ctx, frame.ID, *message)
 		if err != nil {
 			return fmt.Errorf("%w: %v", executionPolicyError("Agent post does not match a persisted execution"), err)
 		}
-		// Runtime keeps the request pending until it saves the decision.
+		// The executor keeps the request pending until it saves the decision.
 		return writeExecution(ctx, peer.link, "agent-post-result-"+message.RequestID, result)
 	default:
 		return executionPolicyError("Unexpected execution fact")
@@ -129,7 +119,7 @@ func (a *API) dispatchRequests(ctx context.Context, peer *executionPeer) error {
 	sent := map[string]time.Time{}
 	for ctx.Err() == nil {
 		if a.execution.Load() == peer {
-			locations, err := a.projects.PendingProjectLocations(storeCtx, peer.registration.NodeID)
+			locations, err := a.projects.PendingProjectLocations(storeCtx)
 			if err != nil {
 				return err
 			}
@@ -152,7 +142,7 @@ func (a *API) dispatchRequests(ctx context.Context, peer *executionPeer) error {
 				}
 				pending[request.CommandID] = time.Now()
 			}
-			requests, err := a.projects.PendingWorkspaceRequests(storeCtx, peer.registration)
+			requests, err := a.projects.PendingWorkspaceRequests(storeCtx)
 			if err != nil {
 				return err
 			}

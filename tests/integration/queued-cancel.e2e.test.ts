@@ -36,12 +36,12 @@ test('只取消 B 排队项，保留 A/C，原 B 名字之后沿原 Session 首�
   assert.equal(work((await env.detail(created.thread.id)).posts.find((post) => post.id === b.id)!).state, 'cancelled');
   const first = await env.waitRun(
     original.id,
-    (run) => run.state === 'completed' && !run.nodeHeld && !run.threadHeld,
+    (run) => run.state === 'completed' && !run.capacityHeld && !run.threadHeld,
     node,
   );
   const third = await env.waitRun(
     cWork.id,
-    (run) => run.state === 'completed' && !run.nodeHeld && !run.threadHeld,
+    (run) => run.state === 'completed' && !run.capacityHeld && !run.threadHeld,
     node,
   );
   assert.equal(first.id, started.id);
@@ -63,7 +63,7 @@ test('只取消 B 排队项，保留 A/C，原 B 名字之后沿原 Session 首�
   assert.equal(work(later).sessionId, bWork.sessionId);
   const firstB = await env.waitRun(
     work(later).id,
-    (run) => run.state === 'completed' && !run.nodeHeld && !run.threadHeld,
+    (run) => run.state === 'completed' && !run.capacityHeld && !run.threadHeld,
     node,
   );
   assert.equal(firstB.registeredAgentId, helper.id);

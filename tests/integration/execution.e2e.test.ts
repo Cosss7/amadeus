@@ -20,7 +20,7 @@ test('Christina 先准备首轮交办，Worker 凭触发帖开始并在原生会
     kind: 'thread_agent',
     id: firstWork.threadAgentId,
   });
-  assert.equal(env.runs().length, 0, '执行节点离线期间不应冻结输入或提前派发');
+  assert.equal(env.runs().length, 0, '执行器未就绪时不应冻结输入或提前派发');
   const node = env.app;
   const started = await env.waitRun(firstWork.id, (run) => run.started && !run.result, node);
   const atStart = snapshot(started);
@@ -28,7 +28,7 @@ test('Christina 先准备首轮交办，Worker 凭触发帖开始并在原生会
   assert.equal(started.dispatch.execution.agentId, firstWork.threadAgentId);
   assert.equal(atStart.threadAgent.id, firstWork.threadAgentId);
   assert.equal(started.dispatch.execution.sessionId, firstWork.sessionId);
-  assert.equal(started.dispatch.workspace.id, first.workspaces[0]!.id);
+  assert.equal(started.dispatch.workspace.id, first.workspace!.id);
   assert.equal(started.dispatch.config.cwd, env.repository);
   assert.equal(atStart.triggerPost.id, first.posts[0]!.id);
   assert.deepEqual(atStart.posts, []);
@@ -52,7 +52,7 @@ test('Christina 先准备首轮交办，Worker 凭触发帖开始并在原生会
   assert.equal(env.commands().length, 1, '当前活动尚未结束时不能提交同 Thread 下一项');
   const completed = await env.waitRun(
     firstWork.id,
-    (run) => run.state === 'completed' && !run.nodeHeld && !run.threadHeld,
+    (run) => run.state === 'completed' && !run.capacityHeld && !run.threadHeld,
     node,
   );
   assert.equal(completed.dispatch.input, started.dispatch.input, '开工后新增 Post 不应改写已经冻结的输入');
@@ -68,12 +68,12 @@ test('Christina 先准备首轮交办，Worker 凭触发帖开始并在原生会
   assert.equal(firstCommand.handle?.nativeId, completed.result?.handle?.nativeId);
   const second = await env.waitRun(
     work(secondInvitation).id,
-    (run) => run.state === 'completed' && !run.nodeHeld && !run.threadHeld,
+    (run) => run.state === 'completed' && !run.capacityHeld && !run.threadHeld,
     node,
   );
   const resumed = await env.waitRun(
     work(continuation).id,
-    (run) => run.state === 'completed' && !run.nodeHeld && !run.threadHeld,
+    (run) => run.state === 'completed' && !run.capacityHeld && !run.threadHeld,
     node,
   );
   assert.notEqual(second.result?.handle?.nativeId, completed.result?.handle?.nativeId);
@@ -113,7 +113,7 @@ test('Christina 先准备首轮交办，Worker 凭触发帖开始并在原生会
   const other = await env.createThread('独立配置与节点容量', '@helper 使用另一份独立配置工作。', env.invite('helper'));
   const otherRun = await env.waitRun(
     work(other.posts[0]!).id,
-    (run) => run.state === 'completed' && !run.nodeHeld && !run.threadHeld,
+    (run) => run.state === 'completed' && !run.capacityHeld && !run.threadHeld,
     node,
   );
   assert.equal(otherRun.registeredAgentId, helper.id);
@@ -133,7 +133,7 @@ test('确认失败后按序运行本 Thread 的其他 Agent，原 Agent 以原 n
   const node = env.app;
   const first = await env.waitRun(firstWork.id, (run) => run.started && !run.result, node);
   const prepared = await env.detail(created.thread.id);
-  const workspace = prepared.workspaces[0];
+  const workspace = prepared.workspace;
   assert.ok(workspace?.cwd);
   const retained = path.join(workspace.cwd, 'retained.txt');
   writeFileSync(retained, 'retain shared worktree changes\n');
@@ -145,17 +145,17 @@ test('确认失败后按序运行本 Thread 的其他 Agent，原 Agent 以原 n
   });
   const failed = await env.waitRun(
     firstWork.id,
-    (run) => run.state === 'failed' && !run.nodeHeld && !run.threadHeld,
+    (run) => run.state === 'failed' && !run.capacityHeld && !run.threadHeld,
     node,
   );
   const secondFailed = await env.waitRun(
     work(invited).id,
-    (run) => run.state === 'failed' && !run.nodeHeld && !run.threadHeld,
+    (run) => run.state === 'failed' && !run.capacityHeld && !run.threadHeld,
     node,
   );
   const resumed = await env.waitRun(
     work(continued).id,
-    (run) => run.state === 'completed' && !run.nodeHeld && !run.threadHeld,
+    (run) => run.state === 'completed' && !run.capacityHeld && !run.threadHeld,
     node,
   );
   assert.equal(failed.result?.state, 'failed');

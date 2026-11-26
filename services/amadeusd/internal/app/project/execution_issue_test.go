@@ -37,7 +37,7 @@ func TestRejectedInputReportsFailureAndWaitsForRelease(t *testing.T) {
 	session, _ := s.Session(ctx, run.Dispatch.Execution.SessionID)
 	view, _ = s.Thread(ctx, detail.Thread.ID)
 	work = view.Posts[0].Work
-	if stored.NodeHeld || stored.ThreadHeld || stored.Failure.Message != "private diagnostic" || session.MayExist ||
+	if stored.CapacityHeld || stored.ThreadHeld || stored.Failure.Message != "private diagnostic" || session.MayExist ||
 		work.State != "failed" || work.CleanupPending || work.CanStop || work.Diagnostic.Message != "会话存储配置不可用" {
 		t.Fatal(stored, session, work)
 	}
@@ -82,7 +82,7 @@ func TestObservationIssuePreservesAcceptedInputAndCanRecover(t *testing.T) {
 	if view.Posts[0].Work.State != "unknown" {
 		t.Fatal("buffered start resolved an observation failure", view.Posts[0].Work)
 	}
-	if err := s.ApplyObservations(ctx, "node", []p.Observation{{Execution: run.Dispatch.Execution, InstanceID: instance, LastSeq: 1, State: "running"}}); err != nil {
+	if err := s.ApplyObservations(ctx, []p.Observation{{Execution: run.Dispatch.Execution, InstanceID: instance, LastSeq: 1, State: "running"}}); err != nil {
 		t.Fatal(err)
 	}
 	view, _ = s.Thread(ctx, detail.Thread.ID)
@@ -116,11 +116,11 @@ func TestConfirmedReleaseWithoutTerminalSettlesAttemptWithoutInventingResult(t *
 	stored, _ := s.Run(ctx, run.ID)
 	view, _ := s.Thread(ctx, detail.Thread.ID)
 	work := view.Posts[0].Work
-	if stored.NodeHeld || stored.ThreadHeld || stored.Result != nil || stored.InputAccepted || stored.NeedsReconcile ||
+	if stored.CapacityHeld || stored.ThreadHeld || stored.Result != nil || stored.InputAccepted || stored.NeedsReconcile ||
 		work.State != "interrupted" || work.CanStop || work.CleanupPending || len(view.Posts) != 1 {
 		t.Fatal(stored, work)
 	}
-	next, err := s.ClaimNextRun(ctx, registration)
+	next, err := s.ClaimNextRun(ctx, registration.MaxConcurrent, registration.Engines)
 	if err != nil || next != nil {
 		t.Fatal("interrupted input was retried", next, err)
 	}

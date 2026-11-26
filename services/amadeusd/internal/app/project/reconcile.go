@@ -9,7 +9,7 @@ import (
 	p "github.com/Cosss7/amadeus/packages/protocol"
 )
 
-func storeFact(ctx context.Context, tx *sql.Tx, nodeID, messageID, key string, body []byte) (bool, error) {
+func storeFact(ctx context.Context, tx *sql.Tx, messageID, key string, body []byte) (bool, error) {
 	if messageID != "" {
 		var oldKey string
 		err := tx.QueryRowContext(ctx, "select fact_key from execution_message where message_id=?", messageID).Scan(&oldKey)
@@ -31,7 +31,7 @@ func storeFact(ctx context.Context, tx *sql.Tx, nodeID, messageID, key string, b
 		if !bytes.Equal(previous, digest[:]) {
 			return false, problem("conflict", "同一事实身份的内容冲突")
 		}
-	} else if _, err := tx.ExecContext(ctx, "insert into execution_fact(fact_key,node_id,body_digest) values(?,?,?)", key, nodeID, digest[:]); err != nil {
+	} else if _, err := tx.ExecContext(ctx, "insert into execution_fact(fact_key,body_digest) values(?,?)", key, digest[:]); err != nil {
 		return false, err
 	}
 	if messageID != "" {
@@ -43,12 +43,12 @@ func storeFact(ctx context.Context, tx *sql.Tx, nodeID, messageID, key string, b
 }
 
 // RecoverLocalRuns runs before local dispatch starts, after the previous
-// process has released the database lock. Runtime records the command before
+// process has released the database lock. The executor records the command before
 // starting native execution, so only then can absence settle delivery.
-func (s *Service) RecoverLocalRuns(ctx context.Context, nodeID string) error {
+func (s *Service) RecoverLocalRuns(ctx context.Context) error {
 	return s.change(ctx, func(tx *sql.Tx) error {
-		runs, err := many[Run](ctx, tx, `select body from execution_run where node_id=? and node_held=1
-			and not exists(select 1 from command where command.id=execution_run.command_id)`, nodeID)
+		runs, err := many[Run](ctx, tx, `select body from execution_run where capacity_held=1
+			and not exists(select 1 from command where command.id=execution_run.command_id)`)
 		if err != nil {
 			return err
 		}
@@ -85,7 +85,7 @@ func (s *Service) RecoverLocalRuns(ctx context.Context, nodeID string) error {
 				}
 				run.Sent = false
 			}
-			run.NodeHeld = false
+			run.CapacityHeld = false
 			if work.StopID != "" {
 				if err := projectStoppedWork(ctx, tx, &run, &work); err != nil {
 					return err
@@ -105,20 +105,17 @@ func (s *Service) RecoverLocalRuns(ctx context.Context, nodeID string) error {
 				return err
 			}
 		}
-		return markNodeUncertain(ctx, tx, nodeID)
+		return markExecutionsUncertain(ctx, tx)
 	})
 }
 
-func (s *Service) ApplyObservations(ctx context.Context, nodeID string, observations []p.Observation) error {
+func (s *Service) ApplyObservations(ctx context.Context, observations []p.Observation) error {
 	if len(observations) == 0 {
 		return nil
 	}
 	for _, observation := range observations {
 		if err := observation.Validate(); err != nil {
 			return err
-		}
-		if observation.Execution.NodeID != nodeID {
-			return problem("conflict", "核实观察属于其他节点")
 		}
 	}
 	return s.change(ctx, func(tx *sql.Tx) error {
@@ -152,12 +149,12 @@ func (s *Service) ApplyObservations(ctx context.Context, nodeID string, observat
 				}
 			}
 			if observation.Result != nil {
-				if err := acceptExecutionFactTx(ctx, tx, nodeID, "", observation.Result); err != nil {
+				if err := acceptExecutionFactTx(ctx, tx, "", observation.Result); err != nil {
 					return err
 				}
 				continue
 			}
-			if run.Result != nil || run.Rejected || !run.NodeHeld {
+			if run.Result != nil || run.Rejected || !run.CapacityHeld {
 				continue
 			}
 			if observation.LastSeq < run.LastSeq {

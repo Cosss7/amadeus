@@ -11,11 +11,11 @@ import (
 // ProjectPath resolves the selected directory before checking the allowed roots.
 func ProjectPath(roots []string, path string) (string, error) {
 	if !filepath.IsAbs(path) {
-		return "", preparationError("项目工作目录必须使用节点上的绝对路径", fmt.Errorf("invalid project directory"))
+		return "", preparationError("项目工作目录必须使用本机绝对路径", fmt.Errorf("invalid project directory"))
 	}
 	resolved, err := canonical(path)
 	if os.IsNotExist(err) {
-		return "", preparationError("请选择执行节点上已经存在的项目目录", err)
+		return "", preparationError("请选择本机已经存在的项目目录", err)
 	}
 	if err != nil {
 		return "", preparationError("项目工作目录无法访问，请检查目录及访问权限", err)
@@ -26,7 +26,7 @@ func ProjectPath(roots []string, path string) (string, error) {
 			return resolved, nil
 		}
 	}
-	return "", preparationError("项目工作目录不在节点允许的范围内，请检查本机目录配置", fmt.Errorf("project directory outside local roots"))
+	return "", preparationError("项目工作目录不在允许的范围内，请检查本机目录配置", fmt.Errorf("project directory outside local roots"))
 }
 
 func SameDirectory(a, b string) bool {
@@ -43,7 +43,7 @@ func SameDirectory(a, b string) bool {
 func (g Git) ProjectDirectory(ctx context.Context, directory string) (bool, error) {
 	info, err := os.Lstat(directory)
 	if err != nil || !info.IsDir() {
-		return false, preparationError("请选择执行节点上已经存在的项目目录", err)
+		return false, preparationError("请选择本机已经存在的项目目录", err)
 	}
 	actual, err := canonical(directory)
 	if err != nil || !samePath(actual, directory) {

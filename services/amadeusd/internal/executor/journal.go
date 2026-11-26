@@ -1,4 +1,4 @@
-package runtime
+package executor
 
 import (
 	"database/sql"
@@ -41,11 +41,11 @@ create table if not exists command (id text primary key,body text not null);
 create table if not exists outbox (
  id text primary key,frame blob,result_command_id text unique references command(id),
  check ((frame is null) <> (result_command_id is null)));
-create table if not exists runtime_workspace (id text primary key,body text not null);
+create table if not exists executor_workspace (id text primary key,body text not null);
 create table if not exists workspace_command (id text primary key,body text not null);
 create table if not exists project_directory_command (id text primary key,body text not null,completed integer not null);
-create table if not exists runtime_project_directory (path text primary key,project_id text not null,git integer not null,default_directory integer not null,cloned_from text not null);
-create index if not exists runtime_project_directory_project on runtime_project_directory(project_id);
+create table if not exists executor_project_directory (path text primary key,project_id text not null,git integer not null,default_directory integer not null,cloned_from text not null);
+create index if not exists executor_project_directory_project on executor_project_directory(project_id);
 create table if not exists agent_post (id text primary key,frame_id text not null unique,body text not null);
 -- Earlier reconciliation frames copied already durable command and result facts.
 delete from outbox where case when json_valid(cast(frame as text))
@@ -57,7 +57,7 @@ delete from outbox where case when json_valid(cast(frame as text))
 func (j *journal) getWorkspace(key string) (workspace.Resource, bool, error) {
 	var resource workspace.Resource
 	var body []byte
-	err := j.db.QueryRow("select body from runtime_workspace where id=?", key).Scan(&body)
+	err := j.db.QueryRow("select body from executor_workspace where id=?", key).Scan(&body)
 	if errors.Is(err, sql.ErrNoRows) {
 		return resource, false, nil
 	}
@@ -73,7 +73,7 @@ func (j *journal) putWorkspace(resource workspace.Resource) error {
 	if err != nil {
 		return err
 	}
-	_, err = j.db.Exec("insert into runtime_workspace(id,body) values(?,?) on conflict(id) do update set body=excluded.body", resource.Key, body)
+	_, err = j.db.Exec("insert into executor_workspace(id,body) values(?,?) on conflict(id) do update set body=excluded.body", resource.Key, body)
 	return err
 }
 func (j *journal) get(commandID string) (record, bool, error) {
@@ -283,7 +283,7 @@ func (j *journal) recoverCommand(rec record) error {
 	if rec.Kind == "cancel" {
 		if rec.Receipt.Admission == p.Admitted {
 			rec.Receipt.Admission, rec.Receipt.Phase = p.Unknown, p.PhaseStop
-			rec.Receipt.Failure = &p.Failure{Code: "stop_unproven", Message: "runtime restarted before confirming the stop", UserMessage: "服务已重启，停止结果待确认"}
+			rec.Receipt.Failure = &p.Failure{Code: "stop_unproven", Message: "service restarted before confirming the stop", UserMessage: "服务已重启，停止结果待确认"}
 			return j.put(rec, rec.Receipt)
 		}
 		return nil
@@ -297,14 +297,14 @@ func (j *journal) recoverCommand(rec record) error {
 		rec.Receipt.Phase = p.PhaseSubmit
 		if rec.Stage == "admitted" || rec.Stage == "opening" {
 			rec.Receipt.Admission, rec.Receipt.Phase = p.Rejected, p.PhasePrepare
-			rec.Receipt.Failure = &p.Failure{Code: "preparation_interrupted", Message: "runtime restarted before input submission", UserMessage: "准备执行时服务重启，本轮输入未提交"}
+			rec.Receipt.Failure = &p.Failure{Code: "preparation_interrupted", Message: "service restarted before input submission", UserMessage: "准备执行时服务重启，本轮输入未提交"}
 			if rec.Stage == "admitted" {
 				rec.Receipt.SessionNotCreated, rec.Receipt.Stop = rec.requestedFirstSession(), noProcess()
 				rec.Receipt.Retryable = !rec.CancelRequested
 			}
 		} else {
 			rec.Receipt.Admission = p.Unknown
-			rec.Receipt.Failure = &p.Failure{Code: "submission_unconfirmed", Message: "runtime restarted before recording input acceptance", UserMessage: "服务已重启，本轮输入是否被接收需要核实"}
+			rec.Receipt.Failure = &p.Failure{Code: "submission_unconfirmed", Message: "service restarted before recording input acceptance", UserMessage: "服务已重启，本轮输入是否被接收需要核实"}
 		}
 		if err := j.put(rec, rec.Receipt); err != nil {
 			return err
@@ -314,7 +314,7 @@ func (j *journal) recoverCommand(rec record) error {
 		return nil
 	}
 	if rec.Receipt.Admission == p.Rejected {
-		return j.saveIssue(rec, executionIssue(rec, p.PhaseCleanup, "cleanup_unconfirmed_after_restart", "runtime restarted without proof of resource release", "服务已重启，执行资源尚未确认释放", nil))
+		return j.saveIssue(rec, executionIssue(rec, p.PhaseCleanup, "cleanup_unconfirmed_after_restart", "service restarted without proof of resource release", "服务已重启，执行资源尚未确认释放", nil))
 	}
-	return j.saveIssue(rec, executionIssue(rec, p.PhaseObserve, "runtime_restarted", "runtime restarted before an execution result was recorded", "服务已重启，执行状态需要核实", nil))
+	return j.saveIssue(rec, executionIssue(rec, p.PhaseObserve, "executor_restarted", "service restarted before an execution result was recorded", "服务已重启，执行状态需要核实", nil))
 }

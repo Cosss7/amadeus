@@ -9,8 +9,8 @@ import (
 )
 
 func TestWorkspacePreparationIsIndependentOfModelExecution(t *testing.T) {
-	request := p.PrepareWorkspace{CommandID: "prepare-1", NodeID: "node", ProjectID: "project", WorkspaceID: "workspace", ThreadID: "thread", Repository: "/repo"}
-	ready := p.WorkspacePrepared{CommandID: request.CommandID, NodeID: request.NodeID, ProjectID: request.ProjectID, WorkspaceID: request.WorkspaceID, Repository: request.Repository, State: "ready", Cwd: "/repo/.amadeus/worktrees/thread", BaseRevision: "revision"}
+	request := p.PrepareWorkspace{CommandID: "prepare-1", ProjectID: "project", WorkspaceID: "workspace", ThreadID: "thread", Repository: "/repo"}
+	ready := p.WorkspacePrepared{CommandID: request.CommandID, ProjectID: request.ProjectID, WorkspaceID: request.WorkspaceID, Repository: request.Repository, State: "ready", Cwd: "/repo/.amadeus/worktrees/thread", BaseRevision: "revision"}
 	failed := ready
 	failed.State = "failed"
 	failed.Cwd = ""
@@ -38,7 +38,7 @@ func TestWorkspacePreparationIsIndependentOfModelExecution(t *testing.T) {
 }
 
 func TestWorkspacePreparedRejectsUnprovenOrMixedResults(t *testing.T) {
-	base := p.WorkspacePrepared{CommandID: "command", NodeID: "node", ProjectID: "project", WorkspaceID: "thread", Repository: "/repo", State: "ready", Cwd: "/worktree", BaseRevision: "revision"}
+	base := p.WorkspacePrepared{CommandID: "command", ProjectID: "project", WorkspaceID: "thread", Repository: "/repo", State: "ready", Cwd: "/worktree", BaseRevision: "revision"}
 	cases := map[string]p.WorkspacePrepared{}
 	invalid := base
 	invalid.CommandID = ""
@@ -69,7 +69,7 @@ func TestWorkspacePreparedRejectsUnprovenOrMixedResults(t *testing.T) {
 			}
 		})
 	}
-	if _, err := p.Decode([]byte(`{"version":8,"id":"f","type":"workspace.prepare","payload":{"commandId":"c","nodeId":"n","projectId":"p","workspaceId":"w","threadId":"t","repository":"/repo","input":"hidden model request"}}`)); err == nil {
+	if _, err := p.Decode([]byte(`{"version":9,"id":"f","type":"workspace.prepare","payload":{"commandId":"c","projectId":"p","workspaceId":"w","threadId":"t","repository":"/repo","input":"hidden model request"}}`)); err == nil {
 		t.Fatal("workspace prepare accepted a model input field")
 	}
 }

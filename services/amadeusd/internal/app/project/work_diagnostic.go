@@ -39,7 +39,7 @@ func issueDiagnostic(run Run, phase p.ExecutionPhase, fallback string) *WorkDiag
 
 func projectWorkDiagnostic(run Run, work *Work) {
 	work.InputAccepted = run.InputAccepted
-	work.CleanupPending = run.NodeHeld && (run.Result != nil || run.Rejected || work.State == "stopping" || run.Issues[p.PhaseCleanup].Code != "")
+	work.CleanupPending = run.CapacityHeld && (run.Result != nil || run.Rejected || work.State == "stopping" || run.Issues[p.PhaseCleanup].Code != "")
 	work.Diagnostic = nil
 	switch work.State {
 	case "failed":

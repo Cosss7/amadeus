@@ -21,49 +21,37 @@ func normalizeProjectPath(path string) (string, error) {
 		return "", problem("invalid_argument", "请选择已有的本地项目目录")
 	}
 	if !(strings.HasPrefix(path, "/") || drivePath.MatchString(path) || strings.HasPrefix(path, `\\`)) {
-		return "", problem("invalid_argument", "请填写执行节点上的绝对路径")
+		return "", problem("invalid_argument", "请填写项目目录的绝对路径")
 	}
 	return path, nil
 }
 
-func requireOwnedNode(ctx context.Context, q queryer, userID, nodeID string) error {
-	var allowed bool
-	if err := q.QueryRowContext(ctx, "select exists(select 1 from node_identity where owner_id=? and id=?)", userID, nodeID).Scan(&allowed); err != nil {
-		return err
-	}
-	if !allowed {
-		return problem("forbidden", "请选择自己的执行节点")
-	}
-	return nil
-}
-
-func (s *Service) ProjectLocation(ctx context.Context, projectID, nodeID string) (ProjectLocation, error) {
+func (s *Service) ProjectLocation(ctx context.Context, projectID string) (ProjectLocation, error) {
 	user, err := requestUser(ctx)
 	if err != nil {
 		return ProjectLocation{}, err
 	}
 	return one[ProjectLocation](ctx, s.db, currentProjectLocation+`
  join project on project.id=location.project_id
- join node_identity node on node.id=location.node_id and node.owner_id=project.creator_id
- where location.project_id=? and location.node_id=? and project.creator_id=?`, projectID, nodeID, user.ID)
+ where location.project_id=? and project.creator_id=?`, projectID, user.ID)
 }
 
-func (s *Service) SetProjectLocation(ctx context.Context, projectID, nodeID, path string) (ProjectLocation, error) {
+func (s *Service) SetProjectLocation(ctx context.Context, projectID, path string) (ProjectLocation, error) {
 	path, err := normalizeProjectPath(path)
 	if err != nil {
 		return ProjectLocation{}, err
 	}
-	return s.changeProjectLocation(ctx, projectID, nodeID, path, "")
+	return s.changeProjectLocation(ctx, projectID, path, "")
 }
 
-func (s *Service) RetryProjectLocation(ctx context.Context, projectID, nodeID, commandID string) (ProjectLocation, error) {
+func (s *Service) RetryProjectLocation(ctx context.Context, projectID, commandID string) (ProjectLocation, error) {
 	if strings.TrimSpace(commandID) == "" {
 		return ProjectLocation{}, problem("invalid_argument", "重试必须指定当前准备请求")
 	}
-	return s.changeProjectLocation(ctx, projectID, nodeID, "", commandID)
+	return s.changeProjectLocation(ctx, projectID, "", commandID)
 }
 
-func (s *Service) changeProjectLocation(ctx context.Context, projectID, nodeID, path, retryID string) (ProjectLocation, error) {
+func (s *Service) changeProjectLocation(ctx context.Context, projectID, path, retryID string) (ProjectLocation, error) {
 	var location ProjectLocation
 	user, err := requestUser(ctx)
 	if err != nil {
@@ -73,10 +61,7 @@ func (s *Service) changeProjectLocation(ctx context.Context, projectID, nodeID, 
 		if _, err := ownedProject(ctx, tx, projectID, user.ID); err != nil {
 			return err
 		}
-		if err := requireOwnedNode(ctx, tx, user.ID, nodeID); err != nil {
-			return err
-		}
-		current, err := many[ProjectLocation](ctx, tx, currentProjectLocation+" where location.project_id=? and location.node_id=?", projectID, nodeID)
+		current, err := many[ProjectLocation](ctx, tx, currentProjectLocation+" where location.project_id=?", projectID)
 		if err != nil {
 			return err
 		}
@@ -85,11 +70,11 @@ func (s *Service) changeProjectLocation(ctx context.Context, projectID, nodeID, 
 		}
 		if retryID != "" {
 			var known bool
-			if err := tx.QueryRowContext(ctx, "select exists(select 1 from project_directory_attempt where command_id=? and project_id=? and node_id=?)", retryID, projectID, nodeID).Scan(&known); err != nil {
+			if err := tx.QueryRowContext(ctx, "select exists(select 1 from project_directory_attempt where command_id=? and project_id=?)", retryID, projectID).Scan(&known); err != nil {
 				return err
 			}
 			if !known {
-				return problem("conflict", "准备请求不属于此项目和节点")
+				return problem("conflict", "准备请求不属于此项目")
 			}
 			if location.CommandID != retryID || location.State != "failed" {
 				return nil
@@ -101,54 +86,53 @@ func (s *Service) changeProjectLocation(ctx context.Context, projectID, nodeID, 
 		} else if location.CommandID != "" && location.Path == path {
 			return nil
 		}
-		location, err = queueProjectLocation(ctx, tx, projectID, nodeID, path)
+		location, err = queueProjectLocation(ctx, tx, projectID, path)
 		if err != nil {
 			return err
 		}
 		_, err = tx.ExecContext(ctx, `update workspace set location_command_id=?
- where node_id=? and state='queued' and json_extract(body,'$.repository')='' and thread_id in (select id from thread where project_id=?)`, location.CommandID, nodeID, projectID)
+ where state='queued' and json_extract(body,'$.repository')='' and thread_id in (select id from thread where project_id=?)`, location.CommandID, projectID)
 		return err
 	})
 	return location, err
 }
 
-func queueProjectLocation(ctx context.Context, tx *sql.Tx, projectID, nodeID, path string) (ProjectLocation, error) {
-	location := ProjectLocation{ProjectID: projectID, NodeID: nodeID, Path: path, CommandID: id("directory"), State: "queued"}
-	request := p.PrepareProject{CommandID: location.CommandID, NodeID: nodeID, ProjectID: projectID, Directory: path}
+func queueProjectLocation(ctx context.Context, tx *sql.Tx, projectID, path string) (ProjectLocation, error) {
+	location := ProjectLocation{ProjectID: projectID, Path: path, CommandID: id("directory"), State: "queued"}
+	request := p.PrepareProject{CommandID: location.CommandID, ProjectID: projectID, Directory: path}
 	body, err := json.Marshal(request)
 	if err != nil {
 		return location, err
 	}
-	if err := save(ctx, tx, "insert into project_directory_attempt(command_id,project_id,node_id,state,request,body) values(?,?,?,?,?,?)",
-		location, location.CommandID, projectID, nodeID, location.State, string(body)); err != nil {
+	if err := save(ctx, tx, "insert into project_directory_attempt(command_id,project_id,state,request,body) values(?,?,?,?,?)",
+		location, location.CommandID, projectID, location.State, string(body)); err != nil {
 		return location, err
 	}
-	_, err = tx.ExecContext(ctx, `insert into project_directory(project_id,node_id,command_id) values(?,?,?)
- on conflict(project_id,node_id) do update set command_id=excluded.command_id`, projectID, nodeID, location.CommandID)
+	_, err = tx.ExecContext(ctx, `insert into project_directory(project_id,command_id) values(?,?)
+ on conflict(project_id) do update set command_id=excluded.command_id`, projectID, location.CommandID)
 	return location, err
 }
 
-func (s *Service) PendingProjectLocations(ctx context.Context, nodeID string) ([]p.PrepareProject, error) {
+func (s *Service) PendingProjectLocations(ctx context.Context) ([]p.PrepareProject, error) {
 	return many[p.PrepareProject](ctx, s.db, `select attempt.request from project_directory_attempt attempt
- join node_identity node on node.id=attempt.node_id
- join project on project.id=attempt.project_id and project.creator_id=node.owner_id
- where attempt.node_id=? and (attempt.state='preparing' or (attempt.state='queued' and exists
- (select 1 from project_directory location where location.command_id=attempt.command_id)))
- order by attempt.rowid`, nodeID)
+ where attempt.state='preparing' or (attempt.state='queued' and exists
+ (select 1 from project_directory location where location.command_id=attempt.command_id))
+ order by attempt.rowid`)
 }
 
 func (s *Service) MarkProjectLocationDispatched(ctx context.Context, request p.PrepareProject) (bool, error) {
 	dispatched := false
 	err := s.change(ctx, func(tx *sql.Tx) error {
 		rows, err := many[ProjectLocation](ctx, tx, `select attempt.body from project_directory_attempt attempt
- join node_identity node on node.id=attempt.node_id
- join project on project.id=attempt.project_id and project.creator_id=node.owner_id
- where attempt.command_id=? and attempt.node_id=? and (attempt.state='preparing' or (attempt.state='queued' and exists
- (select 1 from project_directory location where location.command_id=attempt.command_id)))`, request.CommandID, request.NodeID)
+ where attempt.command_id=? and attempt.project_id=? and (attempt.state='preparing' or (attempt.state='queued' and exists
+ (select 1 from project_directory location where location.command_id=attempt.command_id)))`, request.CommandID, request.ProjectID)
 		if err != nil || len(rows) == 0 {
 			return err
 		}
 		location := rows[0]
+		if location.Path != request.Directory {
+			return nil
+		}
 		if location.State != "preparing" {
 			location.State = "preparing"
 			body, err := json.Marshal(location)
@@ -165,12 +149,12 @@ func (s *Service) MarkProjectLocationDispatched(ctx context.Context, request p.P
 	return dispatched, err
 }
 
-func (s *Service) AcceptProjectLocationResult(ctx context.Context, nodeID, messageID string, result p.ProjectPrepared) error {
+func (s *Service) AcceptProjectLocationResult(ctx context.Context, messageID string, result p.ProjectPrepared) error {
 	if err := result.Validate(); err != nil {
 		return problem("invalid_argument", err.Error())
 	}
-	if result.NodeID != nodeID || strings.TrimSpace(messageID) == "" {
-		return problem("conflict", "项目目录准备结果的节点关联无效")
+	if strings.TrimSpace(messageID) == "" {
+		return problem("conflict", "项目目录准备结果缺少消息身份")
 	}
 	encoded, err := json.Marshal(result)
 	if err != nil {
@@ -180,7 +164,7 @@ func (s *Service) AcceptProjectLocationResult(ctx context.Context, nodeID, messa
 		var body string
 		var oldResult, oldMessageID sql.NullString
 		err := tx.QueryRowContext(ctx, `select body,result,result_message_id from project_directory_attempt
- where command_id=? and node_id=? and project_id=?`, result.CommandID, nodeID, result.ProjectID).Scan(&body, &oldResult, &oldMessageID)
+ where command_id=? and project_id=?`, result.CommandID, result.ProjectID).Scan(&body, &oldResult, &oldMessageID)
 		if err == sql.ErrNoRows {
 			return problem("conflict", "项目目录结果没有对应的准备请求")
 		}

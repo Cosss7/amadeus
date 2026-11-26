@@ -40,7 +40,7 @@ func options(id string) engine.OpenOptions {
 func input(s *fake.Session, id string) p.Input {
 	return p.Input{CommandID: "command-" + id, InstanceID: s.Info().InstanceID, Text: "prompt-" + id,
 		Execution: p.Execution{ProjectID: "project-1", RunID: "run-" + id, AgentID: "agent-" + s.Info().SessionID,
-			NodeID: "node-1", SessionID: s.Info().SessionID, ActivityID: "activity-" + id}}
+			SessionID: s.Info().SessionID, ActivityID: "activity-" + id}}
 }
 func submit(t *testing.T, s *fake.Session, in p.Input) p.Receipt {
 	t.Helper()
@@ -308,7 +308,7 @@ func TestDispatchAndResultCrossWireBoundary(t *testing.T) {
 	for _, threadAgentID := range []string{"anna", "bruce"} {
 		t.Run(threadAgentID, func(t *testing.T) {
 			d := fake.New()
-			refs := p.Execution{ProjectID: "p", RunID: "run-" + threadAgentID, AgentID: threadAgentID, NodeID: "n", SessionID: "session-" + threadAgentID, ActivityID: "activity-" + threadAgentID}
+			refs := p.Execution{ProjectID: "p", RunID: "run-" + threadAgentID, AgentID: threadAgentID, SessionID: "session-" + threadAgentID, ActivityID: "activity-" + threadAgentID}
 			dispatch := p.Dispatch{CommandID: "command-" + threadAgentID, Execution: refs, Config: options(refs.SessionID).Config, Input: "read the Thread background and reply"}
 			data, err := p.Encode("dispatch-"+threadAgentID, dispatch)
 			if err != nil {

@@ -215,19 +215,15 @@ func bindPostWork(ctx context.Context, tx *sql.Tx, post Post, initiatorID string
 			return work, err
 		}
 		work.RouterAgentID, work.ThreadAgentName = binding.router.ID, binding.router.Name
-		work.SessionID, work.NodeID = session.ID, session.NodeID
+		work.SessionID = session.ID
 		return work, nil
 	}
 	threadAgent, err := binding.threadAgentForWork(ctx, tx, post.ThreadID)
 	if err != nil {
 		return work, err
 	}
-	session, err := one[Session](ctx, tx, "select body from session where id=?", threadAgent.SessionID)
-	if err != nil {
-		return work, err
-	}
 	work.ThreadAgentID, work.ThreadAgentName = threadAgent.ID, threadAgent.Name
-	work.SessionID, work.NodeID = session.ID, session.NodeID
+	work.SessionID = threadAgent.SessionID
 	return work, nil
 }
 
@@ -292,11 +288,15 @@ func threadDetail(ctx context.Context, q queryer, threadID, userID string) (Thre
 	}
 	workspaces, err := many[Workspace](ctx, q, `select json_patch(workspace.body,json_object('locationFailure',json_extract(location.body,'$.failure')))
  from workspace join project_directory_attempt location on location.command_id=workspace.location_command_id
- where workspace.thread_id=? order by workspace.rowid`, threadID)
+ where workspace.thread_id=?`, threadID)
 	if err != nil {
 		return detail, err
 	}
-	return ThreadDetail{Thread: thread, Project: project, Posts: posts, ThreadAgents: threadAgents, Workspaces: workspaces}, nil
+	detail = ThreadDetail{Thread: thread, Project: project, Posts: posts, ThreadAgents: threadAgents}
+	if len(workspaces) != 0 {
+		detail.Workspace = &workspaces[0]
+	}
+	return detail, nil
 }
 
 func (s *Service) Threads(ctx context.Context) ([]ThreadSummary, error) {

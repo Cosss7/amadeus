@@ -12,11 +12,11 @@ func TestThreadToolAllowsProjectReadsForEitherRole(t *testing.T) {
 	ctx := testUserContext()
 	project, registration := executionProject(t, s)
 	workerThread := executionThread(t, s, project, "worker")
-	other, err := s.CreateProject(ctx, ProjectInput{Name: "Other", NodeID: "node", Path: "/other"})
+	other, err := s.CreateProject(ctx, ProjectInput{Name: "Other", Path: "/other"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	router, err := s.SetRouterAgent(ctx, RouterExecutionConfig{EngineID: "fake"}, registration.NodeID)
+	router, err := s.SetRouterAgent(ctx, RouterExecutionConfig{EngineID: "fake"})
 	if err != nil {
 		t.Fatal(err)
 	}

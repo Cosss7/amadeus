@@ -1,4 +1,4 @@
-package runtime
+package executor
 
 import (
 	"context"
@@ -8,7 +8,7 @@ import (
 
 // ObserveRuns reads only the commands still relevant to the local scheduler.
 // Missing commands supply no evidence about acceptance or stopping.
-func (r *Runtime) ObserveRuns(ctx context.Context, commandIDs []string) ([]p.Observation, error) {
+func (r *Executor) ObserveRuns(ctx context.Context, commandIDs []string) ([]p.Observation, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	observations := make([]p.Observation, 0, len(commandIDs))

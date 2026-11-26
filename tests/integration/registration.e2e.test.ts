@@ -7,7 +7,6 @@ interface RegisteredAgent {
   ownerId: string;
   name: string;
   engineId: string;
-  nodeId: string;
   model?: string;
   options?: Record<string, unknown>;
 }
@@ -82,8 +81,12 @@ test('同引擎多份注册配置独立保存，允许保存不可用的引擎�
 test('注册重名和非法配置被拒绝，不覆盖已有注册或留下失败记录', async (t) => {
   const env = fixture(t, 'agent-validation');
   const control = await env.startApp(await freePort());
-  const otherNode = await response(control.base, '/api/agents', { name: 'dsh', engineId: 'dsh', nodeId: 'other-node' });
-  assert.equal(otherNode.status, 400);
+  const unexpectedField = await response(control.base, '/api/agents', {
+    name: 'dsh',
+    engineId: 'dsh',
+    nodeId: 'other-node',
+  });
+  assert.equal(unexpectedField.status, 400);
   const original = await json<RegisteredAgent>(control.base, '/api/agents', { name: 'dsh', engineId: 'dsh' });
   const duplicate = await response(control.base, '/api/agents', {
     name: 'dsh',

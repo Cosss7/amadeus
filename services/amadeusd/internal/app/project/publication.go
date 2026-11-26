@@ -22,7 +22,7 @@ func failCorrection(ctx context.Context, tx *sql.Tx, work *Work) error {
 		return err
 	}
 	for _, owner := range owners {
-		if owner.NodeHeld {
+		if owner.CapacityHeld {
 			return problem("conflict", "原工作资源尚未释放")
 		}
 		owner.State, owner.Failure, owner.ThreadHeld = "failed", work.Failure, false
@@ -40,7 +40,7 @@ func releaseThreadOwner(ctx context.Context, tx *sql.Tx, threadID string) error 
 		return err
 	}
 	for _, owner := range owners {
-		if owner.NodeHeld {
+		if owner.CapacityHeld {
 			return problem("conflict", "原工作执行资源尚未释放")
 		}
 		owner.ThreadHeld = false
@@ -98,12 +98,12 @@ func updateResultWork(ctx context.Context, tx *sql.Tx, run *Run, work *Work) err
 		return nil
 	}
 	if run.cleanupConfirmsRelease() {
-		run.NodeHeld = false
+		run.CapacityHeld = false
 	}
 	if run.Result.State != p.Completed {
 		run.State = string(run.Result.State)
 		work.State, work.Failure, work.PendingFeedbackFor = run.State, publicExecutionFailure("execute", run.Result.Failure), ""
-		if !run.NodeHeld {
+		if !run.CapacityHeld {
 			run.ThreadHeld = false
 		}
 		return nil
@@ -111,7 +111,7 @@ func updateResultWork(ctx context.Context, tx *sql.Tx, run *Run, work *Work) err
 	if run.Failure != nil {
 		run.State = "failed"
 		work.State, work.Failure, work.PendingFeedbackFor = "failed", run.Failure, ""
-		if !run.NodeHeld {
+		if !run.CapacityHeld {
 			run.ThreadHeld = false
 		}
 	} else if run.PublicationFailure != nil {
@@ -119,7 +119,7 @@ func updateResultWork(ctx context.Context, tx *sql.Tx, run *Run, work *Work) err
 		work.State, work.Failure, work.PendingFeedbackFor = "correcting", nil, run.ID
 	} else {
 		work.PendingFeedbackFor = ""
-		if run.NodeHeld {
+		if run.CapacityHeld {
 			run.State, work.State = "awaiting_post", "awaiting_post"
 		} else {
 			run.State, work.State = "completed", "completed"

@@ -1,4 +1,4 @@
-package runtime
+package executor
 
 import (
 	"bytes"
@@ -18,14 +18,14 @@ import (
 	"github.com/Cosss7/amadeus/services/amadeusd/internal/workspace"
 )
 
-func deliveryRuntime(t *testing.T, config runtimeFixtureConfig) (*runtimeFixture, *fake.Driver) {
+func deliveryRuntime(t *testing.T, config executorFixtureConfig) (*executorFixture, *fake.Driver) {
 	t.Helper()
 	driver := fake.New()
 	registry := &engine.Registry{}
 	if err := registry.Register(driver); err != nil {
 		t.Fatal(err)
 	}
-	r, err := newRuntimeFixture(config, registry, []p.EngineRegistration{{ID: "fake", Available: true, Capabilities: driver.Definition().Capabilities}})
+	r, err := newExecutorFixture(config, registry, []p.EngineRegistration{{ID: "fake", Available: true, Capabilities: driver.Definition().Capabilities}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -35,7 +35,7 @@ func deliveryRuntime(t *testing.T, config runtimeFixtureConfig) (*runtimeFixture
 
 func TestObservedTerminalSurvivesRestartDuringDeliveryCollection(t *testing.T) {
 	config := testConfig(t)
-	r := testRuntime(t, config)
+	r := testExecutor(t, config)
 	d := testDispatch(config)
 	d.Workspace = &p.WorkspaceRequest{ID: "task"}
 	fingerprint, err := p.Encode("command", d)
@@ -52,7 +52,7 @@ func TestObservedTerminalSurvivesRestartDuringDeliveryCollection(t *testing.T) {
 	if err := r.Close(); err != nil {
 		t.Fatal(err)
 	}
-	r = testRuntime(t, config)
+	r = testExecutor(t, config)
 	defer r.Close()
 	saved, _, err := r.journal.get(d.CommandID)
 	if err != nil || saved.ObservedResult != nil || saved.Result == nil || saved.Result.State != p.Completed || saved.Result.Output != result.Output || saved.Result.Delivery == nil || saved.Result.Delivery.Repository != d.Config.Cwd || saved.Result.Delivery.Diagnostic == "" {
@@ -89,7 +89,7 @@ func TestRestartKeepsWorkspaceHeldWithOnlyNativeTurnStop(t *testing.T) {
 	for _, checkpoint := range []bool{false, true} {
 		t.Run(fmt.Sprintf("checkpoint=%t", checkpoint), func(t *testing.T) {
 			config := testConfig(t)
-			r := testRuntime(t, config)
+			r := testExecutor(t, config)
 			defer r.Close()
 			for _, workdir := range []bool{false, true} {
 				d := testDispatch(config)
@@ -116,7 +116,7 @@ func TestRestartKeepsWorkspaceHeldWithOnlyNativeTurnStop(t *testing.T) {
 			if err := r.Close(); err != nil {
 				t.Fatal(err)
 			}
-			restarted := testRuntime(t, config)
+			restarted := testExecutor(t, config)
 			defer restarted.Close()
 			for _, workdir := range []bool{false, true} {
 				commandID := fmt.Sprintf("command-workdir-%t", workdir)
@@ -135,7 +135,7 @@ func TestRestartKeepsWorkspaceHeldWithOnlyNativeTurnStop(t *testing.T) {
 
 func TestObserveRunsReturnsBothLargePersistedDeliveries(t *testing.T) {
 	config := testConfig(t)
-	r := testRuntime(t, config)
+	r := testExecutor(t, config)
 	defer r.Close()
 	commandIDs := make([]string, 0, 2)
 	results := make(map[string]*p.Result)
@@ -195,7 +195,7 @@ func TestUnprovenCleanupKeepsTerminalFactAndBlocksWorkspaceReuse(t *testing.T) {
 			if err := registry.Register(driver); err != nil {
 				t.Fatal(err)
 			}
-			r, err := newRuntimeFixture(config, registry, []p.EngineRegistration{{ID: "fake", Available: true, Capabilities: driver.Definition().Capabilities}})
+			r, err := newExecutorFixture(config, registry, []p.EngineRegistration{{ID: "fake", Available: true, Capabilities: driver.Definition().Capabilities}})
 			if err != nil {
 				t.Fatal(err)
 			}

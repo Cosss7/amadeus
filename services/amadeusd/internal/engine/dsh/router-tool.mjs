@@ -150,7 +150,7 @@ function registerTool(registry, tool, endpoint, credential) {
 export function apply(ctx) {
   const endpoint = new URL(process.env.AMADEUS_THREAD_TOOL_ENDPOINT);
   if (endpoint.protocol !== 'http:' || endpoint.hostname !== '127.0.0.1' || endpoint.username || endpoint.password) {
-    throw new Error('The Amadeus Thread tool requires a local Runtime endpoint');
+    throw new Error('The Amadeus Thread tool requires the executor endpoint');
   }
   const invocation = JSON.parse(readFileSync(process.env.AMADEUS_INVOCATION_FILE, 'utf8'));
   if (typeof invocation.credential !== 'string' || !invocation.credential) {

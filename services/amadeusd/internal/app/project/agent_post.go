@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"fmt"
 
@@ -75,8 +74,8 @@ func publishRunPost(ctx context.Context, tx *sql.Tx, run Run, author Author, ini
 	if err := tx.QueryRowContext(ctx, `select exists(select 1 from thread
  join thread_agent on thread_agent.thread_id=thread.id and thread_agent.id=? and thread_agent.session_id=?
  join registered_agent agent on agent.id=thread_agent.registered_agent_id
- where thread.id=? and thread.owner_id=? and agent.owner_id=thread.owner_id and agent.id=? and agent.node_id=?)`,
-		run.Dispatch.Execution.AgentID, run.Dispatch.Execution.SessionID, run.ThreadID, initiatorID, run.RegisteredAgentID, run.Dispatch.Execution.NodeID).Scan(&allowed); err != nil {
+ where thread.id=? and thread.owner_id=? and agent.owner_id=thread.owner_id and agent.id=?)`,
+		run.Dispatch.Execution.AgentID, run.Dispatch.Execution.SessionID, run.ThreadID, initiatorID, run.RegisteredAgentID).Scan(&allowed); err != nil {
 		return Post{}, err
 	}
 	if !allowed {
@@ -126,9 +125,9 @@ func runAuthor(ctx context.Context, tx *sql.Tx, run Run) (Author, error) {
 	return Author{Kind: "agent", ID: threadAgent.ID, Name: threadAgent.Name}, err
 }
 
-// The node admits new requests only in the originating activity's scope. Its
+// The executor admits new requests only in the originating activity's scope. Its
 // durable outbox can deliver the request after that activity's terminal facts.
-func (s *Service) AcceptPostRequest(ctx context.Context, nodeID, messageID string, request p.AgentPostRequest) (p.AgentPostResult, error) {
+func (s *Service) AcceptPostRequest(ctx context.Context, messageID string, request p.AgentPostRequest) (p.AgentPostResult, error) {
 	var result p.AgentPostResult
 	if messageID == "" {
 		return result, problem("invalid_argument", "发帖消息身份不能为空")
@@ -137,14 +136,7 @@ func (s *Service) AcceptPostRequest(ctx context.Context, nodeID, messageID strin
 	if err != nil {
 		return result, err
 	}
-	if request.Execution.NodeID != nodeID {
-		return result, problem("conflict", "发帖请求属于其他节点")
-	}
-	identity, err := json.Marshal([]string{nodeID, request.RequestID})
-	if err != nil {
-		return result, err
-	}
-	key := "agent-post:" + string(identity)
+	key := "agent-post:" + request.RequestID
 	err = s.change(ctx, func(tx *sql.Tx) error {
 		run, err := one[Run](ctx, tx, "select body from execution_run where id=?", request.Execution.RunID)
 		if err != nil {
@@ -156,10 +148,10 @@ func (s *Service) AcceptPostRequest(ctx context.Context, nodeID, messageID strin
 		if run.InstanceID != "" && run.InstanceID != request.InstanceID {
 			return problem("conflict", "发帖请求改变执行实例")
 		}
-		if _, err := storeFact(ctx, tx, nodeID, messageID, key, encoded); err != nil {
+		if _, err := storeFact(ctx, tx, messageID, key, encoded); err != nil {
 			return err
 		}
-		previous, err := many[agentPostOperation](ctx, tx, "select body from agent_post_operation where node_id=? and request_id=?", nodeID, request.RequestID)
+		previous, err := many[agentPostOperation](ctx, tx, "select body from agent_post_operation where request_id=?", request.RequestID)
 		if err != nil {
 			return err
 		}
@@ -195,7 +187,7 @@ func (s *Service) AcceptPostRequest(ctx context.Context, nodeID, messageID strin
 		if _, err := tx.ExecContext(ctx, "savepoint agent_post_publication"); err != nil {
 			return err
 		}
-		clientID := fmt.Sprintf("active:%x", sha256.Sum256(identity))
+		clientID := fmt.Sprintf("active:%x", sha256.Sum256([]byte(request.RequestID)))
 		var post Post
 		if work.PreparesWorkID != "" {
 			err = problem("forbidden", "准备 Worker 上下文时只能提交上下文选择")
@@ -228,7 +220,7 @@ func (s *Service) AcceptPostRequest(ctx context.Context, nodeID, messageID strin
 			return err
 		}
 		operation := agentPostOperation{Request: request, Result: result, CreatedAt: now()}
-		return save(ctx, tx, "insert into agent_post_operation(node_id,request_id,run_id,body) values(?,?,?,?)", operation, nodeID, request.RequestID, run.ID)
+		return save(ctx, tx, "insert into agent_post_operation(request_id,run_id,body) values(?,?,?)", operation, request.RequestID, run.ID)
 	})
 	if err != nil {
 		return p.AgentPostResult{}, err

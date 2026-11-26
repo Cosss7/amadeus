@@ -141,7 +141,7 @@ func TestRegistryAPIRejectsInvalidWritesWithoutChangingRecords(t *testing.T) {
 	var agent project.RegisteredAgent
 	call(t, server, "POST", "/api/agents", `{"name":"dsh","engineId":"dsh","model":"model-a"}`, 201, &agent)
 	for _, body := range []string{
-		`{"name":"helper","engineId":"dsh","nodeId":"` + LocalNodeID + `"}`,
+		`{"name":"helper","engineId":"dsh","nodeId":"local-node"}`,
 		`{"name":"helper","engineId":"dsh","ownerId":"other"}`,
 		`{"name":"helper","engineId":"dsh","options":{"maxTokens":4096}}`,
 		`{"name":"helper","engineId":"dsh"} {}`,
@@ -161,7 +161,7 @@ func TestRegistryAPIRejectsInvalidWritesWithoutChangingRecords(t *testing.T) {
 	call(t, server, "DELETE", "/api/agents/"+agent.ID, "", 405, nil)
 	var saved []project.RegisteredAgent
 	call(t, server, "GET", "/api/agents", "", 200, &saved)
-	if len(saved) != 1 || saved[0].ID != agent.ID || saved[0].Model != "model-a" || saved[0].NodeID != LocalNodeID {
+	if len(saved) != 1 || saved[0].ID != agent.ID || saved[0].Model != "model-a" {
 		t.Fatal(saved)
 	}
 	call(t, server, "GET", "/api/board", "", 404, nil)

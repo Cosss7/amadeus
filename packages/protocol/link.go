@@ -21,7 +21,7 @@ func NewFrame(id string, message Message) (Frame, error) {
 	return Frame{ID: id, Message: message}, nil
 }
 
-// Link carries complete execution frames between the scheduler and runtime.
+// Link carries complete execution frames between the scheduler and executor.
 // A link supports concurrent reads and writes. Pass a frame from NewFrame or
 // Decode. A successful write transfers ownership of the frame and its mutable
 // fields to the receiver.

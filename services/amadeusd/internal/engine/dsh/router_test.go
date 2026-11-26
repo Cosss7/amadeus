@@ -169,7 +169,7 @@ func TestRouterDSHOffline(t *testing.T) {
 			defer release()
 			session.Close(cleanup)
 		})
-		input := p.Input{CommandID: turn, Execution: p.Execution{ProjectID: "project", RunID: turn, AgentID: "christina", NodeID: "local", SessionID: options.SessionID, ActivityID: turn}, InstanceID: session.Info().InstanceID, Text: "offline trigger " + turn}
+		input := p.Input{CommandID: turn, Execution: p.Execution{ProjectID: "project", RunID: turn, AgentID: "christina", SessionID: options.SessionID, ActivityID: turn}, InstanceID: session.Info().InstanceID, Text: "offline trigger " + turn}
 		receipt, err := session.Submit(ctx, input)
 		if err != nil || receipt.Admission != p.Accepted {
 			t.Fatal(receipt, err)

@@ -105,7 +105,7 @@ test('真实发帖工具发布进展、当场修正非法提及、排队交接�
   assert.equal(afterCalls.threadAgents.length, 2, '两次非法提及不会向 Thread 添加 Agent');
   const first = await env.waitRun(
     original.id,
-    (run) => run.state === 'completed' && !run.nodeHeld && !run.threadHeld,
+    (run) => run.state === 'completed' && !run.capacityHeld && !run.threadHeld,
     node,
   );
   const helperStarted = await env.waitRun(work(handoff).id, (run) => run.started && !run.result, node);
@@ -120,12 +120,12 @@ test('真实发帖工具发布进展、当场修正非法提及、排队交接�
   assert.equal(work(waiting.posts.find((post) => post.id === answer.id)!).state, 'queued');
   const helper = await env.waitRun(
     work(handoff).id,
-    (run) => run.state === 'completed' && !run.nodeHeld && !run.threadHeld,
+    (run) => run.state === 'completed' && !run.capacityHeld && !run.threadHeld,
     node,
   );
   const resumed = await env.waitRun(
     work(answer).id,
-    (run) => run.state === 'completed' && !run.nodeHeld && !run.threadHeld,
+    (run) => run.state === 'completed' && !run.capacityHeld && !run.threadHeld,
     node,
   );
   const final = await env.detail(created.thread.id);
@@ -158,8 +158,8 @@ test('真实发帖工具发布进展、当场修正非法提及、排队交接�
     const reply = final.posts.find((post) => post.id === run.finalPostId)!;
     assert.equal(reply.body, run.result!.output);
     assert.equal(reply.author.id, run.dispatch.execution.agentId);
-    assert.equal(run.dispatch.workspace.id, final.workspaces[0]!.id);
+    assert.equal(run.dispatch.workspace.id, final.workspace!.id);
   }
-  assert.ok(env.commands().every((command) => command.workspace?.cwd === final.workspaces[0]!.cwd));
+  assert.ok(env.commands().every((command) => command.workspace?.cwd === final.workspace!.cwd));
   assert.ok(final.posts.every((post) => !post.work || post.work.state === 'completed'));
 });

@@ -37,7 +37,7 @@ func TestRouterPostEditPreservesOriginalWorkInput(t *testing.T) {
 	result.Handle = &p.SessionHandle{EngineID: "fake", SessionID: router.Dispatch.Execution.SessionID, NativeID: "router-history"}
 	result.Stop = provenStop()
 	accept(t, s, "router-done", &result)
-	registration := p.Register{NodeID: "node", Name: "本机", Version: "test", MaxConcurrent: 1, Engines: []p.EngineRegistration{{ID: "fake", Available: true, Capabilities: p.Capabilities{Resume: true, Interrupt: p.InterruptNone}}}}
+	registration := testExecutionCapacity{MaxConcurrent: 1, Engines: []p.EngineRegistration{{ID: "fake", Available: true, Capabilities: p.Capabilities{Resume: true, Interrupt: p.InterruptNone}}}}
 	preparation := claim(t, s, registration)
 	sent(t, s, preparation)
 	if _, err := s.HandleThreadTool(ctx, routerToolRequest(preparation, "prepare_worker_context", "no-context", "", "{}")); err != nil {

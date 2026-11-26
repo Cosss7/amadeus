@@ -26,11 +26,11 @@ func TestRequeueUnsentRunPreservesInitialInputAfterRestart(t *testing.T) {
 	if _, err := s.CreatePost(ctx, detail.Thread.ID, CreatePostInput{ClientID: "offline-post", Body: "恢复后新增加的背景"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.RecoverLocalRuns(ctx, "node"); err != nil {
+	if err := s.RecoverLocalRuns(ctx); err != nil {
 		t.Fatal(err)
 	}
 	abandoned, _ := s.Run(ctx, old.ID)
-	if abandoned.State != "abandoned" || abandoned.NodeHeld || abandoned.ThreadHeld || abandoned.Sent {
+	if abandoned.State != "abandoned" || abandoned.CapacityHeld || abandoned.ThreadHeld || abandoned.Sent {
 		t.Fatal(abandoned)
 	}
 	current := claim(t, s, registration)
@@ -47,11 +47,11 @@ func TestRecoveryPreservesRunWithObservedInstance(t *testing.T) {
 	run := claim(t, s, registration)
 	sent(t, s, run)
 	accept(t, s, "started", event(run, 1, p.ActivityStarted))
-	if err := s.RecoverLocalRuns(ctx, "node"); err != nil {
+	if err := s.RecoverLocalRuns(ctx); err != nil {
 		t.Fatal(err)
 	}
 	loaded, err := s.Run(ctx, run.ID)
-	if err != nil || !loaded.Sent || !loaded.NeedsReconcile || !loaded.NodeHeld || !loaded.ThreadHeld || !loaded.InputAccepted {
+	if err != nil || !loaded.Sent || !loaded.NeedsReconcile || !loaded.CapacityHeld || !loaded.ThreadHeld || !loaded.InputAccepted {
 		t.Fatal("observed execution was not retained for reconciliation", loaded, err)
 	}
 }
@@ -72,11 +72,11 @@ func TestStartupRecoveryRollsBackUnadmittedRunWhenMarkingUncertaintyFails(t *tes
 		when json_extract(new.body,'$.needsReconcile')=1 begin select raise(abort,'injected recovery failure'); end`); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.RecoverLocalRuns(ctx, "node"); err == nil || !strings.Contains(err.Error(), "injected recovery failure") {
+	if err := s.RecoverLocalRuns(ctx); err == nil || !strings.Contains(err.Error(), "injected recovery failure") {
 		t.Fatal("expected the uncertainty update to fail", err)
 	}
 	run, err := s.Run(ctx, unadmitted.ID)
-	if err != nil || !run.Sent || !run.NodeHeld || run.State != "sent" {
+	if err != nil || !run.Sent || !run.CapacityHeld || run.State != "sent" {
 		t.Fatal("failed recovery partially committed", run, err)
 	}
 }
@@ -88,11 +88,11 @@ func TestOnlyCurrentSequenceCanResolveConnectionUncertainty(t *testing.T) {
 	detail := executionThread(t, s, project, "first")
 	run := claim(t, s, registration)
 	sent(t, s, run)
-	if err := s.MarkNodeUncertain(ctx, "node"); err != nil {
+	if err := s.MarkExecutionsUncertain(ctx); err != nil {
 		t.Fatal(err)
 	}
 	current := observationFor(run, "running", 2)
-	if err := s.ApplyObservations(ctx, "node", []p.Observation{current}); err != nil {
+	if err := s.ApplyObservations(ctx, []p.Observation{current}); err != nil {
 		t.Fatal(err)
 	}
 	loaded, _ := s.Run(ctx, run.ID)
@@ -100,14 +100,14 @@ func TestOnlyCurrentSequenceCanResolveConnectionUncertainty(t *testing.T) {
 	if loaded.NeedsReconcile || loaded.State != "running" || !loaded.InputAccepted || thread.Posts[0].Work.State != "running" {
 		t.Fatal(loaded, thread)
 	}
-	if err := s.ApplyObservations(ctx, "node", []p.Observation{current}); err != nil {
+	if err := s.ApplyObservations(ctx, []p.Observation{current}); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.MarkNodeUncertain(ctx, "node"); err != nil {
+	if err := s.MarkExecutionsUncertain(ctx); err != nil {
 		t.Fatal(err)
 	}
 	behind := observationFor(run, "running", 1)
-	if err := s.ApplyObservations(ctx, "node", []p.Observation{behind}); err != nil {
+	if err := s.ApplyObservations(ctx, []p.Observation{behind}); err != nil {
 		t.Fatal(err)
 	}
 	loaded, _ = s.Run(ctx, run.ID)
@@ -123,19 +123,19 @@ func TestUnknownAndMissingSnapshotNeverProveWorkDidNotRun(t *testing.T) {
 	executionThread(t, s, project, "first")
 	run := claim(t, s, registration)
 	sent(t, s, run)
-	if err := s.MarkNodeUncertain(ctx, "node"); err != nil {
+	if err := s.MarkExecutionsUncertain(ctx); err != nil {
 		t.Fatal(err)
 	}
 	for _, observations := range [][]p.Observation{{observationFor(run, "unknown", 0)}, nil} {
-		if err := s.ApplyObservations(ctx, "node", observations); err != nil {
+		if err := s.ApplyObservations(ctx, observations); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if next, err := s.ClaimNextRun(ctx, registration); err != nil || next != nil {
+	if next, err := s.ClaimNextRun(ctx, registration.MaxConcurrent, registration.Engines); err != nil || next != nil {
 		t.Fatal(next, err)
 	}
 	loaded, _ := s.Run(ctx, run.ID)
-	if !loaded.NodeHeld || !loaded.ThreadHeld || !loaded.NeedsReconcile {
+	if !loaded.CapacityHeld || !loaded.ThreadHeld || !loaded.NeedsReconcile {
 		t.Fatal(loaded)
 	}
 }
@@ -153,15 +153,15 @@ func TestOlderObservedResultIsAppliedWithoutLosingNewerStop(t *testing.T) {
 	result := terminal(run, 4, p.Completed)
 	response := observationFor(run, "completed", 4)
 	response.Result = &result
-	if err := s.ApplyObservations(ctx, "node", []p.Observation{response}); err != nil {
+	if err := s.ApplyObservations(ctx, []p.Observation{response}); err != nil {
 		t.Fatal(err)
 	}
 	accept(t, s, "direct-result", result)
-	if err := s.ApplyObservations(ctx, "node", []p.Observation{response}); err != nil {
+	if err := s.ApplyObservations(ctx, []p.Observation{response}); err != nil {
 		t.Fatal(err)
 	}
 	loaded, _ := s.Run(ctx, run.ID)
-	if loaded.Result == nil || loaded.NodeHeld || loaded.CleanupSeq != 5 || loaded.ThreadHeld || loaded.State != "completed" {
+	if loaded.Result == nil || loaded.CapacityHeld || loaded.CleanupSeq != 5 || loaded.ThreadHeld || loaded.State != "completed" {
 		t.Fatal(loaded)
 	}
 
@@ -180,7 +180,7 @@ func TestObservedResultAndFactCommitAtomically(t *testing.T) {
 	if _, err := s.db.Exec("create trigger reject_run before update on execution_run begin select raise(abort,'injected'); end"); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.ApplyObservations(ctx, "node", []p.Observation{response}); err == nil {
+	if err := s.ApplyObservations(ctx, []p.Observation{response}); err == nil {
 		t.Fatal("accepted partial response")
 	}
 	var count int
@@ -190,7 +190,7 @@ func TestObservedResultAndFactCommitAtomically(t *testing.T) {
 	if _, err := s.db.Exec("drop trigger reject_run"); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.ApplyObservations(ctx, "node", []p.Observation{response}); err != nil {
+	if err := s.ApplyObservations(ctx, []p.Observation{response}); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -234,12 +234,12 @@ func TestTerminalSnapshotCanSupplyHandleWithoutChangingResult(t *testing.T) {
 	response := observationFor(run, "completed", 2)
 	response.Result = &result
 	response.Handle = &p.SessionHandle{EngineID: "fake", SessionID: run.Dispatch.Execution.SessionID, NativeID: "snapshot-native", Metadata: map[string]string{"home": "original"}}
-	if err := s.ApplyObservations(ctx, "node", []p.Observation{response}); err != nil {
+	if err := s.ApplyObservations(ctx, []p.Observation{response}); err != nil {
 		t.Fatal(err)
 	}
 	loaded, _ := s.Run(ctx, run.ID)
 	session, _ := s.Session(ctx, run.Dispatch.Execution.SessionID)
-	if session.Handle == nil || session.Handle.NativeID != "snapshot-native" || loaded.Result == nil || loaded.Result.Handle != nil || loaded.NodeHeld || loaded.ThreadHeld {
+	if session.Handle == nil || session.Handle.NativeID != "snapshot-native" || loaded.Result == nil || loaded.Result.Handle != nil || loaded.CapacityHeld || loaded.ThreadHeld {
 		t.Fatal(session, loaded)
 	}
 }
@@ -256,7 +256,7 @@ func TestSnapshotAndResultHandleConflictDoesNotCommit(t *testing.T) {
 	response := observationFor(run, "completed", 2)
 	response.Result = &result
 	response.Handle = &p.SessionHandle{EngineID: "fake", SessionID: run.Dispatch.Execution.SessionID, NativeID: "snapshot-native"}
-	if err := s.ApplyObservations(ctx, "node", []p.Observation{response}); err == nil {
+	if err := s.ApplyObservations(ctx, []p.Observation{response}); err == nil {
 		t.Fatal("different native handles accepted")
 	}
 	session, _ := s.Session(ctx, run.Dispatch.Execution.SessionID)
@@ -277,12 +277,12 @@ func TestRejectedRunCanLearnHandleWithoutChangingWork(t *testing.T) {
 	accept(t, s, "rejected", rejected)
 	response := observationFor(run, "unknown", 0)
 	response.Handle = &p.SessionHandle{EngineID: "fake", SessionID: run.Dispatch.Execution.SessionID, NativeID: "native-opened"}
-	if err := s.ApplyObservations(ctx, "node", []p.Observation{response}); err != nil {
+	if err := s.ApplyObservations(ctx, []p.Observation{response}); err != nil {
 		t.Fatal(err)
 	}
 	loaded, _ := s.Run(ctx, run.ID)
 	session, _ := s.Session(ctx, run.Dispatch.Execution.SessionID)
-	if session.Handle == nil || loaded.NodeHeld || loaded.ThreadHeld || loaded.State != "failed" {
+	if session.Handle == nil || loaded.CapacityHeld || loaded.ThreadHeld || loaded.State != "failed" {
 		t.Fatal(session, loaded)
 	}
 }
@@ -322,11 +322,11 @@ func TestReceiptAndObservationPersistTheFirstNativeHandle(t *testing.T) {
 	}
 	response := observationFor(run, "queued", 0)
 	response.Handle = handle
-	if err := s.ApplyObservations(ctx, "node", []p.Observation{response}); err != nil {
+	if err := s.ApplyObservations(ctx, []p.Observation{response}); err != nil {
 		t.Fatal(err)
 	}
 	wrong := *handle
 	wrong.Metadata = map[string]string{"cwd": "other"}
 	response.Handle = &wrong
-	requireCode(t, s.ApplyObservations(ctx, "node", []p.Observation{response}), "conflict")
+	requireCode(t, s.ApplyObservations(ctx, []p.Observation{response}), "conflict")
 }

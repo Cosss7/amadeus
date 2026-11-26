@@ -1,4 +1,4 @@
-package runtime
+package executor
 
 import (
 	"context"
@@ -14,7 +14,7 @@ import (
 // until storage recovers or a stop/shutdown settles the attempt. The input is
 // still unsubmitted, so a cancel can close the session without inventing a
 // native activity; successful retry continues with the normal submission path.
-func (r *Runtime) retryIdentity(session engine.Session, d p.Dispatch, cause error) bool {
+func (r *Executor) retryIdentity(session engine.Session, d p.Dispatch, cause error) bool {
 	info := session.Info()
 	delay := 20 * time.Millisecond
 	reported := ""
@@ -75,7 +75,7 @@ func (r *Runtime) retryIdentity(session engine.Session, d p.Dispatch, cause erro
 }
 
 // The new instance is visible to cancellation only after its identity is durable.
-func (r *Runtime) cancelConstructedSession(session engine.Session, dispatch p.Dispatch) {
+func (r *Executor) cancelConstructedSession(session engine.Session, dispatch p.Dispatch) {
 	info := session.Info()
 	if err := r.persistTerminal("constructed cancellation identity", func() error {
 		r.mu.Lock()
@@ -119,7 +119,7 @@ func (r *Runtime) cancelConstructedSession(session engine.Session, dispatch p.Di
 // checkpoint cannot be saved and no retry remains. No input was submitted, so
 // closing and recording a terminal fact is safe; retrying that fact keeps the
 // stop proof durable even if storage recovers later.
-func (r *Runtime) abandonUnpersistedIdentity(session engine.Session, d p.Dispatch, cause error) {
+func (r *Executor) abandonUnpersistedIdentity(session engine.Session, d p.Dispatch, cause error) {
 	info := session.Info()
 	cleanup, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	proof, closeErr := session.Close(cleanup)
@@ -192,7 +192,7 @@ func (r *Runtime) abandonUnpersistedIdentity(session engine.Session, d p.Dispatc
 }
 
 // Caller holds mu. The session is already closed; only the bookkeeping remains.
-func (r *Runtime) releaseAbandonedLocked(rec record, instanceID string) {
+func (r *Executor) releaseAbandonedLocked(rec record, instanceID string) {
 	delete(r.active, rec.CommandID)
 	if live := r.sessions[rec.Execution.SessionID]; live != nil && live.Info().InstanceID == instanceID {
 		delete(r.sessions, rec.Execution.SessionID)

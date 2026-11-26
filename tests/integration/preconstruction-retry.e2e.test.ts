@@ -16,7 +16,7 @@ for (const failure of ['local_policy', 'workspace_unavailable'] as const) {
     const created = await env.createThread('首次开工前环境故障', '@setup 先准备工作区。', env.invite('setup'));
     const ready = await waitFor(async () => {
       const detail = await env.detail(created.thread.id);
-      const workspace = detail.workspaces[0];
+      const workspace = detail.workspace;
       return workspace?.state === 'ready' ? workspace : undefined;
     }, 'Thread workspace ready before the intentional environment failure');
     assert.equal(env.runs().length, 0, 'fake 节点只为 dsh 工作准备工作区');
@@ -42,7 +42,7 @@ for (const failure of ['local_policy', 'workspace_unavailable'] as const) {
       const original = work(trigger);
       const failed = await env.waitRun(
         original.id,
-        (run) => run.state === 'failed' && !run.nodeHeld && !run.threadHeld,
+        (run) => run.state === 'failed' && !run.capacityHeld && !run.threadHeld,
         node,
       );
       assert.equal(failed.failure?.code, failure);
@@ -70,7 +70,7 @@ for (const failure of ['local_policy', 'workspace_unavailable'] as const) {
       });
       const resumed = await env.waitRun(
         work(continuation).id,
-        (run) => run.state === 'completed' && !run.nodeHeld && !run.threadHeld,
+        (run) => run.state === 'completed' && !run.capacityHeld && !run.threadHeld,
         node,
       );
       assert.equal(resumed.registeredAgentId, agent.id);
@@ -89,7 +89,7 @@ for (const failure of ['local_policy', 'workspace_unavailable'] as const) {
       );
       await env.waitRun(
         work(nextTrigger).id,
-        (run) => run.state === 'completed' && !run.nodeHeld && !run.threadHeld,
+        (run) => run.state === 'completed' && !run.capacityHeld && !run.threadHeld,
         node,
       );
       assert.equal(env.runs().length, 3);

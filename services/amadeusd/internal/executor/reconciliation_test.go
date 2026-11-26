@@ -1,4 +1,4 @@
-package runtime
+package executor
 
 import (
 	"context"
@@ -17,7 +17,7 @@ func TestObserveRunsPreservesEarlyNativeHandleAcrossRestart(t *testing.T) {
 	if err := registry.Register(driver); err != nil {
 		t.Fatal(err)
 	}
-	r, err := newRuntimeFixture(config, registry, []p.EngineRegistration{{ID: "fake", Available: true, Capabilities: driver.Definition().Capabilities}})
+	r, err := newExecutorFixture(config, registry, []p.EngineRegistration{{ID: "fake", Available: true, Capabilities: driver.Definition().Capabilities}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -35,7 +35,7 @@ func TestObserveRunsPreservesEarlyNativeHandleAcrossRestart(t *testing.T) {
 	if err != nil || opened.Handle == nil || opened.Receipt.Handle == nil {
 		t.Fatal("early handle was not persisted with the admission receipt", opened, err)
 	}
-	assertUnknown := func(r *runtimeFixture) {
+	assertUnknown := func(r *executorFixture) {
 		t.Helper()
 		observations, err := r.ObserveRuns(t.Context(), []string{d.CommandID, "missing-command"})
 		if err != nil || len(observations) != 1 {
@@ -69,7 +69,7 @@ func TestObserveRunsPreservesEarlyNativeHandleAcrossRestart(t *testing.T) {
 	if err := r.Close(); err != nil {
 		t.Fatal(err)
 	}
-	r = testRuntime(t, config)
+	r = testExecutor(t, config)
 	defer r.Close()
 	assertUnknown(r)
 	current, _, err := r.journal.get(d.CommandID)

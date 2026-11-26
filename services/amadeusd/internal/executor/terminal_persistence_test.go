@@ -1,4 +1,4 @@
-package runtime
+package executor
 
 import (
 	"context"
@@ -90,7 +90,7 @@ func (s *terminalFactSession) Close(ctx context.Context) (p.StopEvidence, error)
 	return s.Session.Close(ctx)
 }
 
-func terminalRuntime(t *testing.T, withWorkspace bool) (*runtimeFixture, *terminalFactDriver, p.Dispatch, *terminalFactSession) {
+func terminalRuntime(t *testing.T, withWorkspace bool) (*executorFixture, *terminalFactDriver, p.Dispatch, *terminalFactSession) {
 	t.Helper()
 	config := testConfig(t)
 	if withWorkspace {
@@ -101,7 +101,7 @@ func terminalRuntime(t *testing.T, withWorkspace bool) (*runtimeFixture, *termin
 	if err := registry.Register(driver); err != nil {
 		t.Fatal(err)
 	}
-	r, err := newRuntimeFixture(config, registry, []p.EngineRegistration{{ID: "fake", Available: true, Capabilities: driver.Definition().Capabilities}})
+	r, err := newExecutorFixture(config, registry, []p.EngineRegistration{{ID: "fake", Available: true, Capabilities: driver.Definition().Capabilities}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -122,7 +122,7 @@ func terminalRuntime(t *testing.T, withWorkspace bool) (*runtimeFixture, *termin
 	return r, driver, dispatch, session
 }
 
-func terminalFault(t *testing.T, r *runtimeFixture, checkpoint bool) *terminalFactLog {
+func terminalFault(t *testing.T, r *executorFixture, checkpoint bool) *terminalFactLog {
 	t.Helper()
 	var capture terminalFactLog
 	previous := log.Writer()
@@ -210,7 +210,7 @@ func TestTerminalPersistenceRecoversWithoutRestartOrRepeatingSideEffects(t *test
 			held := r.active[dispatch.CommandID]
 			r.mu.Unlock()
 			if held {
-				t.Fatal("durably completed work still holds node capacity")
+				t.Fatal("durably completed work still holds executor capacity")
 			}
 			frames, err := r.journal.pending()
 			if err != nil {
@@ -273,7 +273,7 @@ func TestTerminalCheckpointFailureReportsUnknownAndDrainsDuringShutdown(t *testi
 	if driver.closes.Load() != 1 || driver.submits.Load() != 1 {
 		t.Fatal("shutdown repeated cleanup or native input", driver.closes.Load(), driver.submits.Load())
 	}
-	restarted := testRuntime(t, runtimeFixtureConfig{Config: r.config, databasePath: r.databasePath})
+	restarted := testExecutor(t, executorFixtureConfig{Config: r.config, databasePath: r.databasePath})
 	defer restarted.Close()
 	recovered, _, err := restarted.journal.get(dispatch.CommandID)
 	if err != nil || recovered.Result == nil || recovered.Result.Output != "terminal-retention-token" || restarted.active[dispatch.CommandID] {
@@ -313,7 +313,7 @@ func TestTerminalDrainTimeoutReportsErrorAndPreservesOnlyDurableEvidence(t *test
 				t.Fatal(err)
 			}
 			database.Close()
-			restarted := testRuntime(t, runtimeFixtureConfig{Config: r.config, databasePath: r.databasePath})
+			restarted := testExecutor(t, executorFixtureConfig{Config: r.config, databasePath: r.databasePath})
 			defer restarted.Close()
 			recovered, _, err := restarted.journal.get(dispatch.CommandID)
 			if err != nil || recovered.Handle == nil {
@@ -369,7 +369,7 @@ func TestTerminalCheckpointRetryPreservesStopAndLeavesLaterWorkspaceInstanceAlon
 	if err := registry.Register(driver); err != nil {
 		t.Fatal(err)
 	}
-	r, err := newRuntimeFixture(config, registry, []p.EngineRegistration{{ID: "fake", Available: true, Capabilities: driver.Definition().Capabilities}})
+	r, err := newExecutorFixture(config, registry, []p.EngineRegistration{{ID: "fake", Available: true, Capabilities: driver.Definition().Capabilities}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -484,7 +484,7 @@ func TestTerminalDrainTimeoutConsumesNotificationsNeededByEngineClose(t *testing
 	if err := registry.Register(driver); err != nil {
 		t.Fatal(err)
 	}
-	r, err := newRuntimeFixture(config, registry, []p.EngineRegistration{{ID: "fake", Available: true, Capabilities: driver.Definition().Capabilities}})
+	r, err := newExecutorFixture(config, registry, []p.EngineRegistration{{ID: "fake", Available: true, Capabilities: driver.Definition().Capabilities}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -546,7 +546,7 @@ func TestShutdownNewCleanupEvidenceMustPersistBeforeReportingSuccess(t *testing.
 	if err := registry.Register(driver); err != nil {
 		t.Fatal(err)
 	}
-	r, err := newRuntimeFixture(config, registry, []p.EngineRegistration{{ID: "fake", Available: true, Capabilities: driver.Definition().Capabilities}})
+	r, err := newExecutorFixture(config, registry, []p.EngineRegistration{{ID: "fake", Available: true, Capabilities: driver.Definition().Capabilities}})
 	if err != nil {
 		t.Fatal(err)
 	}

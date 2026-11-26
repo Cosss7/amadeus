@@ -112,7 +112,6 @@ export interface WorkView {
   routerAgentId?: string;
   threadAgentName: string;
   sessionId: string;
-  nodeId?: string;
   sequence: number;
   state:
     | 'queued'
@@ -176,14 +175,13 @@ export interface ThreadDetail {
   project: ProjectView;
   posts: PostView[];
   threadAgents: ThreadAgentView[];
-  workspaces?: WorkspaceView[];
+  workspace?: WorkspaceView;
 }
 
 export interface WorkspaceView {
   id: string;
   threadId: string;
   projectId: string;
-  nodeId: string;
   commandId: string;
   state: 'queued' | 'preparing' | 'ready' | 'failed';
   cwd?: string;

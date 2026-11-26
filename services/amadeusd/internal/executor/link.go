@@ -1,19 +1,18 @@
-package runtime
+package executor
 
 import (
 	"context"
 	"errors"
 	"fmt"
-	"slices"
 	"time"
 
 	p "github.com/Cosss7/amadeus/packages/protocol"
 	"github.com/Cosss7/amadeus/services/amadeusd/internal/engine"
 )
 
-// RunLocal transfers commands and facts until the service closes the link.
+// Serve transfers commands and facts until the service closes the link.
 // Quiesce can run while the link continues to drain persisted facts.
-func (r *Runtime) RunLocal(lifetime context.Context, link p.Link) (linkErr error) {
+func (r *Executor) Serve(lifetime context.Context, link p.Link) (linkErr error) {
 	ctx, cancel := context.WithCancel(lifetime)
 	defer cancel()
 	write := func(frame p.Frame) error {
@@ -21,18 +20,6 @@ func (r *Runtime) RunLocal(lifetime context.Context, link p.Link) (linkErr error
 		defer cancel()
 		return link.Write(callCtx, frame)
 	}
-	r.mu.Lock()
-	registration := r.registration
-	registration.Engines = slices.Clone(registration.Engines)
-	r.mu.Unlock()
-	frame, err := p.NewFrame(newID(), registration)
-	if err != nil {
-		return err
-	}
-	if err := write(frame); err != nil {
-		return err
-	}
-
 	readerDone := make(chan error, 1)
 	go func() {
 		err := r.readExecutionLink(ctx, link)
@@ -67,7 +54,7 @@ func (r *Runtime) RunLocal(lifetime context.Context, link p.Link) (linkErr error
 	}
 }
 
-func (r *Runtime) readExecutionLink(ctx context.Context, link p.Link) error {
+func (r *Executor) readExecutionLink(ctx context.Context, link p.Link) error {
 	for {
 		frame, err := link.Read(ctx)
 		if err != nil {

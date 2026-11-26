@@ -1,4 +1,4 @@
-package runtime
+package executor
 
 import (
 	"context"
@@ -18,19 +18,19 @@ import (
 	"github.com/Cosss7/amadeus/services/amadeusd/internal/localdb"
 )
 
-type runtimeFixtureConfig struct {
+type executorFixtureConfig struct {
 	Config
 	databasePath     string
 	projectDirectory string
 }
 
-type runtimeFixture struct {
-	*Runtime
+type executorFixture struct {
+	*Executor
 	database     *localdb.Database
 	databasePath string
 }
 
-func newRuntimeFixture(config runtimeFixtureConfig, registry *engine.Registry, engines []p.EngineRegistration) (*runtimeFixture, error) {
+func newExecutorFixture(config executorFixtureConfig, registry *engine.Registry, engines []p.EngineRegistration) (*executorFixture, error) {
 	database, err := localdb.Open(config.databasePath, InitSchema)
 	if err != nil {
 		return nil, err
@@ -39,7 +39,7 @@ func newRuntimeFixture(config runtimeFixtureConfig, registry *engine.Registry, e
 	if err != nil {
 		return nil, errors.Join(err, database.Close())
 	}
-	fixture := &runtimeFixture{Runtime: instance, database: database, databasePath: config.databasePath}
+	fixture := &executorFixture{Executor: instance, database: database, databasePath: config.databasePath}
 	if config.projectDirectory != "" {
 		if err := bindFixtureProject(fixture, "project", config.projectDirectory); err != nil {
 			return nil, errors.Join(err, fixture.Close())
@@ -48,35 +48,35 @@ func newRuntimeFixture(config runtimeFixtureConfig, registry *engine.Registry, e
 	return fixture, nil
 }
 
-func (r *runtimeFixture) Close() error {
-	return errors.Join(r.Runtime.Close(), r.database.Close())
+func (r *executorFixture) Close() error {
+	return errors.Join(r.Executor.Close(), r.database.Close())
 }
 
-func testConfig(t *testing.T) runtimeFixtureConfig {
+func testConfig(t *testing.T) executorFixtureConfig {
 	directory := t.TempDir()
-	config := Config{NodeID: "node", Name: "local", MaxConcurrent: 2, GitBin: os.Getenv("AMADEUS_GIT_BIN"), Roots: []string{directory}}
-	return runtimeFixtureConfig{Config: config, databasePath: filepath.Join(directory, "journal.db"), projectDirectory: directory}
+	config := Config{MaxConcurrent: 2, GitBin: os.Getenv("AMADEUS_GIT_BIN"), Roots: []string{directory}}
+	return executorFixtureConfig{Config: config, databasePath: filepath.Join(directory, "journal.db"), projectDirectory: directory}
 }
-func testRuntime(t *testing.T, config runtimeFixtureConfig) *runtimeFixture {
+func testExecutor(t *testing.T, config executorFixtureConfig) *executorFixture {
 	t.Helper()
 	registry := &engine.Registry{}
 	driver := fake.NewScripted()
 	if err := registry.Register(driver); err != nil {
 		t.Fatal(err)
 	}
-	r, err := newRuntimeFixture(config, registry, []p.EngineRegistration{{ID: "fake", Available: true, Capabilities: driver.Definition().Capabilities}})
+	r, err := newExecutorFixture(config, registry, []p.EngineRegistration{{ID: "fake", Available: true, Capabilities: driver.Definition().Capabilities}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	return r
 }
-func testDispatch(config runtimeFixtureConfig) p.Dispatch {
-	return p.Dispatch{CommandID: "command", Execution: p.Execution{ProjectID: "project", RunID: "run", AgentID: "agent", NodeID: config.NodeID, SessionID: "session", ActivityID: "activity"}, Config: p.SessionConfig{EngineID: "fake", Cwd: config.Roots[0]}, Input: "[AMADEUS:REPORT]"}
+func testDispatch(config executorFixtureConfig) p.Dispatch {
+	return p.Dispatch{CommandID: "command", Execution: p.Execution{ProjectID: "project", RunID: "run", AgentID: "agent", SessionID: "session", ActivityID: "activity"}, Config: p.SessionConfig{EngineID: "fake", Cwd: config.Roots[0]}, Input: "[AMADEUS:REPORT]"}
 }
-func waitRecord(t *testing.T, r *runtimeFixture, predicate func(record) bool) record {
+func waitRecord(t *testing.T, r *executorFixture, predicate func(record) bool) record {
 	return waitCommand(t, r, "command", predicate)
 }
-func waitCommand(t *testing.T, r *runtimeFixture, commandID string, predicate func(record) bool) record {
+func waitCommand(t *testing.T, r *executorFixture, commandID string, predicate func(record) bool) record {
 	t.Helper()
 	deadline := time.Now().Add(4 * time.Second)
 	for {
@@ -98,7 +98,7 @@ func waitCommand(t *testing.T, r *runtimeFixture, commandID string, predicate fu
 
 func TestTurnCancellationKeepsSessionAndLateCancelCannotStopNextActivity(t *testing.T) {
 	config := testConfig(t)
-	r := testRuntime(t, config)
+	r := testExecutor(t, config)
 	defer r.Close()
 	d := testDispatch(config)
 	d.Config.Options = map[string]json.RawMessage{"delayMs": json.RawMessage(`-1`)}
@@ -172,7 +172,7 @@ func TestCancellationDuringOpenNeverSubmitsInput(t *testing.T) {
 	if err := registry.Register(driver); err != nil {
 		t.Fatal(err)
 	}
-	r, err := newRuntimeFixture(config, registry, []p.EngineRegistration{{ID: "fake", Available: true, Capabilities: driver.Definition().Capabilities}})
+	r, err := newExecutorFixture(config, registry, []p.EngineRegistration{{ID: "fake", Available: true, Capabilities: driver.Definition().Capabilities}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -219,7 +219,7 @@ func TestUnprovenStopRemainsUnknownInsteadOfSynthesizingCancellation(t *testing.
 	if err := registry.Register(driver); err != nil {
 		t.Fatal(err)
 	}
-	r, err := newRuntimeFixture(config, registry, []p.EngineRegistration{{ID: "fake", Available: true, Capabilities: driver.Definition().Capabilities}})
+	r, err := newExecutorFixture(config, registry, []p.EngineRegistration{{ID: "fake", Available: true, Capabilities: driver.Definition().Capabilities}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -244,7 +244,7 @@ func TestUnprovenStopRemainsUnknownInsteadOfSynthesizingCancellation(t *testing.
 
 func TestDurableReplayAndRequestContextDoNotRepeatExecution(t *testing.T) {
 	config := testConfig(t)
-	r := testRuntime(t, config)
+	r := testExecutor(t, config)
 	d := testDispatch(config)
 	ctx, cancel := context.WithCancel(context.Background())
 	if err := r.Handle(ctx, &d); err != nil {
@@ -265,7 +265,7 @@ func TestDurableReplayAndRequestContextDoNotRepeatExecution(t *testing.T) {
 	if err := r.Close(); err != nil {
 		t.Fatal(err)
 	}
-	r = testRuntime(t, config)
+	r = testExecutor(t, config)
 	defer r.Close()
 	if err := r.Handle(context.Background(), &d); err != nil {
 		t.Fatal(err)
@@ -297,15 +297,15 @@ func TestDurableReplayAndRequestContextDoNotRepeatExecution(t *testing.T) {
 }
 func TestRestartBeforeEngineOpenConfirmsNoInputAndReleasesReservation(t *testing.T) {
 	config := testConfig(t)
-	r := testRuntime(t, config)
+	r := testExecutor(t, config)
 	d := testDispatch(config)
 	encoded, _ := p.Encode("command", d)
-	receipt := p.Receipt{CommandID: d.CommandID, Execution: d.Execution, NodeAdmitted: true, Admission: p.Admitted}
+	receipt := p.Receipt{CommandID: d.CommandID, Execution: d.Execution, Admission: p.Admitted}
 	if err := r.journal.put(record{Kind: "dispatch", Stage: "admitted", CommandID: d.CommandID, Execution: d.Execution, Fingerprint: string(encoded), Receipt: receipt}, receipt); err != nil {
 		t.Fatal(err)
 	}
 	r.Close()
-	r = testRuntime(t, config)
+	r = testExecutor(t, config)
 	defer r.Close()
 	if err := r.Handle(context.Background(), &d); err != nil {
 		t.Fatal(err)
@@ -319,13 +319,11 @@ func TestRestartBeforeEngineOpenConfirmsNoInputAndReleasesReservation(t *testing
 	}
 }
 func TestLocalPolicyRequiresAuthorizedProjectRepositoryAndEngine(t *testing.T) {
-	for _, kind := range []string{"node", "project", "sibling repository", "outside roots", "engine"} {
+	for _, kind := range []string{"project", "sibling repository", "outside roots", "engine"} {
 		t.Run(kind, func(t *testing.T) {
 			config := testConfig(t)
 			d := testDispatch(config)
 			switch kind {
-			case "node":
-				d.Execution.NodeID = "other-node"
 			case "project":
 				d.Execution.ProjectID = "not-granted"
 			case "sibling repository":
@@ -339,7 +337,7 @@ func TestLocalPolicyRequiresAuthorizedProjectRepositoryAndEngine(t *testing.T) {
 			case "engine":
 				d.Config.EngineID = "not-registered"
 			}
-			r := testRuntime(t, config)
+			r := testExecutor(t, config)
 			defer r.Close()
 			if kind == "outside roots" {
 				if err := r.UpdateAuthorization([]string{t.TempDir()}); err != nil {
@@ -359,7 +357,7 @@ func TestLocalPolicyRequiresAuthorizedProjectRepositoryAndEngine(t *testing.T) {
 
 func TestProjectAuthorizationAllowsIndependentRegisteredAgents(t *testing.T) {
 	config := testConfig(t)
-	r := testRuntime(t, config)
+	r := testExecutor(t, config)
 	defer r.Close()
 	for _, agentID := range []string{"registered-dsh", "registered-helper"} {
 		d := testDispatch(config)
@@ -384,17 +382,17 @@ func TestPendingResultIsReplayedAfterRestart(t *testing.T) {
 
 	receiveResult := func(initial bool) p.Frame {
 		t.Helper()
-		r := testRuntime(t, config)
+		r := testExecutor(t, config)
 		scheduler, executor := p.NewLocalLink()
 		done := make(chan error, 1)
-		go func() { done <- r.RunLocal(ctx, executor) }()
+		go func() { done <- r.Serve(ctx, executor) }()
 		defer func() {
 			scheduler.Close()
 			if err := <-done; !errors.Is(err, io.EOF) && !errors.Is(err, io.ErrClosedPipe) {
-				t.Error("runtime link did not close", err)
+				t.Error("executor link did not close", err)
 			}
 			if err := r.Close(); err != nil {
-				t.Error("close runtime", err)
+				t.Error("close executor", err)
 			}
 		}()
 
@@ -417,9 +415,6 @@ func TestPendingResultIsReplayedAfterRestart(t *testing.T) {
 			}
 		}
 
-		if registration, ok := read().Message.(*p.Register); !ok || registration.NodeID != config.NodeID {
-			t.Fatal("missing local runtime registration", registration)
-		}
 		if initial {
 			write("dispatch", testDispatch(config))
 		}

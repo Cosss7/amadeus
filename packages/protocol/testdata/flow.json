@@ -1,20 +1,6 @@
 [
   {
-    "version": 8,
-    "id": "register-1",
-    "type": "register",
-    "payload": {
-      "nodeId": "node-1",
-      "name": "laptop",
-      "version": "dev",
-      "maxConcurrent": 2,
-      "engines": [
-        { "id": "fake", "available": true, "capabilities": { "resume": true, "interrupt": "turn", "respond": false } }
-      ]
-    }
-  },
-  {
-    "version": 8,
+    "version": 9,
     "id": "dispatch-anna-1",
     "type": "dispatch",
     "payload": {
@@ -23,7 +9,6 @@
         "projectId": "project-1",
         "runId": "run-anna-1",
         "agentId": "thread_agent-anna",
-        "nodeId": "node-1",
         "sessionId": "session-anna",
         "activityId": "activity-anna-1"
       },
@@ -33,7 +18,7 @@
     }
   },
   {
-    "version": 8,
+    "version": 9,
     "id": "result-anna-1",
     "type": "result",
     "payload": {
@@ -45,7 +30,6 @@
         "projectId": "project-1",
         "runId": "run-anna-1",
         "agentId": "thread_agent-anna",
-        "nodeId": "node-1",
         "sessionId": "session-anna",
         "activityId": "activity-anna-1"
       },
@@ -54,7 +38,7 @@
     }
   },
   {
-    "version": 8,
+    "version": 9,
     "id": "dispatch-bruce-1",
     "type": "dispatch",
     "payload": {
@@ -63,7 +47,6 @@
         "projectId": "project-1",
         "runId": "run-bruce-1",
         "agentId": "thread_agent-bruce",
-        "nodeId": "node-1",
         "sessionId": "session-bruce",
         "activityId": "activity-bruce-1"
       },
@@ -73,7 +56,7 @@
     }
   },
   {
-    "version": 8,
+    "version": 9,
     "id": "result-bruce-1",
     "type": "result",
     "payload": {
@@ -85,7 +68,6 @@
         "projectId": "project-1",
         "runId": "run-bruce-1",
         "agentId": "thread_agent-bruce",
-        "nodeId": "node-1",
         "sessionId": "session-bruce",
         "activityId": "activity-bruce-1"
       },

@@ -1,4 +1,4 @@
-package runtime
+package executor
 
 import (
 	"crypto/sha256"
@@ -84,12 +84,12 @@ type postGateway struct {
 	threadToolEndpoint string
 	directory          string
 	command            string
-	scopes             map[string]postScope // protected by Runtime.mu
+	scopes             map[string]postScope // protected by Executor.mu
 	closeOnce          sync.Once
 	closeErr           error
 }
 
-func (r *Runtime) startPostGateway() error {
+func (r *Executor) startPostGateway() error {
 	listener, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {
 		return err
@@ -136,7 +136,7 @@ func (g *postGateway) close() error {
 	return g.closeErr
 }
 
-func (r *Runtime) postEnvironment(dispatch p.Dispatch) (map[string]string, error) {
+func (r *Executor) postEnvironment(dispatch p.Dispatch) (map[string]string, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	gateway := r.postGateway
@@ -157,8 +157,8 @@ func (r *Runtime) postEnvironment(dispatch p.Dispatch) (map[string]string, error
 	}, nil
 }
 
-// activeToolInstance checks whether the scope can admit a new operation. Runtime.mu must be held.
-func (r *Runtime) activeToolInstance(scope postScope) (string, error) {
+// activeToolInstance checks whether the scope can admit a new operation. Executor.mu must be held.
+func (r *Executor) activeToolInstance(scope postScope) (string, error) {
 	record, found, err := r.journal.get(scope.CommandID)
 	if err != nil {
 		return "", err
@@ -177,7 +177,7 @@ func localPostError(w http.ResponseWriter, status int, code, message string) {
 	}{p.Failure{Code: code, Message: message}})
 }
 
-func (r *Runtime) serveAgentPost(w http.ResponseWriter, request *http.Request) {
+func (r *Executor) serveAgentPost(w http.ResponseWriter, request *http.Request) {
 	if request.Method != http.MethodPost || request.URL.Path != "/post" {
 		localPostError(w, 404, "not_found", "posting operation is unavailable")
 		return
@@ -252,7 +252,7 @@ func (r *Runtime) serveAgentPost(w http.ResponseWriter, request *http.Request) {
 	}
 }
 
-func (r *Runtime) acceptAgentPostResult(result p.AgentPostResult) error {
+func (r *Executor) acceptAgentPostResult(result p.AgentPostResult) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	operation, exists, err := r.journal.getAgentPost(result.RequestID)

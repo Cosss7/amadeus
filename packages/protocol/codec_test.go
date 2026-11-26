@@ -2,8 +2,10 @@ package protocol_test
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -12,7 +14,7 @@ import (
 
 func execution() p.Execution {
 	return p.Execution{ProjectID: "project-1", RunID: "run-1", AgentID: "worker-1",
-		NodeID: "node-1", SessionID: "session-1", ActivityID: "activity-1"}
+		SessionID: "session-1", ActivityID: "activity-1"}
 }
 
 func result() p.Result {
@@ -23,8 +25,6 @@ func result() p.Result {
 func TestMessageRoundTrips(t *testing.T) {
 	r := result()
 	messages := []p.Message{
-		p.Register{NodeID: "node-1", Name: "laptop", Version: "dev", MaxConcurrent: 2,
-			Engines: []p.EngineRegistration{{ID: "fake", Available: true, Capabilities: p.Capabilities{Interrupt: p.InterruptNone}}, {ID: "dsh", Diagnostic: "command is not configured", Capabilities: p.Capabilities{Interrupt: p.InterruptProcess}}}},
 		p.Dispatch{CommandID: "command-1", Execution: execution(), Config: p.SessionConfig{EngineID: "fake", Cwd: "/work"}, Input: "work"},
 		p.Cancel{CommandID: "cancel-1", Execution: execution(), Reason: "user requested"},
 		p.Receipt{CommandID: "command-1", Execution: execution(), Admission: p.Unknown, Failure: &p.Failure{Code: "transport_lost", Message: "acceptance is unproven"}},
@@ -67,8 +67,8 @@ func TestLanguageNeutralFlowFixture(t *testing.T) {
 	if err := json.Unmarshal(data, &frames); err != nil {
 		t.Fatal(err)
 	}
-	if len(frames) != 5 {
-		t.Fatalf("expected registration and two dispatch/result pairs, got %d", len(frames))
+	if len(frames) != 4 {
+		t.Fatalf("expected two dispatch/result pairs, got %d", len(frames))
 	}
 	for _, data := range frames {
 		frame, err := p.Decode(data)
@@ -82,26 +82,27 @@ func TestLanguageNeutralFlowFixture(t *testing.T) {
 }
 
 func TestDecodeRejectsMalformedOrUnsupportedFrames(t *testing.T) {
-	valid := `{"version":8,"id":"f","type":"register","payload":{"nodeId":"n","name":"local","version":"dev","maxConcurrent":1}}`
+	prepare := p.PrepareProject{CommandID: "c", ProjectID: "p", Directory: "/repo"}
+	encoded, err := p.Encode("f", prepare)
+	if err != nil {
+		t.Fatal(err)
+	}
+	valid := string(encoded)
+	version := fmt.Sprintf(`"version":%d`, p.Version)
 	cases := map[string]string{
-		"future version":                `{"version":9,"id":"f","type":"register","payload":{"nodeId":"n","name":"local","version":"dev","maxConcurrent":1}}`,
-		"previous tool version":         `{"version":6,"id":"f","type":"register","payload":{"nodeId":"n","name":"local","version":"dev","maxConcurrent":1}}`,
-		"previous execution version":    `{"version":5,"id":"f","type":"register","payload":{"nodeId":"n","name":"local","version":"dev","maxConcurrent":1}}`,
-		"previous workspace version":    `{"version":4,"id":"f","type":"register","payload":{"nodeId":"n","name":"local","version":"dev","maxConcurrent":1}}`,
-		"previous registration version": `{"version":3,"id":"f","type":"register","payload":{"nodeId":"n","name":"local","version":"dev","maxConcurrent":1}}`,
-		"old version":                   `{"version":1,"id":"f","type":"register","payload":{"nodeId":"n","name":"local","version":"dev","maxConcurrent":1}}`,
-		"previous version":              `{"version":2,"id":"f","type":"register","payload":{"nodeId":"n","name":"local","version":"dev","maxConcurrent":1}}`,
-		"missing version":               `{"id":"f","type":"register","payload":{"nodeId":"n","name":"local","version":"dev","maxConcurrent":1}}`,
-		"business RPC":                  `{"version":8,"id":"f","type":"task.create","payload":{}}`,
-		"unknown envelope field":        `{"version":8,"id":"f","type":"register","payload":{"nodeId":"n","name":"local","version":"dev","maxConcurrent":1},"secret":true}`,
-		"unknown payload field":         `{"version":8,"id":"f","type":"register","payload":{"nodeId":"n","name":"local","version":"dev","maxConcurrent":1,"homeNodeId":"n"}}`,
-		"old agent registration":        `{"version":8,"id":"f","type":"register","payload":{"nodeId":"n","name":"node","version":"dev","maxConcurrent":1,"agents":[]}}`,
-		"null payload":                  `{"version":8,"id":"f","type":"register","payload":null}`,
-		"missing payload":               `{"version":8,"id":"f","type":"register"}`,
-		"missing identity":              `{"version":8,"type":"register","payload":{"nodeId":"n","name":"local","version":"dev","maxConcurrent":1}}`,
-		"trailing value":                valid + `{}`,
-		"array":                         `[]`,
-		"empty":                         ``,
+		"future version":         strings.Replace(valid, version, fmt.Sprintf(`"version":%d`, p.Version+1), 1),
+		"previous version":       strings.Replace(valid, version, fmt.Sprintf(`"version":%d`, p.Version-1), 1),
+		"missing version":        strings.Replace(valid, version+",", "", 1),
+		"business RPC":           strings.Replace(valid, "project.prepare", "task.create", 1),
+		"removed registration":   strings.Replace(valid, "project.prepare", "register", 1),
+		"unknown envelope field": strings.Replace(valid, `{"version"`, `{"secret":true,"version"`, 1),
+		"unknown payload field":  strings.Replace(valid, `"commandId":"c"`, `"nodeId":"n","commandId":"c"`, 1),
+		"null payload":           valid[:strings.Index(valid, `"payload":`)] + `"payload":null}`,
+		"missing payload":        valid[:strings.Index(valid, `,"payload":`)] + "}",
+		"missing identity":       strings.Replace(valid, `"id":"f",`, "", 1),
+		"trailing value":         valid + `{}`,
+		"array":                  `[]`,
+		"empty":                  ``,
 	}
 	for name, data := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -110,11 +111,11 @@ func TestDecodeRejectsMalformedOrUnsupportedFrames(t *testing.T) {
 			}
 		})
 	}
-	var typedNil *p.Register
+	var typedNil *p.PrepareProject
 	if _, err := p.Encode("f", typedNil); err == nil {
 		t.Fatal("accepted typed nil")
 	}
-	if _, err := p.Encode("", p.Register{NodeID: "n", Name: "local", Version: "dev", MaxConcurrent: 1}); err == nil {
+	if _, err := p.Encode("", prepare); err == nil {
 		t.Fatal("accepted empty identity")
 	}
 }

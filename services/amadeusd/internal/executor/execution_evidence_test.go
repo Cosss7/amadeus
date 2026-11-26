@@ -1,4 +1,4 @@
-package runtime
+package executor
 
 import (
 	"testing"
@@ -14,10 +14,10 @@ func TestAcceptanceAndOriginalSubmissionFailureSurviveEitherDeliveryOrder(t *tes
 		}
 		t.Run(name, func(t *testing.T) {
 			config := testConfig(t)
-			r := testRuntime(t, config)
+			r := testExecutor(t, config)
 			defer r.Close()
 			dispatch := testDispatch(config)
-			base := p.Receipt{CommandID: dispatch.CommandID, Execution: dispatch.Execution, InstanceID: "native-instance", NodeAdmitted: true, Admission: p.Admitted}
+			base := p.Receipt{CommandID: dispatch.CommandID, Execution: dispatch.Execution, InstanceID: "native-instance", Admission: p.Admitted}
 			accepted, failed := base, base
 			accepted.Admission, accepted.NativeMessageID = p.Accepted, "queued-message"
 			failed.Admission, failed.Phase = p.Unknown, p.PhaseSubmit
@@ -37,7 +37,7 @@ func TestAcceptanceAndOriginalSubmissionFailureSurviveEitherDeliveryOrder(t *tes
 				rec = waitRecord(t, r, func(record) bool { return true })
 			}
 			if rec.Receipt.Admission != p.Accepted || rec.Receipt.NativeMessageID != "queued-message" ||
-				rec.SubmissionFailure == nil || rec.SubmissionFailure.Message != failed.Failure.Message || !rec.Receipt.NodeAdmitted {
+				rec.SubmissionFailure == nil || rec.SubmissionFailure.Message != failed.Failure.Message {
 				t.Fatal("submission evidence regressed", rec)
 			}
 			if err := r.journal.recover(); err != nil {

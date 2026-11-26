@@ -10,12 +10,12 @@ import (
 )
 
 func workspaceRequest(workspace Workspace) p.PrepareWorkspace {
-	return p.PrepareWorkspace{CommandID: workspace.CommandID, NodeID: workspace.NodeID, ProjectID: workspace.ProjectID, WorkspaceID: workspace.ID, ThreadID: workspace.ThreadID, Repository: workspace.Repository}
+	return p.PrepareWorkspace{CommandID: workspace.CommandID, ProjectID: workspace.ProjectID, WorkspaceID: workspace.ID, ThreadID: workspace.ThreadID, Repository: workspace.Repository}
 }
 
-func ensureWorkspace(ctx context.Context, tx *sql.Tx, threadID, nodeID string) error {
+func ensureWorkspace(ctx context.Context, tx *sql.Tx, threadID string) error {
 	var exists bool
-	if err := tx.QueryRowContext(ctx, "select exists(select 1 from workspace where thread_id=? and node_id=?)", threadID, nodeID).Scan(&exists); err != nil {
+	if err := tx.QueryRowContext(ctx, "select exists(select 1 from workspace where thread_id=?)", threadID).Scan(&exists); err != nil {
 		return err
 	}
 	if exists {
@@ -24,16 +24,16 @@ func ensureWorkspace(ctx context.Context, tx *sql.Tx, threadID, nodeID string) e
 	var projectID, locationCommandID string
 	err := tx.QueryRowContext(ctx, `select thread.project_id, location.command_id
  from thread join project_directory location on location.project_id=thread.project_id
- where thread.id=? and location.node_id=?`, threadID, nodeID).Scan(&projectID, &locationCommandID)
+ where thread.id=?`, threadID).Scan(&projectID, &locationCommandID)
 	if err == sql.ErrNoRows {
 		return problem("conflict", "请先为项目设置本机目录")
 	}
 	if err != nil {
 		return err
 	}
-	workspace := Workspace{ID: id("workspace"), ThreadID: threadID, ProjectID: projectID, NodeID: nodeID, CommandID: id("prepare"), State: "queued", CreatedAt: now()}
+	workspace := Workspace{ID: id("workspace"), ThreadID: threadID, ProjectID: projectID, CommandID: id("prepare"), State: "queued", CreatedAt: now()}
 	workspace.UpdatedAt = workspace.CreatedAt
-	if err := save(ctx, tx, "insert into workspace(id,thread_id,node_id,location_command_id,command_id,state,body) values(?,?,?,?,?,?,?)", workspace, workspace.ID, workspace.ThreadID, workspace.NodeID, locationCommandID, workspace.CommandID, workspace.State); err != nil {
+	if err := save(ctx, tx, "insert into workspace(id,thread_id,location_command_id,command_id,state,body) values(?,?,?,?,?,?)", workspace, workspace.ID, workspace.ThreadID, locationCommandID, workspace.CommandID, workspace.State); err != nil {
 		return err
 	}
 	return addWorkspaceAttempt(ctx, tx, workspace)
@@ -59,39 +59,33 @@ func saveWorkspace(ctx context.Context, tx *sql.Tx, workspace Workspace) error {
 
 // Retry uses the failed command as its operation identity. Replaying the same
 // retry, including after another attempt fails, cannot start a third attempt.
-func (s *Service) RetryWorkspace(ctx context.Context, threadID string, input RetryWorkspaceInput) (Workspace, error) {
+func (s *Service) RetryWorkspace(ctx context.Context, threadID, commandID string) (Workspace, error) {
 	var workspace Workspace
 	user, err := requestUser(ctx)
 	if err != nil {
 		return workspace, err
 	}
-	input.CommandID = strings.TrimSpace(input.CommandID)
-	if input.CommandID == "" {
+	commandID = strings.TrimSpace(commandID)
+	if commandID == "" {
 		return workspace, problem("invalid_argument", "重试必须指定当前准备请求")
 	}
 	err = s.change(ctx, func(tx *sql.Tx) error {
 		if _, err := ownedThread(ctx, tx, threadID, user.ID); err != nil {
 			return err
 		}
-		if input.NodeID == "" {
-			return problem("invalid_argument", "重试必须指定准备请求的执行节点")
-		}
-		if err := requireOwnedNode(ctx, tx, user.ID, input.NodeID); err != nil {
-			return err
-		}
-		stored, err := one[Workspace](ctx, tx, "select body from workspace where thread_id=? and node_id=?", threadID, input.NodeID)
+		stored, err := one[Workspace](ctx, tx, "select body from workspace where thread_id=?", threadID)
 		if err != nil {
 			return err
 		}
 		workspace = stored
 		var count int
-		if err := tx.QueryRowContext(ctx, "select count(*) from workspace_attempt where command_id=? and workspace_id=?", input.CommandID, workspace.ID).Scan(&count); err != nil {
+		if err := tx.QueryRowContext(ctx, "select count(*) from workspace_attempt where command_id=? and workspace_id=?", commandID, workspace.ID).Scan(&count); err != nil {
 			return err
 		}
 		if count != 1 {
 			return problem("conflict", "准备请求不属于当前 Thread")
 		}
-		if workspace.CommandID != input.CommandID || workspace.State != "failed" {
+		if workspace.CommandID != commandID || workspace.State != "failed" {
 			return nil
 		}
 		workspace.CommandID, workspace.State, workspace.Failure = id("prepare"), "queued", nil
@@ -104,10 +98,10 @@ func (s *Service) RetryWorkspace(ctx context.Context, threadID string, input Ret
 	return workspace, err
 }
 
-func (s *Service) PendingWorkspaceRequests(ctx context.Context, registration p.Register) ([]p.PrepareWorkspace, error) {
+func (s *Service) PendingWorkspaceRequests(ctx context.Context) ([]p.PrepareWorkspace, error) {
 	workspaces, err := many[Workspace](ctx, s.db, `select json_set(workspace.body,'$.repository',json_extract(location.body,'$.resolvedPath')) from workspace
  join project_directory_attempt location on location.command_id=workspace.location_command_id and location.state='ready'
- where workspace.node_id=? and workspace.state in ('queued','preparing') order by workspace.rowid`, registration.NodeID)
+ where workspace.state in ('queued','preparing') order by workspace.rowid`)
 	if err != nil {
 		return nil, err
 	}
@@ -151,12 +145,12 @@ func (s *Service) MarkWorkspaceDispatched(ctx context.Context, request p.Prepare
 	return current, err
 }
 
-func (s *Service) AcceptWorkspaceResult(ctx context.Context, nodeID, messageID string, result p.WorkspacePrepared) error {
+func (s *Service) AcceptWorkspaceResult(ctx context.Context, messageID string, result p.WorkspacePrepared) error {
 	if err := result.Validate(); err != nil {
 		return problem("invalid_argument", err.Error())
 	}
-	if result.NodeID != nodeID || strings.TrimSpace(messageID) == "" {
-		return problem("conflict", "工作区结果的节点关联无效")
+	if strings.TrimSpace(messageID) == "" {
+		return problem("conflict", "工作区结果缺少消息身份")
 	}
 	return s.acceptOutboxFact(ctx, messageID, func(tx *sql.Tx) error {
 		var rawRequest string
@@ -172,7 +166,7 @@ func (s *Service) AcceptWorkspaceResult(ctx context.Context, nodeID, messageID s
 		if err := json.Unmarshal([]byte(rawRequest), &request); err != nil {
 			return err
 		}
-		if !dispatched || request.NodeID != nodeID || request.ProjectID != result.ProjectID || request.WorkspaceID != result.WorkspaceID || request.Repository != result.Repository {
+		if !dispatched || request.ProjectID != result.ProjectID || request.WorkspaceID != result.WorkspaceID || request.Repository != result.Repository {
 			return problem("conflict", "工作区结果与原准备请求不匹配")
 		}
 		encoded, err := json.Marshal(result)

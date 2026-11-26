@@ -65,7 +65,7 @@ func TestInvalidFinalReplyCreatesSameWorkCorrectionAndNoPost(t *testing.T) {
 	if len(thread.Posts) != 2 || len(thread.ThreadAgents) != 2 || thread.Posts[0].Work.State != "correcting" {
 		t.Fatal("rejection created side effects", thread)
 	}
-	if next, err := s.ClaimNextRun(ctx, registration); err != nil || next != nil {
+	if next, err := s.ClaimNextRun(ctx, registration.MaxConcurrent, registration.Engines); err != nil || next != nil {
 		t.Fatal("started correction before cleanup", next, err)
 	}
 	stop := event(run, 4, p.StopReported)
@@ -108,7 +108,7 @@ func TestFinalPostDatabaseFailureLeavesFactRetryable(t *testing.T) {
 		t.Fatal(err)
 	}
 	result := final(run, "完整结果")
-	if err := s.AcceptExecutionFact(ctx, "node", "result", result); err == nil {
+	if err := s.AcceptExecutionFact(ctx, "result", result); err == nil {
 		t.Fatal("publication write failure accepted")
 	}
 	loaded, _ := s.Run(ctx, run.ID)
@@ -138,7 +138,7 @@ func TestPublicationFeedbackWriteFailureRollsBackResult(t *testing.T) {
 	}
 	result := final(run, "@unknown")
 	result.Stop = provenStop()
-	if err := s.AcceptExecutionFact(ctx, "node", "feedback-result", result); err == nil {
+	if err := s.AcceptExecutionFact(ctx, "feedback-result", result); err == nil {
 		t.Fatal("feedback write failure accepted")
 	}
 	loaded, _ := s.Run(ctx, run.ID)
@@ -147,7 +147,7 @@ func TestPublicationFeedbackWriteFailureRollsBackResult(t *testing.T) {
 	if err := s.db.QueryRow("select count(*) from execution_message where message_id='feedback-result'").Scan(&messages); err != nil {
 		t.Fatal(err)
 	}
-	if loaded.Result != nil || loaded.PublicationFailure != nil || !loaded.NodeHeld || !loaded.ThreadHeld || thread.Posts[0].Work.PendingFeedbackFor != "" || thread.Posts[0].Work.State != "dispatching" || messages != 0 {
+	if loaded.Result != nil || loaded.PublicationFailure != nil || !loaded.CapacityHeld || !loaded.ThreadHeld || thread.Posts[0].Work.PendingFeedbackFor != "" || thread.Posts[0].Work.State != "dispatching" || messages != 0 {
 		t.Fatal("partially committed feedback", loaded, thread, messages)
 	}
 	if _, err := s.db.Exec("drop trigger reject_feedback"); err != nil {
@@ -174,7 +174,7 @@ func TestCorrectionClaimFailureKeepsOriginalThreadOwner(t *testing.T) {
 	if _, err := s.db.Exec("create trigger reject_correction before insert on execution_run begin select raise(abort,'injected'); end"); err != nil {
 		t.Fatal(err)
 	}
-	if next, err := s.ClaimNextRun(ctx, registration); err == nil || next != nil {
+	if next, err := s.ClaimNextRun(ctx, registration.MaxConcurrent, registration.Engines); err == nil || next != nil {
 		t.Fatal("correction insertion failure accepted", next, err)
 	}
 	loaded, _ := s.Run(ctx, run.ID)
@@ -183,7 +183,7 @@ func TestCorrectionClaimFailureKeepsOriginalThreadOwner(t *testing.T) {
 	if err := s.db.QueryRow("select count(*) from execution_run where work_id=?", run.WorkID).Scan(&runs); err != nil {
 		t.Fatal(err)
 	}
-	if !loaded.ThreadHeld || loaded.NodeHeld || runs != 1 || thread.Posts[0].Work.PendingFeedbackFor != run.ID || thread.Posts[0].Work.State != "correcting" {
+	if !loaded.ThreadHeld || loaded.CapacityHeld || runs != 1 || thread.Posts[0].Work.PendingFeedbackFor != run.ID || thread.Posts[0].Work.State != "correcting" {
 		t.Fatal("claim lost original owner or feedback", loaded, thread, runs)
 	}
 	if _, err := s.db.Exec("drop trigger reject_correction"); err != nil {
@@ -194,7 +194,7 @@ func TestCorrectionClaimFailureKeepsOriginalThreadOwner(t *testing.T) {
 	if loaded.ThreadHeld || !fix.ThreadHeld || fix.FeedbackFor != run.ID {
 		t.Fatal("owner transfer failed", loaded, fix)
 	}
-	if next, err := s.ClaimNextRun(ctx, registration); err != nil || next != nil {
+	if next, err := s.ClaimNextRun(ctx, registration.MaxConcurrent, registration.Engines); err != nil || next != nil {
 		t.Fatal("correction claimed twice", next, err)
 	}
 }
@@ -211,12 +211,12 @@ func TestUnadmittedAndCapacityRetryKeepPublicationFeedback(t *testing.T) {
 	accept(t, s, "result", result)
 	fix := claim(t, s, registration)
 	sent(t, s, fix)
-	if err := s.RecoverLocalRuns(ctx, "node"); err != nil {
+	if err := s.RecoverLocalRuns(ctx); err != nil {
 		t.Fatal(err)
 	}
 	thread, _ := s.Thread(ctx, detail.Thread.ID)
 	recovered, err := s.Run(ctx, fix.ID)
-	if err != nil || recovered.Sent || recovered.NodeHeld || !recovered.ThreadHeld ||
+	if err != nil || recovered.Sent || recovered.CapacityHeld || !recovered.ThreadHeld ||
 		thread.Posts[0].Work.State != "correcting" || thread.Posts[0].Work.PendingFeedbackFor != run.ID {
 		t.Fatal(recovered, thread, err)
 	}
@@ -265,7 +265,7 @@ func TestRestartAndDuplicateOutputDoNotRepeatFinalPost(t *testing.T) {
 	s = testStore(t, filename)
 	observation := observationFor(run, "completed", result.Seq)
 	observation.Result = &result
-	if err := s.ApplyObservations(ctx, "node", []p.Observation{observation}); err != nil {
+	if err := s.ApplyObservations(ctx, []p.Observation{observation}); err != nil {
 		t.Fatal(err)
 	}
 	accept(t, s, "direct-copy", result)
@@ -300,13 +300,13 @@ func TestMissingReplyAndUnrecoverableCorrectionDoNotHangThread(t *testing.T) {
 			result := terminal(run, 2, p.Completed)
 			result.Output = body
 			accept(t, s, "result", result)
-			if next, err := s.ClaimNextRun(ctx, registration); err != nil || next != nil {
+			if next, err := s.ClaimNextRun(ctx, registration.MaxConcurrent, registration.Engines); err != nil || next != nil {
 				t.Fatal(next, err)
 			}
 			stop := event(run, 3, p.StopReported)
 			stop.Stop = provenStop()
 			accept(t, s, "stop", stop)
-			if next, err := s.ClaimNextRun(ctx, registration); err != nil || next != nil {
+			if next, err := s.ClaimNextRun(ctx, registration.MaxConcurrent, registration.Engines); err != nil || next != nil {
 				t.Fatal(next, err)
 			}
 			thread, _ := s.Thread(ctx, detail.Thread.ID)

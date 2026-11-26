@@ -14,8 +14,8 @@ import (
 
 	p "github.com/Cosss7/amadeus/packages/protocol"
 	"github.com/Cosss7/amadeus/services/amadeusd/internal/app/project"
+	"github.com/Cosss7/amadeus/services/amadeusd/internal/executor"
 	"github.com/Cosss7/amadeus/services/amadeusd/internal/localdb"
-	"github.com/Cosss7/amadeus/services/amadeusd/internal/runtime"
 )
 
 type recoveryWire struct {
@@ -29,7 +29,7 @@ type recoveryWire struct {
 
 func testExecutionAPI(t *testing.T) (*API, *httptest.Server, *sql.DB) {
 	t.Helper()
-	db, err := localdb.Open(filepath.Join(t.TempDir(), "amadeus.db"), project.InitSchema, runtime.InitSchema)
+	db, err := localdb.Open(filepath.Join(t.TempDir(), "amadeus.db"), project.InitSchema, executor.InitSchema)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -44,7 +44,7 @@ func testExecutionAPI(t *testing.T) (*API, *httptest.Server, *sql.DB) {
 	return api, server, db.DB
 }
 
-func connectExecution(t *testing.T, ctx context.Context, api *API, db *sql.DB, registration p.Register, observers ...observeRuns) *recoveryWire {
+func connectExecution(t *testing.T, ctx context.Context, api *API, db *sql.DB, maxConcurrent int, engines []p.EngineRegistration, observers ...observeRuns) *recoveryWire {
 	t.Helper()
 	executor, scheduler := p.NewLocalLink()
 	wire := &recoveryWire{t: t, ctx: ctx, db: db, link: executor, done: make(chan struct{})}
@@ -55,10 +55,9 @@ func connectExecution(t *testing.T, ctx context.Context, api *API, db *sql.DB, r
 	go func() {
 		defer close(wire.done)
 		defer scheduler.Close()
-		wire.err = api.RunLocal(ctx, ctx, LocalNodeID, scheduler, observe)
+		wire.err = api.RunExecution(ctx, ctx, scheduler, observe, maxConcurrent, engines)
 	}()
 	t.Cleanup(wire.close)
-	wire.send("register", registration)
 	return wire
 }
 
@@ -243,11 +242,11 @@ func TestConnectionRecoveryAppliesOnlyCurrentObservationsAndReplaysCommittedResu
 	store, user := api.projects, api.local
 	ctx, cancel := context.WithTimeout(project.WithUser(context.Background(), user), 12*time.Second)
 	defer cancel()
-	created, err := store.CreateProject(ctx, project.ProjectInput{Name: "A", NodeID: LocalNodeID, Path: "/repo"})
+	created, err := store.CreateProject(ctx, project.ProjectInput{Name: "A", Path: "/repo"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	helper, err := store.CreateAgent(ctx, project.AgentInput{Name: "helper", EngineID: "fake", NodeID: LocalNodeID})
+	helper, err := store.CreateAgent(ctx, project.AgentInput{Name: "helper", EngineID: "fake"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -256,7 +255,7 @@ func TestConnectionRecoveryAppliesOnlyCurrentObservationsAndReplaysCommittedResu
 		t.Fatal(err)
 	}
 	prepareThreadFixture(t, ctx, store, thread, "/repo/.amadeus/worktree")
-	registration := p.Register{NodeID: LocalNodeID, Name: "Local", Version: "test", MaxConcurrent: 1, Engines: []p.EngineRegistration{{ID: "fake", Available: true, Capabilities: p.Capabilities{Resume: true, Interrupt: p.InterruptTurn}}}}
+	engines := []p.EngineRegistration{{ID: "fake", Available: true, Capabilities: p.Capabilities{Resume: true, Interrupt: p.InterruptTurn}}}
 	queries := make(chan []string)
 	answers := make(chan []p.Observation)
 	observe := func(ctx context.Context, ids []string) ([]p.Observation, error) {
@@ -272,12 +271,12 @@ func TestConnectionRecoveryAppliesOnlyCurrentObservationsAndReplaysCommittedResu
 			return nil, ctx.Err()
 		}
 	}
-	wire := connectExecution(t, ctx, api, db, registration)
+	wire := connectExecution(t, ctx, api, db, 1, engines)
 	dispatch := wire.readNewWorkerDispatch(store)
 	wire.persistDispatch(dispatch)
 	// A crash can occur after admission and before even its first receipt.
 	wire.close()
-	wire = connectExecution(t, ctx, api, db, registration, observe)
+	wire = connectExecution(t, ctx, api, db, 1, engines, observe)
 	awaitQuery := func() {
 		t.Helper()
 		select {
@@ -307,7 +306,7 @@ func TestConnectionRecoveryAppliesOnlyCurrentObservationsAndReplaysCommittedResu
 	answer(observation)
 	awaitQuery()
 	run, err := store.Run(ctx, dispatch.Execution.RunID)
-	if err != nil || run.State != "unknown" || !run.NeedsReconcile || !run.NodeHeld || !run.ThreadHeld {
+	if err != nil || run.State != "unknown" || !run.NeedsReconcile || !run.CapacityHeld || !run.ThreadHeld {
 		t.Fatal("observation older than the accepted event cleared uncertainty", run, err)
 	}
 	observation.LastSeq = started.Seq
@@ -327,17 +326,17 @@ func TestConnectionRecoveryAppliesOnlyCurrentObservationsAndReplaysCommittedResu
 		}
 	}
 	result := p.Result{Execution: dispatch.Execution, CommandID: dispatch.CommandID, InstanceID: "instance", Seq: 3, OccurredAt: time.Now().UTC(), State: p.Completed, Output: "原结果", Handle: handle, Stop: &p.StopEvidence{Mode: p.InterruptProcess, ActivityStopped: true, Root: p.ExitNotApplicable, Workload: p.ExitNotApplicable}}
-	// The Runtime commits before notifying the app. The next connection
+	// The executor commits before notifying the app. The next connection
 	// can consume the original pending result and replay its notification.
 	wire.persistResult("pending-result", result)
 	wire.close()
-	wire = connectExecution(t, ctx, api, db, registration, observe)
+	wire = connectExecution(t, ctx, api, db, 1, engines, observe)
 	awaitQuery()
 	wire.notifyResult("pending-result", result.CommandID)
 	wire.send("pending-result", p.LocalResultReady{CommandID: result.CommandID})
 	wire.publishResult("same-fact-new-notification", result)
 	run, err = store.Run(ctx, dispatch.Execution.RunID)
-	if err != nil || run.Result == nil || run.Result.Output != "原结果" || run.State != "completed" || run.NodeHeld || run.ThreadHeld {
+	if err != nil || run.Result == nil || run.Result.Output != "原结果" || run.State != "completed" || run.CapacityHeld || run.ThreadHeld {
 		t.Fatal(run, err)
 	}
 	detail, err := store.Thread(ctx, thread.Thread.ID)

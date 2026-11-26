@@ -80,13 +80,13 @@ async function collaboration(h) {
     assert.deepEqual(run.dispatch.config.options ?? {}, registration.options ?? {});
   }
   const before = await h.detail(created.thread.id);
-  assert.equal(readFileSync(path.join(before.workspaces[0].cwd, 'shared-marker.txt'), 'utf8'), marker);
+  assert.equal(readFileSync(path.join(before.workspace.cwd, 'shared-marker.txt'), 'utf8'), marker);
   const pid = h.app.child.pid;
   await h.restart();
   assert.notEqual(h.app.child.pid, pid);
   const after = await h.detail(created.thread.id);
   assert.deepEqual(after.threadAgents, before.threadAgents);
-  assert.equal(after.workspaces[0].cwd, before.workspaces[0].cwd);
+  assert.equal(after.workspace.cwd, before.workspace.cwd);
   const resumed = [];
   for (const [original, nonce] of [
     [first, nonceA],
@@ -206,8 +206,8 @@ async function stopResume(h) {
   }, 'long native tool start');
   const native = h.bodies('session').find((session) => session.id === work.sessionId).handle;
   const detail = await h.detail(created.thread.id);
-  const markerFile = path.join(detail.workspaces[0].cwd, 'stop-retained.txt');
-  const pidFile = path.join(detail.workspaces[0].cwd, 'workload-pid.txt');
+  const markerFile = path.join(detail.workspace.cwd, 'stop-retained.txt');
+  const pidFile = path.join(detail.workspace.cwd, 'workload-pid.txt');
   const pid = await h.wait(() => {
     assert.ok(!h.runs().find((run) => run.id === first.id)?.result, 'the tool must remain foreground until stopped');
     try {
@@ -224,7 +224,7 @@ async function stopResume(h) {
   const stopped = await h.api(`/api/threads/${created.thread.id}/works/${work.id}/stop`, {});
   assert.ok(stopped.stopId);
   const ended = await h.wait(
-    () => h.runs().find((run) => run.id === first.id && !run.nodeHeld && !run.threadHeld),
+    () => h.runs().find((run) => run.id === first.id && !run.capacityHeld && !run.threadHeld),
     'product stop confirmation',
     30000,
   );

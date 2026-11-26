@@ -62,15 +62,15 @@ func TestEventsReportCommittedViewChanges(t *testing.T) {
 	call(t, server, "POST", "/api/threads", input, 201, nil) // An idempotent replay must remain silent.
 
 	ctx := t.Context()
-	peer := &executionPeer{registration: p.Register{NodeID: LocalNodeID, Name: "Local", Version: "test", MaxConcurrent: 1}}
-	if err := api.attachNodeExecution(ctx, peer); err != nil {
+	peer := &executionPeer{maxConcurrent: 1}
+	if err := api.attachExecution(ctx, peer); err != nil {
 		t.Fatal(err)
 	}
 	check(receivedChange{State: true})
-	if run, err := api.projects.ClaimNextRun(ctx, peer.registration); err != nil || run != nil {
+	if run, err := api.projects.ClaimNextRun(ctx, peer.maxConcurrent, peer.engines); err != nil || run != nil {
 		t.Fatalf("expected an empty scheduling pass, got %v, %v", run, err)
 	}
-	requests, err := api.projects.PendingProjectLocations(ctx, LocalNodeID)
+	requests, err := api.projects.PendingProjectLocations(ctx)
 	if err != nil || len(requests) != 1 {
 		t.Fatalf("expected one directory attempt, got %v, %v", requests, err)
 	}
@@ -81,14 +81,14 @@ func TestEventsReportCommittedViewChanges(t *testing.T) {
 	check(receivedChange{State: true})
 
 	result := p.ProjectPrepared{
-		CommandID: request.CommandID, NodeID: request.NodeID, ProjectID: request.ProjectID, State: "failed",
+		CommandID: request.CommandID, ProjectID: request.ProjectID, State: "failed",
 		Failure: &p.Failure{Code: "unavailable", Message: "Directory could not be prepared"},
 	}
 	if _, err := db.Exec(`create trigger reject_change before delete on view_change
 		begin select raise(abort,'injected transaction failure'); end`); err != nil {
 		t.Fatal(err)
 	}
-	if err := api.projects.AcceptProjectLocationResult(ctx, LocalNodeID, "project-failed", result); err == nil {
+	if err := api.projects.AcceptProjectLocationResult(ctx, "project-failed", result); err == nil {
 		t.Fatal("expected the transaction to roll back")
 	}
 	if _, err := db.Exec("drop trigger reject_change"); err != nil {
@@ -96,22 +96,22 @@ func TestEventsReportCommittedViewChanges(t *testing.T) {
 	}
 	endpoint := "/api/threads/" + detail.Thread.ID
 	call(t, server, "GET", endpoint, "", 200, &detail)
-	if got := detail.Workspaces[0].LocationFailure; got != nil {
+	if got := detail.Workspace.LocationFailure; got != nil {
 		t.Fatalf("read a failure from a rolled back transaction: %v", got)
 	}
 	call(t, server, "POST", endpoint+"/works/"+detail.Posts[0].Work.ID+"/cancel", `{}`, 200, nil)
 	check(receivedChange{ThreadIDs: threadIDs})
 
-	if err := api.projects.AcceptProjectLocationResult(ctx, LocalNodeID, "project-failed", result); err != nil {
+	if err := api.projects.AcceptProjectLocationResult(ctx, "project-failed", result); err != nil {
 		t.Fatal(err)
 	}
 	check(receivedChange{State: true, ThreadIDs: threadIDs})
 	call(t, server, "GET", endpoint, "", 200, &detail)
-	if !reflect.DeepEqual(detail.Workspaces[0].LocationFailure, result.Failure) || len(detail.Posts) != 1 {
+	if !reflect.DeepEqual(detail.Workspace.LocationFailure, result.Failure) || len(detail.Posts) != 1 {
 		t.Fatalf("the event did not lead to a committed workspace update: %+v", detail)
 	}
 
-	api.detachNodeExecution(peer)
+	api.detachExecution(peer)
 	check(receivedChange{State: true})
 	api.CloseEventStreams()
 	if _, err := first.ReadByte(); !errors.Is(err, io.EOF) {

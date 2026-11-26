@@ -1,4 +1,4 @@
-package runtime
+package executor
 
 import (
 	"context"
@@ -55,7 +55,7 @@ func (j *journal) saveIssue(rec record, issue p.ExecutionIssue) error {
 	return j.put(rec, issue)
 }
 
-func (r *Runtime) collectEvidence(session *liveSession, update engine.Update) {
+func (r *Executor) collectEvidence(session *liveSession, update engine.Update) {
 	commandID := ""
 	if update.Issue != nil {
 		commandID = update.Issue.CommandID
@@ -101,11 +101,10 @@ func (r *Runtime) collectEvidence(session *liveSession, update engine.Update) {
 
 // Caller holds mu. A later receipt may establish acceptance, but a failed
 // observation of submission cannot revoke the prior evidence.
-func (r *Runtime) saveSubmissionLocked(rec record, receipt p.Receipt) error {
+func (r *Executor) saveSubmissionLocked(rec record, receipt p.Receipt) error {
 	if receipt.CommandID != rec.CommandID || receipt.Execution != rec.Execution || receipt.InstanceID != rec.Receipt.InstanceID {
 		return fmt.Errorf("%w: submission receipt does not match its command and instance", engine.ErrConflict)
 	}
-	receipt.NodeAdmitted = rec.Receipt.NodeAdmitted
 	if receipt.Handle == nil {
 		receipt.Handle = rec.Handle
 	}
@@ -144,7 +143,7 @@ func (r *Runtime) saveSubmissionLocked(rec record, receipt p.Receipt) error {
 	return nil
 }
 
-func (r *Runtime) releaseLocked(rec record, keepSession bool) {
+func (r *Executor) releaseLocked(rec record, keepSession bool) {
 	delete(r.active, rec.CommandID)
 	session := r.sessions[rec.Execution.SessionID]
 	if !keepSession && session != nil && session.Info().InstanceID == rec.Receipt.InstanceID {
@@ -153,7 +152,7 @@ func (r *Runtime) releaseLocked(rec record, keepSession bool) {
 	}
 }
 
-func (r *Runtime) cleanupRejected(session *liveSession, commandID string) error {
+func (r *Executor) cleanupRejected(session *liveSession, commandID string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	proof, closeErr := session.Close(ctx)
 	cancel()

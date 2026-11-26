@@ -28,7 +28,7 @@ func TestNativeExitProvesReleaseWithoutInventingResult(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer session.Close(ctx)
-			input := p.Input{CommandID: "command", Execution: p.Execution{ProjectID: "p", RunID: "r", AgentID: "a", NodeID: "n", SessionID: "logical", ActivityID: "activity"}, InstanceID: session.Info().InstanceID, Text: test.text}
+			input := p.Input{CommandID: "command", Execution: p.Execution{ProjectID: "p", RunID: "r", AgentID: "a", SessionID: "logical", ActivityID: "activity"}, InstanceID: session.Info().InstanceID, Text: test.text}
 			receipt, err := session.Submit(ctx, input)
 			if err != nil || receipt.Admission != test.admission {
 				t.Fatal(receipt, err)

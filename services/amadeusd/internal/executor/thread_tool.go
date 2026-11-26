@@ -1,4 +1,4 @@
-package runtime
+package executor
 
 import (
 	"context"
@@ -11,13 +11,13 @@ import (
 	p "github.com/Cosss7/amadeus/packages/protocol"
 )
 
-func (r *Runtime) SetThreadToolHandler(handler func(context.Context, p.ThreadToolRequest) (any, error)) {
+func (r *Executor) SetThreadToolHandler(handler func(context.Context, p.ThreadToolRequest) (any, error)) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.threadToolHandler = handler
 }
 
-func (r *Runtime) serveThreadTool(w http.ResponseWriter, request *http.Request) {
+func (r *Executor) serveThreadTool(w http.ResponseWriter, request *http.Request) {
 	if request.Method != http.MethodPost {
 		localPostError(w, http.StatusMethodNotAllowed, "method_not_allowed", "thread tools require POST")
 		return

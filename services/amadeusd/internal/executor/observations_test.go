@@ -1,4 +1,4 @@
-package runtime
+package executor
 
 import (
 	"reflect"
@@ -9,7 +9,7 @@ import (
 
 func TestRestartDropsOldObservationCopiesAndKeepsOriginalResult(t *testing.T) {
 	config := testConfig(t)
-	r := testRuntime(t, config)
+	r := testExecutor(t, config)
 	defer func() { _ = r.Close() }()
 	command := testDispatch(config)
 	if err := r.Handle(t.Context(), &command); err != nil {
@@ -24,7 +24,7 @@ func TestRestartDropsOldObservationCopiesAndKeepsOriginalResult(t *testing.T) {
 		t.Fatal(err)
 	}
 	config.projectDirectory = ""
-	r = testRuntime(t, config)
+	r = testExecutor(t, config)
 	frames, err := r.journal.pending()
 	if err != nil {
 		t.Fatal(err)

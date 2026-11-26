@@ -96,7 +96,7 @@ func closeThread(ctx context.Context, tx *sql.Tx, thread Thread, exceptWorkID st
 	err := tx.QueryRowContext(ctx, `select exists(select 1 from work
  where work.thread_id=? and work.id<>? and (
    work.state in ('queued','dispatching','running','unknown','awaiting_post','correcting','stopping')
-   or exists(select 1 from execution_run where execution_run.work_id=work.id and (node_held=1 or thread_held=1))))`, thread.ID, exceptWorkID).Scan(&busy)
+   or exists(select 1 from execution_run where execution_run.work_id=work.id and (capacity_held=1 or thread_held=1))))`, thread.ID, exceptWorkID).Scan(&busy)
 	if err != nil {
 		return thread, err
 	}

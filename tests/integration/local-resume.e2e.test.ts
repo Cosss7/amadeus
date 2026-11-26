@@ -142,7 +142,7 @@ test('重启单机应用后，回答待处理问题可用本机历史和原工�
     }, `完成 Post ${postId} 对应的工作`);
   const before = await settled(created.posts[0]!.id);
   const [threadAgent] = before.threadAgents;
-  const [workspace] = before.workspaces;
+  const { workspace } = before;
   assert.ok(threadAgent);
   assert.ok(workspace?.cwd);
   assert.deepEqual(
@@ -172,7 +172,7 @@ test('重启单机应用后，回答待处理问题可用本机历史和原工�
   assert.equal(followup.replyToPostId, question.id);
   assert.equal(work(followup).sessionId, threadAgent.sessionId);
   assert.deepEqual(after.threadAgents, [threadAgent]);
-  assert.deepEqual(after.workspaces, [workspace]);
+  assert.deepEqual(after.workspace, workspace);
   assert.deepEqual(
     after.posts.map((post) => post.body),
     [firstPrompt, firstReply, nextPrompt, nextReply],

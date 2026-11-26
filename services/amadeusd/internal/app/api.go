@@ -78,7 +78,7 @@ func (a *API) handler(static fs.FS) http.Handler {
 			return
 		}
 		v, err := projects.CreateAgent(r.Context(), project.AgentInput{
-			Name: input.Name, EngineID: input.EngineID, Model: input.Model, Options: input.Options, NodeID: LocalNodeID,
+			Name: input.Name, EngineID: input.EngineID, Model: input.Model, Options: input.Options,
 		})
 		a.reply(w, v, err, 201)
 	})
@@ -87,7 +87,7 @@ func (a *API) handler(static fs.FS) http.Handler {
 		if !decodeBody(w, r, &input, "engineId") {
 			return
 		}
-		router, err := projects.SetRouterAgent(r.Context(), input, LocalNodeID)
+		router, err := projects.SetRouterAgent(r.Context(), input)
 		a.reply(w, router, err, 200)
 	})
 	userRoute("GET /api/projects", func(w http.ResponseWriter, r *http.Request) {
@@ -102,11 +102,11 @@ func (a *API) handler(static fs.FS) http.Handler {
 		if !decodeBody(w, r, &input, "name", "path") {
 			return
 		}
-		v, err := projects.CreateProject(r.Context(), project.ProjectInput{Name: input.Name, NodeID: LocalNodeID, Path: input.Path})
+		v, err := projects.CreateProject(r.Context(), project.ProjectInput{Name: input.Name, Path: input.Path})
 		a.reply(w, v, err, 201)
 	})
 	userRoute("GET /api/projects/{id}/directory", func(w http.ResponseWriter, r *http.Request) {
-		v, err := projects.ProjectLocation(r.Context(), r.PathValue("id"), LocalNodeID)
+		v, err := projects.ProjectLocation(r.Context(), r.PathValue("id"))
 		a.reply(w, v.Directory(), err, 200)
 	})
 	projectWriteRoute("PUT /api/projects/{id}/directory", func(w http.ResponseWriter, r *http.Request) {
@@ -116,7 +116,7 @@ func (a *API) handler(static fs.FS) http.Handler {
 		if !decodeBody(w, r, &input, "path") {
 			return
 		}
-		v, err := projects.SetProjectLocation(r.Context(), r.PathValue("id"), LocalNodeID, input.Path)
+		v, err := projects.SetProjectLocation(r.Context(), r.PathValue("id"), input.Path)
 		a.reply(w, v.Directory(), err, 200)
 	})
 	projectWriteRoute("POST /api/projects/{id}/directory/retry", func(w http.ResponseWriter, r *http.Request) {
@@ -126,7 +126,7 @@ func (a *API) handler(static fs.FS) http.Handler {
 		if !decodeBody(w, r, &input, "commandId") {
 			return
 		}
-		v, err := projects.RetryProjectLocation(r.Context(), r.PathValue("id"), LocalNodeID, input.CommandID)
+		v, err := projects.RetryProjectLocation(r.Context(), r.PathValue("id"), input.CommandID)
 		a.reply(w, v.Directory(), err, 200)
 	})
 	userRoute("GET /api/threads", func(w http.ResponseWriter, r *http.Request) {
@@ -188,9 +188,7 @@ func (a *API) handler(static fs.FS) http.Handler {
 		if !decodeBody(w, r, &input, "commandId") {
 			return
 		}
-		v, err := projects.RetryWorkspace(r.Context(), r.PathValue("id"), project.RetryWorkspaceInput{
-			NodeID: LocalNodeID, CommandID: input.CommandID,
-		})
+		v, err := projects.RetryWorkspace(r.Context(), r.PathValue("id"), input.CommandID)
 		a.reply(w, v, err, 200)
 	})
 	projectWriteRoute("POST /api/threads/{id}/works/{workId}/cancel", func(w http.ResponseWriter, r *http.Request) {
@@ -215,7 +213,7 @@ func (a *API) handler(static fs.FS) http.Handler {
 }
 
 func (a *API) state(w http.ResponseWriter, r *http.Request) {
-	directory, err := a.projects.Directory(r.Context(), LocalNodeID)
+	directory, err := a.projects.Directory(r.Context())
 	if err != nil {
 		a.reply(w, nil, err, 200)
 		return
@@ -279,7 +277,7 @@ func engineViewFor(peer *executionPeer, id string, choices engine.RegistrationCh
 		return view
 	}
 	view.Reason = "执行器未提供该引擎"
-	for _, report := range peer.registration.Engines {
+	for _, report := range peer.engines {
 		if report.ID != id {
 			continue
 		}

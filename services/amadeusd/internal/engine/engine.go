@@ -14,7 +14,7 @@ var (
 	ErrUnsupported    = errors.New("engine capability is unsupported")
 	ErrUnavailable    = errors.New("engine is unavailable")
 	ErrResumeRejected = errors.New("native session resume was rejected")
-	ErrClosed         = errors.New("runtime is closed")
+	ErrClosed         = errors.New("execution is closed")
 	ErrConflict       = errors.New("command or session identity conflict")
 	ErrStaleActivity  = errors.New("activity does not belong to the current execution")
 	ErrUncertain      = errors.New("execution or resource cleanup is unproven")
@@ -35,7 +35,7 @@ type Probe struct {
 type OpenOptions struct {
 	SessionID string
 	Config    protocol.SessionConfig
-	// ToolEnvironment is supplied by the local runtime, never registration config.
+	// ToolEnvironment is supplied by the executor, never registration config.
 	ToolEnvironment map[string]string
 }
 

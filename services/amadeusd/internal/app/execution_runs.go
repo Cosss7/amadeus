@@ -11,16 +11,13 @@ import (
 	"github.com/Cosss7/amadeus/services/amadeusd/internal/app/project"
 )
 
-func (a *API) attachNodeExecution(ctx context.Context, peer *executionPeer) error {
+func (a *API) attachExecution(ctx context.Context, peer *executionPeer) error {
 	a.executionMu.Lock()
 	defer a.executionMu.Unlock()
 	if a.execution.Load() != nil {
-		return errors.New("local executor is already attached")
+		return errors.New("executor is already attached")
 	}
-	if err := a.projects.ValidateNodeRegistration(ctx, peer.registration); err != nil {
-		return err
-	}
-	if err := a.projects.RecoverLocalRuns(ctx, peer.registration.NodeID); err != nil {
+	if err := a.projects.RecoverLocalRuns(ctx); err != nil {
 		return err
 	}
 	a.execution.Store(peer)
@@ -28,15 +25,15 @@ func (a *API) attachNodeExecution(ctx context.Context, peer *executionPeer) erro
 	return nil
 }
 
-func (a *API) detachNodeExecution(peer *executionPeer) {
+func (a *API) detachExecution(peer *executionPeer) {
 	a.executionMu.Lock()
 	defer a.executionMu.Unlock()
 	if a.execution.CompareAndSwap(peer, nil) {
 		a.events.publish(project.ViewChanges{State: true})
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 		defer cancel()
-		if err := a.projects.MarkNodeUncertain(ctx, peer.registration.NodeID); err != nil {
-			log.Printf("Node %s disconnected execution state: %v", peer.registration.NodeID, err)
+		if err := a.projects.MarkExecutionsUncertain(ctx); err != nil {
+			log.Printf("mark pending executions uncertain: %v", err)
 		}
 	}
 }
@@ -49,7 +46,7 @@ func (a *API) dispatchRuns(ctx context.Context, peer *executionPeer) error {
 	if err := a.dispatchStops(ctx, peer); err != nil {
 		return err
 	}
-	pending, err := a.projects.PendingRuns(storeCtx, peer.registration.NodeID)
+	pending, err := a.projects.PendingRuns(storeCtx)
 	if err != nil {
 		return err
 	}
@@ -65,11 +62,11 @@ func (a *API) dispatchRuns(ctx context.Context, peer *executionPeer) error {
 			}
 		}
 	}
-	for range peer.registration.MaxConcurrent {
+	for range peer.maxConcurrent {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		run, err := a.projects.ClaimNextRun(storeCtx, peer.registration)
+		run, err := a.projects.ClaimNextRun(storeCtx, peer.maxConcurrent, peer.engines)
 		if err != nil {
 			return err
 		}
@@ -107,12 +104,12 @@ func (a *API) reconcileRuns(ctx context.Context, peer *executionPeer, pending []
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	return a.projects.ApplyObservations(context.WithoutCancel(ctx), peer.registration.NodeID, observations)
+	return a.projects.ApplyObservations(context.WithoutCancel(ctx), observations)
 }
 
 func (a *API) dispatchStops(ctx context.Context, peer *executionPeer) error {
 	storeCtx := context.WithoutCancel(ctx)
-	requests, err := a.projects.PendingStops(storeCtx, peer.registration.NodeID)
+	requests, err := a.projects.PendingStops(storeCtx)
 	if err != nil {
 		return err
 	}

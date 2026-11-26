@@ -16,7 +16,6 @@ export interface Execution {
   projectId: string;
   runId: string;
   agentId: string;
-  nodeId: string;
   sessionId: string;
   activityId: string;
 }
@@ -62,7 +61,7 @@ export interface Run {
   inputAccepted: boolean;
   started: boolean;
   needsReconcile: boolean;
-  nodeHeld: boolean;
+  capacityHeld: boolean;
   threadHeld: boolean;
   finalPostId?: string;
   publicationFailure?: { code: string; message: string };
@@ -134,14 +133,13 @@ export interface Detail {
   thread: { id: string; title: string; projectId: string };
   posts: Post[];
   threadAgents: Array<{ id: string; name: string; sessionId: string; registeredAgentId: string }>;
-  workspaces: Array<{
+  workspace?: {
     id: string;
     threadId: string;
-    nodeId: string;
     state: string;
     cwd?: string;
     baseRevision?: string;
-  }>;
+  };
 }
 interface InputPost {
   id: string;

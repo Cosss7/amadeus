@@ -1,4 +1,4 @@
-package runtime
+package executor
 
 import (
 	"context"
@@ -30,7 +30,7 @@ func TestLateOriginalDispatchInheritsExactCancellationBeforeAnyFactoryCall(t *te
 	if err := registry.Register(driver); err != nil {
 		t.Fatal(err)
 	}
-	r, err := newRuntimeFixture(config, registry, []p.EngineRegistration{{ID: "fake", Available: true, Capabilities: driver.Definition().Capabilities}})
+	r, err := newExecutorFixture(config, registry, []p.EngineRegistration{{ID: "fake", Available: true, Capabilities: driver.Definition().Capabilities}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -124,7 +124,7 @@ func TestClosedUnknownStreamStopsWithoutResultAndProofSurvivesAtomicFailureAndRe
 	if err := registry.Register(driver); err != nil {
 		t.Fatal(err)
 	}
-	r, err := newRuntimeFixture(config, registry, []p.EngineRegistration{{ID: "fake", Available: true, Capabilities: driver.Definition().Capabilities}})
+	r, err := newExecutorFixture(config, registry, []p.EngineRegistration{{ID: "fake", Available: true, Capabilities: driver.Definition().Capabilities}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -198,7 +198,7 @@ func TestClosedUnknownStreamStopsWithoutResultAndProofSurvivesAtomicFailureAndRe
 	if err := r.Close(); err != nil {
 		t.Fatal(err)
 	}
-	r = testRuntime(t, config)
+	r = testExecutor(t, config)
 	if len(r.active) != 0 {
 		t.Fatal("stopped command reoccupied capacity on restart", r.active)
 	}
@@ -227,7 +227,7 @@ func TestShutdownReleasesUnobservedActivityWithoutChangingAcceptance(t *testing.
 	if err := registry.Register(driver); err != nil {
 		t.Fatal(err)
 	}
-	r, err := newRuntimeFixture(config, registry, []p.EngineRegistration{{ID: "fake", Available: true, Capabilities: driver.Definition().Capabilities}})
+	r, err := newExecutorFixture(config, registry, []p.EngineRegistration{{ID: "fake", Available: true, Capabilities: driver.Definition().Capabilities}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -249,7 +249,7 @@ func TestShutdownReleasesUnobservedActivityWithoutChangingAcceptance(t *testing.
 	if err := r.Close(); err != nil {
 		t.Fatal(err)
 	}
-	r = testRuntime(t, config)
+	r = testExecutor(t, config)
 	defer r.Close()
 	rec, _, err := r.journal.get(d.CommandID)
 	if err != nil || rec.Receipt.Admission != p.Accepted || rec.Result != nil || !rec.Cleanup.ConfirmsRelease(true) || len(r.active) != 0 {
@@ -262,7 +262,7 @@ func TestShutdownReleasesUnobservedActivityWithoutChangingAcceptance(t *testing.
 
 func TestPreconstructionCancellationWithResumeDoesNotDenyExistingNativeSession(t *testing.T) {
 	config := testConfig(t)
-	r := testRuntime(t, config)
+	r := testExecutor(t, config)
 	defer r.Close()
 	d := testDispatch(config)
 	d.Resume = &p.SessionHandle{EngineID: "fake", SessionID: d.Execution.SessionID, NativeID: "existing-native"}
@@ -326,7 +326,7 @@ func TestWorkspaceLateCancelledResultCannotCloseNextNativeInstance(t *testing.T)
 	if err := registry.Register(driver); err != nil {
 		t.Fatal(err)
 	}
-	r, err := newRuntimeFixture(config, registry, []p.EngineRegistration{{ID: "fake", Available: true, Capabilities: driver.Definition().Capabilities}})
+	r, err := newExecutorFixture(config, registry, []p.EngineRegistration{{ID: "fake", Available: true, Capabilities: driver.Definition().Capabilities}})
 	if err != nil {
 		t.Fatal(err)
 	}

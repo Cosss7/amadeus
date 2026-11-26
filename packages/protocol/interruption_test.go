@@ -8,7 +8,7 @@ import (
 )
 
 func TestSessionNotCreatedRequiresExplicitContradictionFreeEvidence(t *testing.T) {
-	base := p.Result{Execution: p.Execution{ProjectID: "p", RunID: "r", AgentID: "a", NodeID: "n", SessionID: "s", ActivityID: "t"}, InstanceID: "admission", CommandID: "dispatch", Seq: 1, OccurredAt: time.Now(), State: p.Cancelled, SessionNotCreated: true, Stop: &p.StopEvidence{Mode: p.InterruptNone, ActivityStopped: true, Root: p.ExitNotApplicable, Workload: p.ExitNotApplicable}}
+	base := p.Result{Execution: p.Execution{ProjectID: "p", RunID: "r", AgentID: "a", SessionID: "s", ActivityID: "t"}, InstanceID: "admission", CommandID: "dispatch", Seq: 1, OccurredAt: time.Now(), State: p.Cancelled, SessionNotCreated: true, Stop: &p.StopEvidence{Mode: p.InterruptNone, ActivityStopped: true, Root: p.ExitNotApplicable, Workload: p.ExitNotApplicable}}
 	if _, err := p.Encode("fact", base); err != nil {
 		t.Fatal(err)
 	}

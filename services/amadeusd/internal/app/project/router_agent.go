@@ -17,7 +17,6 @@ type RouterAgent struct {
 	ID     string                 `json:"id"`
 	Name   string                 `json:"name"`
 	Config *RouterExecutionConfig `json:"config,omitempty"`
-	nodeID string
 }
 
 type RouterExecutionConfig struct {
@@ -29,7 +28,7 @@ type RouterExecutionConfig struct {
 func routerAgent(ctx context.Context, q queryer, userID string) (RouterAgent, error) {
 	router := RouterAgent{ID: "router-" + userID, Name: routerAgentName}
 	var config []byte
-	err := q.QueryRowContext(ctx, "select node_id,body from router_agent where owner_id=?", userID).Scan(&router.nodeID, &config)
+	err := q.QueryRowContext(ctx, "select body from router_agent where owner_id=?", userID).Scan(&config)
 	if errors.Is(err, sql.ErrNoRows) {
 		return router, nil
 	}
@@ -54,7 +53,7 @@ func (s *Service) RequireRouterAgent(ctx context.Context) error {
 	return nil
 }
 
-func (s *Service) SetRouterAgent(ctx context.Context, config RouterExecutionConfig, nodeID string) (RouterAgent, error) {
+func (s *Service) SetRouterAgent(ctx context.Context, config RouterExecutionConfig) (RouterAgent, error) {
 	user, err := requestUser(ctx)
 	if err != nil {
 		return RouterAgent{}, err
@@ -78,17 +77,14 @@ func (s *Service) SetRouterAgent(ctx context.Context, config RouterExecutionConf
 		if err != nil {
 			return err
 		}
-		if err := requireOwnedNode(ctx, tx, user.ID, nodeID); err != nil {
-			return err
-		}
-		if router.nodeID == nodeID && router.Config != nil && router.Config.equal(config) {
+		if router.Config != nil && router.Config.equal(config) {
 			return nil
 		}
 		var busy bool
 		if err := tx.QueryRowContext(ctx, `select exists(select 1 from work
  join session on session.id=work.session_id join project on project.id=session.project_id
  where project.creator_id=? and (work.state in ('queued','dispatching','running','correcting','unknown','awaiting_post')
- or exists(select 1 from execution_run where execution_run.work_id=work.id and (node_held=1 or thread_held=1))))`, user.ID).Scan(&busy); err != nil {
+ or exists(select 1 from execution_run where execution_run.work_id=work.id and (capacity_held=1 or thread_held=1))))`, user.ID).Scan(&busy); err != nil {
 			return err
 		}
 		if busy {
@@ -97,11 +93,11 @@ func (s *Service) SetRouterAgent(ctx context.Context, config RouterExecutionConf
 		if _, err := tx.ExecContext(ctx, `delete from router_project_session where project_id in (select id from project where creator_id=?)`, user.ID); err != nil {
 			return err
 		}
-		if err := save(ctx, tx, `insert into router_agent(owner_id,node_id,body) values(?,?,?)
- on conflict(owner_id) do update set node_id=excluded.node_id,body=excluded.body`, config, user.ID, nodeID); err != nil {
+		if err := save(ctx, tx, `insert into router_agent(owner_id,body) values(?,?)
+ on conflict(owner_id) do update set body=excluded.body`, config, user.ID); err != nil {
 			return err
 		}
-		router.Config, router.nodeID = &config, nodeID
+		router.Config = &config
 		return nil
 	})
 	return router, err
@@ -125,7 +121,7 @@ func routerSession(ctx context.Context, tx *sql.Tx, projectID string, router Rou
 	if len(sessions) != 0 {
 		return sessions[0], nil
 	}
-	session := Session{ID: id("session"), ProjectID: projectID, RouterConfig: router.Config, NodeID: router.nodeID, CreatedAt: now()}
+	session := Session{ID: id("session"), ProjectID: projectID, RouterConfig: router.Config, CreatedAt: now()}
 	if err := save(ctx, tx, "insert into session(id,project_id,body) values(?,?,?)", session, session.ID, projectID); err != nil {
 		return Session{}, err
 	}

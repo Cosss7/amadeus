@@ -25,5 +25,5 @@ func UserMessage(err error) string {
 	if errors.As(err, &preparation) {
 		return preparation.Message
 	}
-	return "工作区准备失败，请检查仓库和执行节点后重试"
+	return "工作区准备失败，请检查仓库和本机执行环境后重试"
 }

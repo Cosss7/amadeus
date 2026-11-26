@@ -185,12 +185,10 @@ function queuedWorkLabels(detail: ThreadDetail | null) {
   }
   if (!queued.length) return labels;
 
-  const unreadyNodes = new Set(
-    detail.workspaces?.filter((workspace) => workspace.state !== 'ready').map((workspace) => workspace.nodeId),
-  );
+  const workspacePending = detail.workspace && detail.workspace.state !== 'ready';
   for (const work of queued) {
     let label = '等待处理';
-    if (!work.routerAgentId && work.nodeId && unreadyNodes.has(work.nodeId)) {
+    if (!work.routerAgentId && workspacePending) {
       label = '等待工作区准备';
     } else if (cleanupPending) {
       label = '等待工作区释放';
@@ -721,7 +719,7 @@ function ThreadPage({
     }
     await refresh();
   };
-  const workspaces = detail?.workspaces ?? [];
+  const workspace = detail?.workspace;
 
   return (
     <div className="thread-container">
@@ -784,14 +782,9 @@ function ThreadPage({
                       回答
                     </button>
                   )}
-                  {index === 0 &&
-                    workspaces.map((workspace) => (
-                      <WorkspaceFeedback
-                        key={workspace.nodeId}
-                        workspace={workspace}
-                        onRetry={routerAgent ? retryWorkspace : undefined}
-                      />
-                    ))}
+                  {index === 0 && workspace && (
+                    <WorkspaceFeedback workspace={workspace} onRetry={routerAgent ? retryWorkspace : undefined} />
+                  )}
                   {work && (
                     <WorkFeedback
                       work={work}

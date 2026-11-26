@@ -155,8 +155,8 @@ try {
     mention: { kind: 'thread_agent', id: invited.threadAgentId },
   });
   const thread = await waitForReply(resumed.work.id);
-  const [workspace] = thread.workspaces;
-  if (thread.workspaces.length !== 1 || !workspace.cwd) throw new Error('Expected one prepared workspace');
+  const { workspace } = thread;
+  if (!workspace?.cwd) throw new Error('Expected a prepared workspace');
   const database = new DatabaseSync(db, { readOnly: true });
   try {
     const runs = database

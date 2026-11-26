@@ -9,9 +9,9 @@ import (
 	p "github.com/Cosss7/amadeus/packages/protocol"
 )
 
-// AcceptPendingResult applies the result already held by Runtime and clears
+// AcceptPendingResult applies the result already held by the executor and clears
 // its pending entry in the publication transaction.
-func (s *Service) AcceptPendingResult(ctx context.Context, nodeID, messageID string, pending p.LocalResultReady) error {
+func (s *Service) AcceptPendingResult(ctx context.Context, messageID string, pending p.LocalResultReady) error {
 	return s.change(ctx, func(tx *sql.Tx) error {
 		var commandID string
 		var body []byte
@@ -32,7 +32,7 @@ func (s *Service) AcceptPendingResult(ctx context.Context, nodeID, messageID str
 		if commandID != pending.CommandID || record.Result == nil || record.Result.CommandID != commandID {
 			return problem("conflict", "待处理结果与执行账本不匹配")
 		}
-		if err := acceptExecutionFactTx(ctx, tx, nodeID, messageID, record.Result); err != nil {
+		if err := acceptExecutionFactTx(ctx, tx, messageID, record.Result); err != nil {
 			return err
 		}
 		_, err = tx.ExecContext(ctx, "delete from outbox where id=?", messageID)

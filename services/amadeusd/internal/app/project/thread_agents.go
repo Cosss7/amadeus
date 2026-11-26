@@ -74,7 +74,7 @@ func (m mentionBinding) threadAgentForWork(ctx context.Context, tx *sql.Tx, thre
 			break
 		}
 	}
-	session := Session{ID: id("session"), ThreadID: threadID, RegisteredAgentID: agent.ID, NodeID: agent.NodeID, CreatedAt: now()}
+	session := Session{ID: id("session"), ThreadID: threadID, RegisteredAgentID: agent.ID, CreatedAt: now()}
 	if err := save(ctx, tx, "insert into session(id,thread_id,registered_agent_id,body) values(?,?,?,?)", session, session.ID, threadID, agent.ID); err != nil {
 		return ThreadAgent{}, err
 	}

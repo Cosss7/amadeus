@@ -1,4 +1,4 @@
-package runtime
+package executor
 
 import (
 	"context"
@@ -11,14 +11,14 @@ import (
 	"github.com/Cosss7/amadeus/services/amadeusd/internal/engine"
 )
 
-func (r *Runtime) sessionNotCreatedLocked(rec record) bool {
+func (r *Executor) sessionNotCreatedLocked(rec record) bool {
 	if rec.Stage != "admitted" || rec.Started || rec.Handle != nil || rec.Receipt.Handle != nil || rec.Receipt.InstanceID != "" || rec.Receipt.Admission != p.Admitted || r.sessions[rec.Execution.SessionID] != nil {
 		return false
 	}
 	return rec.requestedFirstSession()
 }
 
-func (r *Runtime) cancelUnsubmittedLocked(rec *record, proof *p.StopEvidence) error {
+func (r *Executor) cancelUnsubmittedLocked(rec *record, proof *p.StopEvidence) error {
 	if rec.Result != nil {
 		return nil
 	}
@@ -41,10 +41,7 @@ func (r *Runtime) cancelUnsubmittedLocked(rec *record, proof *p.StopEvidence) er
 	r.notify()
 	return nil
 }
-func (r *Runtime) cancelCommand(command p.Cancel) error {
-	if command.Execution.NodeID != r.config.NodeID {
-		return fmt.Errorf("cancel targets another node")
-	}
+func (r *Executor) cancelCommand(command p.Cancel) error {
 	fingerprint, err := p.Encode("command", command)
 	if err != nil {
 		return err
@@ -119,7 +116,7 @@ func (r *Runtime) cancelCommand(command p.Cancel) error {
 
 // The cancellation receipt owns this proof independently of native event seq.
 // Save both records and the receipt before releasing capacity or the instance.
-func (r *Runtime) finishCancelLocked(command p.Cancel, target record, proof *p.StopEvidence) error {
+func (r *Executor) finishCancelLocked(command p.Cancel, target record, proof *p.StopEvidence) error {
 	cancellation, exists, err := r.journal.get(command.CommandID)
 	if err != nil {
 		return err
@@ -153,7 +150,7 @@ func (r *Runtime) finishCancelLocked(command p.Cancel, target record, proof *p.S
 	return nil
 }
 
-func (r *Runtime) performCancel(command p.Cancel) {
+func (r *Executor) performCancel(command p.Cancel) {
 	ctx, cancel := context.WithTimeout(r.ctx, 3*time.Second)
 	defer cancel()
 	ticker := time.NewTicker(20 * time.Millisecond)

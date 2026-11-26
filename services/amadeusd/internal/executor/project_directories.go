@@ -1,4 +1,4 @@
-package runtime
+package executor
 
 import (
 	"database/sql"
@@ -24,10 +24,7 @@ type projectDirectory struct {
 	git                  bool
 }
 
-func (r *Runtime) prepareProjectCommand(request p.PrepareProject) error {
-	if request.NodeID != r.config.NodeID {
-		return fmt.Errorf("project preparation targets another node")
-	}
+func (r *Executor) prepareProjectCommand(request p.PrepareProject) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.closed {
@@ -77,7 +74,7 @@ func (r *Runtime) prepareProjectCommand(request p.PrepareProject) error {
 	return nil
 }
 
-func (r *Runtime) runProjectCommand(command projectCommand) {
+func (r *Executor) runProjectCommand(command projectCommand) {
 	// Keep the binding check and the successful journal commit serialized.
 	r.projectPreparation.Lock()
 	defer r.projectPreparation.Unlock()
@@ -88,7 +85,7 @@ func (r *Runtime) runProjectCommand(command projectCommand) {
 	if r.ctx.Err() != nil {
 		return
 	}
-	result := p.ProjectPrepared{CommandID: command.Request.CommandID, NodeID: command.Request.NodeID, ProjectID: command.Request.ProjectID, State: "ready"}
+	result := p.ProjectPrepared{CommandID: command.Request.CommandID, ProjectID: command.Request.ProjectID, State: "ready"}
 	if err != nil {
 		result.State = "failed"
 		result.Failure = &p.Failure{Code: "project_directory_unavailable", Message: workspace.UserMessage(err)}
@@ -104,7 +101,7 @@ func (r *Runtime) runProjectCommand(command projectCommand) {
 	r.notify()
 }
 
-func (r *Runtime) prepareProjectDirectory(request p.PrepareProject, roots []string) (string, bool, error) {
+func (r *Executor) prepareProjectDirectory(request p.PrepareProject, roots []string) (string, bool, error) {
 	if err := r.ctx.Err(); err != nil {
 		return "", false, err
 	}
@@ -118,7 +115,7 @@ func (r *Runtime) prepareProjectDirectory(request p.PrepareProject, roots []stri
 	}
 	for _, binding := range bindings {
 		if binding.projectID != request.ProjectID && workspace.SameDirectory(directory, binding.directory) {
-			return "", false, &workspace.PreparationError{Message: "此目录已经绑定到节点上的另一个项目，请更换目录"}
+			return "", false, &workspace.PreparationError{Message: "此目录已经绑定到另一个项目，请更换目录"}
 		}
 	}
 	git, err := workspace.Git(r.config.GitBin).ProjectDirectory(r.ctx, directory)
@@ -139,29 +136,8 @@ func (j *journal) getProjectCommand(id string) (projectCommand, bool, error) {
 	return command, true, err
 }
 
-func (j *journal) projectCommands() ([]projectCommand, error) {
-	rows, err := j.db.Query("select body from project_directory_command")
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var commands []projectCommand
-	for rows.Next() {
-		var command projectCommand
-		var body []byte
-		if err := rows.Scan(&body); err != nil {
-			return nil, err
-		}
-		if err := json.Unmarshal(body, &command); err != nil {
-			return nil, err
-		}
-		commands = append(commands, command)
-	}
-	return commands, rows.Err()
-}
-
 func (j *journal) projectDirectories(projectID string) ([]projectDirectory, error) {
-	query := "select project_id, path, git from runtime_project_directory"
+	query := "select project_id, path, git from executor_project_directory"
 	var args []any
 	if projectID != "" {
 		query += " where project_id=?"
@@ -194,7 +170,7 @@ func (j *journal) boundProjectDirectory(projectID, directory string) (projectDir
 			return binding, nil
 		}
 	}
-	return projectDirectory{}, &workspace.PreparationError{Message: "项目工作目录尚未在此节点准备，请检查项目目录设置", Cause: fmt.Errorf("project is not locally authorized for this directory")}
+	return projectDirectory{}, &workspace.PreparationError{Message: "项目工作目录尚未准备，请检查项目目录设置", Cause: fmt.Errorf("project is not locally authorized for this directory")}
 }
 
 func (j *journal) putProjectCommand(command projectCommand) error {
@@ -227,7 +203,7 @@ on conflict(id) do update set body=excluded.body, completed=excluded.completed w
 		return err
 	}
 	if updated != 0 && command.Result != nil && command.Result.State == "ready" {
-		if _, err := tx.Exec(`insert into runtime_project_directory(path, project_id, git, default_directory, cloned_from) values(?,?,?,0,'')
+		if _, err := tx.Exec(`insert into executor_project_directory(path, project_id, git, default_directory, cloned_from) values(?,?,?,0,'')
 on conflict(path) do update set git=excluded.git where project_id=excluded.project_id`,
 			command.Result.Directory, command.Request.ProjectID, command.Result.Git); err != nil {
 			return err

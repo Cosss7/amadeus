@@ -24,7 +24,7 @@ func TestPostingCLIReturnsDecisionAndReadsBodyFromStdin(t *testing.T) {
 			if json.NewDecoder(r.Body).Decode(&input) != nil || input.ID != "same-operation" || input.Body != "line one\nline two" {
 				t.Error("CLI changed the operation or body", input)
 			}
-			result := p.AgentPostResult{RequestID: "request", CommandID: "command", Execution: p.Execution{ProjectID: "p", RunID: "r", AgentID: "a", NodeID: "n", SessionID: "s", ActivityID: "t"}, InstanceID: "i", PostID: "post"}
+			result := p.AgentPostResult{RequestID: "request", CommandID: "command", Execution: p.Execution{ProjectID: "p", RunID: "r", AgentID: "a", SessionID: "s", ActivityID: "t"}, InstanceID: "i", PostID: "post"}
 			if rejected {
 				result.PostID = ""
 				result.Failure = &p.Failure{Code: "invalid_argument", Message: "unknown mention"}

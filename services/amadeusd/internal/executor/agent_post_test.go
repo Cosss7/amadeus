@@ -1,4 +1,4 @@
-package runtime
+package executor
 
 import (
 	"bytes"
@@ -29,9 +29,9 @@ func toolCall(ctx context.Context, file, id, body string) toolReply {
 	return toolReply{code, result, output.String()}
 }
 
-func postingRuntime(t *testing.T, config runtimeFixtureConfig) (*runtimeFixture, p.Dispatch, string) {
+func postingRuntime(t *testing.T, config executorFixtureConfig) (*executorFixture, p.Dispatch, string) {
 	t.Helper()
-	r := testRuntime(t, config)
+	r := testExecutor(t, config)
 	d := testDispatch(config)
 	d.Config.Model = "test/wait"
 	if err := r.Handle(context.Background(), &d); err != nil {
@@ -49,7 +49,7 @@ func postingRuntime(t *testing.T, config runtimeFixtureConfig) (*runtimeFixture,
 	return nil, p.Dispatch{}, ""
 }
 
-func waitPostOperation(t *testing.T, r *runtimeFixture) postOperation {
+func waitPostOperation(t *testing.T, r *executorFixture) postOperation {
 	t.Helper()
 	deadline := time.Now().Add(3 * time.Second)
 	for {
@@ -68,7 +68,7 @@ func waitPostOperation(t *testing.T, r *runtimeFixture) postOperation {
 	}
 }
 
-func assertPostPending(t *testing.T, r *runtimeFixture, requestID string, want bool) {
+func assertPostPending(t *testing.T, r *executorFixture, requestID string, want bool) {
 	t.Helper()
 	frames, err := r.journal.pending()
 	if err != nil {
@@ -194,10 +194,10 @@ func TestPostRequestSurvivesNodeRestartWithoutReopeningScope(t *testing.T) {
 	if err := r.Close(); err != nil {
 		t.Fatal(err)
 	}
-	restarted := testRuntime(t, config)
+	restarted := testExecutor(t, config)
 	defer restarted.Close()
 	if len(restarted.postGateway.scopes) != 0 {
-		t.Fatal("node restart recreated a posting scope")
+		t.Fatal("executor restart recreated a posting scope")
 	}
 	assertPostPending(t, restarted, operation.Request.RequestID, true)
 	decision := postDecision(operation.Request)
@@ -295,7 +295,7 @@ func TestUnrefreshableNonresumableCacheIsPreservedWhenNewToolIdentityCannotBeIns
 	if err := registry.Register(driver); err != nil {
 		t.Fatal(err)
 	}
-	r, err := newRuntimeFixture(config, registry, []p.EngineRegistration{{ID: "fake", Available: true, Capabilities: driver.Definition().Capabilities}})
+	r, err := newExecutorFixture(config, registry, []p.EngineRegistration{{ID: "fake", Available: true, Capabilities: driver.Definition().Capabilities}})
 	if err != nil {
 		t.Fatal(err)
 	}

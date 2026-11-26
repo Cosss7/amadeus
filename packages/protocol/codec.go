@@ -13,7 +13,6 @@ type Message interface {
 	Validate() error
 }
 
-func (Register) messageType() string       { return "register" }
 func (Dispatch) messageType() string       { return "dispatch" }
 func (Cancel) messageType() string         { return "cancel" }
 func (Receipt) messageType() string        { return "receipt" }
@@ -91,8 +90,6 @@ func Decode(data []byte) (Frame, error) {
 		message = &AgentPostResult{}
 	case "workspace.prepared":
 		message = &WorkspacePrepared{}
-	case "register":
-		message = &Register{}
 	case "dispatch":
 		message = &Dispatch{}
 	case "cancel":

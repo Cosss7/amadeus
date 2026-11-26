@@ -17,7 +17,7 @@ func activePost(run Run, requestID, body string) p.AgentPostRequest {
 
 func receivePost(t *testing.T, s *projectFixture, messageID string, request p.AgentPostRequest) p.AgentPostResult {
 	t.Helper()
-	result, err := s.AcceptPostRequest(testUserContext(), "node", messageID, request)
+	result, err := s.AcceptPostRequest(testUserContext(), messageID, request)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -51,10 +51,10 @@ func TestActivePostsKeepOriginalWorkAndPublishEachOperationOnce(t *testing.T) {
 	if first.PostID == "" || first.PostID == second.PostID || len(thread.Posts) != 3 || len(thread.ThreadAgents) != 3 || thread.Posts[1].Author.ID != run.Dispatch.Execution.AgentID || thread.Posts[2].Author.Name != detail.ThreadAgents[0].Name {
 		t.Fatal(first, second, thread)
 	}
-	if thread.Posts[0].Work.State != "running" || thread.Posts[1].Work.State != "queued" || thread.Posts[1].Work.Sequence != 2 || thread.Posts[2].Work.Sequence != 3 || !loaded.NodeHeld || !loaded.ThreadHeld || loaded.Result != nil || before.LastPostSequence != after.LastPostSequence {
+	if thread.Posts[0].Work.State != "running" || thread.Posts[1].Work.State != "queued" || thread.Posts[1].Work.Sequence != 2 || thread.Posts[2].Work.Sequence != 3 || !loaded.CapacityHeld || !loaded.ThreadHeld || loaded.Result != nil || before.LastPostSequence != after.LastPostSequence {
 		t.Fatal("active publication changed original execution", loaded, thread, before, after)
 	}
-	if next, err := s.ClaimNextRun(ctx, registration); err != nil || next != nil {
+	if next, err := s.ClaimNextRun(ctx, registration.MaxConcurrent, registration.Engines); err != nil || next != nil {
 		t.Fatal("published progress released the Thread", next, err)
 	}
 }
@@ -74,7 +74,7 @@ func TestActivePostRejectionIsDurableAndDoesNotCreateCorrectionWork(t *testing.T
 			t.Fatal(first, duplicate)
 		}
 		request.Body = "已修正"
-		if _, err := s.AcceptPostRequest(ctx, "node", "changed-"+request.RequestID, request); err == nil {
+		if _, err := s.AcceptPostRequest(ctx, "changed-"+request.RequestID, request); err == nil {
 			t.Fatal("reused rejected operation identity with new content")
 		}
 	}
@@ -122,7 +122,7 @@ func TestActivePostProvesSessionMayExistWithoutAcceptingBackground(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if next, err := s.ClaimNextRun(ctx, registration); err != nil || next != nil {
+	if next, err := s.ClaimNextRun(ctx, registration.MaxConcurrent, registration.Engines); err != nil || next != nil {
 		t.Fatal("old name created a replacement native session", next, err)
 	}
 	thread, _ := s.Thread(ctx, detail.Thread.ID)
@@ -146,7 +146,7 @@ func TestActivePostDatabaseFailureRollsBackPublicationAndDecision(t *testing.T) 
 				t.Fatal(err)
 			}
 			request := activePost(run, "operation", body)
-			if result, err := s.AcceptPostRequest(ctx, "node", "post-frame", request); err == nil || result.PostID != "" || result.Failure != nil {
+			if result, err := s.AcceptPostRequest(ctx, "post-frame", request); err == nil || result.PostID != "" || result.Failure != nil {
 				t.Fatal("failed transaction returned a decision", result, err)
 			}
 			thread, _ := s.Thread(ctx, detail.Thread.ID)
@@ -216,7 +216,7 @@ func TestActivePostRejectsChangedIdentityAndSharedFrame(t *testing.T) {
 	detail := executionThread(t, s, project, "first")
 	run := claim(t, s, registration)
 	request := activePost(run, "original", "正文")
-	if _, err := s.AcceptPostRequest(ctx, "node", "unsent", request); err == nil {
+	if _, err := s.AcceptPostRequest(ctx, "unsent", request); err == nil {
 		t.Fatal("unsent Run published")
 	}
 	sent(t, s, run)
@@ -231,18 +231,20 @@ func TestActivePostRejectsChangedIdentityAndSharedFrame(t *testing.T) {
 	} {
 		changed := request
 		change(&changed)
-		if _, err := s.AcceptPostRequest(ctx, "node", "changed", changed); err == nil {
+		if _, err := s.AcceptPostRequest(ctx, "changed", changed); err == nil {
 			t.Fatal("changed operation identity accepted", changed)
 		}
 	}
-	if _, err := s.AcceptPostRequest(ctx, "another-node", "wrong-node", request); err == nil {
-		t.Fatal("foreign authenticated node published")
+	wrongDispatch := request
+	wrongDispatch.CommandID = "other-command"
+	if _, err := s.AcceptPostRequest(ctx, "wrong-dispatch", wrongDispatch); err == nil {
+		t.Fatal("a request with a different dispatch published")
 	}
-	if err := s.AcceptExecutionFact(ctx, "node", "post-frame", event(run, 1, p.ActivityStarted)); err == nil {
+	if err := s.AcceptExecutionFact(ctx, "post-frame", event(run, 1, p.ActivityStarted)); err == nil {
 		t.Fatal("same frame used for another execution fact")
 	}
 	request.RequestID = "new"
-	if _, err := s.AcceptPostRequest(ctx, "node", "post-frame", request); err == nil {
+	if _, err := s.AcceptPostRequest(ctx, "post-frame", request); err == nil {
 		t.Fatal("same frame used for another post operation")
 	}
 	thread, _ := s.Thread(ctx, detail.Thread.ID)

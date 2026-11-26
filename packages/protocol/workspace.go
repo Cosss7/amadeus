@@ -4,18 +4,16 @@ import "fmt"
 
 type PrepareProject struct {
 	CommandID string `json:"commandId"`
-	NodeID    string `json:"nodeId"`
 	ProjectID string `json:"projectId"`
 	Directory string `json:"directory"`
 }
 
 func (m PrepareProject) Validate() error {
-	return required("commandId", m.CommandID, "nodeId", m.NodeID, "projectId", m.ProjectID, "directory", m.Directory)
+	return required("commandId", m.CommandID, "projectId", m.ProjectID, "directory", m.Directory)
 }
 
 type ProjectPrepared struct {
 	CommandID string   `json:"commandId"`
-	NodeID    string   `json:"nodeId"`
 	ProjectID string   `json:"projectId"`
 	State     string   `json:"state"`
 	Directory string   `json:"directory,omitempty"`
@@ -24,7 +22,7 @@ type ProjectPrepared struct {
 }
 
 func (m ProjectPrepared) Validate() error {
-	if err := required("commandId", m.CommandID, "nodeId", m.NodeID, "projectId", m.ProjectID); err != nil {
+	if err := required("commandId", m.CommandID, "projectId", m.ProjectID); err != nil {
 		return err
 	}
 	switch m.State {
@@ -45,7 +43,6 @@ func (m ProjectPrepared) Validate() error {
 
 type PrepareWorkspace struct {
 	CommandID   string `json:"commandId"`
-	NodeID      string `json:"nodeId"`
 	ProjectID   string `json:"projectId"`
 	WorkspaceID string `json:"workspaceId"`
 	ThreadID    string `json:"threadId"`
@@ -53,12 +50,11 @@ type PrepareWorkspace struct {
 }
 
 func (m PrepareWorkspace) Validate() error {
-	return required("commandId", m.CommandID, "nodeId", m.NodeID, "projectId", m.ProjectID, "workspaceId", m.WorkspaceID, "threadId", m.ThreadID, "repository", m.Repository)
+	return required("commandId", m.CommandID, "projectId", m.ProjectID, "workspaceId", m.WorkspaceID, "threadId", m.ThreadID, "repository", m.Repository)
 }
 
 type WorkspacePrepared struct {
 	CommandID    string   `json:"commandId"`
-	NodeID       string   `json:"nodeId"`
 	ProjectID    string   `json:"projectId"`
 	WorkspaceID  string   `json:"workspaceId"`
 	Repository   string   `json:"repository"`
@@ -70,7 +66,7 @@ type WorkspacePrepared struct {
 }
 
 func (m WorkspacePrepared) Validate() error {
-	if err := required("commandId", m.CommandID, "nodeId", m.NodeID, "projectId", m.ProjectID, "workspaceId", m.WorkspaceID, "repository", m.Repository); err != nil {
+	if err := required("commandId", m.CommandID, "projectId", m.ProjectID, "workspaceId", m.WorkspaceID, "repository", m.Repository); err != nil {
 		return err
 	}
 	switch m.State {

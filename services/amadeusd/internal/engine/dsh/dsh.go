@@ -634,7 +634,7 @@ func (s *Session) watch() {
 	}
 	if proof.ConfirmsStop() {
 		// The workload is already gone. Close the transport and release the
-		// process scope before Runtime drops its reference to this instance.
+		// process scope before the executor drops its reference to this instance.
 		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 		s.scope.Stop(ctx)
 		cancel()

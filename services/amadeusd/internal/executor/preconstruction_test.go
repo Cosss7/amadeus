@@ -1,4 +1,4 @@
-package runtime
+package executor
 
 import (
 	"context"
@@ -64,13 +64,13 @@ func (d *preconstructionDriver) Create(ctx context.Context, options engine.OpenO
 	return nil, engine.FailedOpen(errors.Join(errors.New("factory failed after native creation"), closeErr), session.Info(), proof)
 }
 
-func preconstructionRuntime(t *testing.T, config runtimeFixtureConfig, driver *preconstructionDriver) *runtimeFixture {
+func preconstructionRuntime(t *testing.T, config executorFixtureConfig, driver *preconstructionDriver) *executorFixture {
 	t.Helper()
 	registry := &engine.Registry{}
 	if err := registry.Register(driver); err != nil {
 		t.Fatal(err)
 	}
-	r, err := newRuntimeFixture(config, registry, []p.EngineRegistration{{ID: "fake", Available: true, Capabilities: driver.Definition().Capabilities}})
+	r, err := newExecutorFixture(config, registry, []p.EngineRegistration{{ID: "fake", Available: true, Capabilities: driver.Definition().Capabilities}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -83,7 +83,7 @@ func nextPreconstructionDispatch(original p.Dispatch, commandID string) p.Dispat
 	return next
 }
 
-func requirePreconstructionRefusal(t *testing.T, r *runtimeFixture, commandID, code string) record {
+func requirePreconstructionRefusal(t *testing.T, r *executorFixture, commandID, code string) record {
 	t.Helper()
 	rec := waitCommand(t, r, commandID, func(rec record) bool { return rec.Receipt.Admission == p.Rejected || rec.Started })
 	if rec.Receipt.Admission != p.Rejected || rec.Receipt.Failure == nil || rec.Receipt.Failure.Code != code || rec.Started || rec.Handle != nil || rec.Receipt.Handle != nil || rec.Receipt.InstanceID != "" || rec.Result != nil || rec.ObservedResult != nil {
@@ -92,7 +92,7 @@ func requirePreconstructionRefusal(t *testing.T, r *runtimeFixture, commandID, c
 	return rec
 }
 
-func requireFirstNativeStart(t *testing.T, r *runtimeFixture, driver *preconstructionDriver, dispatch p.Dispatch, wantFactories int32) record {
+func requireFirstNativeStart(t *testing.T, r *executorFixture, driver *preconstructionDriver, dispatch p.Dispatch, wantFactories int32) record {
 	t.Helper()
 	if err := r.Handle(context.Background(), &dispatch); err != nil {
 		t.Fatal(err)
@@ -107,7 +107,7 @@ func requireFirstNativeStart(t *testing.T, r *runtimeFixture, driver *preconstru
 	return rec
 }
 
-func failPreconstructionToolEnvironment(r *runtimeFixture) func() {
+func failPreconstructionToolEnvironment(r *executorFixture) func() {
 	r.mu.Lock()
 	originalDirectory := r.postGateway.directory
 	r.postGateway.directory = filepath.Join(originalDirectory, "missing-scope-directory")
@@ -179,7 +179,7 @@ func TestPreconstructionShutdownRefusalSurvivesRestartWithoutInventingHistory(t 
 	if err := r.Handle(context.Background(), &original); err != nil {
 		t.Fatal(err)
 	}
-	requirePreconstructionRefusal(t, r, original.CommandID, "node_shutdown")
+	requirePreconstructionRefusal(t, r, original.CommandID, "executor_shutdown")
 	if driver.creates.Load() != 0 {
 		t.Fatal("shutdown refusal called the factory", driver.creates.Load())
 	}

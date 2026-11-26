@@ -1,4 +1,4 @@
-package runtime
+package executor
 
 import (
 	"context"
@@ -18,7 +18,7 @@ func TestAuthorizationUpdatesRejectInvalidPoliciesAndApplyNarrowingImmediately(t
 	if err := os.Mkdir(inner, 0700); err != nil {
 		t.Fatal(err)
 	}
-	r := testRuntime(t, config)
+	r := testExecutor(t, config)
 	t.Cleanup(func() { r.Close() })
 	if err := bindFixtureProject(r, "retained", inner); err != nil {
 		t.Fatal(err)
@@ -26,7 +26,7 @@ func TestAuthorizationUpdatesRejectInvalidPoliciesAndApplyNarrowingImmediately(t
 	allowed := func(projectID, repository string) bool {
 		r.mu.Lock()
 		defer r.mu.Unlock()
-		return r.allowRepository(config.NodeID, projectID, repository) == nil
+		return r.allowRepository(projectID, repository) == nil
 	}
 	if !allowed("project", outer) || !allowed("retained", inner) {
 		t.Fatal("initial policy does not allow both repositories")
@@ -45,35 +45,9 @@ func TestAuthorizationUpdatesRejectInvalidPoliciesAndApplyNarrowingImmediately(t
 	}
 }
 
-func TestLocalAuthorizationUpdatesDoNotRefreshNodeRegistration(t *testing.T) {
-	config := testConfig(t)
-	r := testRuntime(t, config)
-	defer r.Close()
-	initial, err := p.Encode("registration", r.registration)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var wire struct {
-		Payload map[string]json.RawMessage `json:"payload"`
-	}
-	if err := json.Unmarshal(initial, &wire); err != nil {
-		t.Fatal(err)
-	}
-	if wire.Payload["projects"] != nil {
-		t.Fatal("registration transmitted project directories", string(initial))
-	}
-	if err := r.UpdateAuthorization(config.Roots); err != nil {
-		t.Fatal(err)
-	}
-	updated, err := p.Encode("registration", r.registration)
-	if err != nil || string(initial) != string(updated) {
-		t.Fatal("local authorization update changed registration", string(updated), err)
-	}
-}
-
 func TestJournalOwnershipAndAuthorizationReloadDoNotRestartWork(t *testing.T) {
 	config := testConfig(t)
-	r := testRuntime(t, config)
+	r := testExecutor(t, config)
 	if duplicate, err := localdb.Open(config.databasePath, InitSchema); err == nil {
 		duplicate.Close()
 		t.Fatal("two daemons own the same ledger")

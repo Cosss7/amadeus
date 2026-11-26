@@ -68,7 +68,7 @@ test('Christina 从不同 Thread 接续同项目会话，只接收触发帖并�
         return current.state === 'completed' ? detail : undefined;
       }, `Router reply to ${thread.id}`);
       assert.deepEqual(finished.threadAgents, []);
-      assert.deepEqual(finished.workspaces, []);
+      assert.equal(finished.workspace, undefined);
       assert.equal(finished.posts.at(-1)?.author.id, routerAgent.id);
       assert.equal(finished.posts.at(-1)?.author.name, routerAgent.name);
 

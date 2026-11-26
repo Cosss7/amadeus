@@ -1,4 +1,4 @@
-package runtime
+package executor
 
 import (
 	"context"
@@ -27,7 +27,7 @@ func TestDshLaunchFailureRejectsWithoutHoldingCapacity(t *testing.T) {
 	if err := registry.Register(driver); err != nil {
 		t.Fatal(err)
 	}
-	r, err := newRuntimeFixture(config, registry, []p.EngineRegistration{{ID: "dsh", Available: probe.Available, Capabilities: probe.Capabilities}})
+	r, err := newExecutorFixture(config, registry, []p.EngineRegistration{{ID: "dsh", Available: probe.Available, Capabilities: probe.Capabilities}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -69,7 +69,7 @@ func TestDshLaunchFailureRejectsWithoutHoldingCapacity(t *testing.T) {
 	if err := r.Close(); err != nil {
 		t.Fatal(err)
 	}
-	recovered, err := newRuntimeFixture(config, registry, []p.EngineRegistration{{ID: "dsh", Available: probe.Available, Capabilities: probe.Capabilities}})
+	recovered, err := newExecutorFixture(config, registry, []p.EngineRegistration{{ID: "dsh", Available: probe.Available, Capabilities: probe.Capabilities}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -78,6 +78,6 @@ func TestDshLaunchFailureRejectsWithoutHoldingCapacity(t *testing.T) {
 	_, retained := recovered.active[d.CommandID]
 	recovered.mu.Unlock()
 	if retained {
-		t.Fatal("known launch failure remained held after node restart")
+		t.Fatal("known launch failure remained held after executor restart")
 	}
 }

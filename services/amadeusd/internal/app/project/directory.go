@@ -34,7 +34,7 @@ type Directory struct {
 	Router   RouterAgent
 }
 
-func (s *Service) Directory(ctx context.Context, nodeID string) (Directory, error) {
+func (s *Service) Directory(ctx context.Context) (Directory, error) {
 	user, err := requestUser(ctx)
 	if err != nil {
 		return Directory{}, err
@@ -44,7 +44,7 @@ func (s *Service) Directory(ctx context.Context, nodeID string) (Directory, erro
 		return Directory{}, err
 	}
 	defer tx.Rollback()
-	projects, err := projectsWithDirectory(ctx, tx, user.ID, nodeID)
+	projects, err := projectsWithDirectory(ctx, tx, user.ID)
 	if err != nil {
 		return Directory{}, err
 	}
@@ -59,12 +59,12 @@ func (s *Service) Directory(ctx context.Context, nodeID string) (Directory, erro
 	return Directory{Projects: projects, Agents: agents, Router: router}, tx.Commit()
 }
 
-func projectsWithDirectory(ctx context.Context, q queryer, userID, nodeID string) ([]ProjectWithDirectory, error) {
+func projectsWithDirectory(ctx context.Context, q queryer, userID string) ([]ProjectWithDirectory, error) {
 	rows, err := q.QueryContext(ctx, `
 select project.body, attempt.body from project
-left join project_directory location on location.project_id=project.id and location.node_id=?
+left join project_directory location on location.project_id=project.id
 left join project_directory_attempt attempt on attempt.command_id=location.command_id
-where project.creator_id=? order by project.rowid`, nodeID, userID)
+where project.creator_id=? order by project.rowid`, userID)
 	if err != nil {
 		return nil, err
 	}

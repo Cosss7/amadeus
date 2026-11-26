@@ -14,7 +14,7 @@ func setCanStop(ctx context.Context, q queryer, work *Work) error {
 		return nil
 	}
 	var held int
-	if err := q.QueryRowContext(ctx, "select count(*) from execution_run where work_id=? and (node_held=1 or thread_held=1)", work.ID).Scan(&held); err != nil {
+	if err := q.QueryRowContext(ctx, "select count(*) from execution_run where work_id=? and (capacity_held=1 or thread_held=1)", work.ID).Scan(&held); err != nil {
 		return err
 	}
 	work.CanStop = held != 0
@@ -30,8 +30,8 @@ func saveWorkStop(ctx context.Context, tx *sql.Tx, stop WorkStop) error {
 	return err
 }
 
-func (s *Service) PendingStops(ctx context.Context, nodeID string) ([]WorkStop, error) {
-	return many[WorkStop](ctx, s.db, "select body from work_stop where node_id=? and state<>'confirmed' order by rowid", nodeID)
+func (s *Service) PendingStops(ctx context.Context) ([]WorkStop, error) {
+	return many[WorkStop](ctx, s.db, "select body from work_stop where state<>'confirmed' order by rowid")
 }
 
 func (s *Service) MarkStopDispatched(ctx context.Context, stopID string) (bool, error) {
@@ -90,7 +90,7 @@ func requestWorkStop(ctx context.Context, tx *sql.Tx, work *Work, reason string)
 	if err != nil {
 		return false, err
 	}
-	if len(runs) == 0 || !runs[0].NodeHeld && !runs[0].ThreadHeld {
+	if len(runs) == 0 || !runs[0].CapacityHeld && !runs[0].ThreadHeld {
 		return false, nil
 	}
 	run := runs[0]
@@ -101,9 +101,9 @@ func requestWorkStop(ctx context.Context, tx *sql.Tx, work *Work, reason string)
 	}
 	work.StopID, work.PendingFeedbackFor = stop.ID, ""
 	if !run.Sent {
-		run.NodeHeld = false
+		run.CapacityHeld = false
 	}
-	if err := save(ctx, tx, "insert into work_stop(id,work_id,run_id,node_id,state,body) values(?,?,?,?,?,?)", stop, stop.ID, work.ID, run.ID, run.Dispatch.Execution.NodeID, stop.State); err != nil {
+	if err := save(ctx, tx, "insert into work_stop(id,work_id,run_id,state,body) values(?,?,?,?,?)", stop, stop.ID, work.ID, run.ID, stop.State); err != nil {
 		return false, err
 	}
 	if err := projectStoppedWork(ctx, tx, &run, work); err != nil {
@@ -114,7 +114,7 @@ func requestWorkStop(ctx context.Context, tx *sql.Tx, work *Work, reason string)
 }
 
 // A stop request does not settle the activity. Only persisted release evidence
-// (or an unsent reservation) can release the shared workspace and node capacity.
+// (or an unsent reservation) can release the shared workspace and execution capacity.
 func projectStoppedWork(ctx context.Context, tx *sql.Tx, run *Run, work *Work) error {
 	if work.StopID == "" {
 		return nil
@@ -128,9 +128,9 @@ func projectStoppedWork(ctx context.Context, tx *sql.Tx, run *Run, work *Work) e
 	}
 	work.PendingFeedbackFor = ""
 	if run.cleanupConfirmsRelease() {
-		run.NodeHeld = false
+		run.CapacityHeld = false
 	}
-	if run.NodeHeld {
+	if run.CapacityHeld {
 		run.State, work.State = "stopping", "stopping"
 		return nil
 	}
@@ -147,8 +147,8 @@ func projectStoppedWork(ctx context.Context, tx *sql.Tx, run *Run, work *Work) e
 	return saveWorkStop(ctx, tx, stop)
 }
 
-func acceptStopReceiptTx(ctx context.Context, tx *sql.Tx, nodeID, messageID, key string, encoded []byte, stop WorkStop, receipt *p.Receipt) error {
-	if !stop.Sent || stop.Request.Execution != receipt.Execution || receipt.Execution.NodeID != nodeID {
+func acceptStopReceiptTx(ctx context.Context, tx *sql.Tx, messageID, key string, encoded []byte, stop WorkStop, receipt *p.Receipt) error {
+	if !stop.Sent || stop.Request.Execution != receipt.Execution {
 		return problem("conflict", "停止回执与原停止命令不匹配")
 	}
 	run, err := one[Run](ctx, tx, "select body from execution_run where id=?", stop.RunID)
@@ -161,7 +161,7 @@ func acceptStopReceiptTx(ctx context.Context, tx *sql.Tx, nodeID, messageID, key
 	if receipt.InstanceID != "" && stop.Receipt != nil && stop.Receipt.InstanceID != "" && stop.Receipt.InstanceID != receipt.InstanceID {
 		return problem("conflict", "停止命令的目标实例已改变")
 	}
-	seen, err := storeFact(ctx, tx, nodeID, messageID, key, encoded)
+	seen, err := storeFact(ctx, tx, messageID, key, encoded)
 	if err != nil || seen {
 		return err
 	}

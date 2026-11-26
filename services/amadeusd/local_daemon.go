@@ -18,16 +18,16 @@ import (
 	"github.com/Cosss7/amadeus/services/amadeusd/internal/engine"
 	"github.com/Cosss7/amadeus/services/amadeusd/internal/engine/dsh"
 	"github.com/Cosss7/amadeus/services/amadeusd/internal/engine/fake"
+	"github.com/Cosss7/amadeus/services/amadeusd/internal/executor"
 	"github.com/Cosss7/amadeus/services/amadeusd/internal/localdb"
 	"github.com/Cosss7/amadeus/services/amadeusd/internal/process"
-	"github.com/Cosss7/amadeus/services/amadeusd/internal/runtime"
 )
 
 //go:embed web
 var webFS embed.FS
 
 func runLocal(ctx context.Context, config startup.Config, control <-chan error, roots <-chan []string) (result error) {
-	database, err := localdb.Open(config.Database, project.InitSchema, runtime.InitSchema)
+	database, err := localdb.Open(config.Database, project.InitSchema, executor.InitSchema)
 	if err != nil {
 		return fmt.Errorf("open Amadeus local database: %w", err)
 	}
@@ -49,15 +49,14 @@ func runLocal(ctx context.Context, config startup.Config, control <-chan error, 
 		return err
 	}
 	defer listener.Close()
-	node, err := runtime.NewWithDatabase(runtime.Config{
-		NodeID: app.LocalNodeID, Name: "本机",
+	execution, err := executor.NewWithDatabase(executor.Config{
 		MaxConcurrent: config.Execution.MaxConcurrent, GitBin: config.Execution.GitBin, Roots: config.Execution.Roots,
 	}, registry, engines, database.DB)
 	if err != nil {
 		return err
 	}
-	defer func() { result = errors.Join(result, node.Close()) }()
-	node.SetThreadToolHandler(api.HandleThreadTool)
+	defer func() { result = errors.Join(result, execution.Close()) }()
+	execution.SetThreadToolHandler(api.HandleThreadTool)
 
 	linkCtx, cancelLink := context.WithCancel(context.Background())
 	defer cancelLink()
@@ -66,8 +65,10 @@ func runLocal(ctx context.Context, config startup.Config, control <-chan error, 
 	left, right := p.NewLocalLink()
 	defer left.Close()
 	linkDone := make(chan error, 2)
-	go func() { linkDone <- api.RunLocal(linkCtx, dispatchCtx, app.LocalNodeID, left, node.ObserveRuns) }()
-	go func() { linkDone <- node.RunLocal(linkCtx, right) }()
+	go func() {
+		linkDone <- api.RunExecution(linkCtx, dispatchCtx, left, execution.ObserveRuns, config.Execution.MaxConcurrent, engines)
+	}()
+	go func() { linkDone <- execution.Serve(linkCtx, right) }()
 	server := &http.Server{Handler: api.Handler(static), ReadHeaderTimeout: 5 * time.Second}
 	serverDone := make(chan error, 1)
 	go func() { serverDone <- server.Serve(listener) }()
@@ -91,7 +92,7 @@ func runLocal(ctx context.Context, config startup.Config, control <-chan error, 
 				roots = nil
 				continue
 			}
-			if err := node.UpdateAuthorization(allowed); err != nil {
+			if err := execution.UpdateAuthorization(allowed); err != nil {
 				log.Printf("Update local authorization: %v", err)
 			}
 		}
@@ -106,10 +107,10 @@ func runLocal(ctx context.Context, config startup.Config, control <-chan error, 
 		}
 		cancel()
 		// Close reports the quiesce error after the link has finished flushing.
-		_ = node.Quiesce()
+		_ = execution.Quiesce()
 		if exited == 0 {
 			flushCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-			if err := node.Flush(flushCtx); err != nil {
+			if err := execution.Flush(flushCtx); err != nil {
 				log.Printf("Pending execution facts retained for restart: %v", err)
 			}
 			cancel()

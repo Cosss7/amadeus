@@ -16,11 +16,11 @@ func TestExecutionConnectionPublishesOnceAndAdvancesFIFOAfterStop(t *testing.T) 
 	store, user := api.projects, api.local
 	ctx, cancel := context.WithTimeout(project.WithUser(context.Background(), user), 8*time.Second)
 	defer cancel()
-	configuration, err := store.CreateAgent(ctx, project.AgentInput{Name: "helper", EngineID: "fake", Model: "test/slow", NodeID: LocalNodeID})
+	configuration, err := store.CreateAgent(ctx, project.AgentInput{Name: "helper", EngineID: "fake", Model: "test/slow"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	configuredProject, err := store.CreateProject(ctx, project.ProjectInput{Name: "A", NodeID: LocalNodeID, Path: "/repo"})
+	configuredProject, err := store.CreateProject(ctx, project.ProjectInput{Name: "A", Path: "/repo"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -37,10 +37,10 @@ func TestExecutionConnectionPublishesOnceAndAdvancesFIFOAfterStop(t *testing.T) 
 	if _, err := store.CreatePost(ctx, thread.Thread.ID, project.CreatePostInput{ClientID: "background", Body: "排队期间补充背景"}); err != nil {
 		t.Fatal(err)
 	}
-	registration := p.Register{NodeID: LocalNodeID, Name: "Local", Version: "test", MaxConcurrent: 1, Engines: []p.EngineRegistration{{ID: "fake", Available: true, Capabilities: p.Capabilities{Resume: true, Interrupt: p.InterruptTurn}}}}
-	wire := connectExecution(t, ctx, api, db, registration)
+	engines := []p.EngineRegistration{{ID: "fake", Available: true, Capabilities: p.Capabilities{Resume: true, Interrupt: p.InterruptTurn}}}
+	wire := connectExecution(t, ctx, api, db, 1, engines)
 	dispatch := wire.readNewWorkerDispatch(store)
-	if dispatch.Execution.AgentID != thread.ThreadAgents[0].ID || dispatch.Execution.SessionID != thread.ThreadAgents[0].SessionID || dispatch.Config.Model != configuration.Model || dispatch.Workspace == nil || dispatch.Workspace.ID != thread.Workspaces[0].ID || strings.Contains(dispatch.Input, "排队期间补充背景") {
+	if dispatch.Execution.AgentID != thread.ThreadAgents[0].ID || dispatch.Execution.SessionID != thread.ThreadAgents[0].SessionID || dispatch.Config.Model != configuration.Model || dispatch.Workspace == nil || dispatch.Workspace.ID != thread.Workspace.ID || strings.Contains(dispatch.Input, "排队期间补充背景") {
 		t.Fatal("incorrect dispatch", dispatch)
 	}
 	if _, err := store.CreatePost(ctx, thread.Thread.ID, project.CreatePostInput{ClientID: "next", Body: "第二项", Mention: threadAgentTarget(thread.ThreadAgents[0].ID)}); err != nil {
@@ -49,7 +49,7 @@ func TestExecutionConnectionPublishesOnceAndAdvancesFIFOAfterStop(t *testing.T) 
 	result := p.Result{Execution: dispatch.Execution, CommandID: dispatch.CommandID, InstanceID: "instance", Seq: 3, OccurredAt: time.Now().UTC(), State: p.Completed, Output: "分析结果", Handle: &p.SessionHandle{EngineID: "fake", SessionID: dispatch.Execution.SessionID, NativeID: "native"}}
 	wire.publishResult("result", result)
 	saved, err := store.Run(ctx, dispatch.Execution.RunID)
-	if err != nil || saved.Result == nil || saved.State != "awaiting_post" || !saved.ThreadHeld || !saved.NodeHeld {
+	if err != nil || saved.Result == nil || saved.State != "awaiting_post" || !saved.ThreadHeld || !saved.CapacityHeld {
 		t.Fatal(saved, err)
 	}
 	var detail project.ThreadDetail
@@ -62,11 +62,11 @@ func TestExecutionConnectionPublishesOnceAndAdvancesFIFOAfterStop(t *testing.T) 
 	stop := p.Event{Execution: dispatch.Execution, CommandID: dispatch.CommandID, InstanceID: "instance", Seq: 4, OccurredAt: time.Now().UTC(), Kind: p.StopReported, Stop: &p.StopEvidence{Mode: p.InterruptProcess, ActivityStopped: true, Root: p.ExitNotApplicable, Workload: p.ExitNotApplicable}}
 	wire.publishFact("stop", stop)
 	next, _ := wire.read().(*p.Dispatch)
-	if next == nil || next.Workspace.ID != thread.Workspaces[0].ID || next.Execution.AgentID != dispatch.Execution.AgentID || next.Resume == nil || next.Resume.NativeID != result.Handle.NativeID || !strings.Contains(next.Input, "排队期间补充背景") {
+	if next == nil || next.Workspace.ID != thread.Workspace.ID || next.Execution.AgentID != dispatch.Execution.AgentID || next.Resume == nil || next.Resume.NativeID != result.Handle.NativeID || !strings.Contains(next.Input, "排队期间补充背景") {
 		t.Fatal("confirmed stop did not release the next FIFO work", next)
 	}
 	saved, err = store.Run(ctx, dispatch.Execution.RunID)
-	if err != nil || saved.State != "completed" || saved.NodeHeld || saved.ThreadHeld || saved.Dispatch.Input != dispatch.Input {
+	if err != nil || saved.State != "completed" || saved.CapacityHeld || saved.ThreadHeld || saved.Dispatch.Input != dispatch.Input {
 		t.Fatal("result or frozen background changed", saved, err)
 	}
 	// The same text from a different Work is a distinct publication.

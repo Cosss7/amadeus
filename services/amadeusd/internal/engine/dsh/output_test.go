@@ -180,7 +180,7 @@ func TestLatePromptReceiptConfirmsTheOriginalInput(t *testing.T) {
 	session := &Session{nativeID: "native", info: info, updates: make(chan engine.Update, 8), commands: map[string]p.Receipt{}, fingerprints: map[string]string{}}
 	session.setHandle("history")
 	session.rpc = newRPC(clientInput, clientOutput, strings.NewReader(""), session.onEvent)
-	input := p.Input{CommandID: "command", Execution: p.Execution{ProjectID: "p", RunID: "r", AgentID: "a", NodeID: "n", SessionID: "logical", ActivityID: "turn"}, InstanceID: info.InstanceID, Text: "prompt"}
+	input := p.Input{CommandID: "command", Execution: p.Execution{ProjectID: "p", RunID: "r", AgentID: "a", SessionID: "logical", ActivityID: "turn"}, InstanceID: info.InstanceID, Text: "prompt"}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	submitted := make(chan p.Receipt, 1)
@@ -237,7 +237,7 @@ func outputFixture(t *testing.T, ctx context.Context, text string) (*Session, p.
 		defer cancel()
 		session.Close(cleanup)
 	})
-	input := p.Input{CommandID: text, Execution: p.Execution{ProjectID: "p", RunID: text, AgentID: "a", NodeID: "n", SessionID: "output", ActivityID: text}, InstanceID: session.Info().InstanceID, Text: text}
+	input := p.Input{CommandID: text, Execution: p.Execution{ProjectID: "p", RunID: text, AgentID: "a", SessionID: "output", ActivityID: text}, InstanceID: session.Info().InstanceID, Text: text}
 	if receipt, err := session.Submit(ctx, input); err != nil || receipt.Admission != p.Accepted {
 		t.Fatal(receipt, err)
 	}

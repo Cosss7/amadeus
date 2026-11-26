@@ -22,7 +22,7 @@ test('同一注册配置跨两个项目执行，同项目再次邀请仍共享�
   const node = env.app;
   const firstRun = await env.waitRun(
     firstWork.id,
-    (run) => run.state === 'completed' && !run.nodeHeld && !run.threadHeld,
+    (run) => run.state === 'completed' && !run.capacityHeld && !run.threadHeld,
     node,
   );
   const firstDirectory = snapshot(firstRun).workingDirectory;
@@ -40,12 +40,12 @@ test('同一注册配置跨两个项目执行，同项目再次邀请仍共享�
   const otherWork = work(other.posts[0]!);
   const otherRun = await env.waitRun(
     otherWork.id,
-    (run) => run.state === 'completed' && !run.nodeHeld && !run.threadHeld,
+    (run) => run.state === 'completed' && !run.capacityHeld && !run.threadHeld,
     node,
   );
   const invitedRun = await env.waitRun(
     work(invited).id,
-    (run) => run.state === 'completed' && !run.nodeHeld && !run.threadHeld,
+    (run) => run.state === 'completed' && !run.capacityHeld && !run.threadHeld,
     node,
   );
   const otherDirectory = snapshot(otherRun).workingDirectory;
@@ -65,8 +65,8 @@ test('同一注册配置跨两个项目执行，同项目再次邀请仍共享�
   }
   const firstDetail = await env.detail(first.thread.id);
   const otherDetail = await env.detail(other.thread.id);
-  assert.equal(firstDetail.workspaces[0]!.baseRevision, env.head);
-  assert.equal(otherDetail.workspaces[0]!.baseRevision, otherHead);
+  assert.equal(firstDetail.workspace!.baseRevision, env.head);
+  assert.equal(otherDetail.workspace!.baseRevision, otherHead);
   assert.equal(firstDetail.threadAgents.length, 2);
   assert.equal(otherDetail.threadAgents.length, 1);
   assert.ok(firstDetail.threadAgents.every((threadAgent) => threadAgent.name.startsWith('shared-')));
@@ -86,7 +86,7 @@ test('同一注册配置跨两个项目执行，同项目再次邀请仍共享�
     assert.equal(run.dispatch.config.model, 'shared-registration-model');
     assert.equal(run.dispatch.config.cwd, repository);
     assert.equal(run.dispatch.execution.projectId, projectId);
-    assert.equal(run.dispatch.workspace.id, detail.workspaces[0]!.id);
+    assert.equal(run.dispatch.workspace.id, detail.workspace!.id);
     assert.equal(snapshot(run).project.id, projectId);
     assert.ok(run.result?.handle?.nativeId);
     const threadAgent = detail.threadAgents.find((item) => item.id === run.dispatch.execution.agentId)!;

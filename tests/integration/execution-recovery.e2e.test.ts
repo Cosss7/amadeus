@@ -29,7 +29,7 @@ test('应用在活动中退出后保留已接受事实，结果待核实且不�
   });
   const unresolved = await env.waitRun(
     firstWork.id,
-    (run) => run.state === 'unknown' && run.nodeHeld && run.threadHeld,
+    (run) => run.state === 'unknown' && run.capacityHeld && run.threadHeld,
     restarted,
   );
   assert.equal(unresolved.id, started.id);
@@ -38,7 +38,7 @@ test('应用在活动中退出后保留已接受事实，结果待核实且不�
   assert.equal(unresolved.inputAccepted, true);
   const command = env.commands().find((entry) => entry.commandId === started.dispatch.commandId)!;
   assert.equal(command.receipt.admission, 'accepted');
-  assert.ok(command.issues?.some((issue) => issue.phase === 'observe' && issue.failure.code === 'runtime_restarted'));
+  assert.ok(command.issues?.some((issue) => issue.phase === 'observe' && issue.failure.code === 'executor_restarted'));
   assert.equal(env.commands().length, 1);
   assert.equal(env.runs().length, 1);
   assert.equal(
@@ -59,7 +59,7 @@ test('fake 进程重启丢失原生历史时接续明确失败，保留原句柄
   const firstWork = work(created.posts[0]!);
   const failed = await env.waitRun(
     firstWork.id,
-    (run) => run.state === 'failed' && !run.nodeHeld && !run.threadHeld,
+    (run) => run.state === 'failed' && !run.capacityHeld && !run.threadHeld,
     node,
   );
   const originalHandle = failed.result!.handle!;
@@ -72,7 +72,7 @@ test('fake 进程重启丢失原生历史时接续明确失败，保留原句柄
   });
   const resumed = await env.waitRun(
     work(continuation).id,
-    (run) => run.state === 'failed' && !run.nodeHeld && !run.threadHeld,
+    (run) => run.state === 'failed' && !run.capacityHeld && !run.threadHeld,
     restarted,
   );
   assert.equal(resumed.dispatch.execution.sessionId, firstWork.sessionId);
@@ -97,7 +97,7 @@ test('fake 进程重启丢失原生历史时接续明确失败，保留原句柄
   const fresh = await env.post(created.thread.id, '@helper 另行邀请新会话处理。', env.invite('helper'));
   const freshRun = await env.waitRun(
     work(fresh).id,
-    (run) => run.state === 'completed' && !run.nodeHeld && !run.threadHeld,
+    (run) => run.state === 'completed' && !run.capacityHeld && !run.threadHeld,
     restarted,
   );
   assert.notEqual(freshRun.dispatch.execution.sessionId, firstWork.sessionId);

@@ -295,7 +295,7 @@ export class Harness {
     const run = await this.wait(() => {
       const run = this.runs().find((item) => item.workId === work.id);
       if (run?.state === 'failed') throw new Error(`Engine work failed (${run.failure?.code ?? 'unknown'})`);
-      return run?.result?.state === 'completed' && run.finalPostId && !run.nodeHeld && !run.threadHeld
+      return run?.result?.state === 'completed' && run.finalPostId && !run.capacityHeld && !run.threadHeld
         ? run
         : undefined;
     }, 'native work and final Post');
@@ -305,7 +305,8 @@ export class Harness {
     assert.equal(post.author.id, run.dispatch.execution.agentId);
     const command = this.commands().find((item) => item.commandId === run.dispatch.commandId);
     assert.equal(JSON.parse(command.fingerprint).payload.input, run.dispatch.input);
-    const workspace = detail.workspaces.find((item) => item.id === run.dispatch.workspace.id);
+    const { workspace } = detail;
+    assert.equal(workspace?.id, run.dispatch.workspace.id);
     assert.equal(command.workspace.cwd, workspace.cwd);
     assert.equal(run.result.handle.nativeId, command.handle.nativeId);
     assert.equal(workspace.baseRevision, this.baseRevision);

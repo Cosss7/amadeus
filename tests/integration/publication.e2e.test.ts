@@ -13,7 +13,7 @@ async function complete(env: Environment, threadId: string, expectedRuns: number
       const detail = await env.detail(threadId);
       const runs = env.runs().filter((run) => run.threadId === threadId);
       return runs.length === expectedRuns &&
-        runs.every((run) => !run.nodeHeld && !run.threadHeld) &&
+        runs.every((run) => !run.capacityHeld && !run.threadHeld) &&
         detail.posts.every((post) => !post.work || post.work.state === 'completed')
         ? detail
         : undefined;
@@ -90,7 +90,7 @@ test('合法 Agent Post 交接会邀请新的 Agent 加入 Thread，并通过临
   assert.equal(work(final.posts[1]!).threadAgentId, target.id);
   assert.equal(work(final.posts[2]!).threadAgentId, source.id);
   assert.equal(env.commands().length, 3);
-  assert.ok(env.commands().every((command) => command.workspace?.cwd === final.workspaces[0]!.cwd));
+  assert.ok(env.commands().every((command) => command.workspace?.cwd === final.workspace!.cwd));
 });
 
 test('两次非法最终回复反馈原会话，修正期间不发布正文或放行队列，合法后依次工作', async (t) => {

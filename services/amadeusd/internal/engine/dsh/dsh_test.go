@@ -176,7 +176,7 @@ func TestLegacySDKResumeIsNarrowedWithoutCreatingReplacement(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer session.Close(ctx)
-	input := p.Input{CommandID: "legacy", Execution: p.Execution{ProjectID: "p", RunID: "r", AgentID: "a", NodeID: "n", SessionID: "old", ActivityID: "turn"}, InstanceID: session.Info().InstanceID, Text: "normal"}
+	input := p.Input{CommandID: "legacy", Execution: p.Execution{ProjectID: "p", RunID: "r", AgentID: "a", SessionID: "old", ActivityID: "turn"}, InstanceID: session.Info().InstanceID, Text: "normal"}
 	if _, err := session.Submit(ctx, input); err != nil {
 		t.Fatal(err)
 	}
@@ -211,7 +211,7 @@ func TestNativeSessionIdentityResumeAndProcessCancel(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	in := p.Input{CommandID: "command-1", Execution: p.Execution{ProjectID: "p", RunID: "r", AgentID: "a", NodeID: "n", SessionID: options.SessionID, ActivityID: "first"}, InstanceID: session.Info().InstanceID, Text: "normal"}
+	in := p.Input{CommandID: "command-1", Execution: p.Execution{ProjectID: "p", RunID: "r", AgentID: "a", SessionID: options.SessionID, ActivityID: "first"}, InstanceID: session.Info().InstanceID, Text: "normal"}
 	receipt, err := session.Submit(ctx, in)
 	if err != nil || receipt.Admission != p.Accepted {
 		t.Fatal(receipt, err)
@@ -316,7 +316,7 @@ func TestPreparationFailureNeverSendsPrompt(t *testing.T) {
 	}
 	session := opened.(*Session)
 	defer session.Close(ctx)
-	input := p.Input{CommandID: "prepare", Execution: p.Execution{ProjectID: "p", RunID: "r", AgentID: "a", NodeID: "n", SessionID: "prepare-failed", ActivityID: "a"}, InstanceID: session.Info().InstanceID, Text: "should not be sent"}
+	input := p.Input{CommandID: "prepare", Execution: p.Execution{ProjectID: "p", RunID: "r", AgentID: "a", SessionID: "prepare-failed", ActivityID: "a"}, InstanceID: session.Info().InstanceID, Text: "should not be sent"}
 	receipt, err := session.Submit(ctx, input)
 	if err != nil || receipt.Admission != p.Rejected || receipt.Phase != p.PhasePrepare || receipt.SessionNotCreated || receipt.Failure == nil || !strings.Contains(receipt.Failure.Message, "fixture session store rejected creation") {
 		t.Fatal(receipt, err)
@@ -336,7 +336,7 @@ func TestGenericRemotePromptErrorCannotProveRejection(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer session.Close(ctx)
-	input := p.Input{CommandID: "prompt", Execution: p.Execution{ProjectID: "p", RunID: "r", AgentID: "a", NodeID: "n", SessionID: "logical", ActivityID: "a"}, InstanceID: session.Info().InstanceID, Text: "prompt-error"}
+	input := p.Input{CommandID: "prompt", Execution: p.Execution{ProjectID: "p", RunID: "r", AgentID: "a", SessionID: "logical", ActivityID: "a"}, InstanceID: session.Info().InstanceID, Text: "prompt-error"}
 	receipt, err := session.Submit(ctx, input)
 	if err != nil || receipt.Admission != p.Unknown || receipt.Phase != p.PhaseSubmit || receipt.Handle == nil || receipt.Failure == nil || !strings.Contains(receipt.Failure.Message, "fixture prompt error after dispatch") {
 		t.Fatal(receipt, err)

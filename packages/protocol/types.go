@@ -7,7 +7,7 @@ import (
 	"strings"
 )
 
-const Version = 8
+const Version = 9
 
 // WorkspaceRequest selects a durable task workspace on the authorized repository.
 type WorkspaceRequest struct {
@@ -94,14 +94,13 @@ type Execution struct {
 	ProjectID  string `json:"projectId"`
 	RunID      string `json:"runId"`
 	AgentID    string `json:"agentId"` // Identity of the agent performing this execution.
-	NodeID     string `json:"nodeId"`
 	SessionID  string `json:"sessionId"`
 	ActivityID string `json:"activityId"`
 }
 
 func (e Execution) Validate() error {
 	return required("projectId", e.ProjectID, "runId", e.RunID, "agentId", e.AgentID,
-		"nodeId", e.NodeID, "sessionId", e.SessionID, "activityId", e.ActivityID)
+		"sessionId", e.SessionID, "activityId", e.ActivityID)
 }
 
 type SessionHandle struct {

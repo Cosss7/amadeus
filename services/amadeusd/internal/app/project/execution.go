@@ -21,8 +21,8 @@ func (s *Service) Session(ctx context.Context, sessionID string) (Session, error
 	return one[Session](ctx, s.db, "select body from session where id=?", sessionID)
 }
 
-func (s *Service) PendingRuns(ctx context.Context, nodeID string) ([]Run, error) {
-	return many[Run](ctx, s.db, "select body from execution_run where node_id=? and node_held=1 order by rowid", nodeID)
+func (s *Service) PendingRuns(ctx context.Context) ([]Run, error) {
+	return many[Run](ctx, s.db, "select body from execution_run where capacity_held=1 order by rowid")
 }
 
 func saveRun(ctx context.Context, tx *sql.Tx, run Run) error {
@@ -30,7 +30,7 @@ func saveRun(ctx context.Context, tx *sql.Tx, run Run) error {
 	if err != nil {
 		return err
 	}
-	_, err = tx.ExecContext(ctx, "update execution_run set node_held=?,thread_held=?,body=? where id=?", run.NodeHeld, run.ThreadHeld, string(body), run.ID)
+	_, err = tx.ExecContext(ctx, "update execution_run set capacity_held=?,thread_held=?,body=? where id=?", run.CapacityHeld, run.ThreadHeld, string(body), run.ID)
 	return err
 }
 
@@ -61,7 +61,7 @@ func saveRunWork(ctx context.Context, tx *sql.Tx, run Run, work Work) error {
 	if latest != run.ID {
 		return nil
 	}
-	if work.PreparesWorkID != "" && !run.NodeHeld && !run.ThreadHeld && run.State != "abandoned" {
+	if work.PreparesWorkID != "" && !run.CapacityHeld && !run.ThreadHeld && run.State != "abandoned" {
 		if err := finishWorkerPreparation(ctx, tx, work.ID); err != nil {
 			return err
 		}
@@ -74,32 +74,32 @@ func saveRunWork(ctx context.Context, tx *sql.Tx, run Run, work Work) error {
 	return saveWork(ctx, tx, work)
 }
 
-func (s *Service) ClaimNextRun(ctx context.Context, registration p.Register) (*Run, error) {
-	if err := registration.Validate(); err != nil {
-		return nil, err
+func (s *Service) ClaimNextRun(ctx context.Context, maxConcurrent int, engines []p.EngineRegistration) (*Run, error) {
+	if maxConcurrent < 1 {
+		return nil, fmt.Errorf("execution capacity must be positive")
 	}
 	var claimed *Run
 	err := s.change(ctx, func(tx *sql.Tx) error {
-		if err := expireWorkerPreparations(ctx, tx, registration); err != nil {
+		if err := expireWorkerPreparations(ctx, tx, engines); err != nil {
 			return err
 		}
 		var held int
-		if err := tx.QueryRowContext(ctx, "select count(*) from execution_run where node_id=? and node_held=1", registration.NodeID).Scan(&held); err != nil {
+		if err := tx.QueryRowContext(ctx, "select count(*) from execution_run where capacity_held=1").Scan(&held); err != nil {
 			return err
 		}
-		if held >= registration.MaxConcurrent {
+		if held >= maxConcurrent {
 			return nil
 		}
 		works, err := many[Work](ctx, tx, `select work.body from work
- left join workspace on workspace.thread_id=work.thread_id and workspace.node_id=work.node_id
- where work.node_id=? and (work.thread_agent_id is null or workspace.state='ready') and work.stop_id=''
+ left join workspace on workspace.thread_id=work.thread_id
+ where (work.thread_agent_id is null or workspace.state='ready') and work.stop_id=''
  and not exists(select 1 from worker_initial_context where work_id=work.id and selection is null) and (
  (work.state='queued' and not exists(select 1 from execution_run
  where (execution_run.thread_id=work.thread_id or execution_run.session_id=work.session_id) and thread_held=1)
  and not exists(select 1 from work earlier where earlier.rowid<work.rowid and earlier.state='queued'
- and earlier.node_id=work.node_id and (earlier.thread_id=work.thread_id or earlier.session_id=work.session_id)))
- or (work.state='correcting' and not exists(select 1 from execution_run where execution_run.thread_id=work.thread_id and node_held=1)))
- order by work.rowid`, registration.NodeID)
+ and (earlier.thread_id=work.thread_id or earlier.session_id=work.session_id)))
+ or (work.state='correcting' and not exists(select 1 from execution_run where execution_run.thread_id=work.thread_id and capacity_held=1)))
+ order by work.rowid`)
 		if err != nil {
 			return err
 		}
@@ -131,7 +131,7 @@ func (s *Service) ClaimNextRun(ctx context.Context, registration p.Register) (*R
 				config = p.SessionConfig{EngineID: agent.EngineID, Model: agent.Model, Options: agent.Options}
 			}
 			available := false
-			for _, engine := range registration.Engines {
+			for _, engine := range engines {
 				if engine.ID == config.EngineID && engine.Available {
 					available = true
 				}
@@ -175,8 +175,8 @@ func (s *Service) ClaimNextRun(ctx context.Context, registration p.Register) (*R
 			if err != nil {
 				return err
 			}
-			run := Run{ID: id("run"), WorkID: work.ID, ThreadID: work.ThreadID, RegisteredAgentID: agent.ID, State: "prepared", NodeHeld: true, ThreadHeld: true, CreatedAt: now(), FeedbackFor: work.PendingFeedbackFor, SessionMayExistBefore: session.MayExist}
-			run.Dispatch = p.Dispatch{CommandID: id("command"), Execution: p.Execution{ProjectID: project.ID, RunID: run.ID, AgentID: work.ThreadAgentID, NodeID: registration.NodeID, SessionID: session.ID, ActivityID: id("activity")}, Config: config, Resume: session.Handle}
+			run := Run{ID: id("run"), WorkID: work.ID, ThreadID: work.ThreadID, RegisteredAgentID: agent.ID, State: "prepared", CapacityHeld: true, ThreadHeld: true, CreatedAt: now(), FeedbackFor: work.PendingFeedbackFor, SessionMayExistBefore: session.MayExist}
+			run.Dispatch = p.Dispatch{CommandID: id("command"), Execution: p.Execution{ProjectID: project.ID, RunID: run.ID, AgentID: work.ThreadAgentID, SessionID: session.ID, ActivityID: id("activity")}, Config: config, Resume: session.Handle}
 			if work.RouterAgentID != "" {
 				err = prepareRouterRun(&run, work, trigger, publicationError)
 			} else {
@@ -193,7 +193,7 @@ func (s *Service) ClaimNextRun(ctx context.Context, registration p.Register) (*R
 				return err
 			}
 			if len(encoded) > 4<<20 {
-				run.State, run.NodeHeld, run.ThreadHeld = "failed", false, false
+				run.State, run.CapacityHeld, run.ThreadHeld = "failed", false, false
 				run.Failure = &p.Failure{Code: "input_too_large", Message: "Thread 背景超过执行消息大小限制，本次工作未提交"}
 			}
 			if run.FeedbackFor != "" {
@@ -201,7 +201,7 @@ func (s *Service) ClaimNextRun(ctx context.Context, registration p.Register) (*R
 					return err
 				}
 			}
-			if err := save(ctx, tx, "insert into execution_run(id,work_id,thread_id,node_id,command_id,session_id,node_held,thread_held,body) values(?,?,?,?,?,?,?,?,?)", run, run.ID, work.ID, work.ThreadID, registration.NodeID, run.Dispatch.CommandID, session.ID, run.NodeHeld, run.ThreadHeld); err != nil {
+			if err := save(ctx, tx, "insert into execution_run(id,work_id,thread_id,command_id,session_id,capacity_held,thread_held,body) values(?,?,?,?,?,?,?,?)", run, run.ID, work.ID, work.ThreadID, run.Dispatch.CommandID, session.ID, run.CapacityHeld, run.ThreadHeld); err != nil {
 				return err
 			}
 			work.State, work.Failure = "dispatching", nil
@@ -246,7 +246,7 @@ func prepareRouterRun(run *Run, work Work, trigger Post, publicationError *feedb
 }
 
 func prepareWorkerRun(ctx context.Context, tx *sql.Tx, run *Run, work Work, project Project, thread Thread, session Session, agent RegisteredAgent, trigger Post, publicationError *feedbackInput) error {
-	workspace, err := one[Workspace](ctx, tx, "select body from workspace where thread_id=? and node_id=?", work.ThreadID, work.NodeID)
+	workspace, err := one[Workspace](ctx, tx, "select body from workspace where thread_id=?", work.ThreadID)
 	if err != nil {
 		return err
 	}
@@ -302,7 +302,7 @@ func (s *Service) MarkRunDispatched(ctx context.Context, runID string) (bool, er
 		if err != nil {
 			return err
 		}
-		if run.Result != nil || !run.NodeHeld {
+		if run.Result != nil || !run.CapacityHeld {
 			return nil
 		}
 		work, err := one[Work](ctx, tx, "select body from work where id=?", run.WorkID)
@@ -332,12 +332,12 @@ func (s *Service) MarkRunDispatched(ctx context.Context, runID string) (bool, er
 	return marked, err
 }
 
-func (s *Service) MarkNodeUncertain(ctx context.Context, nodeID string) error {
-	return s.change(ctx, func(tx *sql.Tx) error { return markNodeUncertain(ctx, tx, nodeID) })
+func (s *Service) MarkExecutionsUncertain(ctx context.Context) error {
+	return s.change(ctx, func(tx *sql.Tx) error { return markExecutionsUncertain(ctx, tx) })
 }
 
-func markNodeUncertain(ctx context.Context, tx *sql.Tx, nodeID string) error {
-	runs, err := many[Run](ctx, tx, "select body from execution_run where node_id=? and node_held=1", nodeID)
+func markExecutionsUncertain(ctx context.Context, tx *sql.Tx) error {
+	runs, err := many[Run](ctx, tx, "select body from execution_run where capacity_held=1")
 	if err != nil {
 		return err
 	}
@@ -378,7 +378,6 @@ func bindHandle(session *Session, run Run, handle *p.SessionHandle) error {
 		return problem("conflict", "Agent 不能切换原生会话或历史位置")
 	}
 	session.Handle = handle
-	session.NodeID = run.Dispatch.Execution.NodeID
 	if run.Dispatch.Workspace != nil {
 		session.WorkspaceID = run.Dispatch.Workspace.ID
 	}
@@ -392,25 +391,25 @@ func semanticFact(message p.Message, encoded []byte) (string, p.Execution, strin
 	case *p.ExecutionIssue:
 		return fmt.Sprintf("issue:%x", sha256.Sum256(encoded)), value.Execution, value.CommandID, 0
 	case *p.Event:
-		key, _ := json.Marshal([]any{value.Execution.NodeID, value.InstanceID, value.Seq})
+		key, _ := json.Marshal([]any{value.InstanceID, value.Seq})
 		return string(key), value.Execution, value.CommandID, value.Seq
 	case *p.Result:
-		key, _ := json.Marshal([]any{value.Execution.NodeID, value.InstanceID, value.Seq})
+		key, _ := json.Marshal([]any{value.InstanceID, value.Seq})
 		return string(key), value.Execution, value.CommandID, value.Seq
 	}
 	return "", p.Execution{}, "", 0
 }
 
-func (s *Service) AcceptExecutionFact(ctx context.Context, nodeID, messageID string, message p.Message) error {
+func (s *Service) AcceptExecutionFact(ctx context.Context, messageID string, message p.Message) error {
 	if messageID == "" {
 		return problem("invalid_argument", "事实消息身份不能为空")
 	}
 	return s.acceptOutboxFact(ctx, messageID, func(tx *sql.Tx) error {
-		return acceptExecutionFactTx(ctx, tx, nodeID, messageID, message)
+		return acceptExecutionFactTx(ctx, tx, messageID, message)
 	})
 }
 
-func acceptExecutionFactTx(ctx context.Context, tx *sql.Tx, nodeID, messageID string, message p.Message) error {
+func acceptExecutionFactTx(ctx context.Context, tx *sql.Tx, messageID string, message p.Message) error {
 	frame, err := p.NewFrame("fact", message)
 	if err != nil {
 		return err
@@ -421,8 +420,8 @@ func acceptExecutionFactTx(ctx context.Context, tx *sql.Tx, nodeID, messageID st
 		return err
 	}
 	key, execution, commandID, seq := semanticFact(message, encoded)
-	if key == "" || execution.NodeID != nodeID {
-		return problem("conflict", "执行事实类型或节点不匹配")
+	if key == "" {
+		return problem("conflict", "执行事实类型不受支持")
 	}
 	stops, err := many[WorkStop](ctx, tx, "select body from work_stop where id=?", commandID)
 	if err != nil {
@@ -433,7 +432,7 @@ func acceptExecutionFactTx(ctx context.Context, tx *sql.Tx, nodeID, messageID st
 		if !ok {
 			return problem("conflict", "停止命令只能回传停止回执")
 		}
-		return acceptStopReceiptTx(ctx, tx, nodeID, messageID, key, encoded, stops[0], receipt)
+		return acceptStopReceiptTx(ctx, tx, messageID, key, encoded, stops[0], receipt)
 	}
 
 	run, err := one[Run](ctx, tx, "select body from execution_run where id=?", execution.RunID)
@@ -443,7 +442,7 @@ func acceptExecutionFactTx(ctx context.Context, tx *sql.Tx, nodeID, messageID st
 	if !run.Sent || run.Dispatch.Execution != execution || run.Dispatch.CommandID != commandID {
 		return problem("conflict", "执行事实与原命令不匹配")
 	}
-	seen, err := storeFact(ctx, tx, nodeID, messageID, key, encoded)
+	seen, err := storeFact(ctx, tx, messageID, key, encoded)
 	if err != nil || seen {
 		return err
 	}
@@ -472,7 +471,7 @@ func acceptExecutionFactTx(ctx context.Context, tx *sql.Tx, nodeID, messageID st
 		}
 		if value.Admission == p.Accepted && !run.InputAccepted {
 			run.InputAccepted = true
-			if run.Result == nil && run.NodeHeld && !run.NeedsReconcile {
+			if run.Result == nil && run.CapacityHeld && !run.NeedsReconcile {
 				run.State = "accepted"
 				work.State = "dispatching"
 			}
@@ -488,7 +487,7 @@ func acceptExecutionFactTx(ctx context.Context, tx *sql.Tx, nodeID, messageID st
 			run.recordIssue(phase, *value.Failure)
 		}
 		if run.Result == nil && !run.Rejected {
-			if value.Admission == p.Unknown && !run.InputAccepted && run.NodeHeld {
+			if value.Admission == p.Unknown && !run.InputAccepted && run.CapacityHeld {
 				run.State = "unknown"
 				work.State = "unknown"
 			}
@@ -509,7 +508,7 @@ func acceptExecutionFactTx(ctx context.Context, tx *sql.Tx, nodeID, messageID st
 		instance = value.InstanceID
 		run.recordIssue(value.Phase, value.Failure)
 		run.recordCleanup(value.Stop, 0)
-		if value.Phase == p.PhaseObserve && run.Result == nil && !run.Rejected && run.NodeHeld {
+		if value.Phase == p.PhaseObserve && run.Result == nil && !run.Rejected && run.CapacityHeld {
 			run.State, run.NeedsReconcile = "unknown", true
 			work.State = "unknown"
 		}
@@ -529,7 +528,7 @@ func acceptExecutionFactTx(ctx context.Context, tx *sql.Tx, nodeID, messageID st
 		}
 		if value.Kind == p.ActivityStarted {
 			run.InputAccepted, run.Started = true, true
-			if run.Result == nil && run.NodeHeld && !run.NeedsReconcile && value.Seq > run.LastSeq {
+			if run.Result == nil && run.CapacityHeld && !run.NeedsReconcile && value.Seq > run.LastSeq {
 				run.State = "running"
 				work.State = "running"
 			}
@@ -588,7 +587,7 @@ func acceptExecutionFactTx(ctx context.Context, tx *sql.Tx, nodeID, messageID st
 		work.Failure = publicExecutionFailure(run.Receipt.Phase, run.Failure)
 		run.Retryable = run.Receipt.Retryable && run.cleanupConfirmsRelease()
 		if run.cleanupConfirmsRelease() {
-			run.NodeHeld = false
+			run.CapacityHeld = false
 			run.ThreadHeld = false
 		}
 		if run.Receipt.SessionNotCreated {
@@ -611,7 +610,7 @@ func acceptExecutionFactTx(ctx context.Context, tx *sql.Tx, nodeID, messageID st
 			}
 		}
 	} else if run.cleanupConfirmsRelease() && work.StopID == "" {
-		run.NodeHeld, run.ThreadHeld, run.NeedsReconcile = false, false, false
+		run.CapacityHeld, run.ThreadHeld, run.NeedsReconcile = false, false, false
 		run.State, work.State, work.Failure, work.PendingFeedbackFor = "interrupted", "interrupted", nil, ""
 	}
 	if run.Result == nil && work.StopID != "" {

@@ -1,4 +1,4 @@
-package runtime
+package executor
 
 import (
 	"context"
@@ -49,7 +49,7 @@ func TestFrozenInputAndNativeIdentitySurviveAReleasedInstance(t *testing.T) {
 	if err := registry.Register(driver); err != nil {
 		t.Fatal(err)
 	}
-	r, err := newRuntimeFixture(config, registry, []p.EngineRegistration{{ID: "fake", Available: true, Capabilities: driver.Definition().Capabilities}})
+	r, err := newExecutorFixture(config, registry, []p.EngineRegistration{{ID: "fake", Available: true, Capabilities: driver.Definition().Capabilities}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -129,7 +129,7 @@ func TestConstructorFailureProvesInputWasNotSubmittedBeforeResourceRelease(t *te
 			if err := registry.Register(driver); err != nil {
 				t.Fatal(err)
 			}
-			r, err := newRuntimeFixture(config, registry, []p.EngineRegistration{{ID: "fake", Available: true, Capabilities: driver.Definition().Capabilities}})
+			r, err := newExecutorFixture(config, registry, []p.EngineRegistration{{ID: "fake", Available: true, Capabilities: driver.Definition().Capabilities}})
 			if err != nil {
 				t.Fatal(err)
 			}

@@ -16,7 +16,6 @@ type Project struct {
 type RegisteredAgent struct {
 	ID        string                     `json:"id"`
 	OwnerID   string                     `json:"ownerId"`
-	NodeID    string                     `json:"nodeId"`
 	Name      string                     `json:"name"`
 	EngineID  string                     `json:"engineId"`
 	Model     string                     `json:"model,omitempty"`
@@ -41,29 +40,22 @@ func (a *RegisteredAgent) UnmarshalJSON(data []byte) error {
 type AgentInput struct {
 	Name     string                     `json:"name"`
 	EngineID string                     `json:"engineId"`
-	NodeID   string                     `json:"nodeId"`
 	Model    string                     `json:"model,omitempty"`
 	Options  map[string]json.RawMessage `json:"options,omitempty"`
 }
 
 type ProjectInput struct {
-	Name, NodeID, Path string
+	Name, Path string
 }
 
 type ProjectLocation struct {
 	ProjectID    string     `json:"projectId"`
-	NodeID       string     `json:"nodeId"`
 	Path         string     `json:"path"`
 	CommandID    string     `json:"commandId"`
 	State        string     `json:"state"`
 	ResolvedPath string     `json:"resolvedPath,omitempty"`
 	Git          bool       `json:"git,omitempty"`
 	Failure      *p.Failure `json:"failure,omitempty"`
-}
-
-type NodeIdentity struct {
-	ID   string
-	Name string
 }
 
 type Author struct {
@@ -120,7 +112,6 @@ type Session struct {
 	RegisteredAgentID     string                 `json:"registeredAgentId,omitempty"`
 	RouterConfig          *RouterExecutionConfig `json:"routerConfig,omitempty"`
 	CreatedAt             string                 `json:"createdAt"`
-	NodeID                string                 `json:"nodeId,omitempty"`
 	WorkspaceID           string                 `json:"workspaceId,omitempty"`
 	Handle                *p.SessionHandle       `json:"handle,omitempty"`
 	MayExist              bool                   `json:"mayExist,omitempty"`
@@ -138,7 +129,6 @@ type Work struct {
 	PreparesWorkID     string          `json:"preparesWorkId,omitempty"`
 	ThreadAgentName    string          `json:"threadAgentName"`
 	SessionID          string          `json:"sessionId"`
-	NodeID             string          `json:"nodeId"`
 	Sequence           int64           `json:"sequence"`
 	State              string          `json:"state"`
 	CreatedAt          string          `json:"createdAt"`
@@ -181,7 +171,7 @@ type Run struct {
 	Receipt               *p.Receipt                     `json:"receipt,omitempty"`
 	Result                *p.Result                      `json:"result,omitempty"`
 	Cleanup               *p.StopEvidence                `json:"cleanup,omitempty"`
-	NodeHeld              bool                           `json:"nodeHeld"`
+	CapacityHeld          bool                           `json:"capacityHeld"`
 	ThreadHeld            bool                           `json:"threadHeld"`
 	CreatedAt             string                         `json:"createdAt"`
 	Failure               *p.Failure                     `json:"failure,omitempty"`
@@ -238,14 +228,13 @@ type ThreadDetail struct {
 	Project      Project       `json:"project"`
 	Posts        []Post        `json:"posts"`
 	ThreadAgents []ThreadAgent `json:"threadAgents"`
-	Workspaces   []Workspace   `json:"workspaces"`
+	Workspace    *Workspace    `json:"workspace,omitempty"`
 }
 
 type Workspace struct {
 	ID              string     `json:"id"`
 	ThreadID        string     `json:"threadId"`
 	ProjectID       string     `json:"projectId"`
-	NodeID          string     `json:"nodeId"`
 	Repository      string     `json:"repository"`
 	CommandID       string     `json:"commandId"`
 	State           string     `json:"state"`
@@ -255,11 +244,6 @@ type Workspace struct {
 	LocationFailure *p.Failure `json:"locationFailure,omitempty"`
 	CreatedAt       string     `json:"createdAt"`
 	UpdatedAt       string     `json:"updatedAt"`
-}
-
-type RetryWorkspaceInput struct {
-	CommandID string `json:"commandId"`
-	NodeID    string `json:"nodeId"`
 }
 
 type CreateThreadInput struct {

@@ -16,23 +16,11 @@ import (
 
 func threadProject(t *testing.T, s *projectFixture) Project {
 	t.Helper()
-	ensureTestNode(t, s, "offline")
-	project, err := s.CreateProject(testUserContext(), ProjectInput{Name: "Project A", NodeID: "offline", Path: "/repo"})
+	project, err := s.CreateProject(testUserContext(), ProjectInput{Name: "Project A", Path: "/repo"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	return project
-}
-
-func ensureTestNode(t *testing.T, s *projectFixture, id string) {
-	t.Helper()
-	ctx := testUserContext()
-	if err := requireOwnedNode(ctx, s.db, testUser.ID, id); err == nil {
-		return
-	}
-	if _, err := s.db.ExecContext(ctx, "insert into node_identity(id,name,owner_id) values(?,?,?)", id, id, testUser.ID); err != nil {
-		t.Fatal(err)
-	}
 }
 
 func threadInput(project Project, clientID string) CreateThreadInput {
@@ -361,6 +349,42 @@ func TestPreviousSchemaIsRejectedWithoutMigration(t *testing.T) {
 	}
 }
 
+func TestNodeSchemaRequiresNewDevelopmentDatabase(t *testing.T) {
+	filename := filepath.Join(t.TempDir(), "previous.db")
+	old, err := localdb.Open(filename, func(tx *sql.Tx) error {
+		_, err := tx.Exec(`create table node_identity(id text primary key);
+insert into node_identity values('local-node');`)
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := old.Close(); err != nil {
+		t.Fatal(err)
+	}
+	store, err := localdb.Open(filename, InitSchema)
+	if err == nil {
+		store.Close()
+		t.Fatal("opened a previous execution node schema")
+	}
+	if !strings.Contains(err.Error(), "use a new database path") {
+		t.Fatal(err)
+	}
+	old, err = localdb.Open(filename)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer old.Close()
+	var id string
+	if err := old.DB.QueryRow("select id from node_identity").Scan(&id); err != nil || id != "local-node" {
+		t.Fatal("previous node record was changed", id, err)
+	}
+	var count int
+	if err := old.DB.QueryRow("select count(*) from sqlite_master where type='table'").Scan(&count); err != nil || count != 1 {
+		t.Fatal("previous schema was changed", count, err)
+	}
+}
+
 func TestPreviousFactSchemaRequiresNewDevelopmentDatabase(t *testing.T) {
 	filename := filepath.Join(t.TempDir(), "previous.db")
 	old, err := localdb.Open(filename, func(tx *sql.Tx) error {
@@ -446,7 +470,7 @@ func TestThreadModelUsesExpectedJSONFields(t *testing.T) {
 	if err := json.Unmarshal(encoded, &actual); err != nil {
 		t.Fatal(err)
 	}
-	if len(actual) != 5 || actual["thread"] == nil || actual["project"] == nil || actual["posts"] == nil || actual["threadAgents"] == nil || actual["workspaces"] == nil {
+	if len(actual) != 4 || actual["thread"] == nil || actual["project"] == nil || actual["posts"] == nil || actual["threadAgents"] == nil {
 		t.Fatal(string(encoded))
 	}
 	post := actual["posts"].([]any)[0].(map[string]any)
@@ -471,6 +495,18 @@ func TestThreadModelUsesExpectedJSONFields(t *testing.T) {
 		} `json:"work"`
 	}
 	if err := json.Unmarshal(encoded, &response); err != nil || !strings.HasPrefix(response.Work.ThreadAgentID, "thread_agent-") || response.Work.ThreadAgentName != "helper-anna" {
+		t.Fatal(string(encoded), err)
+	}
+	detail, err = s.Thread(testUserContext(), detail.Thread.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	encoded, err = json.Marshal(detail)
+	if err != nil {
+		t.Fatal(err)
+	}
+	actual = nil
+	if err := json.Unmarshal(encoded, &actual); err != nil || len(actual) != 5 || actual["workspace"] == nil {
 		t.Fatal(string(encoded), err)
 	}
 }

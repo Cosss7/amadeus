@@ -1,10 +1,10 @@
 # 引擎适配器
 
-Runtime 通过适配器打开或接续原生会话，向指定实例提交本轮输入，接收运行结果和停止证据。各驱动按共同的执行契约标明每项事实属于哪次活动、哪个实例。[适配器接口](../../services/amadeusd/internal/engine/engine.go) · [执行契约](execution-protocol.md)
+执行器通过适配器打开或接续原生会话，向指定实例提交本轮输入，接收运行结果和停止证据。各驱动按共同的执行契约标明每项事实属于哪次活动、哪个实例。[适配器接口](../../services/amadeusd/internal/engine/engine.go) · [执行契约](execution-protocol.md)
 
 ## 驱动装配与可用性
 
-同一执行端可以装配多个引擎。协作服务使用该端报告的可用性派发工作，Runtime 按 Agent 选定的引擎打开或接续会话，并依据本次配置探测驱动。Runtime 只在驱动声明、当前环境的探测结果和实例实际支持的范围内调用操作。[驱动装配](../../services/amadeusd/local_daemon.go) · [能力校验](../../services/amadeusd/internal/engine/registry.go) · [能力与实际操作不一致的用例](../../services/amadeusd/internal/engine/registry_test.go)
+同一执行器可以装配多个引擎。协作服务使用该端报告的可用性派发工作，执行器按 Agent 选定的引擎打开或接续会话，并依据本次配置探测驱动。执行器只在驱动声明、当前环境的探测结果和实例实际支持的范围内调用操作。[驱动装配](../../services/amadeusd/local_daemon.go) · [能力校验](../../services/amadeusd/internal/engine/registry.go) · [能力与实际操作不一致的用例](../../services/amadeusd/internal/engine/registry_test.go)
 
 引擎适配器提供注册目录，并在创建 Agent 时校验所选配置。注册校验与执行探测独立，引擎暂时不可用时仍可保存合法配置。浏览器按目录显示可选的模型和推理强度。 [注册接口](../../services/amadeusd/internal/engine/registration.go) · [创建 Agent](../../services/amadeusd/internal/app/project/service.go) · [注册表单](../../apps/web/src/App.tsx)
 
@@ -31,6 +31,6 @@ dsh 在提交 prompt 前准备原生会话。准备调用失败时，本轮输�
 
 ## 原生历史与实例
 
-逻辑 Session 归协作服务，原生会话历史归引擎，当前可操作的实例归 Runtime。接续可以打开新实例，但必须核对句柄确实属于原引擎、逻辑 Session 和原生历史。fake 的历史随服务进程存续。dsh 可以在进程重启后接续，前提是驱动支持恢复，原历史和工作目录仍可用。[历史身份校验](../../services/amadeusd/internal/engine/registry.go) · [fake 的历史保存](../../services/amadeusd/internal/engine/fake/fake.go) · [dsh 的恢复判断](../../services/amadeusd/internal/engine/dsh/dsh.go)
+逻辑 Session 归协作服务，原生会话历史归引擎，当前可操作的实例归执行器。接续可以打开新实例，但必须核对句柄确实属于原引擎、逻辑 Session 和原生历史。fake 的历史随服务进程存续。dsh 可以在进程重启后接续，前提是驱动支持恢复，原历史和工作目录仍可用。[历史身份校验](../../services/amadeusd/internal/engine/registry.go) · [fake 的历史保存](../../services/amadeusd/internal/engine/fake/fake.go) · [dsh 的恢复判断](../../services/amadeusd/internal/engine/dsh/dsh.go)
 
-打开实例失败时，驱动应说明失败发生时是否可能已有原生资源，交回已知的实例身份、历史句柄和清理证据。Runtime 据此区分可以直接归还名额的失败和仍须核实的执行。只有能够确认此前从未建成原生会话时，才可以为同一个逻辑 Session 重新尝试首次创建。[打开失败的处理](../../services/amadeusd/internal/runtime/runtime.go) · [首次创建失败后的重试条件](../../services/amadeusd/internal/runtime/preconstruction_test.go)
+打开实例失败时，驱动应说明失败发生时是否可能已有原生资源，交回已知的实例身份、历史句柄和清理证据。执行器据此区分可以直接归还名额的失败和仍须核实的执行。只有能够确认此前从未建成原生会话时，才可以为同一个逻辑 Session 重新尝试首次创建。[打开失败的处理](../../services/amadeusd/internal/executor/executor.go) · [首次创建失败后的重试条件](../../services/amadeusd/internal/executor/preconstruction_test.go)

@@ -25,7 +25,7 @@ export async function postResponseRegression({
       title: `Delayed response: ${name}`,
       body: '普通协作背景。',
     });
-    assert.deepEqual(detail.workspaces ?? [], []);
+    assert.equal(detail.workspace, undefined);
     const threadPath = '/api/threads/' + detail.thread.id;
     await command('Page.navigate', { url: base + '/#threads/' + detail.thread.id });
     await selectMention({ evaluate }, wait, 'registered_agent', agents[agent].id);

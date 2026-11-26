@@ -15,7 +15,7 @@ func (s *Service) CreateAgent(ctx context.Context, input AgentInput) (Registered
 	if err != nil {
 		return RegisteredAgent{}, err
 	}
-	a := RegisteredAgent{ID: id("agent"), OwnerID: user.ID, NodeID: strings.TrimSpace(input.NodeID), Name: strings.TrimSpace(input.Name), EngineID: strings.TrimSpace(input.EngineID), Model: strings.TrimSpace(input.Model), Options: input.Options, CreatedAt: now()}
+	a := RegisteredAgent{ID: id("agent"), OwnerID: user.ID, Name: strings.TrimSpace(input.Name), EngineID: strings.TrimSpace(input.EngineID), Model: strings.TrimSpace(input.Model), Options: input.Options, CreatedAt: now()}
 	if a.Name == "" || !agentName.MatchString(a.Name) || utf8.RuneCountInString(a.Name) > 64 {
 		return a, problem("invalid_argument", "注册名须为 1～64 个字母、数字、下划线或连字符")
 	}
@@ -26,13 +26,7 @@ func (s *Service) CreateAgent(ctx context.Context, input AgentInput) (Registered
 	if err := registration.ValidateRegistration(a.Model, a.Options); err != nil {
 		return a, problem("invalid_argument", err.Error())
 	}
-	if a.NodeID == "" {
-		return a, problem("invalid_argument", "请选择自己的执行节点")
-	}
 	err = s.change(ctx, func(tx *sql.Tx) error {
-		if err := requireOwnedNode(ctx, tx, user.ID, a.NodeID); err != nil {
-			return err
-		}
 		var count int
 		if err := tx.QueryRowContext(ctx, "select count(*) from registered_agent where owner_id=? and name=?", user.ID, a.Name).Scan(&count); err != nil {
 			return err
@@ -40,7 +34,7 @@ func (s *Service) CreateAgent(ctx context.Context, input AgentInput) (Registered
 		if count != 0 {
 			return problem("conflict", "注册名已被占用")
 		}
-		return save(ctx, tx, "insert into registered_agent(id,owner_id,node_id,name,body) values(?,?,?,?,?)", a, a.ID, a.OwnerID, a.NodeID, a.Name)
+		return save(ctx, tx, "insert into registered_agent(id,owner_id,name,body) values(?,?,?,?)", a, a.ID, a.OwnerID, a.Name)
 	})
 	return a, err
 }
@@ -70,18 +64,11 @@ func (s *Service) CreateProject(ctx context.Context, input ProjectInput) (Projec
 	if err != nil {
 		return p, err
 	}
-	nodeID := strings.TrimSpace(input.NodeID)
-	if nodeID == "" {
-		return p, problem("invalid_argument", "请选择自己的执行节点")
-	}
 	err = s.change(ctx, func(tx *sql.Tx) error {
-		if err := requireOwnedNode(ctx, tx, user.ID, nodeID); err != nil {
-			return err
-		}
 		if err := save(ctx, tx, "insert into project(id,name,creator_id,body) values(?,?,?,?)", p, p.ID, p.Name, p.CreatorID); err != nil {
 			return err
 		}
-		_, err := queueProjectLocation(ctx, tx, p.ID, nodeID, path)
+		_, err := queueProjectLocation(ctx, tx, p.ID, path)
 		return err
 	})
 	return p, err

@@ -54,7 +54,7 @@ test('离线演示启动独立项目，发布回复，接续本 Thread 中原 Ag
   const [threadAgent] = output.thread.threadAgents;
   assert.equal(threadAgent.registeredAgentId, output.agent.id);
 
-  const workspace = output.thread.workspaces[0];
+  const workspace = output.thread.workspace;
   assert.ok(path.resolve(output.repository).startsWith(path.resolve(ROOT, '.build') + path.sep));
   assert.equal(path.dirname(output.database), path.dirname(output.repository));
   assert.ok(existsSync(output.database));

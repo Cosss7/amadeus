@@ -1,4 +1,4 @@
-package runtime
+package executor
 
 import (
 	"context"
@@ -52,7 +52,7 @@ func (s *retryCloseSession) Close(ctx context.Context) (p.StopEvidence, error) {
 	return s.Session.Close(ctx)
 }
 
-func runtimeWithUnprovenTerminal(t *testing.T) (*runtimeFixture, record, *retryCloseSession) {
+func runtimeWithUnprovenTerminal(t *testing.T) (*executorFixture, record, *retryCloseSession) {
 	t.Helper()
 	config := testConfig(t)
 	driver := &retryCloseDriver{Driver: fake.New()}
@@ -60,7 +60,7 @@ func runtimeWithUnprovenTerminal(t *testing.T) (*runtimeFixture, record, *retryC
 	if err := registry.Register(driver); err != nil {
 		t.Fatal(err)
 	}
-	r, err := newRuntimeFixture(config, registry, []p.EngineRegistration{{ID: "fake", Available: true, Capabilities: driver.Definition().Capabilities}})
+	r, err := newExecutorFixture(config, registry, []p.EngineRegistration{{ID: "fake", Available: true, Capabilities: driver.Definition().Capabilities}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -144,7 +144,7 @@ func TestCleanupRetryLeavesObservationResponsiveAndKeepsCapacityUntilCommit(t *t
 	if err != nil || !held || current.LastSeq != original.LastSeq {
 		t.Fatal("native success released capacity before its proof committed", current, held, err)
 	}
-	resume := testDispatch(runtimeFixtureConfig{Config: r.config})
+	resume := testDispatch(executorFixtureConfig{Config: r.config})
 	resume.CommandID, resume.Execution.RunID, resume.Execution.ActivityID = "while-cleaning", "later-run", "later-activity"
 	resume.Resume = original.Handle
 	if resume.Resume == nil {
@@ -234,7 +234,7 @@ func TestWorkspaceCancelRetriesWhenCloseRemainsUnproven(t *testing.T) {
 	if err := registry.Register(driver); err != nil {
 		t.Fatal(err)
 	}
-	r, err := newRuntimeFixture(config, registry, []p.EngineRegistration{{ID: "fake", Available: true, Capabilities: driver.Definition().Capabilities}})
+	r, err := newExecutorFixture(config, registry, []p.EngineRegistration{{ID: "fake", Available: true, Capabilities: driver.Definition().Capabilities}})
 	if err != nil {
 		t.Fatal(err)
 	}

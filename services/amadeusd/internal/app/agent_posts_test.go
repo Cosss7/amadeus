@@ -14,11 +14,11 @@ func TestAgentPostDecisionSurvivesLostResponseAndActivityEnd(t *testing.T) {
 	store, user := api.projects, api.local
 	ctx, cancel := context.WithTimeout(project.WithUser(context.Background(), user), 12*time.Second)
 	defer cancel()
-	helper, err := store.CreateAgent(ctx, project.AgentInput{Name: "helper", EngineID: "fake", NodeID: LocalNodeID})
+	helper, err := store.CreateAgent(ctx, project.AgentInput{Name: "helper", EngineID: "fake"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	configured, err := store.CreateProject(ctx, project.ProjectInput{Name: "A", NodeID: LocalNodeID, Path: "/repo"})
+	configured, err := store.CreateProject(ctx, project.ProjectInput{Name: "A", Path: "/repo"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -27,9 +27,9 @@ func TestAgentPostDecisionSurvivesLostResponseAndActivityEnd(t *testing.T) {
 		t.Fatal(err)
 	}
 	prepareThreadFixture(t, ctx, store, thread, "/repo/worktree")
-	registration := p.Register{NodeID: LocalNodeID, Name: "Local", Version: "test", MaxConcurrent: 1, Engines: []p.EngineRegistration{{ID: "fake", Available: true, Capabilities: p.Capabilities{Resume: true, Interrupt: p.InterruptTurn}}}}
+	engines := []p.EngineRegistration{{ID: "fake", Available: true, Capabilities: p.Capabilities{Resume: true, Interrupt: p.InterruptTurn}}}
 	connect := func() *recoveryWire {
-		return connectExecution(t, ctx, api, db, registration)
+		return connectExecution(t, ctx, api, db, 1, engines)
 	}
 	wire := connect()
 	dispatch := wire.readNewWorkerDispatch(store)
@@ -74,7 +74,7 @@ func TestAgentPostDecisionSurvivesLostResponseAndActivityEnd(t *testing.T) {
 		t.Fatal(first)
 	}
 	if !wire.pending("request-first") {
-		t.Fatal("returning the decision cleared the Agent post before Runtime stored it")
+		t.Fatal("returning the decision cleared the Agent post before the executor stored it")
 	}
 	wire.send("repacked-request", postRequest)
 	if replay := decision(); replay.PostID != first.PostID || replay.Failure != nil {
@@ -87,7 +87,7 @@ func TestAgentPostDecisionSurvivesLostResponseAndActivityEnd(t *testing.T) {
 	if rejected.Failure == nil || rejected.PostID != "" {
 		t.Fatal(rejected)
 	}
-	if _, err := store.CreateAgent(ctx, project.AgentInput{Name: "missing", EngineID: "fake", NodeID: LocalNodeID}); err != nil {
+	if _, err := store.CreateAgent(ctx, project.AgentInput{Name: "missing", EngineID: "fake"}); err != nil {
 		t.Fatal(err)
 	}
 	wire.send("replayed-rejection", bad)

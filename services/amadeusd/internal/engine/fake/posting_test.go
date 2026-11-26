@@ -39,7 +39,7 @@ func TestScriptedPostHelperExitsBeforeTurnStopAndSessionCanContinue(t *testing.T
 				t.Fatal(err)
 			}
 			defer session.Close(ctx)
-			input := p.Input{CommandID: "first", Execution: p.Execution{ProjectID: "p", RunID: "r", AgentID: "a", NodeID: "n", SessionID: "scripted", ActivityID: "first"}, InstanceID: session.Info().InstanceID, Text: "first"}
+			input := p.Input{CommandID: "first", Execution: p.Execution{ProjectID: "p", RunID: "r", AgentID: "a", SessionID: "scripted", ActivityID: "first"}, InstanceID: session.Info().InstanceID, Text: "first"}
 			if _, err := session.Submit(ctx, input); err != nil {
 				t.Fatal(err)
 			}

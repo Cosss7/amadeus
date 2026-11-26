@@ -14,11 +14,11 @@ func TestStopReceiptNeedsProofAndSurvivesReplayWithoutInventingResult(t *testing
 	store, user := api.projects, api.local
 	ctx, cancel := context.WithTimeout(project.WithUser(context.Background(), user), 12*time.Second)
 	defer cancel()
-	helper, err := store.CreateAgent(ctx, project.AgentInput{Name: "helper", EngineID: "fake", NodeID: LocalNodeID})
+	helper, err := store.CreateAgent(ctx, project.AgentInput{Name: "helper", EngineID: "fake"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	configured, err := store.CreateProject(ctx, project.ProjectInput{Name: "A", NodeID: LocalNodeID, Path: "/repo"})
+	configured, err := store.CreateProject(ctx, project.ProjectInput{Name: "A", Path: "/repo"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -27,9 +27,9 @@ func TestStopReceiptNeedsProofAndSurvivesReplayWithoutInventingResult(t *testing
 		t.Fatal(err)
 	}
 	prepareThreadFixture(t, ctx, store, thread, "/repo/worktree")
-	registration := p.Register{NodeID: LocalNodeID, Name: "Local", Version: "test", MaxConcurrent: 1, Engines: []p.EngineRegistration{{ID: "fake", Available: true, Capabilities: p.Capabilities{Resume: true, Interrupt: p.InterruptTurn}}}}
+	engines := []p.EngineRegistration{{ID: "fake", Available: true, Capabilities: p.Capabilities{Resume: true, Interrupt: p.InterruptTurn}}}
 	connect := func() *recoveryWire {
-		return connectExecution(t, ctx, api, db, registration)
+		return connectExecution(t, ctx, api, db, 1, engines)
 	}
 	wire := connect()
 	dispatch := wire.readNewWorkerDispatch(store)
@@ -58,7 +58,7 @@ func TestStopReceiptNeedsProofAndSurvivesReplayWithoutInventingResult(t *testing
 	receipt := p.Receipt{CommandID: command.CommandID, Execution: command.Execution, InstanceID: command.InstanceID, Admission: p.Accepted}
 	wire.publishFact("cancel-accepted", receipt)
 	run, err := store.Run(ctx, dispatch.Execution.RunID)
-	if err != nil || !run.NodeHeld || !run.ThreadHeld || run.InputAccepted || run.Result != nil {
+	if err != nil || !run.CapacityHeld || !run.ThreadHeld || run.InputAccepted || run.Result != nil {
 		t.Fatal("acceptance was mistaken for stop or original input evidence", run, err)
 	}
 	current, err := store.Thread(ctx, thread.Thread.ID)
@@ -70,7 +70,7 @@ func TestStopReceiptNeedsProofAndSurvivesReplayWithoutInventingResult(t *testing
 	receipt.Stop = &p.StopEvidence{Mode: p.InterruptProcess, ActivityStopped: true, Root: p.ExitNotApplicable, Workload: p.ExitNotApplicable}
 	wire.publishFact("stop-proof", receipt)
 	run, err = store.Run(ctx, dispatch.Execution.RunID)
-	if err != nil || run.NodeHeld || run.ThreadHeld || run.Result != nil {
+	if err != nil || run.CapacityHeld || run.ThreadHeld || run.Result != nil {
 		t.Fatal("independent stop proof did not release work or invented an engine result", run, err)
 	}
 	wire.close()

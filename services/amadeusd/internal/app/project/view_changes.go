@@ -33,7 +33,7 @@ create trigger if not exists view_change_router_agent_added after insert on rout
  insert into view_change(scope) values('state') on conflict do nothing;
 end;
 create trigger if not exists view_change_router_agent_changed after update on router_agent
-when old.body is not new.body or old.node_id is not new.node_id begin
+when old.body is not new.body begin
  insert into view_change(scope) values('state') on conflict do nothing;
 end;
 create trigger if not exists view_change_directory after insert on project_directory begin
@@ -78,8 +78,8 @@ create trigger if not exists view_change_workspace after update of body, locatio
 when old.body is not new.body or old.location_command_id is not new.location_command_id begin
  insert into view_change(scope,id) values('thread',new.thread_id) on conflict do nothing;
 end;
-create trigger if not exists view_change_run after update of node_held, thread_held on execution_run
-when (old.node_held or old.thread_held) is not (new.node_held or new.thread_held)
+create trigger if not exists view_change_run after update of capacity_held, thread_held on execution_run
+when (old.capacity_held or old.thread_held) is not (new.capacity_held or new.thread_held)
  and exists(select 1 from work where id=new.work_id and post_id is not null) begin
  insert into view_change(scope,id) values('thread',new.thread_id) on conflict do nothing;
 end;

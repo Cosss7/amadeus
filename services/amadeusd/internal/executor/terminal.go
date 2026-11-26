@@ -1,4 +1,4 @@
-package runtime
+package executor
 
 import (
 	"context"
@@ -47,7 +47,7 @@ func strongerStop(previous, next *p.StopEvidence) *p.StopEvidence {
 // Each attempt reads the current journal record while holding r.mu; the wait
 // holds neither that lock nor a database transaction. Activity cancellation does
 // not cancel this context: shutdown grants pending facts a separate drain window.
-func (r *Runtime) persistTerminal(phase string, attempt func() error) error {
+func (r *Executor) persistTerminal(phase string, attempt func() error) error {
 	delay := 20 * time.Millisecond
 	reported := ""
 	for {
@@ -74,7 +74,7 @@ func (r *Runtime) persistTerminal(phase string, attempt func() error) error {
 	}
 }
 
-func (r *Runtime) closeTerminal(ctx context.Context, session engine.Session, progress *terminalProgress) (*p.StopEvidence, error) {
+func (r *Executor) closeTerminal(ctx context.Context, session engine.Session, progress *terminalProgress) (*p.StopEvidence, error) {
 	r.mu.Lock()
 	if progress.closeStarted {
 		done := progress.closeDone
@@ -105,7 +105,7 @@ func (r *Runtime) closeTerminal(ctx context.Context, session engine.Session, pro
 	return &proof, err
 }
 
-func (r *Runtime) collectTerminal(session *liveSession, result *p.Result) error {
+func (r *Executor) collectTerminal(session *liveSession, result *p.Result) error {
 	if err := result.Validate(); err != nil {
 		log.Printf("invalid engine terminal: %v", err)
 		return nil

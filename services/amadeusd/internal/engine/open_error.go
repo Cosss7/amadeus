@@ -14,14 +14,14 @@ type OpenError struct {
 	Handle             *p.SessionHandle
 	InstanceID         string
 	BeforeConstruction bool
-	// When cleanup remains unproven, Runtime can stop this exact instance again.
+	// When cleanup remains unproven, the executor can stop this exact instance again.
 	Session Session
 }
 
 func (e *OpenError) Error() string { return e.Cause.Error() }
 func (e *OpenError) Unwrap() error { return e.Cause }
 
-// BeforeOpen records a failure before this factory created a runtime. It does
+// BeforeOpen records a failure before this factory created a native instance. It does
 // not remove or replace any previously bound native history.
 func BeforeOpen(cause error) error {
 	return &OpenError{Cause: cause, Stop: &p.StopEvidence{Mode: p.InterruptNone, ActivityStopped: true, Root: p.ExitNotApplicable, Workload: p.ExitNotApplicable}, BeforeConstruction: true}

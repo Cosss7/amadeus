@@ -1,4 +1,4 @@
-package runtime
+package executor
 
 import (
 	"context"
@@ -14,7 +14,7 @@ import (
 	"github.com/Cosss7/amadeus/services/amadeusd/internal/engine"
 )
 
-func waitProjectDirectory(t *testing.T, r *runtimeFixture, request p.PrepareProject) projectCommand {
+func waitProjectDirectory(t *testing.T, r *executorFixture, request p.PrepareProject) projectCommand {
 	t.Helper()
 	command, err := settleProjectCommand(r, request)
 	if err != nil {
@@ -23,7 +23,7 @@ func waitProjectDirectory(t *testing.T, r *runtimeFixture, request p.PrepareProj
 	return command
 }
 
-func settleProjectCommand(r *runtimeFixture, request p.PrepareProject) (projectCommand, error) {
+func settleProjectCommand(r *executorFixture, request p.PrepareProject) (projectCommand, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
 	defer cancel()
 	if err := r.Handle(ctx, &request); err != nil {
@@ -47,9 +47,9 @@ func settleProjectCommand(r *runtimeFixture, request p.PrepareProject) (projectC
 	}
 }
 
-func bindFixtureProject(r *runtimeFixture, projectID, directory string) error {
+func bindFixtureProject(r *executorFixture, projectID, directory string) error {
 	request := p.PrepareProject{
-		CommandID: "fixture-project-" + projectID, NodeID: r.config.NodeID,
+		CommandID: "fixture-project-" + projectID,
 		ProjectID: projectID, Directory: directory,
 	}
 	command, err := settleProjectCommand(r, request)
@@ -67,9 +67,9 @@ func bindFixtureProject(r *runtimeFixture, projectID, directory string) error {
 func TestPersonalDirectoryBindingAndExistingThreadAfterChange(t *testing.T) {
 	config := testConfig(t)
 	config.projectDirectory = ""
-	r := noEngineRuntime(t, config)
-	alice := p.PrepareProject{CommandID: "alice-dir", NodeID: config.NodeID, ProjectID: "alice", Directory: filepath.Join(config.Roots[0], "Alice")}
-	bob := p.PrepareProject{CommandID: "bob-dir", NodeID: config.NodeID, ProjectID: "bob", Directory: filepath.Join(config.Roots[0], "Bob")}
+	r := noEngineExecutor(t, config)
+	alice := p.PrepareProject{CommandID: "alice-dir", ProjectID: "alice", Directory: filepath.Join(config.Roots[0], "Alice")}
+	bob := p.PrepareProject{CommandID: "bob-dir", ProjectID: "bob", Directory: filepath.Join(config.Roots[0], "Bob")}
 	for _, directory := range []string{alice.Directory, bob.Directory} {
 		if err := os.Mkdir(directory, 0700); err != nil {
 			t.Fatal(err)
@@ -91,7 +91,7 @@ func TestPersonalDirectoryBindingAndExistingThreadAfterChange(t *testing.T) {
 	if got := waitProjectDirectory(t, r, outside).Result; got.State != "failed" || !strings.Contains(got.Failure.Message, "允许的范围") {
 		t.Fatal(got)
 	}
-	prepare := p.PrepareWorkspace{CommandID: "first-thread", NodeID: config.NodeID, ProjectID: alice.ProjectID, WorkspaceID: "first-workspace", ThreadID: "thread-1", Repository: first.Result.Directory}
+	prepare := p.PrepareWorkspace{CommandID: "first-thread", ProjectID: alice.ProjectID, WorkspaceID: "first-workspace", ThreadID: "thread-1", Repository: first.Result.Directory}
 	if err := r.Handle(context.Background(), &prepare); err != nil {
 		t.Fatal(err)
 	}
@@ -114,7 +114,7 @@ func TestPersonalDirectoryBindingAndExistingThreadAfterChange(t *testing.T) {
 	if err := r.Close(); err != nil {
 		t.Fatal(err)
 	}
-	r = testRuntime(t, config)
+	r = testExecutor(t, config)
 	defer r.Close()
 	// A later dispatch still uses the old bound project directory and reads the
 	// existing workspace resource, even though new Threads use the new path.
@@ -146,9 +146,9 @@ func TestPersonalDirectoryBindingAndExistingThreadAfterChange(t *testing.T) {
 func TestLocalDirectoryPreparationReplaysPendingCommandAndRejectsChanges(t *testing.T) {
 	config := testConfig(t)
 	config.projectDirectory = ""
-	r := noEngineRuntime(t, config)
+	r := noEngineExecutor(t, config)
 	target := filepath.Join(config.Roots[0], "repository")
-	request := p.PrepareProject{CommandID: "check-local-directory", NodeID: config.NodeID, ProjectID: "project", Directory: target}
+	request := p.PrepareProject{CommandID: "check-local-directory", ProjectID: "project", Directory: target}
 
 	missing := request
 	missing.CommandID = "missing-directory"
@@ -169,7 +169,7 @@ func TestLocalDirectoryPreparationReplaysPendingCommandAndRejectsChanges(t *test
 	if err := r.Close(); err != nil {
 		t.Fatal(err)
 	}
-	r = noEngineRuntime(t, config)
+	r = noEngineExecutor(t, config)
 	got := waitProjectDirectory(t, r, request)
 	if got.Result.State != "ready" || !got.Result.Git || got.Result.Directory != target || got.MessageID != reserved.MessageID {
 		t.Fatal(got)

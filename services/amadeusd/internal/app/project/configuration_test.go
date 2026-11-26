@@ -12,8 +12,8 @@ import (
 	"github.com/Cosss7/amadeus/services/amadeusd/internal/engine"
 	"github.com/Cosss7/amadeus/services/amadeusd/internal/engine/dsh"
 	"github.com/Cosss7/amadeus/services/amadeusd/internal/engine/fake"
+	"github.com/Cosss7/amadeus/services/amadeusd/internal/executor"
 	"github.com/Cosss7/amadeus/services/amadeusd/internal/localdb"
-	"github.com/Cosss7/amadeus/services/amadeusd/internal/runtime"
 )
 
 type projectFixture struct {
@@ -25,7 +25,7 @@ func (s *projectFixture) Close() error { return s.database.Close() }
 
 func testStore(t *testing.T, filename string) *projectFixture {
 	t.Helper()
-	database, err := localdb.Open(filename, InitSchema, runtime.InitSchema)
+	database, err := localdb.Open(filename, InitSchema, executor.InitSchema)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -44,35 +44,30 @@ func testStore(t *testing.T, filename string) *projectFixture {
 	return s
 }
 
-func TestRegistrationsRemainIndependentAcrossProjectsNodesAndRestart(t *testing.T) {
+func TestRegistrationsAndProjectDirectoryAreIndependentAcrossRestart(t *testing.T) {
 	ctx := testUserContext()
 	filename := filepath.Join(t.TempDir(), "config.db")
 	s := testStore(t, filename)
-	ensureTestNode(t, s, "node")
-	first, err := s.CreateAgent(ctx, AgentInput{NodeID: "node", Name: "dsh", EngineID: "dsh", Model: "first-model", Options: map[string]json.RawMessage{"reasoningEffort": json.RawMessage(`"off"`)}})
+	first, err := s.CreateAgent(ctx, AgentInput{Name: "dsh", EngineID: "dsh", Model: "first-model", Options: map[string]json.RawMessage{"reasoningEffort": json.RawMessage(`"off"`)}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	second, err := s.CreateAgent(ctx, AgentInput{NodeID: "node", Name: "helper", EngineID: "dsh", Model: "second-model", Options: map[string]json.RawMessage{"reasoningEffort": json.RawMessage(`"high"`)}})
+	second, err := s.CreateAgent(ctx, AgentInput{Name: "helper", EngineID: "dsh", Model: "second-model", Options: map[string]json.RawMessage{"reasoningEffort": json.RawMessage(`"high"`)}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if first.ID == second.ID || first.OwnerID != testUser.ID || second.OwnerID != testUser.ID {
 		t.Fatal(first, second)
 	}
-	if _, err := s.CreateAgent(ctx, AgentInput{NodeID: "node", Name: "dsh", EngineID: "fake"}); err == nil {
+	if _, err := s.CreateAgent(ctx, AgentInput{Name: "dsh", EngineID: "fake"}); err == nil {
 		t.Fatal("duplicate name overwrote registration")
 	}
-	project, err := s.CreateProject(ctx, ProjectInput{Name: "A", NodeID: "node", Path: "C:/code/repo"})
+	project, err := s.CreateProject(ctx, ProjectInput{Name: "A", Path: "C:/code/repo"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if location, err := s.ProjectLocation(ctx, project.ID, "node"); err != nil || location.NodeID != "node" {
+	if location, err := s.ProjectLocation(ctx, project.ID); err != nil || location.Path != "C:/code/repo" {
 		t.Fatal(location, err)
-	}
-	registration := p.Register{NodeID: "node", Name: "Local", Version: "test", MaxConcurrent: 1, Engines: []p.EngineRegistration{{ID: "fake", Available: true, Capabilities: p.Capabilities{Interrupt: p.InterruptNone}}}}
-	if err := s.ValidateNodeRegistration(ctx, registration); err != nil {
-		t.Fatal(err)
 	}
 	if _, err := s.db.Exec(`update registered_agent set body=json_set(body, '$.options.maxTokens', 1024) where id=?`, first.ID); err != nil {
 		t.Fatal(err)
@@ -89,15 +84,14 @@ func TestRegistrationsRemainIndependentAcrossProjectsNodesAndRestart(t *testing.
 	if err != nil || !reflect.DeepEqual(projects, []Project{project}) {
 		t.Fatal(projects, err)
 	}
-	if nodes, err := s.OwnedNodeIdentities(ctx); err != nil || len(nodes) != 1 || nodes[0].ID != "node" {
-		t.Fatal(nodes, err)
+	if location, err := s.ProjectLocation(ctx, project.ID); err != nil || location.ProjectID != project.ID || location.Path != "C:/code/repo" {
+		t.Fatal(location, err)
 	}
 }
 
 func TestInvalidRegistrationLeavesNoRecords(t *testing.T) {
 	s := testStore(t, ":memory:")
 	ctx := testUserContext()
-	ensureTestNode(t, s, "node")
 	cases := []AgentInput{
 		{Name: " ", EngineID: "dsh"}, {Name: "with space", EngineID: "dsh"}, {Name: "@dsh", EngineID: "dsh"},
 		{Name: "x", EngineID: "unsupported"},
@@ -106,7 +100,6 @@ func TestInvalidRegistrationLeavesNoRecords(t *testing.T) {
 		{Name: "x", EngineID: "fake", Options: map[string]json.RawMessage{"reasoningEffort": json.RawMessage(`"off"`)}},
 	}
 	for _, input := range cases {
-		input.NodeID = "node"
 		if _, err := s.CreateAgent(ctx, input); err == nil {
 			t.Fatal("accepted invalid configuration", input)
 		}
@@ -116,41 +109,44 @@ func TestInvalidRegistrationLeavesNoRecords(t *testing.T) {
 		t.Fatal(agents, err)
 	}
 	for _, name := range []string{"dsh-custom", "助手_2"} {
-		if _, err := s.CreateAgent(ctx, AgentInput{NodeID: "node", Name: name, EngineID: "dsh"}); err != nil {
+		if _, err := s.CreateAgent(ctx, AgentInput{Name: name, EngineID: "dsh"}); err != nil {
 			t.Fatal(name, err)
 		}
 	}
 }
 
-func TestProjectDirectoryCannotBePreparedByAnotherNode(t *testing.T) {
+func TestProjectDirectoryResultMatchesOriginalProjectAndCommand(t *testing.T) {
 	ctx := testUserContext()
 	s := testStore(t, ":memory:")
-	ensureTestNode(t, s, "node")
-	ensureTestNode(t, s, "other")
-	project, err := s.CreateProject(ctx, ProjectInput{Name: "A", NodeID: "node", Path: "C:/code/repo"})
+	project, err := s.CreateProject(ctx, ProjectInput{Name: "A", Path: "C:/code/repo"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if requests, err := s.PendingProjectLocations(ctx, "other"); err != nil || len(requests) != 0 {
-		t.Fatal(requests, err)
+	other, err := s.CreateProject(ctx, ProjectInput{Name: "B", Path: "C:/code/other"})
+	if err != nil {
+		t.Fatal(err)
 	}
-	requests, err := s.PendingProjectLocations(ctx, "node")
-	if err != nil || len(requests) != 1 {
+	requests, err := s.PendingProjectLocations(ctx)
+	if err != nil || len(requests) != 2 || requests[0].ProjectID != project.ID || requests[1].ProjectID != other.ID {
 		t.Fatal(requests, err)
 	}
 	request := requests[0]
 	if marked, err := s.MarkProjectLocationDispatched(ctx, request); err != nil || !marked {
 		t.Fatal(marked, err)
 	}
-	result := p.ProjectPrepared{CommandID: request.CommandID, ProjectID: project.ID, NodeID: "other", State: "ready", Directory: request.Directory}
-	requireCode(t, s.AcceptProjectLocationResult(ctx, "other", "spoofed", result), "conflict")
-	result.NodeID = "node"
-	if err := s.AcceptProjectLocationResult(ctx, "node", "prepared", result); err != nil {
+	result := p.ProjectPrepared{CommandID: request.CommandID, ProjectID: other.ID, State: "ready", Directory: request.Directory}
+	requireCode(t, s.AcceptProjectLocationResult(ctx, "spoofed", result), "conflict")
+	result.ProjectID = project.ID
+	if err := s.AcceptProjectLocationResult(ctx, "prepared", result); err != nil {
 		t.Fatal(err)
 	}
-	location, err := s.ProjectLocation(ctx, project.ID, "node")
+	location, err := s.ProjectLocation(ctx, project.ID)
 	if err != nil || location.ResolvedPath != request.Directory {
 		t.Fatal(location, err)
+	}
+	unprepared, err := s.ProjectLocation(ctx, other.ID)
+	if err != nil || unprepared.State != "queued" || unprepared.ResolvedPath != "" {
+		t.Fatal(unprepared, err)
 	}
 }
 

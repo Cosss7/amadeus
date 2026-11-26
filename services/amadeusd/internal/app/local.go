@@ -13,12 +13,10 @@ import (
 	"github.com/Cosss7/amadeus/services/amadeusd/internal/engine"
 )
 
-const LocalNodeID = "local-node"
-
 func NewLocal(ctx context.Context, db *sql.DB, engines *engine.Registry) (*API, error) {
 	events := newEventStream()
 	projects := project.New(db, engines, events.publish)
-	user, err := projects.LocalIdentity(ctx, LocalNodeID)
+	user, err := projects.LocalIdentity(ctx)
 	if err != nil {
 		return nil, err
 	}

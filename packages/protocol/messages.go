@@ -7,43 +7,12 @@ import (
 	"time"
 )
 
-type Register struct {
-	NodeID        string               `json:"nodeId"`
-	Name          string               `json:"name"`
-	Version       string               `json:"version"`
-	MaxConcurrent int                  `json:"maxConcurrent"`
-	Engines       []EngineRegistration `json:"engines"`
-}
-
 type EngineRegistration struct {
 	ID           string       `json:"id"`
 	Version      string       `json:"version,omitempty"`
 	Capabilities Capabilities `json:"capabilities"`
 	Available    bool         `json:"available"`
 	Diagnostic   string       `json:"diagnostic,omitempty"`
-}
-
-func (m Register) Validate() error {
-	if err := required("nodeId", m.NodeID, "name", m.Name, "version", m.Version); err != nil {
-		return err
-	}
-	if m.MaxConcurrent <= 0 {
-		return fmt.Errorf("maxConcurrent must be positive")
-	}
-	engines := map[string]bool{}
-	for _, engine := range m.Engines {
-		if err := required("engine.id", engine.ID); err != nil {
-			return err
-		}
-		if engines[engine.ID] {
-			return fmt.Errorf("duplicate engine %q", engine.ID)
-		}
-		if err := engine.Capabilities.Validate(); err != nil {
-			return err
-		}
-		engines[engine.ID] = true
-	}
-	return nil
 }
 
 type Dispatch struct {
@@ -116,7 +85,6 @@ type Receipt struct {
 	CommandID         string         `json:"commandId"`
 	Execution         Execution      `json:"execution"`
 	InstanceID        string         `json:"instanceId,omitempty"`
-	NodeAdmitted      bool           `json:"nodeAdmitted,omitempty"`
 	Admission         Admission      `json:"admission"`
 	Phase             ExecutionPhase `json:"phase,omitempty"`
 	Failure           *Failure       `json:"failure,omitempty"`

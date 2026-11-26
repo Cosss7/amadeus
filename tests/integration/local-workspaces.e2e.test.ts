@@ -33,8 +33,8 @@ test('本地普通目录按 Thread 隔离文件，接续时保留原工作区和
   const first = await create('第一项');
   const second = await create('第二项');
   const [firstDone, secondDone] = await Promise.all([settled(first, 1), settled(second, 1)]);
-  const firstDirectory = firstDone.workspaces[0]?.cwd;
-  const secondDirectory = secondDone.workspaces[0]?.cwd;
+  const firstDirectory = firstDone.workspace?.cwd;
+  const secondDirectory = secondDone.workspace?.cwd;
   assert.ok(firstDirectory && secondDirectory);
   assert.notEqual(firstDirectory, secondDirectory);
   const locations = [firstDirectory, secondDirectory].map((item) => path.relative(directory, item));
@@ -51,7 +51,7 @@ test('本地普通目录按 Thread 隔离文件，接续时保留原工作区和
     mention: threadAgentMention(original),
   });
   const continued = await settled(first, 2);
-  assert.equal(continued.workspaces[0]?.cwd, firstDirectory);
+  assert.equal(continued.workspace?.cwd, firstDirectory);
   assert.equal(readFileSync(path.join(firstDirectory, 'draft.txt'), 'utf8'), 'keep this work');
   assert.ok(
     continued.posts

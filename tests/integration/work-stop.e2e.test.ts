@@ -63,7 +63,7 @@ test('停止当前工作保留主动 Post、文件和其他队列，重复意图
   const prepared = await env.detail(created.thread.id);
   const progressIds = prepared.posts.filter((post) => post.author.kind === 'agent').map((post) => post.id);
   assert.equal(progressIds.length, 2);
-  const workspace = prepared.workspaces[0];
+  const workspace = prepared.workspace;
   assert.ok(workspace?.cwd);
   const marker = path.join(workspace.cwd, 'retained-on-stop.txt');
   writeFileSync(marker, 'retain this worktree change\n');
@@ -75,15 +75,15 @@ test('停止当前工作保留主动 Post、文件和其他队列，重复意图
   assert.ok(requested.stopId);
   assert.ok(!requested.canStop);
   assert.equal((await stopWork(env, created.thread.id, original.id)).stopId, requested.stopId);
-  const ended = await env.waitRun(original.id, (run) => !run.nodeHeld && !run.threadHeld, node);
+  const ended = await env.waitRun(original.id, (run) => !run.capacityHeld && !run.threadHeld, node);
   const bDone = await env.waitRun(
     work(b).id,
-    (run) => run.state === 'completed' && !run.nodeHeld && !run.threadHeld,
+    (run) => run.state === 'completed' && !run.capacityHeld && !run.threadHeld,
     node,
   );
   const cDone = await env.waitRun(
     work(c).id,
-    (run) => run.state === 'completed' && !run.nodeHeld && !run.threadHeld,
+    (run) => run.state === 'completed' && !run.capacityHeld && !run.threadHeld,
     node,
   );
   const afterStop = await env.detail(created.thread.id);
@@ -115,7 +115,7 @@ test('停止当前工作保留主动 Post、文件和其他队列，重复意图
   );
   const resumed = await env.waitRun(
     work(continuation).id,
-    (run) => run.state === 'completed' && !run.nodeHeld && !run.threadHeld,
+    (run) => run.state === 'completed' && !run.capacityHeld && !run.threadHeld,
     node,
   );
   assert.equal(resumed.dispatch.execution.agentId, original.threadAgentId);
@@ -149,10 +149,10 @@ test('停止实际执行中的回复修正，目标绑定当前反馈 Run，不�
   assertTarget(env, requested, feedback);
   const stoppedRun = await env.waitRun(
     original.id,
-    (run) => run.id === feedback.id && !run.nodeHeld && !run.threadHeld,
+    (run) => run.id === feedback.id && !run.capacityHeld && !run.threadHeld,
     node,
   );
-  await env.waitRun(work(queued).id, (run) => run.state === 'completed' && !run.nodeHeld && !run.threadHeld, node);
+  await env.waitRun(work(queued).id, (run) => run.state === 'completed' && !run.capacityHeld && !run.threadHeld, node);
   const final = await env.detail(created.thread.id);
   const stopped = work(final.posts[0]!);
   assert.equal(stopped.state, 'cancelled');
@@ -194,7 +194,11 @@ test('已发送执行重启后无法证明停止，原停止 ID 跨应用重启�
     'original cancel is reissued with its stable identity and remains unproven',
     20000,
   );
-  const unresolved = await env.waitRun(original.id, (run) => run.nodeHeld && run.threadHeld && !run.result, restarted);
+  const unresolved = await env.waitRun(
+    original.id,
+    (run) => run.capacityHeld && run.threadHeld && !run.result,
+    restarted,
+  );
   assert.equal(unresolved.id, started.id);
   assert.equal(unresolved.dispatch.input, started.dispatch.input);
   assert.equal(unresolved.result, undefined);

@@ -10,7 +10,7 @@ type ThreadToolInput struct {
 	Params      json.RawMessage `json:"params,omitempty"`
 }
 
-// ThreadToolRequest carries the tool input and the execution identity verified by Runtime.
+// ThreadToolRequest carries the tool input and the execution identity verified by the executor.
 type ThreadToolRequest struct {
 	Execution   Execution
 	CommandID   string

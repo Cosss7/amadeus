@@ -34,7 +34,7 @@ func insertPostWork(ctx context.Context, tx *sql.Tx, post *Post) error {
 			}
 			preparation := Work{
 				ID: id("work"), ThreadID: work.ThreadID, PostID: post.ID, InitiatorID: work.InitiatorID,
-				RouterAgentID: router.ID, ThreadAgentName: router.Name, SessionID: session.ID, NodeID: session.NodeID,
+				RouterAgentID: router.ID, ThreadAgentName: router.Name, SessionID: session.ID,
 				PreparesWorkID: work.ID, Sequence: work.Sequence, State: "queued", CreatedAt: work.CreatedAt,
 			}
 			if err := insertWork(ctx, tx, preparation, nil); err != nil {
@@ -55,14 +55,14 @@ func insertPostWork(ctx context.Context, tx *sql.Tx, post *Post) error {
 		}
 	}
 	if work.RouterAgentID == "" {
-		return ensureWorkspace(ctx, tx, work.ThreadID, work.NodeID)
+		return ensureWorkspace(ctx, tx, work.ThreadID)
 	}
 	return nil
 }
 
 func insertWork(ctx context.Context, tx *sql.Tx, work Work, postID any) error {
-	return save(ctx, tx, "insert into work(id,thread_id,post_id,thread_agent_id,session_id,node_id,sequence,state,body) values(?,?,?,nullif(?,''),?,?,?,?,?)",
-		work, work.ID, work.ThreadID, postID, work.ThreadAgentID, work.SessionID, work.NodeID, work.Sequence, work.State)
+	return save(ctx, tx, "insert into work(id,thread_id,post_id,thread_agent_id,session_id,sequence,state,body) values(?,?,?,nullif(?,''),?,?,?,?)",
+		work, work.ID, work.ThreadID, postID, work.ThreadAgentID, work.SessionID, work.Sequence, work.State)
 }
 
 func prepareWorkerContext(ctx context.Context, tx *sql.Tx, preparation Work, selection workerContextSelection) (any, error) {
@@ -133,10 +133,10 @@ func cancelWorkerPreparation(ctx context.Context, tx *sql.Tx, workID string) err
 
 // Expire queued preparations or request an ordinary scoped stop for an active one.
 // The worker still waits for the original preparation run to release the Thread.
-func expireWorkerPreparations(ctx context.Context, tx *sql.Tx, registration p.Register) error {
+func expireWorkerPreparations(ctx context.Context, tx *sql.Tx, engines []p.EngineRegistration) error {
 	now := time.Now().UnixMilli()
-	available := make([]string, 0, len(registration.Engines))
-	for _, engine := range registration.Engines {
+	available := make([]string, 0, len(engines))
+	for _, engine := range engines {
 		if engine.Available {
 			available = append(available, engine.ID)
 		}
@@ -148,10 +148,10 @@ func expireWorkerPreparations(ctx context.Context, tx *sql.Tx, registration p.Re
 	preparations, err := many[Work](ctx, tx, `select preparation.body from worker_initial_context initial
  join work preparation on preparation.id=initial.preparation_work_id
  join session on session.id=preparation.session_id
- where preparation.node_id=? and preparation.stop_id='' and (
+ where preparation.stop_id='' and (
    initial.deadline<=? and preparation.state in ('queued','dispatching','running','unknown','awaiting_post')
    or preparation.state='queued' and json_extract(session.body,'$.routerConfig.engineId') not in
-     (select value from json_each(?)))`, registration.NodeID, now, string(engineIDs))
+     (select value from json_each(?)))`, now, string(engineIDs))
 	if err != nil {
 		return err
 	}

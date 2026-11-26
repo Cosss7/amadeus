@@ -11,14 +11,14 @@ flowchart TB
         http["HTTP 入口"]
         control["实例控制"]
         collaboration["Thread 协作"]
-        runtime["执行 Runtime"]
+        executor["执行器"]
         adapter["agent 适配器"]
         fake["内置 fake 引擎"]
 
         http --> collaboration
-        collaboration <-->|"进程内命令与执行事实"| runtime
-        runtime --> adapter
-        runtime --> fake
+        collaboration <-->|"进程内命令与执行事实"| executor
+        executor --> adapter
+        executor --> fake
     end
 
     subgraph agent["agent 子进程"]
@@ -32,8 +32,8 @@ flowchart TB
     browser <-->|"HTTP 请求与 SSE 通知"| http
     cli -->|"启动、停止与目录授权"| control
     collaboration -->|"协作记录与原生会话句柄"| database
-    runtime -->|"执行账本"| database
-    runtime -->|"目录准备、占用与交付采集"| workspace
+    executor -->|"执行账本"| database
+    executor -->|"目录准备、占用与交付采集"| workspace
     adapter <-->|"stdio JSON-RPC"| agent
     native -->|"读写"| history
 ```

@@ -20,7 +20,7 @@ func (s *Service) CancelQueuedWork(ctx context.Context, threadID, workID string)
 			return problem("conflict", "工作已经领取或结束，请刷新当前状态")
 		}
 		var held int
-		if err := tx.QueryRowContext(ctx, "select count(*) from execution_run where work_id=? and (node_held=1 or thread_held=1)", work.ID).Scan(&held); err != nil {
+		if err := tx.QueryRowContext(ctx, "select count(*) from execution_run where work_id=? and (capacity_held=1 or thread_held=1)", work.ID).Scan(&held); err != nil {
 			return err
 		}
 		if held != 0 {

@@ -1,4 +1,4 @@
-package runtime
+package executor
 
 import (
 	"context"
@@ -30,7 +30,7 @@ func (l *identityFaultLog) contains(text string) bool {
 	return strings.Contains(l.text.String(), text)
 }
 
-func identityRuntime(t *testing.T, driver engine.Driver) *runtimeFixture {
+func identityRuntime(t *testing.T, driver engine.Driver) *executorFixture {
 	t.Helper()
 	config := testConfig(t)
 	config.MaxConcurrent = 1
@@ -38,7 +38,7 @@ func identityRuntime(t *testing.T, driver engine.Driver) *runtimeFixture {
 	if err := registry.Register(driver); err != nil {
 		t.Fatal(err)
 	}
-	r, err := newRuntimeFixture(config, registry, []p.EngineRegistration{{ID: driver.Definition().ID, Available: true, Capabilities: driver.Definition().Capabilities}})
+	r, err := newExecutorFixture(config, registry, []p.EngineRegistration{{ID: driver.Definition().ID, Available: true, Capabilities: driver.Definition().Capabilities}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -49,7 +49,7 @@ func identityRuntime(t *testing.T, driver engine.Driver) *runtimeFixture {
 	return r
 }
 
-func failIdentityWrites(t *testing.T, r *runtimeFixture) {
+func failIdentityWrites(t *testing.T, r *executorFixture) {
 	t.Helper()
 	if _, err := r.journal.db.Exec(`create trigger identity_fault before update on command
  when new.id='command' and json_extract(new.body,'$.receipt.instanceId') is not null
@@ -83,7 +83,7 @@ func TestUnpersistedIdentityRetriesAndSubmitsOnce(t *testing.T) {
 	r := identityRuntime(t, driver)
 	failIdentityWrites(t, r)
 	capture := captureIdentityFault(t)
-	d := testDispatch(runtimeFixtureConfig{Config: r.config})
+	d := testDispatch(executorFixtureConfig{Config: r.config})
 	if err := r.Handle(context.Background(), &d); err != nil {
 		t.Fatal(err)
 	}
@@ -113,7 +113,7 @@ func TestUnpersistedIdentityCancelClosesWithoutSubmit(t *testing.T) {
 	r := identityRuntime(t, driver)
 	failIdentityWrites(t, r)
 	capture := captureIdentityFault(t)
-	d := testDispatch(runtimeFixtureConfig{Config: r.config})
+	d := testDispatch(executorFixtureConfig{Config: r.config})
 	if err := r.Handle(context.Background(), &d); err != nil {
 		t.Fatal(err)
 	}

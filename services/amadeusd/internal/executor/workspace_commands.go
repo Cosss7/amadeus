@@ -1,4 +1,4 @@
-package runtime
+package executor
 
 import (
 	"context"
@@ -21,10 +21,7 @@ type workspaceCommand struct {
 	Diagnostic string               `json:"diagnostic,omitempty"`
 }
 
-func (r *Runtime) prepareWorkspaceCommand(request p.PrepareWorkspace) error {
-	if request.NodeID != r.config.NodeID {
-		return fmt.Errorf("workspace preparation targets another node")
-	}
+func (r *Executor) prepareWorkspaceCommand(request p.PrepareWorkspace) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.closed {
@@ -75,12 +72,12 @@ func (r *Runtime) prepareWorkspaceCommand(request p.PrepareWorkspace) error {
 	return nil
 }
 
-func (r *Runtime) runWorkspaceCommand(command workspaceCommand) {
+func (r *Executor) runWorkspaceCommand(command workspaceCommand) {
 	request := command.Request
 	r.mu.Lock()
-	err := r.allowRepository(request.NodeID, request.ProjectID, request.Repository)
+	err := r.allowRepository(request.ProjectID, request.Repository)
 	r.mu.Unlock()
-	result := p.WorkspacePrepared{CommandID: request.CommandID, NodeID: request.NodeID, ProjectID: request.ProjectID, WorkspaceID: request.WorkspaceID, Repository: request.Repository}
+	result := p.WorkspacePrepared{CommandID: request.CommandID, ProjectID: request.ProjectID, WorkspaceID: request.WorkspaceID, Repository: request.Repository}
 	if err != nil {
 		result.State = "failed"
 		result.Failure = &p.Failure{Code: "local_policy", Message: workspace.UserMessage(err)}
@@ -113,7 +110,7 @@ func (r *Runtime) runWorkspaceCommand(command workspaceCommand) {
 	r.notify()
 }
 
-func (r *Runtime) ensureWorkspace(ctx context.Context, projectID, workspaceID, repository, threadID string) (workspace.Resource, error) {
+func (r *Executor) ensureWorkspace(ctx context.Context, projectID, workspaceID, repository, threadID string) (workspace.Resource, error) {
 	key := workspace.Key(projectID, workspaceID)
 	r.mu.Lock()
 	lock := r.workspaceLocks[key]
@@ -177,27 +174,6 @@ func (j *journal) getWorkspaceCommand(id string) (workspaceCommand, bool, error)
 	}
 	err = json.Unmarshal(body, &command)
 	return command, true, err
-}
-
-func (j *journal) workspaceCommands() ([]workspaceCommand, error) {
-	rows, err := j.db.Query("select body from workspace_command order by rowid")
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	commands := []workspaceCommand{}
-	for rows.Next() {
-		var command workspaceCommand
-		var body []byte
-		if err := rows.Scan(&body); err != nil {
-			return nil, err
-		}
-		if err := json.Unmarshal(body, &command); err != nil {
-			return nil, err
-		}
-		commands = append(commands, command)
-	}
-	return commands, rows.Err()
 }
 
 func (j *journal) putWorkspaceCommand(command workspaceCommand, publish bool) error {

@@ -10,7 +10,7 @@ import (
 )
 
 func workspaceResult(request p.PrepareWorkspace, state string) p.WorkspacePrepared {
-	result := p.WorkspacePrepared{CommandID: request.CommandID, NodeID: request.NodeID, ProjectID: request.ProjectID, WorkspaceID: request.WorkspaceID, Repository: request.Repository, State: state}
+	result := p.WorkspacePrepared{CommandID: request.CommandID, ProjectID: request.ProjectID, WorkspaceID: request.WorkspaceID, Repository: request.Repository, State: state}
 	if state == "ready" {
 		result.Cwd, result.BaseRevision = "/repo/.amadeus/worktrees/stable", "0123456789012345678901234567890123456789"
 	} else {
@@ -19,10 +19,10 @@ func workspaceResult(request p.PrepareWorkspace, state string) p.WorkspacePrepar
 	return result
 }
 
-func readyTestDirectory(t *testing.T, s *projectFixture, nodeID, projectID string) {
+func readyTestDirectory(t *testing.T, s *projectFixture, projectID string) {
 	t.Helper()
 	ctx := testUserContext()
-	requests, err := s.PendingProjectLocations(ctx, nodeID)
+	requests, err := s.PendingProjectLocations(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -33,8 +33,8 @@ func readyTestDirectory(t *testing.T, s *projectFixture, nodeID, projectID strin
 		if marked, err := s.MarkProjectLocationDispatched(ctx, request); err != nil || !marked {
 			t.Fatal(marked, err)
 		}
-		result := p.ProjectPrepared{CommandID: request.CommandID, NodeID: nodeID, ProjectID: projectID, State: "ready", Directory: "/repo", Git: true}
-		if err := s.AcceptProjectLocationResult(ctx, nodeID, "result-"+request.CommandID, result); err != nil {
+		result := p.ProjectPrepared{CommandID: request.CommandID, ProjectID: projectID, State: "ready", Directory: "/repo", Git: true}
+		if err := s.AcceptProjectLocationResult(ctx, "result-"+request.CommandID, result); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -42,9 +42,9 @@ func readyTestDirectory(t *testing.T, s *projectFixture, nodeID, projectID strin
 
 func pendingTestWorkspace(t *testing.T, s *projectFixture, detail ThreadDetail) p.PrepareWorkspace {
 	t.Helper()
-	workspace := detail.Workspaces[0]
-	readyTestDirectory(t, s, workspace.NodeID, workspace.ProjectID)
-	requests, err := s.PendingWorkspaceRequests(testUserContext(), p.Register{NodeID: workspace.NodeID})
+	workspace := detail.Workspace
+	readyTestDirectory(t, s, workspace.ProjectID)
+	requests, err := s.PendingWorkspaceRequests(testUserContext())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -62,7 +62,7 @@ func TestWorkspacePreparationStartsOnFirstWorkAndIsDurable(t *testing.T) {
 	filename := filepath.Join(t.TempDir(), "workspace.db")
 	s := testStore(t, filename)
 	project := threadProject(t, s)
-	if _, err := s.CreateAgent(ctx, AgentInput{NodeID: "offline", Name: "helper", EngineID: "fake"}); err != nil {
+	if _, err := s.CreateAgent(ctx, AgentInput{Name: "helper", EngineID: "fake"}); err != nil {
 		t.Fatal(err)
 	}
 	input := threadInput(project, "ordinary-thread")
@@ -70,11 +70,10 @@ func TestWorkspacePreparationStartsOnFirstWorkAndIsDurable(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(detail.Workspaces) != 0 || len(detail.ThreadAgents) != 0 || detail.Posts[0].Work != nil {
+	if detail.Workspace != nil || len(detail.ThreadAgents) != 0 || detail.Posts[0].Work != nil {
 		t.Fatal("ordinary Thread unexpectedly prepared a workspace", detail)
 	}
-	registration := p.Register{NodeID: "offline"}
-	if requests, err := s.PendingWorkspaceRequests(ctx, registration); err != nil || len(requests) != 0 {
+	if requests, err := s.PendingWorkspaceRequests(ctx); err != nil || len(requests) != 0 {
 		t.Fatal("ordinary Thread queued preparation", requests, err)
 	}
 	reply, err := s.CreatePost(ctx, detail.Thread.ID, CreatePostInput{ClientID: "first-work", Mention: registeredMention(t, s, "helper"), Body: "work"})
@@ -85,17 +84,17 @@ func TestWorkspacePreparationStartsOnFirstWorkAndIsDurable(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	w := detail.Workspaces[0]
-	if w.ID == "" || w.ThreadID != detail.Thread.ID || w.State != "queued" || w.NodeID != registration.NodeID || w.Repository != "" {
+	w := detail.Workspace
+	if w.ID == "" || w.ThreadID != detail.Thread.ID || w.State != "queued" || w.Repository != "" {
 		t.Fatal("first Work did not queue preparation", detail)
 	}
-	requests, err := s.PendingWorkspaceRequests(ctx, registration)
+	requests, err := s.PendingWorkspaceRequests(ctx)
 	if err != nil || len(requests) != 0 {
 		t.Fatal("unprepared directory should keep workspace pending", requests, err)
 	}
 	request := pendingTestWorkspace(t, s, detail)
 	result := workspaceResult(request, "ready")
-	requireCode(t, s.AcceptWorkspaceResult(ctx, "offline", "result-1", result), "conflict")
+	requireCode(t, s.AcceptWorkspaceResult(ctx, "result-1", result), "conflict")
 	if sent, err := s.MarkWorkspaceDispatched(ctx, request); err != nil || !sent {
 		t.Fatal(sent, err)
 	}
@@ -103,37 +102,36 @@ func TestWorkspacePreparationStartsOnFirstWorkAndIsDurable(t *testing.T) {
 		t.Fatal(err)
 	}
 	s = testStore(t, filename)
-	requests, err = s.PendingWorkspaceRequests(ctx, registration)
+	requests, err = s.PendingWorkspaceRequests(ctx)
 	if err != nil || !reflect.DeepEqual(requests, []p.PrepareWorkspace{request}) {
 		t.Fatal("restart changed pending command", requests, err)
 	}
 	wrong := result
 	wrong.Repository = "/other"
-	requireCode(t, s.AcceptWorkspaceResult(ctx, "offline", "wrong", wrong), "conflict")
-	requireCode(t, s.AcceptWorkspaceResult(ctx, "other-node", "wrong", result), "conflict")
-	if err := s.AcceptWorkspaceResult(ctx, "offline", "result-1", result); err != nil {
+	requireCode(t, s.AcceptWorkspaceResult(ctx, "wrong", wrong), "conflict")
+	if err := s.AcceptWorkspaceResult(ctx, "result-1", result); err != nil {
 		t.Fatal(err)
 	}
 	loaded, err := s.CreateThread(ctx, input)
-	if err != nil || loaded.Workspaces[0].State != "ready" || loaded.Workspaces[0].Cwd != result.Cwd || loaded.Workspaces[0].BaseRevision != result.BaseRevision || len(loaded.Posts) != 2 {
+	if err != nil || loaded.Workspace.State != "ready" || loaded.Workspace.Cwd != result.Cwd || loaded.Workspace.BaseRevision != result.BaseRevision || len(loaded.Posts) != 2 {
 		t.Fatal("replay did not expose current resource", loaded, err)
 	}
-	if err := s.AcceptWorkspaceResult(ctx, "offline", "result-1", result); err != nil {
+	if err := s.AcceptWorkspaceResult(ctx, "result-1", result); err != nil {
 		t.Fatal("duplicate result was not accepted", err)
 	}
-	requireCode(t, s.AcceptWorkspaceResult(ctx, "offline", "other-message", result), "conflict")
+	requireCode(t, s.AcceptWorkspaceResult(ctx, "other-message", result), "conflict")
 	wrong = result
 	wrong.Cwd = "/other"
-	requireCode(t, s.AcceptWorkspaceResult(ctx, "offline", "result-1", wrong), "conflict")
-	requests, err = s.PendingWorkspaceRequests(ctx, registration)
+	requireCode(t, s.AcceptWorkspaceResult(ctx, "result-1", wrong), "conflict")
+	requests, err = s.PendingWorkspaceRequests(ctx)
 	if err != nil || len(requests) != 0 {
 		t.Fatal("ready resource was dispatched again", requests, err)
 	}
 	if sent, err := s.MarkWorkspaceDispatched(ctx, request); err != nil || sent {
 		t.Fatal("late dispatch changed ready resource", sent, err)
 	}
-	unchanged, err := s.RetryWorkspace(ctx, detail.Thread.ID, RetryWorkspaceInput{NodeID: "offline", CommandID: request.CommandID})
-	if err != nil || !reflect.DeepEqual(unchanged, loaded.Workspaces[0]) {
+	unchanged, err := s.RetryWorkspace(ctx, detail.Thread.ID, request.CommandID)
+	if err != nil || !reflect.DeepEqual(unchanged, *loaded.Workspace) {
 		t.Fatal("retry replaced ready resource", unchanged, err)
 	}
 	list, err := s.Threads(ctx)
@@ -146,7 +144,7 @@ func TestFailedWorkspaceRetryIsIdempotentAndPreservesCollaboration(t *testing.T)
 	ctx := testUserContext()
 	s := testStore(t, ":memory:")
 	project := threadProject(t, s)
-	if _, err := s.CreateAgent(ctx, AgentInput{NodeID: "offline", Name: "helper", EngineID: "fake"}); err != nil {
+	if _, err := s.CreateAgent(ctx, AgentInput{Name: "helper", EngineID: "fake"}); err != nil {
 		t.Fatal(err)
 	}
 	input := threadInput(project, "invite")
@@ -161,7 +159,7 @@ func TestFailedWorkspaceRetryIsIdempotentAndPreservesCollaboration(t *testing.T)
 		t.Fatal(err)
 	}
 	failure := workspaceResult(original, "failed")
-	if err := s.AcceptWorkspaceResult(ctx, "offline", "failed-1", failure); err != nil {
+	if err := s.AcceptWorkspaceResult(ctx, "failed-1", failure); err != nil {
 		t.Fatal(err)
 	}
 	const retries = 8
@@ -172,7 +170,7 @@ func TestFailedWorkspaceRetryIsIdempotentAndPreservesCollaboration(t *testing.T)
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			value, err := s.RetryWorkspace(ctx, detail.Thread.ID, RetryWorkspaceInput{NodeID: "offline", CommandID: original.CommandID})
+			value, err := s.RetryWorkspace(ctx, detail.Thread.ID, original.CommandID)
 			results <- value
 			errors <- err
 		}()
@@ -197,23 +195,23 @@ func TestFailedWorkspaceRetryIsIdempotentAndPreservesCollaboration(t *testing.T)
 	if _, err := s.MarkWorkspaceDispatched(ctx, workspaceRequest(retry)); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.AcceptWorkspaceResult(ctx, "offline", "failed-2", workspaceResult(workspaceRequest(retry), "failed")); err != nil {
+	if err := s.AcceptWorkspaceResult(ctx, "failed-2", workspaceResult(workspaceRequest(retry), "failed")); err != nil {
 		t.Fatal(err)
 	}
-	stale, err := s.RetryWorkspace(ctx, detail.Thread.ID, RetryWorkspaceInput{NodeID: "offline", CommandID: original.CommandID})
+	stale, err := s.RetryWorkspace(ctx, detail.Thread.ID, original.CommandID)
 	if err != nil || stale.CommandID != retry.CommandID || stale.State != "failed" {
 		t.Fatal("old retry replay created a third attempt", stale, err)
 	}
-	if err := s.AcceptWorkspaceResult(ctx, "offline", "failed-1", failure); err != nil {
+	if err := s.AcceptWorkspaceResult(ctx, "failed-1", failure); err != nil {
 		t.Fatal("old result replay was rejected", err)
 	}
 	loaded, err := s.Thread(ctx, detail.Thread.ID)
-	if err != nil || !reflect.DeepEqual(loaded.Posts, detail.Posts) || !reflect.DeepEqual(loaded.ThreadAgents, detail.ThreadAgents) || loaded.Workspaces[0].CommandID != retry.CommandID {
+	if err != nil || !reflect.DeepEqual(loaded.Posts, detail.Posts) || !reflect.DeepEqual(loaded.ThreadAgents, detail.ThreadAgents) || loaded.Workspace.CommandID != retry.CommandID {
 		t.Fatal("failure altered collaboration or current attempt", loaded, err)
 	}
-	_, err = s.RetryWorkspace(ctx, detail.Thread.ID, RetryWorkspaceInput{NodeID: "offline", CommandID: "unknown"})
+	_, err = s.RetryWorkspace(ctx, detail.Thread.ID, "unknown")
 	requireCode(t, err, "conflict")
-	_, err = s.RetryWorkspace(ctx, detail.Thread.ID, RetryWorkspaceInput{})
+	_, err = s.RetryWorkspace(ctx, detail.Thread.ID, "")
 	requireCode(t, err, "invalid_argument")
 }
 
@@ -221,7 +219,7 @@ func TestWorkspaceWritesAreAtomicWithCreationAndResult(t *testing.T) {
 	ctx := testUserContext()
 	s := testStore(t, ":memory:")
 	project := threadProject(t, s)
-	if _, err := s.CreateAgent(ctx, AgentInput{NodeID: "offline", Name: "helper", EngineID: "fake"}); err != nil {
+	if _, err := s.CreateAgent(ctx, AgentInput{Name: "helper", EngineID: "fake"}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.db.Exec("create trigger reject_workspace before insert on workspace begin select raise(abort,'injected preparation failure'); end"); err != nil {
@@ -254,7 +252,7 @@ func TestWorkspaceWritesAreAtomicWithCreationAndResult(t *testing.T) {
 		t.Fatal(err)
 	}
 	result := workspaceResult(request, "ready")
-	if err := s.AcceptWorkspaceResult(ctx, "offline", "result", result); err == nil {
+	if err := s.AcceptWorkspaceResult(ctx, "result", result); err == nil {
 		t.Fatal("result persistence failure was ignored")
 	}
 	var committed int
@@ -264,7 +262,7 @@ func TestWorkspaceWritesAreAtomicWithCreationAndResult(t *testing.T) {
 	if _, err := s.db.Exec("drop trigger reject_workspace_update"); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.AcceptWorkspaceResult(ctx, "offline", "result", result); err != nil {
+	if err := s.AcceptWorkspaceResult(ctx, "result", result); err != nil {
 		t.Fatal("failed fact could not be retried", err)
 	}
 }
@@ -273,7 +271,7 @@ func TestFirstReplyWorkAndPreparationCommitTogether(t *testing.T) {
 	ctx := testUserContext()
 	s := testStore(t, ":memory:")
 	project := threadProject(t, s)
-	if _, err := s.CreateAgent(ctx, AgentInput{NodeID: "offline", Name: "helper", EngineID: "fake"}); err != nil {
+	if _, err := s.CreateAgent(ctx, AgentInput{Name: "helper", EngineID: "fake"}); err != nil {
 		t.Fatal(err)
 	}
 	detail, err := s.CreateThread(ctx, threadInput(project, "ordinary"))
@@ -313,7 +311,7 @@ func TestFirstReplyWorkAndPreparationCommitTogether(t *testing.T) {
 	}
 	loaded, err := s.Thread(ctx, detail.Thread.ID)
 	var attempts int
-	if countErr := s.db.QueryRow("select count(*) from workspace_attempt").Scan(&attempts); countErr != nil || attempts != 1 || err != nil || loaded.Workspaces[0].State != "queued" || len(loaded.Posts) != 3 {
+	if countErr := s.db.QueryRow("select count(*) from workspace_attempt").Scan(&attempts); countErr != nil || attempts != 1 || err != nil || loaded.Workspace.State != "queued" || len(loaded.Posts) != 3 {
 		t.Fatal("subsequent Work did not reuse the first preparation", loaded, attempts, err, countErr)
 	}
 }

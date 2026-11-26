@@ -40,7 +40,11 @@ test('派发已标记发送但接纳入账失败，重启后重新领取并完�
 
     database.exec('drop trigger reject_dispatch_admission');
     const restarted = await env.startApp();
-    const completed = await env.waitRun(original.id, (run) => run.state === 'completed' && !run.nodeHeld, restarted);
+    const completed = await env.waitRun(
+      original.id,
+      (run) => run.state === 'completed' && !run.capacityHeld,
+      restarted,
+    );
     assert.notEqual(completed.id, undelivered.id);
     assert.notEqual(completed.dispatch.commandId, undelivered.dispatch.commandId);
     assert.equal(completed.dispatch.execution.sessionId, original.sessionId);
@@ -51,7 +55,7 @@ test('派发已标记发送但接纳入账失败，重启后重新领取并完�
     );
     const abandoned = env.runs().find((run) => run.id === undelivered.id);
     assert.equal(abandoned?.state, 'abandoned');
-    assert.equal(abandoned.nodeHeld, false);
+    assert.equal(abandoned.capacityHeld, false);
     assert.equal(abandoned.threadHeld, false);
     const detail = await env.detail(thread.thread.id);
     assert.deepEqual(
@@ -119,7 +123,7 @@ for (const fault of ['checkpoint-and-result', 'result-outbox'] as const) {
       assert.equal(env.runs().length, 1);
       assert.equal(env.commands().length, 1);
       const held = env.runs()[0]!;
-      assert.equal(held.nodeHeld, true);
+      assert.equal(held.capacityHeld, true);
       assert.equal(held.threadHeld, true);
       assert.equal(held.result, undefined);
       const saved = env.commands()[0]!;
@@ -138,12 +142,12 @@ for (const fault of ['checkpoint-and-result', 'result-outbox'] as const) {
       restoreStorage();
       const completed = await env.waitRun(
         original.id,
-        (run) => run.state === 'completed' && !run.nodeHeld && !run.threadHeld,
+        (run) => run.state === 'completed' && !run.capacityHeld && !run.threadHeld,
         node,
       );
       const next = await env.waitRun(
         work(queued).id,
-        (run) => run.state === 'completed' && !run.nodeHeld && !run.threadHeld,
+        (run) => run.state === 'completed' && !run.capacityHeld && !run.threadHeld,
         node,
       );
       assertRunning(node);
@@ -235,7 +239,7 @@ test('清除待处理结果失败时回滚发布，重启后沿用已保存的�
     const restarted = await env.startApp();
     const completed = await env.waitRun(
       original.id,
-      (run) => run.state === 'completed' && !run.nodeHeld && !run.threadHeld,
+      (run) => run.state === 'completed' && !run.capacityHeld && !run.threadHeld,
       restarted,
     );
     assert.equal(completed.id, uncertain.id);
@@ -291,7 +295,7 @@ test('终态持续无法保存时有界关闭并报错，不将未保存事实�
     await sendNodeControl(node, { type: 'stop' });
     await waitFor(
       async () => (node.child.exitCode !== null || node.child.signalCode !== null ? true : undefined),
-      () => 'node did not bound shutdown under a persistent storage fault: ' + node.log(),
+      () => 'service shutdown stalled under a persistent storage fault: ' + node.log(),
       10000,
     );
     await node.closed;
@@ -313,7 +317,7 @@ test('终态持续无法保存时有界关闭并报错，不将未保存事实�
     const interrupted = env.runs().find((run) => run.id === started.id)!;
     assert.equal(interrupted.result, undefined);
     assert.equal(interrupted.inputAccepted, true);
-    assert.equal(interrupted.nodeHeld, false);
+    assert.equal(interrupted.capacityHeld, false);
     assert.equal(interrupted.threadHeld, false);
     assert.equal(env.commands().length, 2);
     const command = env.commands().find((entry) => entry.commandId === started.dispatch.commandId)!;

@@ -4,7 +4,7 @@ Work 表示一条 Post 交办的工作，记录其发起人、承接的 ThreadAg
 
 ## 工作与尝试
 
-派发 Work 需要执行端有并发名额并报告所选引擎可用。Worker 还需要所属 Thread 的工作区就绪，Router 使用临时工作目录。同一触发 Thread 或同一逻辑 Session 同时至多由一个 Run 持有执行权。在同一执行端，排队的 Work 按触发 Thread 或 Session 内的交办次序领取。来自同一项目不同 Thread 的 Router Work 因此仍在该项目会话内顺序执行。 [工作领取](../../../services/amadeusd/internal/app/project/execution.go) · [执行权约束](../../../services/amadeusd/internal/app/project/store.go)
+派发 Work 需要执行器有并发名额并报告所选引擎可用。Worker 还需要所属 Thread 的工作区就绪，Router 使用临时工作目录。同一触发 Thread 或同一逻辑 Session 同时至多由一个 Run 持有执行权。排队的 Work 按触发 Thread 或 Session 内的交办次序领取。来自同一项目不同 Thread 的 Router Work 因此仍在该项目会话内顺序执行。 [工作领取](../../../services/amadeusd/internal/app/project/execution.go) · [执行权约束](../../../services/amadeusd/internal/app/project/store.go)
 
 协作服务在领取工作时为该 Run 固定输入。触发 Post 使用初次发布的版本，已交办的任务据此执行。Router 收到触发 Post、定位信息和工作说明，其他讨论按需读取。新 Worker 首轮中，触发 Post 是唯一必带的发言。Christina 可以选入本 Thread 的特定 Post 版本和一段说明，也可以提交空选择。准备完成且所需资源已释放后，Worker 可以领取原 Work。如果有效选择尚未提交而 Christina 不可用、失败或超时，Worker 依据触发 Post 开始。准备中有效提交的选择固定到原 Work，可用于尚未接收输入的重试。[输入与进度判断](../../../services/amadeusd/internal/app/project/execution.go) · [首轮准备与超时](../../../services/amadeusd/internal/app/project/worker_preparation.go)
 

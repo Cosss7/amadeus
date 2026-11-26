@@ -18,15 +18,15 @@ func TestObservationValidatesExecutionEvidence(t *testing.T) {
 		}
 	}
 	terminal := result()
-	otherNode := terminal.Execution
-	otherNode.NodeID = "another-node"
+	otherRun := terminal.Execution
+	otherRun.RunID = "another-run"
 	cases := map[string]p.Observation{
 		"missing execution":               {State: "unknown"},
 		"known sequence without instance": {Execution: execution, LastSeq: 1, State: "unknown"},
 		"running without instance":        {Execution: execution, State: "running"},
 		"terminal without result":         {Execution: execution, State: "cancelled"},
 		"state differs from result":       {Execution: execution, InstanceID: terminal.InstanceID, LastSeq: terminal.Seq, State: "cancelled", Result: &terminal},
-		"result identifies another node":  {Execution: otherNode, InstanceID: terminal.InstanceID, LastSeq: terminal.Seq, State: string(terminal.State), Result: &terminal},
+		"result identifies another Run":   {Execution: otherRun, InstanceID: terminal.InstanceID, LastSeq: terminal.Seq, State: string(terminal.State), Result: &terminal},
 		"handle for another session": {Execution: execution, InstanceID: "instance", State: "unknown",
 			Handle: &p.SessionHandle{EngineID: "fake", SessionID: "another-session", NativeID: "confirmed-native"}},
 	}

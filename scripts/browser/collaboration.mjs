@@ -317,7 +317,7 @@ export async function collaborationRegression(browser) {
   await open(waitingThread);
   await wait(() => articleContains(current, '等待工作区准备'), 'an unprepared workspace explains queued Work');
   await wait(
-    async () => (await read(waitingThread)).workspaces[0]?.state === 'failed',
+    async () => (await read(waitingThread)).workspace?.state === 'failed',
     'empty Git repository cannot provide a Thread base revision',
   );
   const workDraft = '等待、取消和停止期间仍保留这份新草稿。';
@@ -330,7 +330,7 @@ export async function collaborationRegression(browser) {
   await evaluate(`document.querySelector('.workspace-feedback button').click()`);
   await wait(async () => {
     const value = await read(waitingThread);
-    return value.workspaces[0]?.state === 'ready' && value.posts[0].work.state === 'running';
+    return value.workspace?.state === 'ready' && value.posts[0].work.state === 'running';
   }, 'retried workspace begins current Work');
   const cancelled = await post(waitingThread, '仅取消这一项排队工作。', target('helper'));
   const kept = await post(waitingThread, '保留这一项，等待原工作确认停止。', target('helper'));
@@ -396,7 +396,8 @@ export async function collaborationRegression(browser) {
   });
 
   const beforeRestart = await read(thread);
-  const [workspace] = beforeRestart.workspaces;
+  const { workspace } = beforeRestart;
+  assert.ok(workspace);
   await restart();
   await command('Page.navigate', { url: base + '/#threads/' + thread.id });
   await command('Page.reload');
@@ -416,7 +417,7 @@ export async function collaborationRegression(browser) {
   assert.equal(attempt.sessionId, original.sessionId);
   assert.equal(restartRun.dispatch.resume.nativeId, originalRun.result.handle.nativeId);
   assert.deepEqual(afterRestart.threadAgents, beforeRestart.threadAgents);
-  assert.deepEqual(afterRestart.workspaces, [workspace]);
+  assert.deepEqual(afterRestart.workspace, workspace);
   await wait(() => articleContains(afterRestart.posts.at(-1), '工作失败'), 'unavailable session is visible');
 
   // A fresh invitation can use the persisted worktree after the app restarts.
@@ -425,6 +426,6 @@ export async function collaborationRegression(browser) {
     const value = await read(thread);
     return value.posts.length === afterRestart.posts.length + 2 && value.posts.at(-2).work?.state === 'completed';
   }, 'new Agent work finishes after restart');
-  assert.deepEqual((await read(thread)).workspaces, [workspace]);
+  assert.deepEqual((await read(thread)).workspace, workspace);
   record('local-thread-and-workspace-persist-after-restart', { originalSessionIdentityRetained: true });
 }

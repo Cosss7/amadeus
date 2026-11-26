@@ -111,7 +111,7 @@ func (g Git) Plan(ctx context.Context, repository, projectID, id string) (Resour
 	}
 	prefix, err := g.run(ctx, r.Repository, nil, 8192, "rev-parse", "--show-prefix")
 	if err != nil {
-		return r, preparationError("无法确认 Git 仓库，请检查项目目录及执行节点的 Git 环境", err)
+		return r, preparationError("无法确认 Git 仓库，请检查项目目录及本机 Git 环境", err)
 	}
 	if strings.TrimSpace(string(prefix)) != "" {
 		return r, preparationError("项目目录不是 Git 仓库根目录，请选择仓库根目录", fmt.Errorf("task workspace requires a Git repository root"))

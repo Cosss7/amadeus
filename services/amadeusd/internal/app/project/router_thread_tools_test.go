@@ -12,7 +12,7 @@ func activeRouter(t *testing.T, s *projectFixture) (Project, Run, ThreadDetail) 
 	t.Helper()
 	ctx := testUserContext()
 	project, registration := executionProject(t, s)
-	router, err := s.SetRouterAgent(ctx, RouterExecutionConfig{EngineID: "fake", Model: "router-model"}, registration.NodeID)
+	router, err := s.SetRouterAgent(ctx, RouterExecutionConfig{EngineID: "fake", Model: "router-model"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -32,10 +32,10 @@ func TestRouterConfigurationChangeWaitsForResourceRelease(t *testing.T) {
 	config := RouterExecutionConfig{EngineID: "fake", Model: "another-model"}
 	accept(t, s, "result", terminal(run, 4, p.Completed))
 	loaded, err := s.Run(ctx, run.ID)
-	if err != nil || loaded.FinalPostID == "" || !loaded.NodeHeld || !loaded.ThreadHeld {
+	if err != nil || loaded.FinalPostID == "" || !loaded.CapacityHeld || !loaded.ThreadHeld {
 		t.Fatal(loaded, err)
 	}
-	_, err = s.SetRouterAgent(ctx, config, run.Dispatch.Execution.NodeID)
+	_, err = s.SetRouterAgent(ctx, config)
 	var conflict *Error
 	if !errors.As(err, &conflict) || conflict.Code != "conflict" {
 		t.Fatalf("changed configuration before resource release: %v", err)
@@ -43,7 +43,7 @@ func TestRouterConfigurationChangeWaitsForResourceRelease(t *testing.T) {
 	stop := event(run, 5, p.StopReported)
 	stop.Stop = provenStop()
 	accept(t, s, "stop", stop)
-	if _, err := s.SetRouterAgent(ctx, config, run.Dispatch.Execution.NodeID); err != nil {
+	if _, err := s.SetRouterAgent(ctx, config); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -142,13 +142,13 @@ func TestRouterPublishesNewWorkerWithPreparedContext(t *testing.T) {
 	if _, err := s.MarkWorkspaceDispatched(ctx, workspace); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.AcceptWorkspaceResult(ctx, workspace.NodeID, "review-ready", workspaceResult(workspace, "ready")); err != nil {
+	if err := s.AcceptWorkspaceResult(ctx, "review-ready", workspaceResult(workspace, "ready")); err != nil {
 		t.Fatal(err)
 	}
 	result := terminal(router, 1, p.Completed)
 	result.Stop = provenStop()
 	accept(t, s, "source-completed", &result)
-	worker := claim(t, s, p.Register{NodeID: "node", Name: "Local", Version: "test", MaxConcurrent: 1, Engines: []p.EngineRegistration{{ID: "fake", Available: true, Capabilities: p.Capabilities{Interrupt: p.InterruptNone}}}})
+	worker := claim(t, s, testExecutionCapacity{MaxConcurrent: 1, Engines: []p.EngineRegistration{{ID: "fake", Available: true, Capabilities: p.Capabilities{Interrupt: p.InterruptNone}}}})
 	prompt := inspectWorkerPrompt(t, worker.Dispatch.Input)
 	if worker.WorkID != published.Work.ID || prompt.Trigger.ID != published.ID || len(prompt.Posts) != 1 || prompt.Posts[0].ID != target.Posts[0].ID || prompt.Note != "\n核对交接内容\n" {
 		t.Fatal(worker.WorkID, prompt)

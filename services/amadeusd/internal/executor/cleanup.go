@@ -1,4 +1,4 @@
-package runtime
+package executor
 
 import (
 	"context"
@@ -10,10 +10,10 @@ import (
 )
 
 // A native instance can have several owners trying to stop it, even after it
-// has been removed from Runtime.sessions. Keep the operation with the instance.
+// has been removed from Executor.sessions. Keep the operation with the instance.
 type liveSession struct {
 	engine.Session
-	updatesClosed bool // guarded by Runtime.mu
+	updatesClosed bool // guarded by Executor.mu
 	stopMu        sync.Mutex
 	stop          *sessionStop
 }
@@ -96,7 +96,7 @@ func releaseProof(target record, local *p.StopEvidence) *p.StopEvidence {
 	return nil
 }
 
-func (r *Runtime) retrySessionCleanup(result *p.Result, session *liveSession) {
+func (r *Executor) retrySessionCleanup(result *p.Result, session *liveSession) {
 	for delay := time.Second; ; delay = min(delay*2, 10*time.Second) {
 		timer := time.NewTimer(delay)
 		select {
@@ -144,11 +144,11 @@ func (r *Runtime) retrySessionCleanup(result *p.Result, session *liveSession) {
 }
 
 // Caller holds mu. The command owns the slot and this exact native instance.
-func (r *Runtime) ownsCleanupLocked(result *p.Result, session *liveSession) bool {
+func (r *Executor) ownsCleanupLocked(result *p.Result, session *liveSession) bool {
 	return r.active[result.CommandID] && r.sessions[result.Execution.SessionID] == session
 }
 
-func (r *Runtime) saveStopObservationLocked(rec record, proof p.StopEvidence) error {
+func (r *Executor) saveStopObservationLocked(rec record, proof p.StopEvidence) error {
 	rec.LastSeq++
 	rec.Cleanup = &proof
 	event := p.Event{Execution: rec.Execution, CommandID: rec.CommandID, InstanceID: rec.Receipt.InstanceID, Seq: rec.LastSeq, OccurredAt: time.Now().UTC(), Kind: p.StopReported, Stop: &proof}

@@ -32,7 +32,7 @@ export interface RunningProcess {
 
 export async function sendNodeControl(process: RunningProcess, message: object): Promise<void> {
   const input = process.child.stdin;
-  assert.ok(input && !input.destroyed, 'The owned managed node control pipe is closed');
+  assert.ok(input && !input.destroyed, 'The managed service control pipe is closed');
   await new Promise<void>((resolve, reject) => {
     input.write(JSON.stringify(message) + '\n', (error) => (error ? reject(error) : resolve()));
   });
@@ -160,7 +160,7 @@ export function fixture(t: TestContext, label: string) {
       log += chunk.toString('utf8');
     });
     child.stdin?.on('error', (error) => {
-      log += `Managed node control pipe: ${error.message}\n`;
+      log += `Managed service control pipe: ${error.message}\n`;
     });
     const process = {
       child,

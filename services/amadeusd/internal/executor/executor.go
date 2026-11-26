@@ -1,5 +1,5 @@
-// Package runtime owns execution only: admission, sessions and durable facts.
-package runtime
+// Package executor manages Agent execution, including admission, sessions and durable facts.
+package executor
 
 import (
 	"context"
@@ -11,6 +11,8 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -22,16 +24,15 @@ import (
 func newID() string { return rand.Text() }
 
 type Config struct {
-	NodeID        string   `json:"nodeId"`
-	Name          string   `json:"name"`
-	MaxConcurrent int      `json:"maxConcurrent"`
-	GitBin        string   `json:"gitBin"`
-	Roots         []string `json:"roots"`
+	MaxConcurrent int
+	GitBin        string
+	Roots         []string
 }
-type Runtime struct {
+
+type Executor struct {
 	config             Config
 	registry           *engine.Registry
-	registration       p.Register
+	engines            []p.EngineRegistration
 	journal            *journal
 	mu                 sync.Mutex
 	sessions           map[string]*liveSession
@@ -57,10 +58,22 @@ type Runtime struct {
 	terminals          map[string]*terminalProgress
 }
 
-func NewWithDatabase(config Config, registry *engine.Registry, engines []p.EngineRegistration, db *sql.DB) (*Runtime, error) {
-	registration := p.Register{NodeID: config.NodeID, Name: config.Name, Version: "dev", MaxConcurrent: config.MaxConcurrent, Engines: engines}
-	if err := registration.Validate(); err != nil {
-		return nil, err
+func NewWithDatabase(config Config, registry *engine.Registry, engines []p.EngineRegistration, db *sql.DB) (*Executor, error) {
+	if config.MaxConcurrent <= 0 {
+		return nil, fmt.Errorf("maxConcurrent must be positive")
+	}
+	seen := make(map[string]bool, len(engines))
+	for _, status := range engines {
+		if strings.TrimSpace(status.ID) == "" {
+			return nil, fmt.Errorf("engine ID is required")
+		}
+		if seen[status.ID] {
+			return nil, fmt.Errorf("duplicate engine %q", status.ID)
+		}
+		if err := status.Capabilities.Validate(); err != nil {
+			return nil, err
+		}
+		seen[status.ID] = true
 	}
 	canonical, err := canonicalAuthorizationRoots(config.Roots)
 	if err != nil {
@@ -68,37 +81,10 @@ func NewWithDatabase(config Config, registry *engine.Registry, engines []p.Engin
 	}
 	config.Roots = canonical
 	j := &journal{db: db}
-	records, err := j.all()
-	if err != nil {
-		return nil, err
-	}
-	for _, record := range records {
-		if record.Execution.NodeID != config.NodeID {
-			return nil, fmt.Errorf("execution database belongs to another node")
-		}
-	}
-	workspaceCommands, err := j.workspaceCommands()
-	if err != nil {
-		return nil, err
-	}
-	for _, command := range workspaceCommands {
-		if command.Request.NodeID != config.NodeID {
-			return nil, fmt.Errorf("workspace commands belong to another node")
-		}
-	}
-	projectCommands, err := j.projectCommands()
-	if err != nil {
-		return nil, err
-	}
-	for _, command := range projectCommands {
-		if command.Request.NodeID != config.NodeID {
-			return nil, fmt.Errorf("project directory commands belong to another node")
-		}
-	}
 	if err := j.recover(); err != nil {
 		return nil, err
 	}
-	records, err = j.all()
+	records, err := j.all()
 	if err != nil {
 		return nil, err
 	}
@@ -110,8 +96,25 @@ func NewWithDatabase(config Config, registry *engine.Registry, engines []p.Engin
 			active[rec.CommandID] = true
 		}
 	}
-	r := &Runtime{config: config, registry: registry, registration: registration, journal: j, sessions: map[string]*liveSession{}, active: active, wake: make(chan struct{}, 1), ctx: lifetime, cancel: cancel, cancelTasks: map[string]bool{}, sessionConfigs: map[string]p.SessionConfig{}, workspaceTasks: map[string]bool{}, workspaceLocks: map[string]*sync.Mutex{}}
-	r.factContext, r.stopFacts, r.factDrain, r.terminals = factContext, stopFacts, factDrainTimeout, map[string]*terminalProgress{}
+	r := &Executor{
+		config:         config,
+		registry:       registry,
+		engines:        slices.Clone(engines),
+		journal:        j,
+		sessions:       map[string]*liveSession{},
+		active:         active,
+		wake:           make(chan struct{}, 1),
+		ctx:            lifetime,
+		cancel:         cancel,
+		cancelTasks:    map[string]bool{},
+		sessionConfigs: map[string]p.SessionConfig{},
+		workspaceTasks: map[string]bool{},
+		workspaceLocks: map[string]*sync.Mutex{},
+		factContext:    factContext,
+		stopFacts:      stopFacts,
+		factDrain:      factDrainTimeout,
+		terminals:      map[string]*terminalProgress{},
+	}
 	if err := r.startPostGateway(); err != nil {
 		cancel()
 		stopFacts()
@@ -119,13 +122,13 @@ func NewWithDatabase(config Config, registry *engine.Registry, engines []p.Engin
 	}
 	return r, nil
 }
-func (r *Runtime) notify() {
+func (r *Executor) notify() {
 	select {
 	case r.wake <- struct{}{}:
 	default:
 	}
 }
-func (r *Runtime) Handle(ctx context.Context, message p.Message) error {
+func (r *Executor) Handle(ctx context.Context, message p.Message) error {
 	if err := message.Validate(); err != nil {
 		return err
 	}
@@ -141,32 +144,29 @@ func (r *Runtime) Handle(ctx context.Context, message p.Message) error {
 	case *p.AgentPostResult:
 		return r.acceptAgentPostResult(*m)
 	default:
-		return fmt.Errorf("unsupported runtime command %T", message)
+		return fmt.Errorf("unsupported executor command %T", message)
 	}
 }
-func (r *Runtime) allow(d p.Dispatch) error {
+func (r *Executor) allow(d p.Dispatch) error {
 	if d.Config.Role == "router" {
-		if d.Execution.NodeID != r.config.NodeID || d.Workspace != nil || filepath.Clean(d.Config.Cwd) != filepath.Clean(os.TempDir()) {
-			return fmt.Errorf("Router execution requires the local node and its temporary working directory")
+		if d.Workspace != nil || filepath.Clean(d.Config.Cwd) != filepath.Clean(os.TempDir()) {
+			return fmt.Errorf("Router execution requires the executor's temporary working directory")
 		}
-	} else if err := r.allowRepository(d.Execution.NodeID, d.Execution.ProjectID, d.Config.Cwd); err != nil {
+	} else if err := r.allowRepository(d.Execution.ProjectID, d.Config.Cwd); err != nil {
 		return err
 	}
-	for _, registered := range r.registration.Engines {
-		if registered.ID == d.Config.EngineID {
-			if !registered.Available {
-				return fmt.Errorf("engine %q is unavailable: %s", registered.ID, registered.Diagnostic)
+	for _, status := range r.engines {
+		if status.ID == d.Config.EngineID {
+			if !status.Available {
+				return fmt.Errorf("engine %q is unavailable: %s", status.ID, status.Diagnostic)
 			}
 			return nil
 		}
 	}
-	return fmt.Errorf("engine %q is not registered on this node", d.Config.EngineID)
+	return fmt.Errorf("engine %q is not configured for the executor", d.Config.EngineID)
 }
 
-func (r *Runtime) allowRepository(nodeID, projectID, repository string) error {
-	if nodeID != r.config.NodeID {
-		return &workspace.PreparationError{Message: "请求指向其他执行节点，请核对项目的执行位置", Cause: fmt.Errorf("dispatch belongs to another node")}
-	}
+func (r *Executor) allowRepository(projectID, repository string) error {
 	absolute, err := workspace.ProjectPath(r.config.Roots, repository)
 	if err != nil {
 		return err
@@ -181,7 +181,7 @@ func (r *Runtime) allowRepository(nodeID, projectID, repository string) error {
 	_, err = r.journal.boundProjectDirectory(projectID, absolute)
 	return err
 }
-func (r *Runtime) dispatch(ctx context.Context, d p.Dispatch) error {
+func (r *Executor) dispatch(ctx context.Context, d p.Dispatch) error {
 	fingerprint, err := p.Encode("command", d)
 	if err != nil {
 		return err
@@ -213,7 +213,7 @@ func (r *Runtime) dispatch(ctx context.Context, d p.Dispatch) error {
 	receipt := p.Receipt{CommandID: d.CommandID, Execution: d.Execution, Admission: p.Admitted}
 	if r.closed {
 		receipt.Admission = p.Rejected
-		receipt.Failure = &p.Failure{Code: "node_shutdown", Message: "node is shutting down; no input was submitted"}
+		receipt.Failure = &p.Failure{Code: "executor_shutdown", Message: "The executor is shutting down. No input was submitted."}
 		receipt.Retryable = true
 	} else if err := r.allow(d); err != nil {
 		receipt.Admission = p.Rejected
@@ -252,8 +252,6 @@ func (r *Runtime) dispatch(ctx context.Context, d p.Dispatch) error {
 	}
 	if receipt.Admission == p.Rejected {
 		receipt.Phase, receipt.Stop, receipt.SessionNotCreated = p.PhasePrepare, noProcess(), d.Resume == nil
-	} else {
-		receipt.NodeAdmitted = true
 	}
 	rec := record{Kind: "dispatch", Stage: "admitted", CommandID: d.CommandID, Execution: d.Execution, Fingerprint: string(fingerprint), Receipt: receipt}
 	known, err := r.journal.all()
@@ -269,7 +267,7 @@ func (r *Runtime) dispatch(ctx context.Context, d p.Dispatch) error {
 			cancel, ok := frame.Message.(*p.Cancel)
 			if ok {
 				rec.CancelRequested = true
-				if cancel.InstanceID != "" && rec.Receipt.NodeAdmitted {
+				if cancel.InstanceID != "" && receipt.Admission == p.Admitted {
 					rec.Receipt.Admission = p.Unknown
 					rec.Receipt.Phase = p.PhaseSubmit
 					rec.Receipt.Failure = &p.Failure{Code: "cancel_target_unknown", Message: "an earlier stop targets an unobserved native instance; original input was not replayed"}
@@ -296,7 +294,7 @@ func (r *Runtime) dispatch(ctx context.Context, d p.Dispatch) error {
 	go func() { defer r.wg.Done(); r.execute(r.ctx, d) }()
 	return nil
 }
-func (r *Runtime) execute(ctx context.Context, d p.Dispatch) {
+func (r *Executor) execute(ctx context.Context, d p.Dispatch) {
 	r.mu.Lock()
 	initial, _, readErr := r.journal.get(d.CommandID)
 	if readErr != nil || initial.Result != nil {
@@ -359,7 +357,7 @@ func (r *Runtime) execute(ctx context.Context, d p.Dispatch) {
 			}
 			r.mu.Lock()
 			if err := r.publishReleaseLocked(cached, proof); err != nil {
-				log.Printf("persist runtime release: %v", err)
+				log.Printf("persist native instance release: %v", err)
 			}
 			delete(r.sessions, d.Execution.SessionID)
 			delete(r.sessionConfigs, d.Execution.SessionID)
@@ -451,7 +449,7 @@ func (r *Runtime) execute(ctx context.Context, d p.Dispatch) {
 	}
 }
 
-func (r *Runtime) prepareWorkspace(ctx context.Context, d p.Dispatch) (p.Dispatch, error) {
+func (r *Executor) prepareWorkspace(ctx context.Context, d p.Dispatch) (p.Dispatch, error) {
 	resource, err := r.ensureWorkspace(ctx, d.Execution.ProjectID, d.Workspace.ID, d.Config.Cwd, "")
 	if err != nil {
 		return d, err
@@ -470,7 +468,7 @@ func (r *Runtime) prepareWorkspace(ctx context.Context, d p.Dispatch) (p.Dispatc
 	d.Config.Cwd = resource.Cwd
 	return d, nil
 }
-func (r *Runtime) refuse(commandID, code string, cause error) {
+func (r *Executor) refuse(commandID, code string, cause error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	rec, exists, err := r.journal.get(commandID)
@@ -509,7 +507,7 @@ func (r *Runtime) refuse(commandID, code string, cause error) {
 	}
 	r.notify()
 }
-func (r *Runtime) collect(session *liveSession) {
+func (r *Executor) collect(session *liveSession) {
 	for update := range session.Updates() {
 		if update.Result != nil {
 			if err := r.collectTerminal(session, update.Result); err != nil {
@@ -581,7 +579,7 @@ func (r *Runtime) collect(session *liveSession) {
 	r.notify()
 }
 
-func (r *Runtime) quiesce() error {
+func (r *Executor) quiesce() error {
 	r.mu.Lock()
 	drain := time.AfterFunc(r.factDrain, r.stopFacts)
 	defer drain.Stop()
@@ -632,18 +630,18 @@ func (r *Runtime) quiesce() error {
 	r.stopFacts()
 	return errors.Join(append(problems, r.factError)...)
 }
-func (r *Runtime) Quiesce() error {
+func (r *Executor) Quiesce() error {
 	r.shutdownOnce.Do(func() { r.shutdownErr = r.quiesce() })
 	return r.shutdownErr
 }
-func (r *Runtime) Close() error {
+func (r *Executor) Close() error {
 	err := r.Quiesce()
 	if r.postGateway != nil {
 		err = errors.Join(err, r.postGateway.close())
 	}
 	return err
 }
-func (r *Runtime) Flush(ctx context.Context) error {
+func (r *Executor) Flush(ctx context.Context) error {
 	ticker := time.NewTicker(20 * time.Millisecond)
 	defer ticker.Stop()
 	for {
@@ -686,7 +684,7 @@ func canonicalAuthorizationRoots(roots []string) ([]string, error) {
 	return canonical, nil
 }
 
-func (r *Runtime) UpdateAuthorization(roots []string) error {
+func (r *Executor) UpdateAuthorization(roots []string) error {
 	canonical, err := canonicalAuthorizationRoots(roots)
 	if err != nil {
 		return err
@@ -700,9 +698,9 @@ func (r *Runtime) UpdateAuthorization(roots []string) error {
 	return nil
 }
 
-// Caller holds mu. Releasing an idle native runtime gets its own fact and cannot
+// Caller holds mu. Releasing an idle native instance gets its own fact and cannot
 // rewrite the original result or steal a sequence from a later active turn.
-func (r *Runtime) publishReleaseLocked(session engine.Session, proof p.StopEvidence) error {
+func (r *Executor) publishReleaseLocked(session engine.Session, proof p.StopEvidence) error {
 	records, err := r.journal.all()
 	if err != nil {
 		return err

@@ -7,7 +7,7 @@ import (
 )
 
 func TestBeforeConstructionRefusalsReleaseReservationAndPermitFirstNativeStart(t *testing.T) {
-	for _, code := range []string{"capacity", "node_shutdown", "workspace_unavailable", "local_policy", "tool_environment", "engine_not_opened"} {
+	for _, code := range []string{"capacity", "executor_shutdown", "workspace_unavailable", "local_policy", "tool_environment", "engine_not_opened"} {
 		t.Run(code, func(t *testing.T) {
 			ctx := testUserContext()
 			s := testStore(t, ":memory:")
@@ -15,7 +15,7 @@ func TestBeforeConstructionRefusalsReleaseReservationAndPermitFirstNativeStart(t
 			detail := executionThread(t, s, project, "first")
 			run := claim(t, s, registration)
 			sent(t, s, run)
-			automatic := code == "capacity" || code == "node_shutdown"
+			automatic := code == "capacity" || code == "executor_shutdown"
 			accept(t, s, "before-construction", refusedBeforeConstruction(run, code, "native construction was not entered", automatic))
 			stored, err := s.Run(ctx, run.ID)
 			if err != nil {
@@ -25,8 +25,8 @@ func TestBeforeConstructionRefusalsReleaseReservationAndPermitFirstNativeStart(t
 			if err != nil {
 				t.Fatal(err)
 			}
-			if stored.NodeHeld || stored.ThreadHeld || session.MayExist || session.Handle != nil || session.LastPostSequence != 0 || stored.NativeObserved || stored.InputAccepted {
-				t.Fatalf("before-construction refusal retained an uncreated native reservation: nodeHeld=%t threadHeld=%t mayExist=%t handle=%v cursor=%d", stored.NodeHeld, stored.ThreadHeld, session.MayExist, session.Handle, session.LastPostSequence)
+			if stored.CapacityHeld || stored.ThreadHeld || session.MayExist || session.Handle != nil || session.LastPostSequence != 0 || stored.NativeObserved || stored.InputAccepted {
+				t.Fatalf("before-construction refusal retained an uncreated native reservation: capacityHeld=%t threadHeld=%t mayExist=%t handle=%v cursor=%d", stored.CapacityHeld, stored.ThreadHeld, session.MayExist, session.Handle, session.LastPostSequence)
 			}
 			if stored.Retryable != automatic {
 				t.Fatal("first-start recovery changed automatic requeue policy", stored.Retryable, code)
@@ -70,8 +70,8 @@ func TestBeforeConstructionRefusalReleasesOnlyThisAttemptWhenNativeHistoryExists
 			accept(t, s, "refused-before-resume", refusedBeforeConstruction(run, code, "resume was not entered", false))
 			stored, _ := s.Run(ctx, run.ID)
 			session, _ := s.Session(ctx, run.Dispatch.Execution.SessionID)
-			if stored.NodeHeld || stored.ThreadHeld || stored.Retryable || !session.MayExist || session.Handle == nil || session.Handle.NativeID != "original-native" || session.LastPostSequence != detail.Posts[0].Sequence {
-				t.Fatal("a refused resume lost existing history or retained this attempt's capacity", stored.NodeHeld, stored.ThreadHeld, session)
+			if stored.CapacityHeld || stored.ThreadHeld || stored.Retryable || !session.MayExist || session.Handle == nil || session.Handle.NativeID != "original-native" || session.LastPostSequence != detail.Posts[0].Sequence {
+				t.Fatal("a refused resume lost existing history or retained this attempt's capacity", stored.CapacityHeld, stored.ThreadHeld, session)
 			}
 			_, err = s.CreatePost(ctx, detail.Thread.ID, CreatePostInput{ClientID: "retry-resume", Mention: threadAgentMention(detail.ThreadAgents[0].ID), Body: "环境已恢复，接续原会话。"})
 			if err != nil {
@@ -98,12 +98,12 @@ func TestBeforeConstructionRefusalRejectsContradictoryNativeFactsThatArriveLate(
 		t.Fatal("test must start before older native evidence is known")
 	}
 	sent(t, s, current)
-	requireCode(t, s.AcceptExecutionFact(ctx, "node", "late-native-opened", event(old, 1, p.SessionOpened)), "conflict")
+	requireCode(t, s.AcceptExecutionFact(ctx, "late-native-opened", event(old, 1, p.SessionOpened)), "conflict")
 	accept(t, s, "current-before-open", refusedBeforeConstruction(current, "tool_environment", "tool invocation configuration unavailable", false))
 	stored, _ := s.Run(ctx, current.ID)
 	session, _ := s.Session(ctx, current.Dispatch.Execution.SessionID)
-	if stored.NodeHeld || stored.ThreadHeld || session.MayExist || session.Handle != nil {
-		t.Fatal("contradictory fact changed the logical session's history", stored.NodeHeld, stored.ThreadHeld, session)
+	if stored.CapacityHeld || stored.ThreadHeld || session.MayExist || session.Handle != nil {
+		t.Fatal("contradictory fact changed the logical session's history", stored.CapacityHeld, stored.ThreadHeld, session)
 	}
 	_, err := s.CreatePost(ctx, detail.Thread.ID, CreatePostInput{ClientID: "retry", Mention: threadAgentMention(detail.ThreadAgents[0].ID), Body: "请继续。"})
 	if err != nil {
@@ -136,8 +136,8 @@ func TestBeforeConstructionFailureCodesDoNotOverrideUncertaintyOrNativeEvidence(
 			accept(t, s, "unproven-before-open", p.Receipt{Execution: run.Dispatch.Execution, CommandID: run.Dispatch.CommandID, Admission: admission, Failure: &p.Failure{Code: "engine_not_opened", Message: "the code alone is not absence evidence"}})
 			stored, _ := s.Run(ctx, run.ID)
 			session, _ := s.Session(ctx, run.Dispatch.Execution.SessionID)
-			if !stored.NodeHeld || !stored.ThreadHeld || !session.MayExist || session.Handle != nil {
-				t.Fatal("the failure code overrode uncertainty or actual native evidence", stored.NodeHeld, stored.ThreadHeld, session)
+			if !stored.CapacityHeld || !stored.ThreadHeld || !session.MayExist || session.Handle != nil {
+				t.Fatal("the failure code overrode uncertainty or actual native evidence", stored.CapacityHeld, stored.ThreadHeld, session)
 			}
 		})
 	}
@@ -157,14 +157,14 @@ func TestRejectedFactoryWithStopProofStillRequiresNativeAbsenceEvidence(t *testi
 	})
 	stored, _ := s.Run(ctx, run.ID)
 	session, _ := s.Session(ctx, run.Dispatch.Execution.SessionID)
-	if stored.NodeHeld || stored.ThreadHeld || !session.MayExist || session.Handle != nil || session.LastPostSequence != 0 {
-		t.Fatal("a stop proof was mistaken for proof that the native factory never opened", stored.NodeHeld, stored.ThreadHeld, session)
+	if stored.CapacityHeld || stored.ThreadHeld || !session.MayExist || session.Handle != nil || session.LastPostSequence != 0 {
+		t.Fatal("a stop proof was mistaken for proof that the native factory never opened", stored.CapacityHeld, stored.ThreadHeld, session)
 	}
 	_, err := s.CreatePost(ctx, detail.Thread.ID, CreatePostInput{ClientID: "retry", Mention: threadAgentMention(detail.ThreadAgents[0].ID), Body: "请继续。"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	next, err := s.ClaimNextRun(ctx, registration)
+	next, err := s.ClaimNextRun(ctx, registration.MaxConcurrent, registration.Engines)
 	if err != nil || next != nil {
 		t.Fatal("generic rejected factory history was replaced by a fresh session", next, err)
 	}
