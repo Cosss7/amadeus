@@ -204,7 +204,7 @@ func prepareRouterRun(run *Run, work Work, trigger Post, publicationError *feedb
 		ProjectID        string         `json:"projectId"`
 		Trigger          Post           `json:"triggerPost"`
 		PublicationError *feedbackInput `json:"publicationError,omitempty"`
-	}{"你是项目的 Router Agent Christina。当前只提供触发 Post。使用 list_threads 查找本项目的 Thread 和注册 Agent，使用 read_thread 读取讨论和该 Thread 的 Worker。创建、管理和交办工作使用对应工具。发帖时用结构化 mention 字段交办工作。你的最终回复会自动发布在触发 Thread。", run.Dispatch.Execution.ProjectID, trigger, publicationError})
+	}{"你是项目的 Router Agent Christina。当前只提供触发 Post。使用 list_threads 查找本项目的 Thread 和注册 Agent，使用 read_thread 读取讨论和该 Thread 的 Worker。创建、管理和交办工作使用对应工具。使用 edit_post 修改已发布的正文，发新帖时用结构化 mention 字段交办工作。你的最终回复会自动发布在触发 Thread。", run.Dispatch.Execution.ProjectID, trigger, publicationError})
 	run.Dispatch.Input = string(input)
 	return err
 }
@@ -218,7 +218,8 @@ func prepareWorkerRun(ctx context.Context, tx *sql.Tx, run *Run, work Work, proj
 	if err != nil {
 		return err
 	}
-	posts, err := many[Post](ctx, tx, "select body from post where thread_id=? and sequence>? order by sequence", work.ThreadID, session.LastPostSequence)
+	posts, err := many[Post](ctx, tx, `select case when id=? then (select body from post where id=?) else body end
+ from current_post where thread_id=? and sequence>? order by sequence`, trigger.ID, trigger.ID, work.ThreadID, session.LastPostSequence)
 	if err != nil {
 		return err
 	}

@@ -6,7 +6,7 @@ Work 表示一条 Post 交办的工作，记录其发起人、承接的 ThreadAg
 
 派发 Work 需要执行端有并发名额并报告所选引擎可用。Worker 还需要所属 Thread 的工作区就绪，Router 使用临时工作目录。同一触发 Thread 或同一逻辑 Session 同时至多由一个 Run 持有执行权。在同一执行端，排队的 Work 按触发 Thread 或 Session 内的交办次序领取。来自同一项目不同 Thread 的 Router Work 因此仍在该项目会话内顺序执行。 [工作领取](../../../services/amadeusd/internal/app/project/execution.go) · [执行权约束](../../../services/amadeusd/internal/app/project/store.go)
 
-协作服务在领取工作时为该 Run 固定输入。Router 的新输入包括触发 Post、定位信息和工作说明，其他讨论由 Router 按需读取。Worker 还会收到 Session 尚未确认收到的讨论和本轮可提及的对象。排队期间发表的补充说明可以进入 Worker 的本轮输入，领取之后发表的新 Post 留给后续尝试。收到迟到的执行事实时，协作服务按原 Run 核对、记录。只有这项 Work 最近的一次尝试可以更新它当前的执行进度。 [输入与进度判断](../../../services/amadeusd/internal/app/project/execution.go) · [旧 Run 的迟到事实](../../../services/amadeusd/internal/app/project/reconcile_test.go)
+协作服务在领取工作时为该 Run 固定输入。触发 Post 使用初次发布的版本，已交办的任务据此执行。Router 的新输入包括触发 Post、定位信息和工作说明，其他讨论由 Router 按需读取。Worker 还会收到 Session 尚未确认收到的讨论和本轮可提及的对象，讨论中除触发 Post 外的正文采用领取时的最新版本。排队期间发表的补充说明可以进入 Worker 的本轮输入，领取之后发表的新 Post 留给后续尝试。收到迟到的执行事实时，协作服务按原 Run 核对、记录。只有这项 Work 最近的一次尝试可以更新它当前的执行进度。 [输入与进度判断](../../../services/amadeusd/internal/app/project/execution.go) · [旧 Run 的迟到事实](../../../services/amadeusd/internal/app/project/reconcile_test.go)
 
 ## 结果与占用
 

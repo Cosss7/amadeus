@@ -38,6 +38,17 @@ create table if not exists post (
  id text not null unique,thread_id text not null references thread(id),
  sequence integer not null,author_kind text not null,author_id text not null,client_id text,body text not null,
  unique(thread_id,sequence),unique(thread_id,author_kind,author_id,client_id));
+create table if not exists post_revision (
+ revision_order integer primary key autoincrement,
+ post_id text not null references post(id),content text not null,created_at text not null,editor text not null);
+create index if not exists post_revision_history on post_revision(post_id,revision_order);
+create view if not exists current_post as
+ select post.publication_order,post.id,post.thread_id,post.sequence,post.author_kind,post.author_id,post.client_id,
+ case when revision.revision_order is null then post.body else
+   json_set(post.body,'$.body',revision.content,'$.editedAt',revision.created_at,'$.editedBy',json(revision.editor))
+ end as body
+ from post left join post_revision revision on revision.revision_order=(
+   select revision_order from post_revision where post_id=post.id order by revision_order desc limit 1);
 create table if not exists pending_question (
  post_id text primary key not null references post(id),thread_id text not null references thread(id),
  user_id text not null references local_identity(id));

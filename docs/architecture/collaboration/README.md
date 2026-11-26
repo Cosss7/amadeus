@@ -8,6 +8,12 @@
 
 用户交办工作时，协作服务以提交时明确选择的 Agent 为目标。Agent 给出最终回复时，协作服务根据原 Run 确定 Thread 和作者。Worker 主动发帖或给出最终回复时，协作服务用本轮派发时固定的可提及对象解释正文。若 Worker 的正文含有多个提及，或提及的名字无法唯一确定目标，协作服务拒绝发表整条 Post。Christina 的最终回复作为触发 Thread 的普通 Post 发布。 [Agent 发言的发布判断](../../../services/amadeusd/internal/app/project/agent_post.go) · [正文中的提及](../../../services/amadeusd/internal/app/project/post_body.go) · [运行中发帖的交付](../interfaces/execution.md)
 
+## Post 版本
+
+Post 的初次发布是提交重放、提及、回复引用及 Work 归属的依据。Router 在本项目内编辑已发 Post 时，协作服务将新正文、编辑者和编辑时间登记为后续版本。编辑保留原作者、发布时间和发表位置，开放及关闭的 Thread 都适用。 [版本登记](../../../services/amadeusd/internal/app/project/post_revision.go) · [编辑授权](../../../services/amadeusd/internal/app/project/router_thread_tools.go)
+
+Thread 详情、列表摘要与讨论读取工具按当前版本呈现正文。用户读取版本历史时，协作服务按初次发布、后续编辑的顺序返回各版本。已交办的 Work 继续以原触发 Post 为执行输入。 [讨论详情与列表](../../../services/amadeusd/internal/app/project/thread.go) · [讨论读取](../../../services/amadeusd/internal/app/project/thread_tool.go) · [派发使用的版本](work.md#工作与尝试)
+
 ## Thread 状态
 
 用户和 Router 可以更新 Thread 的标题与标签。关闭 Thread 后仍可浏览讨论和修改标题与标签，重新打开后可以继续发帖和回答问题。协作服务在事务内核对目标 Thread 的排队工作和未释放资源，确认都已结算才允许关闭。Router 从触发 Thread 内关闭时，须随调用提供最终回复。服务允许当前 Router Work 继续结算，并在同一事务提交回复、关闭状态及该 Run 的最终 Post 归属。 [更新与关闭](../../../services/amadeusd/internal/app/project/thread_management.go) · [Router 关闭](../../../services/amadeusd/internal/app/project/router_thread_tools.go)
@@ -22,7 +28,7 @@ RegisteredAgent 保存本机用户为某个执行端选定的引擎和会话配�
 
 ## 协作工具权限
 
-协作服务从已派发的 Run 确定角色、项目和触发 Thread。Router 与 Worker 都可以读取同项目的 Thread。Worker 可在所属 Thread 调用发帖工具，目标 Thread 和作者由服务确定。Router 可以在项目内创建、更新、关闭和重开 Thread，以及向项目内的开放 Thread 发帖。这些权限约束适用于 Amadeus 协作工具。Worker 的本机工具按其执行环境的资源权限运行。 [读取授权](../../../services/amadeusd/internal/app/project/thread_tool.go) · [Worker 发帖授权](../../../services/amadeusd/internal/app/project/agent_post.go) · [Router 操作授权](../../../services/amadeusd/internal/app/project/router_thread_tools.go)
+协作服务从已派发的 Run 确定角色、项目和触发 Thread。Router 与 Worker 都可以读取同项目的 Thread。Worker 可在所属 Thread 调用发帖工具，目标 Thread 和作者由服务确定。Router 可以在项目内创建、更新、关闭和重开 Thread，向项目内的开放 Thread 发帖，以及编辑已发 Post 的正文。这些权限约束适用于 Amadeus 协作工具。Worker 的本机工具按其执行环境的资源权限运行。 [读取授权](../../../services/amadeusd/internal/app/project/thread_tool.go) · [Worker 发帖授权](../../../services/amadeusd/internal/app/project/agent_post.go) · [Router 操作授权](../../../services/amadeusd/internal/app/project/router_thread_tools.go)
 
 Router 列出项目 Thread 时，可以获得可交办的 RegisteredAgent 身份。读取一条 Thread 时，可以获得该 Thread 的参与者身份。Router 发布的首帖或回复可以带一个结构化提及目标。RegisteredAgent 的 ID 指定要新建的 Worker 会话，ThreadAgent 的 ID 指定目标 Thread 中要接续的会话。协作服务一起提交 Post 和交办的 Work。 [工具读取结果](../../../services/amadeusd/internal/app/project/thread_tool.go) · [提及与发帖](../../../services/amadeusd/internal/app/project/router_thread_tools.go) · [协作工具执行契约](../interfaces/execution.md#执行期间的协作工具)
 

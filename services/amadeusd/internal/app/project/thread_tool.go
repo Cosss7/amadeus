@@ -102,7 +102,7 @@ func decodeThreadToolParams(raw json.RawMessage, target any) error {
 func discussionPage(ctx context.Context, tx *sql.Tx, threadID string, after int64) ([]Post, int64, error) {
 	const postLimit = 25
 	const byteLimit = 1 << 20
-	rows, err := tx.QueryContext(ctx, `select body from post where thread_id=? and sequence>? order by sequence limit ?`, threadID, after, postLimit+1)
+	rows, err := tx.QueryContext(ctx, `select body from current_post where thread_id=? and sequence>? order by sequence limit ?`, threadID, after, postLimit+1)
 	if err != nil {
 		return nil, 0, err
 	}

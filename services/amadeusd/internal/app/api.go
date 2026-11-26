@@ -187,6 +187,10 @@ func (a *API) handler(static fs.FS) http.Handler {
 		v, err := projects.CreatePost(r.Context(), r.PathValue("id"), input)
 		a.reply(w, v, err, 201)
 	})
+	userRoute("GET /api/threads/{id}/posts/{postId}/revisions", func(w http.ResponseWriter, r *http.Request) {
+		versions, err := projects.PostRevisions(r.Context(), r.PathValue("id"), r.PathValue("postId"))
+		a.reply(w, versions, err, 200)
+	})
 	projectWriteRoute("POST /api/threads/{id}/workspace/retry", func(w http.ResponseWriter, r *http.Request) {
 		var input struct {
 			CommandID string `json:"commandId"`

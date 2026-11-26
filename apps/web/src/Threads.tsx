@@ -564,6 +564,74 @@ function ThreadManagement({
   );
 }
 
+function PostRevisionList({
+  api,
+  subscribe,
+  threadId,
+  postId,
+}: {
+  api: WorkspaceAPI;
+  subscribe: SubscribeWorkspaceChanges;
+  threadId: string;
+  postId: string;
+}) {
+  const read = useCallback(
+    (signal: AbortSignal) => api.postRevisions(threadId, postId, signal),
+    [api, threadId, postId],
+  );
+  const { snapshot: revisions, error } = useLiveSnapshot(subscribe, { threadId }, read);
+
+  return (
+    <>
+      {error && (
+        <p className="error" role="alert">
+          {error}
+        </p>
+      )}
+      {revisions ? (
+        <ol className="post-revision-list">
+          {revisions.map((revision, index) => (
+            <li key={index}>
+              <div className="post-revision-heading">
+                {index === 0 && <strong>原始版本</strong>}
+                <span>{revision.author.name}</span>
+                <time dateTime={revision.createdAt}>{formatTime(revision.createdAt)}</time>
+              </div>
+              <div className="post-body">
+                <Markdown skipHtml>{revision.body}</Markdown>
+              </div>
+            </li>
+          ))}
+        </ol>
+      ) : (
+        !error && (
+          <p className="status" role="status">
+            正在读取版本…
+          </p>
+        )
+      )}
+    </>
+  );
+}
+
+function PostRevisionHistory({
+  api,
+  subscribe,
+  post,
+}: {
+  api: WorkspaceAPI;
+  subscribe: SubscribeWorkspaceChanges;
+  post: PostView;
+}) {
+  const [open, setOpen] = useState(false);
+  return (
+    <details className="post-revisions" onToggle={(event) => setOpen(event.currentTarget.open)}>
+      <summary>由 {post.editedBy?.name ?? 'Christina'} 编辑</summary>
+      {open && <PostRevisionList api={api} subscribe={subscribe} threadId={post.threadId} postId={post.id} />}
+    </details>
+  );
+}
+
 function ThreadPage({
   api,
   subscribe,
@@ -710,6 +778,7 @@ function ThreadPage({
                       ))}
                     <Markdown skipHtml>{post.body}</Markdown>
                   </div>
+                  {post.editedAt && <PostRevisionHistory api={api} subscribe={subscribe} post={post} />}
                   {routerAgent && canReply && post.needsReply && (
                     <button type="button" className="answer-question" onClick={() => answer(post)}>
                       回答

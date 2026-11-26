@@ -140,6 +140,14 @@ export interface PostView {
   replyToPostId?: string;
   needsReply?: boolean;
   work?: WorkView;
+  editedAt?: string;
+  editedBy?: PostAuthor;
+}
+
+interface PostRevision {
+  body: string;
+  author: PostAuthor;
+  createdAt: string;
 }
 
 interface PostPreview {
@@ -256,6 +264,11 @@ export const workspaceAPI = {
     request<ThreadView>(threadPath(id), { method: 'PATCH', body: JSON.stringify(changes) }),
   closeThread: (id: string) => request<ThreadView>(`${threadPath(id)}/close`, { method: 'POST', body: '{}' }),
   reopenThread: (id: string) => request<ThreadView>(`${threadPath(id)}/reopen`, { method: 'POST', body: '{}' }),
+  postRevisions: (threadId: string, postId: string, signal?: AbortSignal) =>
+    request<PostRevision[]>(
+      `${threadPath(threadId)}/posts/${encodeURIComponent(postId)}/revisions`,
+      signal ? { signal } : undefined,
+    ),
   createPost: (threadId: string, input: PostInput) =>
     request<PostView>(`/api/threads/${encodeURIComponent(threadId)}/posts`, {
       method: 'POST',

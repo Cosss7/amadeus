@@ -13,6 +13,7 @@ erDiagram
     ThreadAgent ||--|| Session : "拥有逻辑会话"
     Project ||--o{ Session : "保存 Router 会话"
     Post ||--o| Work : "交办"
+    Post ||--o{ PostRevision : "保存正文修订"
     ThreadAgent ||--o{ Work : "承担"
     RouterAgent ||--o{ Work : "承担"
     Work ||--o{ Run : "包含执行尝试"
