@@ -51,8 +51,8 @@ test('真实发帖工具发布进展、当场修正非法提及、排队交接�
   const node = env.app;
   const started = await env.waitRun(original.id, (run) => run.started && !run.result, node);
   const input = snapshot(started);
-  assert.match(input.tools?.post.instructions ?? '', /AMADEUS_POST_COMMAND/);
-  assert.match(input.tools?.post.instructions ?? '', /AMADEUS_INVOCATION_FILE/);
+  assert.match(started.dispatch.input, /AMADEUS_POST_COMMAND/);
+  assert.match(started.dispatch.input, /AMADEUS_INVOCATION_FILE/);
   assert.deepEqual(input.mentionTargets, [
     { kind: 'registered_agent', id: registered.id, name: 'runner' },
     { kind: 'registered_agent', id: helperAgent.id, name: 'helper' },
@@ -151,7 +151,7 @@ test('真实发帖工具发布进展、当场修正非法提及、排队交接�
   assert.equal(resumed.backgroundFrom, first.backgroundThrough + 1);
   assert.ok(snapshot(resumed).posts.some((post) => post.id === ordinary.id));
   assert.ok(snapshot(resumed).posts.some((post) => post.id === question.id));
-  assert.ok(snapshot(resumed).posts.some((post) => post.id === answer.id));
+  assert.equal(snapshot(resumed).triggerPost.id, answer.id);
   assert.ok(snapshot(resumed).posts.some((post) => post.id === helper.finalPostId));
   assert.ok(env.runs().every((run) => !run.feedbackFor && !run.publicationFailure));
   for (const run of [first, helper, resumed]) {

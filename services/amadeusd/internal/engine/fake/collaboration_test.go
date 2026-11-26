@@ -81,7 +81,8 @@ func TestFinalReplyHandoffReturnsToOriginalNativeSessionWithoutLooping(t *testin
 		t.Fatal(err)
 	}
 	input := scriptedInput(helper, "helper-first")
-	input.Text = `{"triggerPost":{"author":{"kind":"agent","name":"runner-anna"}}}`
+	input.Text = `<execution_context>{"mentionTargets":[{"kind":"thread_agent","name":"runner-anna"}]}</execution_context>
+<trigger_post id="handoff" author="runner-anna">请接续当前 Thread 的工作。</trigger_post>`
 	second := completeScriptedRound(t, helper, input)
 	if !strings.HasPrefix(second.Output, "@runner-anna ") || strings.Count(second.Output, "@") != 1 || second.Handle.NativeID == first.Handle.NativeID {
 		t.Fatal("helper failed to address the source ThreadAgent or reused its history", second)
@@ -100,7 +101,11 @@ func TestFinalReplyHandoffReturnsToOriginalNativeSessionWithoutLooping(t *testin
 }
 
 func TestHandoffAuthorDoesNotAddressUserOrGuessMalformedBackground(t *testing.T) {
-	for _, body := range []string{`{"triggerPost":{"author":{"kind":"user","name":"你"}}}`, "ordinary text"} {
+	for _, body := range []string{
+		`<execution_context>{"mentionTargets":[{"kind":"user","name":"你"}]}</execution_context>
+<trigger_post id="handoff" author="你">请处理这项工作。</trigger_post>`,
+		"ordinary text",
+	} {
 		driver := fake.NewScripted()
 		configuration := options("helper-session")
 		configuration.Config.Model = "test/handoff-author"

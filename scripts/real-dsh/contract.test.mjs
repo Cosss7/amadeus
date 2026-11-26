@@ -297,7 +297,7 @@ function nativeFixture(t) {
   const nativeId = 'acceptance-native';
   const directory = path.join(env.home, 'sessions', 'encoded-cwd', nativeId);
   mkdirSync(directory, { recursive: true });
-  const frozen = JSON.stringify({ workingDirectory: env.directory });
+  const frozen = `<execution_context>\n${JSON.stringify({ workingDirectory: env.directory })}\n</execution_context>`;
   const run = {
     id: 'run',
     dispatch: {

@@ -33,7 +33,7 @@ test('开工时冻结排队背景，结果自动发布后依次执行并接续�
   assert.equal(atStart.triggerPost.id, first.posts[0]!.id);
   assert.deepEqual(
     atStart.posts.map((post) => post.id),
-    [first.posts[0]!.id, ordinary.id, secondInvitation.id, continuation.id],
+    [ordinary.id, secondInvitation.id, continuation.id],
   );
   assert.equal(started.backgroundFrom, 1);
   assert.equal(started.backgroundThrough, continuation.sequence);
@@ -74,9 +74,7 @@ test('开工时冻结排队背景，结果自动发布后依次执行并接续�
   assert.equal(resumed.dispatch.execution.sessionId, completed.dispatch.execution.sessionId);
   assert.notEqual(resumed.instanceId, completed.instanceId);
   assert.ok(snapshot(second).posts.some((post) => post.id === afterStart.id));
-  assert.ok(
-    snapshot(second).posts.some((post) => post.author.kind === 'agent' && post.author.id === firstWork.threadAgentId),
-  );
+  assert.ok(snapshot(second).posts.some((post) => post.author === firstWork.threadAgentName));
   assert.ok(snapshot(resumed).posts.some((post) => post.id === afterStart.id));
   assert.equal(resumed.backgroundFrom, completed.backgroundThrough + 1);
   const bound = env.sessions().find((session) => session.id === firstWork.sessionId);
@@ -167,7 +165,7 @@ test('确认失败后按序运行本 Thread 的其他 Agent，原 Agent 以原 n
   assert.equal(resumed.backgroundFrom, failed.backgroundThrough + 1);
   assert.deepEqual(
     snapshot(resumed).posts.map((post) => post.id),
-    [newBackground.id, invited.id, continued.id],
+    [newBackground.id, invited.id],
   );
   assert.equal(snapshot(resumed).triggerPost.id, continued.id);
   assert.equal(snapshot(secondFailed).posts[0]!.id, created.posts[0]!.id, '新加入 Thread 的 Agent 需要完整背景');

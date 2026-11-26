@@ -227,21 +227,10 @@ func prepareWorkerRun(ctx context.Context, tx *sql.Tx, run *Run, work Work, proj
 	if err != nil {
 		return err
 	}
-	input, err := json.Marshal(struct {
-		Project          Project                      `json:"project"`
-		WorkingDirectory string                       `json:"workingDirectory"`
-		Thread           Thread                       `json:"thread"`
-		ThreadAgent      ThreadAgent                  `json:"threadAgent"`
-		Trigger          Post                         `json:"triggerPost"`
-		Posts            []Post                       `json:"posts"`
-		PublicationError *feedbackInput               `json:"publicationError,omitempty"`
-		Tools            map[string]map[string]string `json:"tools"`
-		MentionTargets   []Mention                    `json:"mentionTargets"`
-	}{project, workspace.Cwd, thread, threadAgent, trigger, posts, publicationError,
-		map[string]map[string]string{
-			"post":        {"instructions": agentPostInstructions},
-			"read_thread": {"instructions": "运行 AMADEUS_POST_COMMAND 指向的程序，参数为 read-thread --thread-id <id>，可以读取同项目中指定 Thread 的讨论。若返回 nextAfterSequence，使用 --after-sequence 接着读取。"},
-		}, targets})
+	input, err := renderWorkerPrompt(project, thread, threadAgent, workspace.Cwd, targets, trigger, posts, "", publicationError)
+	if err != nil {
+		return err
+	}
 	run.MentionTargets = targets
 	run.BackgroundFrom = session.LastPostSequence + 1
 	run.BackgroundThrough = session.LastPostSequence
@@ -250,8 +239,8 @@ func prepareWorkerRun(ctx context.Context, tx *sql.Tx, run *Run, work Work, proj
 	}
 	run.Dispatch.Config.Cwd = workspace.Repository
 	run.Dispatch.Workspace = &p.WorkspaceRequest{ID: workspace.ID}
-	run.Dispatch.Input = string(input)
-	return err
+	run.Dispatch.Input = input
+	return nil
 }
 
 func (s *Service) MarkRunDispatched(ctx context.Context, runID string) (bool, error) {

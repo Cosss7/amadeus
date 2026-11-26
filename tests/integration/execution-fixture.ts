@@ -143,14 +143,17 @@ export interface Detail {
     baseRevision?: string;
   }>;
 }
+interface InputPost {
+  id: string;
+  author: string;
+}
 export interface InputSnapshot {
-  project: { id: string; name: string; remoteRepository?: string };
+  project: { id: string; name: string };
   workingDirectory: string;
   thread: { id: string };
-  threadAgent: { id: string; sessionId: string; name: string };
-  triggerPost: Post;
-  posts: Post[];
-  tools?: { post: { instructions: string } };
+  threadAgent: { id: string; name: string };
+  triggerPost: InputPost;
+  posts: InputPost[];
   mentionTargets?: Array<{ kind: Mention['kind'] | 'user'; id: string; name: string }>;
   publicationError?: { runId: string; code: string; message: string; instruction: string };
 }
@@ -309,5 +312,16 @@ export function work(post: Post): Work {
 }
 
 export function snapshot(run: Run): InputSnapshot {
-  return JSON.parse(run.dispatch.input) as InputSnapshot;
+  const input = run.dispatch.input;
+  const context = input.match(/<execution_context>\n(.+)\n<\/execution_context>/)?.[1];
+  const trigger = input.match(/<trigger_post id="([^"]+)" author="([^"]+)"/);
+  assert.ok(context && trigger, 'Worker prompt must include execution context and a trigger Post');
+  return {
+    ...(JSON.parse(context) as Omit<InputSnapshot, 'triggerPost' | 'posts'>),
+    triggerPost: { id: trigger[1]!, author: trigger[2]! },
+    posts: Array.from(input.matchAll(/<post id="([^"]+)" author="([^"]+)"/g), ([, id, author]) => ({
+      id: id!,
+      author: author!,
+    })),
+  };
 }

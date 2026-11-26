@@ -51,7 +51,9 @@ export function nativeSpan(records, run) {
 
 export function verifyNativeRun(records, run, post, provider) {
   const span = nativeSpan(records, run);
-  const frozen = JSON.parse(run.dispatch.input);
+  const context = run.dispatch.input.match(/<execution_context>\n(.+)\n<\/execution_context>/)?.[1];
+  assert.ok(context, 'Worker prompt must include execution context');
+  const frozen = JSON.parse(context);
   assert.ok(samePath(records[0].cwd, frozen.workingDirectory), 'native cwd must be the Thread worktree');
   const header = span.find((record) => record.type === 'request/header')?.data?.header?.config;
   assert.ok(header, 'native request configuration must be observable');

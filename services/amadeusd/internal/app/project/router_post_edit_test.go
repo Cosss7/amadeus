@@ -1,7 +1,6 @@
 package project
 
 import (
-	"encoding/json"
 	"testing"
 
 	p "github.com/Cosss7/amadeus/packages/protocol"
@@ -38,14 +37,8 @@ func TestRouterPostEditPreservesOriginalWorkInput(t *testing.T) {
 	result.Stop = provenStop()
 	accept(t, s, "router-done", &result)
 	worker := claim(t, s, p.Register{NodeID: "node", Name: "本机", Version: "test", MaxConcurrent: 1, Engines: []p.EngineRegistration{{ID: "fake", Available: true, Capabilities: p.Capabilities{Interrupt: p.InterruptNone}}}})
-	var input struct {
-		Trigger Post   `json:"triggerPost"`
-		Posts   []Post `json:"posts"`
-	}
-	if err := json.Unmarshal([]byte(worker.Dispatch.Input), &input); err != nil {
-		t.Fatal(err)
-	}
-	if worker.WorkID != original.Work.ID || input.Trigger.Body != original.Body || len(input.Posts) != 1 || input.Posts[0].Body != original.Body {
+	input := inspectWorkerPrompt(t, worker.Dispatch.Input)
+	if worker.WorkID != original.Work.ID || input.Trigger.Body != "\n"+original.Body+"\n" || len(input.Posts) != 0 {
 		t.Fatal(worker.WorkID, input)
 	}
 	sent(t, s, worker)

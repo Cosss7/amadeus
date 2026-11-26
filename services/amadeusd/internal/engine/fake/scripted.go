@@ -3,6 +3,7 @@ package fake
 import (
 	"context"
 	"encoding/json"
+	"encoding/xml"
 	"errors"
 	"strings"
 	"sync"
@@ -202,16 +203,27 @@ func scriptedOutput(model string, round int, input string) string {
 		}
 	}
 	if round == 1 && model == "test/handoff-author" {
-		var background struct {
+		const contextTag = "<execution_context>"
+		_, content, ok := strings.Cut(input, contextTag)
+		var prompt struct {
+			Context string `xml:"execution_context"`
 			Trigger struct {
-				Author struct {
-					Kind string `json:"kind"`
-					Name string `json:"name"`
-				} `json:"author"`
-			} `json:"triggerPost"`
+				Author string `xml:"author,attr"`
+			} `xml:"trigger_post"`
 		}
-		if json.Unmarshal([]byte(input), &background) == nil && background.Trigger.Author.Kind == "agent" && background.Trigger.Author.Name != "" {
-			return "@" + background.Trigger.Author.Name + " 已完成交接检查，请继续。"
+		var metadata struct {
+			MentionTargets []struct {
+				Kind string `json:"kind"`
+				Name string `json:"name"`
+			} `json:"mentionTargets"`
+		}
+		if ok && xml.Unmarshal([]byte("<prompt>"+contextTag+content+"</prompt>"), &prompt) == nil &&
+			json.Unmarshal([]byte(prompt.Context), &metadata) == nil {
+			for _, target := range metadata.MentionTargets {
+				if target.Kind == "thread_agent" && target.Name == prompt.Trigger.Author {
+					return "@" + target.Name + " 已完成交接检查，请继续。"
+				}
+			}
 		}
 	}
 	return "已读取 Thread 背景并完成本轮离线执行。"

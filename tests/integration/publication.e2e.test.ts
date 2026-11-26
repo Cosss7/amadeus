@@ -85,8 +85,8 @@ test('合法 Agent Post 交接会邀请新的 Agent 加入 Thread，并通过临
     final.posts.slice(1).map((post) => post.body),
     runs.map((run) => run.result!.output),
   );
-  assert.ok(snapshot(runs[1]!).posts.some((post) => post.id === final.posts[1]!.id));
-  assert.ok(snapshot(runs[2]!).posts.some((post) => post.id === final.posts[2]!.id));
+  assert.equal(snapshot(runs[1]!).triggerPost.id, final.posts[1]!.id);
+  assert.equal(snapshot(runs[2]!).triggerPost.id, final.posts[2]!.id);
   assert.equal(work(final.posts[1]!).threadAgentId, target.id);
   assert.equal(work(final.posts[2]!).threadAgentId, source.id);
   assert.equal(env.commands().length, 3);

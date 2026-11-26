@@ -258,18 +258,18 @@ func TestToolInstructionsAndMentionTargetsAreFrozenWithInput(t *testing.T) {
 	detail := executionThread(t, s, project, "first")
 	run := claim(t, s, registration)
 	var input struct {
-		ThreadAgent    ThreadAgent                  `json:"threadAgent"`
-		Tools          map[string]map[string]string `json:"tools"`
-		MentionTargets []Mention                    `json:"mentionTargets"`
+		ThreadAgent    Mention   `json:"threadAgent"`
+		MentionTargets []Mention `json:"mentionTargets"`
 	}
-	if err := json.Unmarshal([]byte(run.Dispatch.Input), &input); err != nil {
+	prompt := inspectWorkerPrompt(t, run.Dispatch.Input)
+	if err := json.Unmarshal([]byte(prompt.Metadata), &input); err != nil {
 		t.Fatal(err)
 	}
-	if input.ThreadAgent != detail.ThreadAgents[0] || input.ThreadAgent.ID != run.Dispatch.Execution.AgentID {
+	if input.ThreadAgent.Kind != "thread_agent" || input.ThreadAgent.Name != detail.ThreadAgents[0].Name || input.ThreadAgent.ID != run.Dispatch.Execution.AgentID {
 		t.Fatal("unexpected frozen Thread Agent", input.ThreadAgent)
 	}
-	if instructions := input.Tools["post"]["instructions"]; !strings.Contains(instructions, "AMADEUS_POST_COMMAND") || !strings.Contains(instructions, "AMADEUS_INVOCATION_FILE") || !strings.Contains(instructions, "--id") || !strings.Contains(instructions, "$env:") {
-		t.Fatal(input)
+	if !strings.Contains(run.Dispatch.Input, agentPostInstructions) || !strings.Contains(run.Dispatch.Input, readThreadInstructions) {
+		t.Fatal("missing tool instructions", run.Dispatch.Input)
 	}
 	if !reflect.DeepEqual(input.MentionTargets, []Mention{
 		{Kind: "registered_agent", ID: run.RegisteredAgentID, Name: "helper"},

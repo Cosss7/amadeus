@@ -48,19 +48,24 @@ for await (const line of createInterface({ input: process.stdin })) {
     continue;
   }
   if (method === 'session/prompt') {
-    const { triggerPost } = JSON.parse(params.contentBlocks[0].text);
+    const prompt = params.contentBlocks[0].text;
+    const tag = prompt.indexOf('<trigger_post ');
+    const start = prompt.indexOf('>\\n', tag) + 2;
+    const end = prompt.indexOf('\\n</trigger_post>', start);
+    assert.ok(tag >= 0 && start > tag && end > start, 'expected trigger Post in the Worker prompt');
+    const body = prompt.slice(start, end);
     const resuming = history?.resumedSessionId !== undefined;
     if (resuming) {
       assert.equal(params.sessionId, history.resumedSessionId);
-      assert.equal(triggerPost.body, ${JSON.stringify(nextPrompt)});
+      assert.equal(body, ${JSON.stringify(nextPrompt)});
       assert.equal(readFileSync('tracked.txt', 'utf8'), ${JSON.stringify(progress)});
     } else {
       assert.equal(existsSync(historyFile), false, 'a fresh session would discard the previous turn');
-      assert.equal(triggerPost.body, ${JSON.stringify(firstPrompt)});
+      assert.equal(body, ${JSON.stringify(firstPrompt)});
       history = { sessionId: params.sessionId, cwd: process.cwd(), prompts: [] };
       writeFileSync('tracked.txt', ${JSON.stringify(progress)});
     }
-    history.prompts.push(triggerPost.body);
+    history.prompts.push(body);
     writeFileSync(historyFile, JSON.stringify(history));
     send({ id, result: { messageId: 'accepted' } });
     const event = (type, data) => send({ method: 'session.event', params: { sessionId: params.sessionId, event: { type, data } } });

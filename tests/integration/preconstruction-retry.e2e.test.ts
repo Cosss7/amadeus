@@ -80,7 +80,7 @@ for (const failure of ['local_policy', 'workspace_unavailable'] as const) {
       assert.ok(resumed.result?.handle?.nativeId);
       assert.notEqual(resumed.dispatch.commandId, failed.dispatch.commandId);
       assert.ok(snapshot(resumed).posts.some((post) => post.id === trigger.id));
-      assert.ok(snapshot(resumed).posts.some((post) => post.id === continuation.id));
+      assert.equal(snapshot(resumed).triggerPost.id, continuation.id);
       assert.equal(snapshot(resumed).workingDirectory, ready.cwd);
       const nextTrigger = await env.post(
         created.thread.id,
