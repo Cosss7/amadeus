@@ -165,11 +165,11 @@ export async function runBrowserRegression(check) {
         return false;
       }
     }, 'local Amadeus health');
-    return wait(async () => {
+    await wait(async () => {
       const state = await request('/api/state');
       assert.equal(state.engines.find((engine) => engine.id === 'dsh')?.available, false);
-      return state.nodes?.find((entry) => entry.id === state.defaultNodeId && entry.ready)?.id;
-    }, 'local execution ready');
+      return state.executor.ready;
+    }, 'executor ready');
   };
   const stopApp = async () => {
     if (!app || hasExited(app)) return;
@@ -188,7 +188,7 @@ export async function runBrowserRegression(check) {
   };
 
   try {
-    const nodeId = await startApp();
+    await startApp();
     const profile = path.join(directory, 'chrome-profile');
     mkdirSync(profile);
     chrome = launch('Chrome', chromePath, [
@@ -398,8 +398,8 @@ export async function runBrowserRegression(check) {
     const helper = await wait(async () => {
       const agents = await request('/api/agents');
       return agents.find((agent) => agent.name === 'helper');
-    }, 'Agent registered without node selection');
-    assert.equal(helper.nodeId, nodeId);
+    }, 'fake Agent registered');
+    assert.equal(helper.engineId, 'fake');
     assert.equal(helper.options?.profile, undefined);
     await evaluate(`location.hash = 'projects'`);
     await wait(() => evaluate(`Boolean(document.querySelector('#project-name'))`), 'local project form');
@@ -506,7 +506,7 @@ export async function runBrowserRegression(check) {
       },
       restart: async () => {
         await stopApp();
-        assert.equal(await startApp(), nodeId);
+        await startApp();
       },
     };
     await check(browser);

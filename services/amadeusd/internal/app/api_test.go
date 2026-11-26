@@ -76,8 +76,14 @@ func (reviewEngine) ValidateRegistration(model string, options map[string]json.R
 
 func TestAgentRegistrationUsesEachEngineCatalogAndValidationWhileOffline(t *testing.T) {
 	_, server, _ := testAPIUnconfigured(t, reviewEngine{fake.New()})
-	var state struct{ Engines []engineView }
+	var state struct {
+		Executor *executorView
+		Engines  []engineView
+	}
 	call(t, server, "GET", "/api/state", "", 200, &state)
+	if state.Executor == nil || state.Executor.Ready {
+		t.Fatalf("expected an executor that is not ready, got %+v", state.Executor)
+	}
 	index := slices.IndexFunc(state.Engines, func(view engineView) bool { return view.ID == "review" })
 	if index == -1 {
 		t.Fatal("review engine missing from catalog")

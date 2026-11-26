@@ -18,6 +18,6 @@ Thread 详情提供 Post 的当前正文、原作者和发布时间。已编辑�
 
 ## 快照与通知
 
-读接口提供目录、Thread 列表和单条 Thread 详情的快照。目录汇集已保存的项目、Agent 注册、Router 身份及其执行配置、执行端身份。执行端的连接状态与引擎可用性由本次连接的报告决定。[目录快照](../../services/amadeusd/internal/app/api.go)
+读接口提供目录、Thread 列表和单条 Thread 详情的快照。目录汇集已保存的项目、Agent 注册、Router 身份及其执行配置。`executor.ready` 表示执行器已经接入协作服务。各引擎的可用性和诊断由 `engines` 和 `routerEngines` 提供。[目录快照](../../services/amadeusd/internal/app/api.go)
 
-通知指出哪些快照需要重读。协作数据有变更时，只有事务提交后才通知订阅者。Thread 标题、标签、关闭状态和 Post 编辑变更通知 Thread 列表和对应详情。执行端连接或断开也会触发目录刷新。一次通知可以合并多次变化，恢复连接的客户端通过重读当前快照补齐中断期间的变化。[提交后的通知](../../services/amadeusd/internal/app/project/store.go) · [通知范围与合并用例](../../services/amadeusd/internal/app/events_test.go) · [浏览器视图刷新](browser.md#视图刷新)
+通知指出哪些快照需要重读。协作数据有变更时，只有事务提交后才通知订阅者。Thread 标题、标签、关闭状态和 Post 编辑变更通知 Thread 列表和对应详情。执行器就绪状态变化也会触发目录刷新。一次通知可以合并多次变化，恢复连接的客户端通过重读当前快照补齐中断期间的变化。[提交后的通知](../../services/amadeusd/internal/app/project/store.go) · [通知范围与合并用例](../../services/amadeusd/internal/app/events_test.go) · [浏览器视图刷新](browser.md#视图刷新)

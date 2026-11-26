@@ -193,16 +193,16 @@ export class Harness {
     this.app = launchProcess(`amadeusd-${this.processes.length}`, this.executable, ['-managed'], this.root, [], true);
     this.processes.push(this.app);
     this.app.child.stdin.write(JSON.stringify({ type: 'start', config: this.localConfig }) + '\n');
-    return this.wait(
+    await this.wait(
       async () => {
         try {
           const state = await this.api('/api/state');
-          return state.nodes?.find((node) => node.id === state.defaultNodeId && node.ready)?.id;
+          return state.executor.ready;
         } catch {
           return undefined;
         }
       },
-      'local amadeusd readiness',
+      'executor readiness',
       15000,
     );
   }
@@ -261,7 +261,7 @@ export class Harness {
         },
       },
     };
-    this.nodeId = await this.startApp();
+    await this.startApp();
     const { model, options } = this.config.agents[0];
     await this.api('/api/router-agent', { engineId: 'dsh', model, options }, 'PUT');
     this.agents = [];
@@ -371,7 +371,7 @@ export class Harness {
 
   async restart() {
     await this.stopApp();
-    assert.equal(await this.startApp(), this.nodeId);
+    await this.startApp();
   }
 
   counts() {

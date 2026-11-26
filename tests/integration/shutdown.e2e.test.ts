@@ -127,7 +127,7 @@ async function ready(owner: Owner): Promise<void> {
       if (owner.child.exitCode !== null || owner.child.signalCode !== null) throw new Error(owner.log());
       try {
         const state = await request(owner.base, '/api/state');
-        return state.nodes.some((item: any) => item.ready) ? true : undefined;
+        return state.executor.ready || undefined;
       } catch {
         return undefined;
       }
@@ -231,7 +231,6 @@ test(
     const a = env.launch(await freePort(), 'first');
     const b = env.launch(await freePort(), 'second');
     await Promise.all([ready(a), ready(b)]);
-    const { defaultNodeId: nodeId } = await request(a.base, '/api/state');
     const agent = await request(a.base, '/api/agents', {
       name: 'dsh',
       engineId: 'dsh',
@@ -248,15 +247,12 @@ test(
     assert.equal(result.code, 0, result.stderr);
     await stopped(a);
     assert.deepEqual(readFileSync(a.config), configuration, 'down should leave deployment settings read-only');
-    assert.equal(
-      (await request(b.base, '/api/state')).nodes.some((item: any) => item.ready),
-      true,
-    );
+    assert.equal((await request(b.base, '/api/state')).executor.ready, true);
 
     const restarted = env.launch(Number(new URL(a.base).port), 'first');
     await ready(restarted);
     const state = await request(restarted.base, '/api/state');
-    assert.equal(state.defaultNodeId, nodeId);
+    assert.equal(state.executor.ready, true);
     assert.equal(
       state.projects.some((item: any) => item.id === project.id),
       true,

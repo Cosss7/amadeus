@@ -196,14 +196,14 @@ export function fixture(t: TestContext, label: string) {
       },
     });
     await waitForApp(base, process);
-    const { defaultNodeId: nodeId } = await waitFor(
+    await waitFor(
       async () => {
-        const state = await json<{ defaultNodeId: string; nodes: Array<{ ready: boolean }> }>(base, '/api/state');
-        return state.nodes.some((node) => node.ready) ? state : undefined;
+        const state = await json<{ executor: { ready: boolean } }>(base, '/api/state');
+        return state.executor.ready || undefined;
       },
       () => process.log(),
     );
-    return { ...process, base, nodeId, user: { userId: 'local-user', displayName: '你' } };
+    return { ...process, base, user: { userId: 'local-user', displayName: '你' } };
   };
   return { directory, launch, binary, startApp };
 }

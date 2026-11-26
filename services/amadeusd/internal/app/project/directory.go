@@ -31,7 +31,6 @@ type ProjectWithDirectory struct {
 type Directory struct {
 	Projects []ProjectWithDirectory
 	Agents   []RegisteredAgent
-	Nodes    []NodeIdentity
 	Router   RouterAgent
 }
 
@@ -53,15 +52,11 @@ func (s *Service) Directory(ctx context.Context, nodeID string) (Directory, erro
 	if err != nil {
 		return Directory{}, err
 	}
-	nodes, err := ownedNodeIdentities(ctx, tx, user.ID)
-	if err != nil {
-		return Directory{}, err
-	}
 	router, err := routerAgent(ctx, tx, user.ID)
 	if err != nil {
 		return Directory{}, err
 	}
-	return Directory{Projects: projects, Agents: agents, Nodes: nodes, Router: router}, tx.Commit()
+	return Directory{Projects: projects, Agents: agents, Router: router}, tx.Commit()
 }
 
 func projectsWithDirectory(ctx context.Context, q queryer, userID, nodeID string) ([]ProjectWithDirectory, error) {

@@ -106,11 +106,11 @@ test('重启单机应用后，回答待处理问题可用本机历史和原工�
       },
     });
     await waitForApp(base, child);
-    const nodeId = await waitFor(async () => {
-      const state = await json<{ defaultNodeId: string; nodes: Array<{ ready: boolean }> }>(base, '/api/state');
-      return state.nodes.some((node) => node.ready) ? state.defaultNodeId : undefined;
+    await waitFor(async () => {
+      const state = await json<{ executor: { ready: boolean } }>(base, '/api/state');
+      return state.executor.ready || undefined;
     }, child.log);
-    return { child, nodeId };
+    return child;
   };
 
   const initial = await start();
@@ -154,10 +154,9 @@ test('重启单机应用后，回答待处理问题可用本机历史和原工�
   assert.equal(readFileSync(path.join(workspace.cwd, 'tracked.txt'), 'utf8'), progress);
   assert.equal(readFileSync(path.join(repository, 'tracked.txt'), 'utf8'), 'committed baseline\n');
 
-  await stop(initial.child);
-  assert.equal(initial.child.child.exitCode, 0, initial.child.log());
+  await stop(initial);
+  assert.equal(initial.child.exitCode, 0, initial.log());
   const restarted = await start();
-  assert.equal(restarted.nodeId, initial.nodeId);
   const restored = await json<Detail>(base, endpoint);
   assert.deepEqual(restored, before);
   const [summary] = await json<Array<{ id: string; pendingQuestion?: { id: string } }>>(base, '/api/threads');
@@ -191,6 +190,6 @@ test('重启单机应用后，回答待处理问题可用本机历史和原工�
   assert.ok(history.sessionId);
   assert.equal(history.resumedSessionId, history.sessionId);
   assert.deepEqual(history.prompts, [firstPrompt, nextPrompt]);
-  await stop(restarted.child);
-  assert.equal(restarted.child.child.exitCode, 0, restarted.child.log());
+  await stop(restarted);
+  assert.equal(restarted.child.exitCode, 0, restarted.log());
 });

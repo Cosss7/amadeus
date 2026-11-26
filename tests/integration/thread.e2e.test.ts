@@ -39,7 +39,7 @@ interface Summary extends Thread {
   lastPost: { id: string; excerpt: string; author: Author; createdAt: string };
 }
 
-async function createProject(app: { base: string; nodeId: string }, directory: string, name = 'Thread 项目') {
+async function createProject(app: { base: string }, directory: string, name = 'Thread 项目') {
   await configureRouterAgent(app.base);
   const repository = path.join(directory, randomUUID());
   mkdirSync(repository);

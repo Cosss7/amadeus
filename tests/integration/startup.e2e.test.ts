@@ -25,7 +25,7 @@ interface ProjectDirectory {
 }
 
 interface State {
-  defaultNodeId: string;
+  executor: { ready: boolean };
   engines: Array<{
     id: string;
     available: boolean;
@@ -36,7 +36,6 @@ interface State {
     modelsByProfile?: Record<string, Array<{ id: string; reasoningEfforts: string[] }>>;
   }>;
   projects: Array<{ id: string; directory?: ProjectDirectory }>;
-  nodes: Array<{ id: string; ready: boolean }>;
 }
 
 async function stopLauncher(env: ReturnType<typeof fixture>, owner: RunningProcess, port: number): Promise<void> {
@@ -87,7 +86,7 @@ execution:
       if (child.child.exitCode !== null) throw new Error(child.log());
       try {
         const state = await json<State>(base, '/api/state');
-        return state.nodes.some((node) => node.ready) ? state : undefined;
+        return state.executor.ready ? state : undefined;
       } catch {
         return undefined;
       }
@@ -95,8 +94,6 @@ execution:
   };
   try {
     const initial = await ready();
-    const nodeId = initial.defaultNodeId;
-    assert.ok(nodeId);
     assert.ok(existsSync(database));
     assert.deepEqual(initial.projects, []);
     assert.equal(initial.engines.find((engine) => engine.id === 'fake')?.available, true);
@@ -179,8 +176,6 @@ execution:
     assert.equal(readFileSync(configPath, 'utf8'), updatedConfig);
     child = start();
     const restored = await ready();
-    assert.equal(restored.defaultNodeId, nodeId);
-    assert.ok(restored.nodes.some((node) => node.id === nodeId && node.ready));
     assert.deepEqual(await json(base, '/api/agents'), registered);
     assert.deepEqual(await settled(created, 'ready'), prepared);
     assert.deepEqual(
@@ -292,7 +287,7 @@ execution:
         if (child.child.exitCode !== null) throw new Error(child.log());
         try {
           const state = await json<State>(base, '/api/state');
-          return state.nodes.some((node) => node.ready) || undefined;
+          return state.executor.ready || undefined;
         } catch {
           return undefined;
         }

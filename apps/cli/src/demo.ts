@@ -115,13 +115,11 @@ async function wait<T>(label: string, probe: () => Promise<T | undefined>): Prom
 let evidence: object | undefined;
 try {
   await wait('owned service startup', async () => log.includes(`Amadeus: ${base}\n`) || undefined);
-  const nodeId = await wait('execution readiness', async () => {
+  await wait('executor readiness', async () => {
     const state = await request('/api/state');
     if (state.engines.some((engine: { id: string; available: boolean }) => engine.id === 'dsh' && engine.available))
       throw new Error('The demo requires dsh to be unavailable');
-    return state.nodes.some((item: any) => item.id === state.defaultNodeId && item.ready)
-      ? (state.defaultNodeId as string)
-      : undefined;
+    return state.executor.ready || undefined;
   });
   await request('/api/router-agent', { engineId: 'fake' }, 'PUT');
   const agent = await request('/api/agents', { name: 'fake', engineId: 'fake' });
@@ -157,7 +155,8 @@ try {
     mention: { kind: 'thread_agent', id: invited.threadAgentId },
   });
   const thread = await waitForReply(resumed.work.id);
-  const workspace = thread.workspaces.find((item: any) => item.nodeId === nodeId);
+  const [workspace] = thread.workspaces;
+  if (thread.workspaces.length !== 1 || !workspace.cwd) throw new Error('Expected one prepared workspace');
   const database = new DatabaseSync(db, { readOnly: true });
   try {
     const runs = database

@@ -17,7 +17,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	p "github.com/Cosss7/amadeus/packages/protocol"
 	"github.com/Cosss7/amadeus/services/amadeusd/internal/app/project"
 	"github.com/Cosss7/amadeus/services/amadeusd/internal/engine"
 )
@@ -221,50 +220,30 @@ func (a *API) state(w http.ResponseWriter, r *http.Request) {
 		a.reply(w, nil, err, 200)
 		return
 	}
-	snapshot := a.nodeSnapshot(directory.Nodes)
-	defaultNodeID := ""
-	if len(snapshot.Nodes) == 1 {
-		defaultNodeID = snapshot.Nodes[0].ID
-	}
+	peer := a.execution.Load()
 	a.reply(w, struct {
-		Snapshot
+		Version       string                         `json:"version"`
+		Now           time.Time                      `json:"now"`
+		Executor      executorView                   `json:"executor"`
 		Projects      []project.ProjectWithDirectory `json:"projects"`
 		Agents        []project.RegisteredAgent      `json:"agents"`
 		RouterAgent   project.RouterAgent            `json:"routerAgent"`
 		Engines       []engineView                   `json:"engines"`
 		RouterEngines []engineView                   `json:"routerEngines"`
-		DefaultNodeID string                         `json:"defaultNodeId"`
-	}{snapshot, directory.Projects, directory.Agents, directory.Router, a.engineViews(snapshot.Nodes), a.routerEngineViews(snapshot.Nodes), defaultNodeID}, nil, 200)
+	}{
+		Version:       version,
+		Now:           time.Now(),
+		Executor:      executorView{Ready: peer != nil},
+		Projects:      directory.Projects,
+		Agents:        directory.Agents,
+		RouterAgent:   directory.Router,
+		Engines:       a.engineViews(peer),
+		RouterEngines: a.routerEngineViews(peer),
+	}, nil, 200)
 }
 
-type Snapshot struct {
-	Version string     `json:"version"`
-	Now     time.Time  `json:"now"`
-	Nodes   []NodeView `json:"nodes"`
-}
-
-type NodeView struct {
-	ID      string                 `json:"id"`
-	Name    string                 `json:"name"`
-	Version string                 `json:"version"`
-	Ready   bool                   `json:"ready"`
-	Engines []p.EngineRegistration `json:"engines"`
-}
-
-func (a *API) nodeSnapshot(nodes []project.NodeIdentity) Snapshot {
-	peer := a.execution.Load()
-	snapshot := Snapshot{Version: version, Now: time.Now(), Nodes: make([]NodeView, 0, len(nodes))}
-	for _, node := range nodes {
-		view := NodeView{ID: node.ID, Name: node.Name, Engines: []p.EngineRegistration{}}
-		if peer != nil && peer.registration.NodeID == node.ID {
-			view.Name = peer.registration.Name
-			view.Version = peer.registration.Version
-			view.Ready = true
-			view.Engines = append(view.Engines, peer.registration.Engines...)
-		}
-		snapshot.Nodes = append(snapshot.Nodes, view)
-	}
-	return snapshot
+type executorView struct {
+	Ready bool `json:"ready"`
 }
 
 type engineView struct {
@@ -275,47 +254,44 @@ type engineView struct {
 	engine.RegistrationChoices
 }
 
-func (a *API) engineViews(nodes []NodeView) []engineView {
+func (a *API) engineViews(peer *executionPeer) []engineView {
 	registrations := a.engines.Registrations()
 	views := make([]engineView, 0, len(registrations))
 	for _, registration := range registrations {
-		views = append(views, engineViewFor(nodes, registration.Definition().ID, registration.RegistrationChoices()))
+		views = append(views, engineViewFor(peer, registration.Definition().ID, registration.RegistrationChoices()))
 	}
 	return views
 }
 
-func (a *API) routerEngineViews(nodes []NodeView) []engineView {
+func (a *API) routerEngineViews(peer *executionPeer) []engineView {
 	registrations := a.engines.RouterRegistrations()
 	views := make([]engineView, 0, len(registrations))
 	for _, registration := range registrations {
-		views = append(views, engineViewFor(nodes, registration.Definition().ID, registration.RouterRegistrationChoices()))
+		views = append(views, engineViewFor(peer, registration.Definition().ID, registration.RouterRegistrationChoices()))
 	}
 	return views
 }
 
-func engineViewFor(nodes []NodeView, id string, choices engine.RegistrationChoices) engineView {
-	view := engineView{ID: id, DefaultName: id, Reason: "尚未连接执行节点", RegistrationChoices: choices}
-	for _, node := range nodes {
-		if !node.Ready {
+func engineViewFor(peer *executionPeer, id string, choices engine.RegistrationChoices) engineView {
+	view := engineView{ID: id, DefaultName: id, RegistrationChoices: choices}
+	if peer == nil {
+		view.Reason = "执行器尚未就绪"
+		return view
+	}
+	view.Reason = "执行器未提供该引擎"
+	for _, report := range peer.registration.Engines {
+		if report.ID != id {
 			continue
 		}
-		if view.Reason == "尚未连接执行节点" {
-			view.Reason = "已连接节点未提供该引擎"
-		}
-		for _, engine := range node.Engines {
-			if engine.ID != id {
-				continue
-			}
-			if engine.Available {
-				view.Available = true
-				view.Reason = ""
-				return view
-			}
-			view.Reason = engine.Diagnostic
+		view.Available = report.Available
+		view.Reason = ""
+		if !view.Available {
+			view.Reason = report.Diagnostic
 			if view.Reason == "" {
 				view.Reason = "引擎当前不可用"
 			}
 		}
+		break
 	}
 	return view
 }
