@@ -69,6 +69,18 @@ engines:
 
 `AMADEUS_DSH_BIN` 可临时指定 JavaScript 入口，CLI 用当前 Node.js 执行该入口。`AMADEUS_DSH_PROFILE`、`AMADEUS_DSH_PROVIDER`、`AMADEUS_DSH_MODEL` 和 `AMADEUS_DSH_HOME` 分别覆盖对应字段。`home` 还可从 `DSH_HOME` 读取，默认使用 `~/.dsh`。
 
+## 使用 Codex Worker
+
+在本机完成 Codex 登录后，把 App Server 加入同一个 `engines` 配置。Windows 可填 `codex.exe` 的完整路径。
+
+```yaml
+engines:
+  codex:
+    command: [codex, app-server]
+```
+
+启动后在 Agent 设置中选择 Codex 注册 Worker，再通过 `@注册名` 邀请它工作。Christina 使用支持 Router 的引擎。Codex 可选的历史目录、模型目录和命令网络设置见 [引擎适配器](docs/reference/engines.md#codex-worker)。
+
 ## 测试与验收
 
 | 入口 | 内容 | 使用时机 |

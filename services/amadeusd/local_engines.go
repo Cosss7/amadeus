@@ -10,6 +10,7 @@ import (
 	p "github.com/Cosss7/amadeus/packages/protocol"
 	"github.com/Cosss7/amadeus/packages/startup"
 	"github.com/Cosss7/amadeus/services/amadeusd/internal/engine"
+	"github.com/Cosss7/amadeus/services/amadeusd/internal/engine/codex"
 	"github.com/Cosss7/amadeus/services/amadeusd/internal/engine/dsh"
 	"github.com/Cosss7/amadeus/services/amadeusd/internal/engine/fake"
 	"github.com/Cosss7/amadeus/services/amadeusd/internal/process"
@@ -22,7 +23,8 @@ type engineFactory struct {
 
 // The daemon is the composition root for external engine adapters.
 var localEngineFactories = map[string]engineFactory{
-	"dsh": {resolve: dsh.ResolveOptions, create: dsh.New},
+	"codex": {resolve: codex.ResolveOptions, create: codex.New},
+	"dsh":   {resolve: dsh.ResolveOptions, create: dsh.New},
 }
 
 func checkEngineIDs(configs startup.EngineConfigs) error {
