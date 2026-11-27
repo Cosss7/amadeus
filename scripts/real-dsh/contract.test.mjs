@@ -479,13 +479,10 @@ test('each real scenario first Post passes actual publication rules with its eng
   const checked = preflight(config, root);
   assert.equal(checked.status, 'ready', JSON.stringify(checked));
   const harness = new Harness(root, path.join(env.directory, 'harness'), config, scenarios[0], checked.git);
-  const startApp = harness.startApp.bind(harness);
-  harness.startApp = () => {
-    // dsh registrations stay valid but unavailable, so their work cannot leave the queue.
-    harness.localConfig.execution.dsh.command = [];
-    return startApp();
-  };
   await withHarness(harness, async () => {
+    // Complete registration with the local fixture, then disable execution before posting.
+    harness.localConfig.execution.dsh.command = [];
+    await harness.restart();
     const create = harness.create.bind(harness);
     for (const scenario of scenarios) {
       const reached = new Error('first Post accepted; stop before any execution');

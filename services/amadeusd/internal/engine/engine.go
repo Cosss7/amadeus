@@ -49,6 +49,7 @@ func (o OpenOptions) Validate() error {
 // A Driver is a reusable client/factory; Create returns isolated session state.
 type Driver interface {
 	Definition() Definition
+	// Probe checks local launch prerequisites and configuration without contacting model providers.
 	Probe(context.Context, protocol.SessionConfig) (Probe, error)
 	Create(context.Context, OpenOptions) (Session, error)
 }

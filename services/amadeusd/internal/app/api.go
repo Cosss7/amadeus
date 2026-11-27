@@ -15,7 +15,6 @@ import (
 	"os"
 	"time"
 
-	p "github.com/Cosss7/amadeus/packages/protocol"
 	"github.com/Cosss7/amadeus/services/amadeusd/internal/app/project"
 	"github.com/Cosss7/amadeus/services/amadeusd/internal/engine"
 )
@@ -25,10 +24,10 @@ const version = "0.1.0"
 const jsonBodyReadTimeout = 5 * time.Second
 const maxJSONBodyBytes = 1 << 20
 
-func NewHandler(static fs.FS, projects *project.Service, registry *engine.Registry, events *EventStream, reports []p.EngineRegistration) http.Handler {
+func NewHandler(static fs.FS, projects *project.Service, registry *engine.Registry, events *EventStream) http.Handler {
 	mux := http.NewServeMux()
-	engines := engineViews(registry, reports)
-	routerEngines := routerEngineViews(registry, reports)
+	engines := engineViews(registry, projects)
+	routerEngines := routerEngineViews(registry, projects)
 	mux.HandleFunc("GET /health", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, map[string]any{"ok": true, "version": version, "pid": os.Getpid()})
 	})
@@ -230,42 +229,27 @@ type engineView struct {
 	engine.RegistrationChoices
 }
 
-func engineViews(registry *engine.Registry, reports []p.EngineRegistration) []engineView {
+func engineViews(registry *engine.Registry, projects *project.Service) []engineView {
 	registrations := registry.Registrations()
 	views := make([]engineView, 0, len(registrations))
 	for _, registration := range registrations {
-		views = append(views, engineViewFor(reports, registration.Definition().ID, registration.RegistrationChoices()))
+		views = append(views, engineViewFor(projects, registration.Definition().ID, registration.RegistrationChoices()))
 	}
 	return views
 }
 
-func routerEngineViews(registry *engine.Registry, reports []p.EngineRegistration) []engineView {
+func routerEngineViews(registry *engine.Registry, projects *project.Service) []engineView {
 	registrations := registry.RouterRegistrations()
 	views := make([]engineView, 0, len(registrations))
 	for _, registration := range registrations {
-		views = append(views, engineViewFor(reports, registration.Definition().ID, registration.RouterRegistrationChoices()))
+		views = append(views, engineViewFor(projects, registration.Definition().ID, registration.RouterRegistrationChoices()))
 	}
 	return views
 }
 
-func engineViewFor(reports []p.EngineRegistration, id string, choices engine.RegistrationChoices) engineView {
-	view := engineView{ID: id, DefaultName: id, RegistrationChoices: choices}
-	view.Reason = "执行器未提供该引擎"
-	for _, report := range reports {
-		if report.ID != id {
-			continue
-		}
-		view.Available = report.Available
-		view.Reason = ""
-		if !view.Available {
-			view.Reason = report.Diagnostic
-			if view.Reason == "" {
-				view.Reason = "引擎当前不可用"
-			}
-		}
-		break
-	}
-	return view
+func engineViewFor(projects *project.Service, id string, choices engine.RegistrationChoices) engineView {
+	available, reason := projects.EngineAvailability(id)
+	return engineView{ID: id, DefaultName: id, Available: available, Reason: reason, RegistrationChoices: choices}
 }
 
 func reply(w http.ResponseWriter, value any, err error, status int) {
@@ -278,7 +262,7 @@ func reply(w http.ResponseWriter, value any, err error, status int) {
 				status = 403
 			case "not_found":
 				status = 404
-			case "conflict":
+			case "conflict", "engine_unavailable":
 				status = 409
 			}
 			writeError(w, status, business.Code, business.Message)

@@ -219,11 +219,11 @@ test(
     const b = env.launch(await freePort(), 'second');
     await Promise.all([ready(a), ready(b)]);
     const agent = await request(a.base, '/api/agents', {
-      name: 'dsh',
-      engineId: 'dsh',
+      name: 'worker',
+      engineId: 'fake',
       model: 'preserved-model',
     });
-    await configureRouterAgent(a.base, { engineId: 'dsh', model: 'router-model' });
+    await configureRouterAgent(a.base);
     const project = await request(a.base, '/api/projects', {
       name: 'shutdown preserves this project',
       path: ROOT,

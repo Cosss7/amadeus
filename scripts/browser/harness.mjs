@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -45,10 +45,12 @@ export async function runBrowserRegression(check) {
   const repository = path.join(directory, 'local project');
   initializeRepository(repository);
   const database = path.join(directory, 'projects.db');
+  const dshEntry = path.join(directory, 'offline dsh.mjs');
   const config = path.join(directory, 'config.yaml');
   const configContents = `execution:
   maxConcurrent: 1
   dsh:
+    home: dsh-home
     models:
       sdk:
         deepseek-flash: [off, high]
@@ -74,12 +76,12 @@ export async function runBrowserRegression(check) {
   let failure;
   let appStarts = 0;
 
-  const launch = (label, executable, args) => {
+  const launch = (label, executable, args, env = offlineEnvironment()) => {
     const child = spawn(executable, args, {
       cwd: root,
       windowsHide: true,
       stdio: ['ignore', 'pipe', 'pipe'],
-      env: offlineEnvironment(),
+      env,
     });
     const owned = { label, executable, child, log: '', failure: undefined, expectedExit: false };
     child.once('error', (error) => {
@@ -144,18 +146,12 @@ export async function runBrowserRegression(check) {
   };
   const startApp = async () => {
     assert.ok(!app || hasExited(app), 'The previous local instance must stop first.');
-    app = launch('amadeus-up-' + ++appStarts, process.execPath, [
-      cli,
-      'up',
-      '--addr',
-      address,
-      '--config',
-      config,
-      '--db',
-      database,
-      '--work-dir',
-      directory,
-    ]);
+    app = launch(
+      'amadeus-up-' + ++appStarts,
+      process.execPath,
+      [cli, 'up', '--addr', address, '--config', config, '--db', database, '--work-dir', directory],
+      { ...offlineEnvironment(), AMADEUS_DSH_BIN: dshEntry },
+    );
     await wait(async () => {
       try {
         const response = await fetch(base + '/health', { signal: AbortSignal.timeout(700) });
@@ -166,7 +162,7 @@ export async function runBrowserRegression(check) {
       }
     }, 'local Amadeus health');
     const state = await request('/api/state');
-    assert.equal(state.engines.find((engine) => engine.id === 'dsh')?.available, false);
+    assert.equal(state.engines.find((engine) => engine.id === 'dsh')?.available, existsSync(dshEntry));
   };
   const stopApp = async () => {
     if (!app || hasExited(app)) return;
@@ -178,6 +174,10 @@ export async function runBrowserRegression(check) {
     await waitForExit(app);
     assert.equal(app.child.exitCode, 0, app.log);
     assert.equal(readFileSync(config, 'utf8'), configContents);
+  };
+  const restart = async () => {
+    await stopApp();
+    await startApp();
   };
   const record = (name, evidence = {}) => {
     results.push({ name, ...evidence });
@@ -320,7 +320,23 @@ export async function runBrowserRegression(check) {
     await evaluate(`document.querySelector('.configuration-required a').click()`);
     await wait(() => evaluate(`Boolean(document.querySelector('#agent-name'))`), 'local Agent form');
     assert.deepEqual(await request('/api/agents'), []);
-    assert.equal(await evaluate(`document.querySelector('#router-agent-engine').value`), 'fake');
+    const engineOptions = (selector) =>
+      evaluate(`[...document.querySelector(${JSON.stringify(selector)}).options].map(option => option.value).sort()`);
+    assert.deepEqual(await engineOptions('#router-agent-engine'), ['fake']);
+    assert.deepEqual(await engineOptions('#agent-engine'), ['fake']);
+    record('only-discovered-engines-are-selectable');
+
+    writeFileSync(dshEntry, "throw new Error('dsh must never execute in the offline browser regression');\n");
+    await restart();
+    await wait(
+      () =>
+        evaluate(
+          `Boolean(document.querySelector('#router-agent-engine option[value="dsh"]') && document.querySelector('#agent-engine option[value="dsh"]'))`,
+        ),
+      'dsh appears in both Agent forms after restart',
+    );
+    assert.deepEqual(await engineOptions('#router-agent-engine'), ['dsh', 'fake']);
+    assert.deepEqual(await engineOptions('#agent-engine'), ['dsh', 'fake']);
     await primary.select('#router-agent-engine', 'dsh');
     assert.equal(await evaluate(`Boolean(document.querySelector('#router-agent-profile'))`), false);
     assert.equal(await evaluate(`Boolean(document.querySelector('.router-agent-settings [name="name"]'))`), false);
@@ -350,11 +366,7 @@ export async function runBrowserRegression(check) {
     assert.deepEqual(await request('/api/agents'), []);
     record('configure-christina-before-project-and-thread-writes', { routerAgentId: routerAgent.id });
 
-    assert.equal(await evaluate(`document.querySelector('#agent-engine').value`), 'fake');
-    assert.deepEqual(
-      await evaluate(`[...document.querySelector('#agent-engine').options].map(option => option.value).sort()`),
-      ['dsh', 'fake'],
-    );
+    await primary.select('#agent-engine', 'fake');
     assert.equal(await evaluate(`Boolean(document.querySelector('#agent-profile'))`), false);
     await primary.select('#agent-engine', 'dsh');
     await wait(() => evaluate(`Boolean(document.querySelector('#agent-profile option[value="sdk"]'))`), 'dsh profiles');
@@ -389,6 +401,22 @@ export async function runBrowserRegression(check) {
     await primary.select('#agent-engine', 'fake');
     assert.equal(await evaluate(`Boolean(document.querySelector('#agent-profile'))`), false);
     record('dsh-model-registration');
+
+    unlinkSync(dshEntry);
+    await restart();
+    const { engines } = await request('/api/state');
+    const reason = engines.find((engine) => engine.id === 'dsh')?.reason;
+    assert.match(reason ?? '', /dsh entry script/);
+    await wait(
+      () =>
+        evaluate(
+          `[...document.querySelectorAll('.agents-table tbody tr')].some(row => row.cells[0].textContent === 'sdk-agent' && row.querySelector('.status')?.textContent === ${JSON.stringify(reason)})`,
+        ),
+      'the saved dsh Agent displays the missing entry script diagnostic',
+    );
+    assert.deepEqual(await engineOptions('#router-agent-engine'), ['fake']);
+    assert.deepEqual(await engineOptions('#agent-engine'), ['fake']);
+    record('registered-agent-displays-unavailable-engine');
 
     await primary.fill('#agent-name', 'helper');
     await evaluate(`document.querySelector('#agent-name').form.requestSubmit()`);
@@ -501,10 +529,7 @@ export async function runBrowserRegression(check) {
           await screenshot(name + '-' + width);
         }
       },
-      restart: async () => {
-        await stopApp();
-        await startApp();
-      },
+      restart,
     };
     await check(browser);
     assert.deepEqual(exceptions, [], 'Unexpected browser runtime exceptions');

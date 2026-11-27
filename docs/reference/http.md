@@ -4,7 +4,7 @@
 
 ## 配置与提交
 
-客户端通过 `PUT /api/router-agent` 保存本实例的 Router 执行配置。请求包含 `engineId`，可同时提供 `model` 和 `options`。状态快照通过 `routerAgent.config` 返回已保存的配置，通过 `routerEngines` 提供 Router 可用的配置目录和各引擎的当前状态。项目、Thread、发帖、重试、取消和停止等写接口执行[本机协作的准备条件](../domain/collaboration/agents.md#注册与本机准备)。[Router 接口与请求门禁](../../services/amadeusd/internal/app/api.go)
+客户端通过 `PUT /api/router-agent` 保存本实例的 Router 执行配置。请求包含 `engineId`，可同时提供 `model` 和 `options`。状态快照通过 `routerAgent.config` 返回已保存的配置，通过 `routerEngines` 提供 Router 的配置目录和各引擎的启动探测状态。新增或变更配置须选用探测通过的引擎。重送已保存的配置会返回原配置。项目、Thread、发帖、重试、取消和停止等写接口执行[本机协作的准备条件](../domain/collaboration/agents.md#注册与本机准备)。[Router 接口与请求门禁](../../services/amadeusd/internal/app/api.go)
 
 创建 Thread 和发表用户 Post 使用客户端提交身份 `clientId`。客户端丢失响应后，按原身份重送原参数，适用[发布与重试规则](../domain/collaboration/threads.md#发布与重试)。写请求的成功响应确认本次操作已提交。停止请求可能返回停止待确认，客户端从后续 Work 快照读取进展。[提交实现](../../services/amadeusd/internal/app/project/thread.go) · [停止响应](../../services/amadeusd/internal/app/project/stop.go)
 
@@ -18,6 +18,6 @@ Thread 详情提供 Post 的当前正文、原作者和发布时间。已编辑�
 
 ## 快照与通知
 
-`/health` 成功响应表示本机已完成启动恢复并开始提供 HTTP。读接口提供目录、Thread 列表和单条 Thread 详情的快照。Thread 详情在建立工作区绑定后提供 `workspace`。目录汇集已保存的项目、Agent 注册、Router 身份及其执行配置。`engines` 和 `routerEngines` 提供配置选项、启动时探测到的引擎可用性和诊断。[目录快照](../../services/amadeusd/internal/app/api.go) · [本机启动](local-instance.md#实例归属)
+`/health` 成功响应表示本机已完成启动恢复并开始提供 HTTP。读接口提供目录、Thread 列表和单条 Thread 详情的快照。Thread 详情在建立工作区绑定后提供 `workspace`。目录汇集已保存的项目、Agent 注册、Router 身份及其执行配置。`engines` 和 `routerEngines` 分别提供对应角色的配置选项、启动时探测到的引擎可用性和诊断。客户端使用探测通过的选项建立或变更配置，并可用诊断解释已保存引擎的不可用状态。[目录快照](../../services/amadeusd/internal/app/api.go) · [本机启动](local-instance.md#实例归属)
 
 通知指出哪些快照需要重读。协作数据有变更时，只有事务提交后才通知订阅者。Thread 标题、标签、关闭状态和 Post 编辑变更通知 Thread 列表和对应详情。一次通知可以合并多次变化，恢复连接的客户端通过重读当前快照补齐中断期间的变化。[提交后的通知](../../services/amadeusd/internal/app/project/store.go) · [通知范围与合并用例](../../services/amadeusd/internal/app/events_test.go) · [浏览器视图刷新](browser.md#视图刷新)

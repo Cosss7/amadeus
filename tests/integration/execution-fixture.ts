@@ -4,7 +4,15 @@ import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import type { TestContext } from 'node:test';
 import { initializeRepository } from './git.ts';
-import { configureRouterAgent, fixture, freePort, json, waitFor, type RunningProcess } from './helpers.ts';
+import {
+  configureRouterAgent,
+  dshRegistrationFixture,
+  fixture,
+  freePort,
+  json,
+  waitFor,
+  type RunningProcess,
+} from './helpers.ts';
 
 export interface NativeHandle {
   engineId: string;
@@ -230,15 +238,20 @@ export async function crash(process: RunningProcess): Promise<void> {
 export async function executionFixture(
   t: TestContext,
   label: string,
-  { maxConcurrent = 1, routerModel }: { maxConcurrent?: number; routerModel?: string } = {},
+  {
+    maxConcurrent = 1,
+    routerModel,
+    registerDsh = false,
+  }: { maxConcurrent?: number; routerModel?: string; registerDsh?: boolean } = {},
 ) {
   const env = fixture(t, label);
   const repository = path.join(env.directory, 'repository');
   const head = initializeRepository(repository);
   const port = await freePort();
   const database = path.join(env.directory, 'projects.db');
-  const startApp = () => env.startApp(port, database, { maxConcurrent });
-  const app = await startApp();
+  const startApp = (dsh?: ReturnType<typeof dshRegistrationFixture>) =>
+    env.startApp(port, database, { maxConcurrent, ...(dsh ? { dsh } : {}) });
+  const app = await startApp(registerDsh ? dshRegistrationFixture(env.directory) : undefined);
   const { base } = app;
   const allRuns = () => readBodies<Run>(database, 'execution_run');
   const runs = () => allRuns().filter((run) => run.dispatch.config.role !== 'router');

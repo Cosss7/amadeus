@@ -10,6 +10,30 @@ import (
 
 var agentName = regexp.MustCompile(`^[\p{L}\p{N}_-]+$`)
 
+func (s *Service) EngineAvailability(id string) (available bool, reason string) {
+	for _, report := range s.engineReports {
+		if report.ID != id {
+			continue
+		}
+		if report.Available {
+			return true, ""
+		}
+		if report.Diagnostic != "" {
+			return false, report.Diagnostic
+		}
+		return false, "引擎当前不可用"
+	}
+	return false, "执行器未提供该引擎"
+}
+
+func (s *Service) requireLocalEngine(id string) error {
+	available, reason := s.EngineAvailability(id)
+	if !available {
+		return problem("engine_unavailable", reason)
+	}
+	return nil
+}
+
 func (s *Service) CreateAgent(ctx context.Context, input AgentInput) (RegisteredAgent, error) {
 	a := RegisteredAgent{ID: id("agent"), Name: strings.TrimSpace(input.Name), EngineID: strings.TrimSpace(input.EngineID), Model: strings.TrimSpace(input.Model), Options: input.Options, CreatedAt: now()}
 	if a.Name == "" || !agentName.MatchString(a.Name) || utf8.RuneCountInString(a.Name) > 64 {
@@ -18,6 +42,9 @@ func (s *Service) CreateAgent(ctx context.Context, input AgentInput) (Registered
 	registration, ok := s.engines.Registration(a.EngineID)
 	if !ok {
 		return a, problem("invalid_argument", "不支持的引擎")
+	}
+	if err := s.requireLocalEngine(a.EngineID); err != nil {
+		return a, err
 	}
 	if err := registration.ValidateRegistration(a.Model, a.Options); err != nil {
 		return a, problem("invalid_argument", err.Error())

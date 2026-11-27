@@ -4,11 +4,11 @@
 
 ## 驱动装配与可用性
 
-同一执行器可以装配多个引擎。协作服务使用该端报告的可用性派发工作，执行器按 Agent 选定的引擎打开或接续会话，并依据本次配置探测驱动。执行器只在驱动声明、当前环境的探测结果和实例实际支持的范围内调用操作。[驱动装配](../../services/amadeusd/local_daemon.go) · [能力校验](../../services/amadeusd/internal/engine/registry.go) · [能力与实际操作不一致的用例](../../services/amadeusd/internal/engine/registry_test.go)
+同一执行器可以装配多个引擎适配器。服务启动时探测各受支持引擎的本机启动入口和必要配置，结果用于 Agent 注册和协作服务的派发判断。执行器按 Agent 选定的引擎打开或接续会话，并依据本轮配置探测驱动。执行器只在驱动声明、当前环境的探测结果和实例实际支持的范围内调用操作。[驱动装配](../../services/amadeusd/local_daemon.go) · [能力校验](../../services/amadeusd/internal/engine/registry.go) · [能力与实际操作不一致的用例](../../services/amadeusd/internal/engine/registry_test.go)
 
-引擎适配器提供注册目录，并在创建 Agent 时校验所选配置。注册校验与执行探测独立，引擎暂时不可用时仍可保存合法配置。浏览器按目录显示可选的模型和推理强度。 [注册接口](../../services/amadeusd/internal/engine/registration.go) · [创建 Agent](../../services/amadeusd/internal/app/project/service.go) · [注册表单](../../apps/web/src/App.tsx)
+新增 Worker 或新增、变更 Christina 配置时，服务要求引擎通过启动探测，再由对应角色的适配器校验所选配置。浏览器按角色提供注册选项，并从目录读取模型和推理强度。已有注册保留，目录继续提供引擎诊断。重送 Christina 当前配置时，服务直接返回已保存配置。[注册接口](../../services/amadeusd/internal/engine/registration.go) · [创建 Agent](../../services/amadeusd/internal/app/project/service.go) · [Router 配置](../../services/amadeusd/internal/app/project/router_agent.go) · [注册表单](../../apps/web/src/App.tsx)
 
-当前内置 fake 引擎可离线运行。dsh 的可用性探测检查会话配置和本机能否找到启动程序，认证和模型访问要到执行时才能验证。[fake 驱动](../../services/amadeusd/internal/engine/fake/fake.go) · [dsh 探测](../../services/amadeusd/internal/engine/dsh/dsh.go)
+当前内置 fake 引擎可离线运行。dsh 的本机探测检查启动配置以及所需入口。网络、认证和模型访问在实际执行时确认。[fake 驱动](../../services/amadeusd/internal/engine/fake/fake.go) · [dsh 探测](../../services/amadeusd/internal/engine/dsh/dsh.go)
 
 dsh 自行决定最大输出 Token 数。Agent 注册和执行初始化均无此设置。[注册校验](../../services/amadeusd/internal/engine/dsh/models.go) · [dsh 初始化](../../services/amadeusd/internal/engine/dsh/dsh.go)
 

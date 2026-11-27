@@ -94,19 +94,17 @@ execution:
     assert.deepEqual(await json(base, '/api/agents'), []);
     assert.equal(readFileSync(configPath, 'utf8'), originalConfig);
     await json(base, '/api/agents', {
-      name: 'dsh',
-      engineId: 'dsh',
+      name: 'primary',
+      engineId: 'fake',
       model: 'first-model',
-      options: { reasoningEffort: 'off' },
     });
     await json(base, '/api/agents', {
       name: 'helper',
-      engineId: 'dsh',
+      engineId: 'fake',
       model: 'second-model',
-      options: { reasoningEffort: 'high' },
     });
     const registered = await json(base, '/api/agents');
-    await configureRouterAgent(base, { engineId: 'dsh', model: 'router-model' });
+    await configureRouterAgent(base);
     const stateOf = (project: { id: string }) => json<ProjectDirectory>(base, `/api/projects/${project.id}/directory`);
     const settled = async (project: { id: string }, expected: 'ready' | 'failed') => {
       const directory = await waitFor(async () => {

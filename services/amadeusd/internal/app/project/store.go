@@ -6,8 +6,10 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"slices"
 	"time"
 
+	p "github.com/Cosss7/amadeus/packages/protocol"
 	"github.com/Cosss7/amadeus/services/amadeusd/internal/engine"
 )
 
@@ -99,9 +101,10 @@ create table if not exists work_stop (
 `
 
 type Service struct {
-	db           *sql.DB
-	engines      *engine.Registry
-	viewsChanged func(ViewChanges)
+	db            *sql.DB
+	engines       *engine.Registry
+	engineReports []p.EngineRegistration
+	viewsChanged  func(ViewChanges)
 }
 
 func InitSchema(tx *sql.Tx) error {
@@ -150,8 +153,8 @@ func InitSchema(tx *sql.Tx) error {
 	return err
 }
 
-func New(db *sql.DB, engines *engine.Registry, viewsChanged func(ViewChanges)) *Service {
-	return &Service{db: db, engines: engines, viewsChanged: viewsChanged}
+func New(db *sql.DB, engines *engine.Registry, reports []p.EngineRegistration, viewsChanged func(ViewChanges)) *Service {
+	return &Service{db: db, engines: engines, engineReports: slices.Clone(reports), viewsChanged: viewsChanged}
 }
 
 func id(prefix string) string { return prefix + "-" + rand.Text() }

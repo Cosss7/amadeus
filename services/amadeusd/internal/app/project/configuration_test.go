@@ -35,7 +35,8 @@ func testStore(t *testing.T, filename string) *projectFixture {
 			t.Fatal(err)
 		}
 	}
-	return &projectFixture{Service: New(database.DB, registry, nil), database: database}
+	reports := []p.EngineRegistration{{ID: "fake", Available: true}, {ID: "dsh", Available: true}}
+	return &projectFixture{Service: New(database.DB, registry, reports, nil), database: database}
 }
 
 func TestRegistrationsAndProjectDirectoryAreIndependentAcrossRestart(t *testing.T) {

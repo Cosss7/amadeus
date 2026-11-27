@@ -1,6 +1,16 @@
 import assert from 'node:assert/strict';
+import { renameSync } from 'node:fs';
 import { test } from 'node:test';
-import { fixture, freePort, json, response } from './helpers.ts';
+import {
+  configureRouterAgent,
+  dshRegistrationFixture,
+  fixture,
+  freePort,
+  json,
+  response,
+  stop,
+  type RouterAgent,
+} from './helpers.ts';
 
 interface RegisteredAgent {
   id: string;
@@ -10,9 +20,9 @@ interface RegisteredAgent {
   options?: Record<string, unknown>;
 }
 
-test('同引擎多份注册配置独立保存，允许保存不可用的引擎配置且不能修改或删除', async (t) => {
+test('同引擎多份注册配置独立保存，不能修改或删除', async (t) => {
   const env = fixture(t, 'agent-registration');
-  const control = await env.startApp(await freePort());
+  const control = await env.startApp(await freePort(), undefined, { dsh: dshRegistrationFixture(env.directory) });
   const { engines } = await json<{
     engines: Array<{
       id: string;
@@ -26,8 +36,8 @@ test('同引擎多份注册配置独立保存，允许保存不可用的引擎�
   const dsh = engines.find((engine) => engine.id === 'dsh');
   assert.ok(dsh);
   assert.equal(dsh.defaultName, 'dsh');
-  assert.equal(dsh.available, false);
-  assert.ok(dsh.reason.trim());
+  assert.equal(dsh.available, true);
+  assert.equal(dsh.reason, '');
   assert.ok(dsh.profiles?.includes('sdk'));
   assert.ok(dsh.profiles?.includes('sdk-minimal'));
   const primary = await json<RegisteredAgent>(control.base, '/api/agents', {
@@ -73,7 +83,7 @@ test('同引擎多份注册配置独立保存，允许保存不可用的引擎�
 
 test('注册重名和非法配置被拒绝，不覆盖已有注册或留下失败记录', async (t) => {
   const env = fixture(t, 'agent-validation');
-  const control = await env.startApp(await freePort());
+  const control = await env.startApp(await freePort(), undefined, { dsh: dshRegistrationFixture(env.directory) });
   const unexpectedField = await response(control.base, '/api/agents', {
     name: 'dsh',
     engineId: 'dsh',
@@ -107,4 +117,47 @@ test('注册重名和非法配置被拒绝，不覆盖已有注册或留下失�
     assert.equal(result.status, 400, JSON.stringify(body) + ': ' + (await result.text()));
   }
   assert.deepEqual(await json(control.base, '/api/agents'), [original]);
+});
+
+test('重启未发现引擎后保留已注册配置，拒绝新注册和更换为该引擎', async (t) => {
+  const env = fixture(t, 'agent-registration-after-restart');
+  const dshFixture = dshRegistrationFixture(env.directory);
+  const initial = await env.startApp(await freePort(), undefined, { dsh: dshFixture });
+  const worker = await json<RegisteredAgent>(initial.base, '/api/agents', {
+    name: 'worker',
+    engineId: 'dsh',
+    model: 'worker-model',
+  });
+  const routerConfig = { engineId: 'dsh', model: 'router-model' };
+  const router = await configureRouterAgent(initial.base, routerConfig);
+  await stop(initial);
+  renameSync(dshFixture.entryScript, dshFixture.entryScript + '.disabled');
+
+  const { base } = await env.startApp(await freePort(), undefined, { dsh: dshFixture });
+  type EngineStatus = { id: string; available: boolean; reason: string };
+  const state = await json<{
+    agents: RegisteredAgent[];
+    routerAgent: RouterAgent;
+    engines: EngineStatus[];
+    routerEngines: EngineStatus[];
+  }>(base, '/api/state');
+  assert.deepEqual(state.agents, [worker]);
+  assert.deepEqual(state.routerAgent, router);
+  for (const engines of [state.engines, state.routerEngines]) {
+    const dsh = engines.find((engine) => engine.id === 'dsh');
+    assert.equal(dsh?.available, false);
+    assert.match(dsh.reason, /dsh entry script.*dsh-registration\.mjs/);
+  }
+
+  const assertUnavailable = async (attempt: Response) => {
+    assert.equal(attempt.status, 409);
+    assert.equal((await attempt.json()).error.code, 'engine_unavailable');
+  };
+  await assertUnavailable(await response(base, '/api/agents', { name: 'new-worker', engineId: 'dsh' }));
+  assert.deepEqual(await json(base, '/api/agents'), [worker]);
+  assert.deepEqual(await configureRouterAgent(base, routerConfig), router);
+  await assertUnavailable(await response(base, '/api/router-agent', { ...routerConfig, model: 'other' }, 'PUT'));
+  const switched = await configureRouterAgent(base, { engineId: 'fake' });
+  await assertUnavailable(await response(base, '/api/router-agent', routerConfig, 'PUT'));
+  assert.deepEqual((await json<{ routerAgent: RouterAgent }>(base, '/api/state')).routerAgent, switched);
 });

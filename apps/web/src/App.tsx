@@ -35,7 +35,8 @@ function AgentForm({
   routerAgent?: RouterAgentView;
   refresh: () => Promise<boolean>;
 }) {
-  const initialEngine = engines.find((engine) => engine.available) ?? engines[0];
+  const selectableEngines = engines.filter((engine) => engine.available);
+  const initialEngine = selectableEngines[0];
   const savedConfig = routerAgent?.config;
   const savedEffort = savedConfig?.options?.reasoningEffort;
   const initialValues: AgentFormDraft = {
@@ -53,6 +54,7 @@ function AgentForm({
   const values = draft ?? initialValues;
   const { engineId, modelName, reasoningEffort } = values;
   const engine = engines.find((item) => item.id === engineId);
+  const canConfigure = Boolean(engine?.available);
   const profiles = engine?.profiles ?? [];
   const hasProfiles = profiles.length > 0;
   const defaultProfile = profiles.find((item) => item === engine?.defaultProfile) ?? profiles[0] ?? '';
@@ -74,7 +76,7 @@ function AgentForm({
     (savedConfig.model ?? '') !== model ||
     (savedEffort ?? '') !== selectedEffort;
   const canSave = Boolean(
-    engine && (!hasProfiles || profileAvailable) && (!showModelList || !customModel || model) && changed,
+    canConfigure && (!hasProfiles || profileAvailable) && (!showModelList || !customModel || model) && changed,
   );
 
   const edit = (changes: Partial<AgentFormDraft>) => {
@@ -139,18 +141,18 @@ function AgentForm({
             edit({ engineId: nextId, profile: undefined, modelName: '', customModel: undefined, reasoningEffort: '' });
           }}
         >
-          {!engine && (
+          {!canConfigure && (
             <option value={engineId} disabled>
               {engineId || '暂无可选引擎'}
             </option>
           )}
-          {engines.map((item) => (
+          {selectableEngines.map((item) => (
             <option key={item.id} value={item.id}>
               {item.id}
             </option>
           ))}
         </select>
-        {engine && (
+        {engineId && (
           <div className="field-status">
             <EngineStatus engine={engine} />
           </div>
@@ -163,6 +165,7 @@ function AgentForm({
               name="profile"
               value={profile}
               required
+              disabled={!canConfigure}
               onChange={(event) =>
                 edit({ profile: event.target.value, modelName: '', customModel: undefined, reasoningEffort: '' })
               }
@@ -189,6 +192,7 @@ function AgentForm({
               value={name}
               required
               maxLength={64}
+              disabled={!canConfigure}
               autoComplete="off"
               onChange={(event) => setName(event.target.value)}
             />
@@ -200,6 +204,7 @@ function AgentForm({
             <select
               id={`${fieldId}-model`}
               value={customModel ? 'custom' : model ? `model:${model}` : ''}
+              disabled={!canConfigure}
               onChange={(event) => {
                 const choice = event.target.value;
                 edit({
@@ -228,6 +233,7 @@ function AgentForm({
               value={modelName}
               placeholder={showModelList ? undefined : engine?.defaultModel || '引擎默认'}
               required={showModelList}
+              disabled={!canConfigure}
               autoComplete="off"
               onChange={(event) => edit({ modelName: event.target.value, reasoningEffort: '' })}
             />
@@ -240,6 +246,7 @@ function AgentForm({
               id={`${fieldId}-reasoning`}
               name="reasoningEffort"
               value={selectedEffort}
+              disabled={!canConfigure}
               onChange={(event) => edit({ reasoningEffort: event.target.value })}
             >
               <option value="">引擎默认</option>
@@ -258,6 +265,7 @@ function AgentForm({
               id={`${fieldId}-reasoning`}
               name="reasoningEffort"
               value={reasoningEffort}
+              disabled={!canConfigure}
               placeholder="引擎默认"
               autoComplete="off"
               onChange={(event) => edit({ reasoningEffort: event.target.value })}

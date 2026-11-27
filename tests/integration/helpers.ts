@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawn, type ChildProcess } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import type { TestContext } from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -133,6 +133,14 @@ export async function configureRouterAgent(base: string, config?: RouterExecutio
   return json<RouterAgent>(base, '/api/router-agent', config, 'PUT');
 }
 
+export function dshRegistrationFixture(directory: string) {
+  const home = path.join(directory, 'dsh-home');
+  const entry = path.join(directory, 'dsh-registration.mjs');
+  mkdirSync(home, { recursive: true });
+  writeFileSync(entry, "throw new Error('This fixture registers dsh without running any work.');\n");
+  return { command: [process.execPath, entry], entryScript: entry, home };
+}
+
 export function fixture(t: TestContext, label: string) {
   const parent = path.resolve(ROOT, '.build');
   mkdirSync(parent, { recursive: true });
@@ -184,6 +192,7 @@ export function fixture(t: TestContext, label: string) {
       maxConcurrent?: number;
       roots?: string[];
       env?: NodeJS.ProcessEnv | undefined;
+      dsh?: ReturnType<typeof dshRegistrationFixture>;
     } = {},
   ) => {
     const addr = `127.0.0.1:${port}`;
@@ -196,6 +205,7 @@ export function fixture(t: TestContext, label: string) {
         maxConcurrent: options.maxConcurrent ?? 1,
         roots: options.roots ?? [directory],
         gitBin: gitExecutable(),
+        dsh: options.dsh,
       },
     });
     await waitForApp(base, process);

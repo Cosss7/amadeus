@@ -43,9 +43,9 @@ func testExecutionAPI(t *testing.T) executionFixture {
 	t.Cleanup(func() { db.Close() })
 	registry := testEngineRegistry(t)
 	events := NewEventStream()
-	projects := project.New(db.DB, registry, events.Publish)
+	projects := project.New(db.DB, registry, testEngineReports(), events.Publish)
 	static := fstest.MapFS{"index.html": {Data: []byte("test")}}
-	server := httptest.NewServer(NewHandler(static, projects, registry, events, nil))
+	server := httptest.NewServer(NewHandler(static, projects, registry, events))
 	t.Cleanup(server.Close)
 	configureTestRouter(t, server)
 	return executionFixture{projects: projects, events: events, server: server, db: db.DB}

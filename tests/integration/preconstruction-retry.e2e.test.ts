@@ -3,16 +3,17 @@ import { renameSync } from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
 import { executionFixture, snapshot, work } from './execution-fixture.ts';
-import { json, waitFor } from './helpers.ts';
+import { json, stop, waitFor } from './helpers.ts';
 
 for (const failure of ['local_policy', 'workspace_unavailable'] as const) {
   test(`工厂前${failure}拒绝后修复环境，原名字仍能首次建立原生会话`, async (t) => {
-    const env = await executionFixture(t, 'preconstruction-retry-' + failure);
+    const env = await executionFixture(t, 'preconstruction-retry-' + failure, { registerDsh: true });
     const agent = await env.agent('runner');
     await env.agent('helper');
     await env.agent('setup', undefined, 'dsh');
     const registrations = await json(env.app.base, '/api/agents');
-    const node = env.app;
+    await stop(env.app);
+    const node = await env.startApp();
     const created = await env.createThread('首次开工前环境故障', '@setup 先准备工作区。', env.invite('setup'));
     const ready = await waitFor(async () => {
       const detail = await env.detail(created.thread.id);
@@ -22,7 +23,7 @@ for (const failure of ['local_policy', 'workspace_unavailable'] as const) {
     assert.equal(env.runs().length, 0, 'fake 节点只为 dsh 工作准备工作区');
     const setupWork = work(created.posts[0]!);
     const cancelled = await json<{ state: string }>(
-      env.app.base,
+      node.base,
       `/api/threads/${created.thread.id}/works/${setupWork.id}/cancel`,
       {},
     );
@@ -102,7 +103,7 @@ for (const failure of ['local_policy', 'workspace_unavailable'] as const) {
       assert.equal(reply.author.id, original.threadAgentId);
       assert.equal(reply.author.name, original.threadAgentName);
       assert.equal(reply.body, resumed.result.output);
-      assert.deepEqual(await json(env.app.base, '/api/agents'), registrations);
+      assert.deepEqual(await json(node.base, '/api/agents'), registrations);
     } finally {
       if (moved) renameSync(displaced, source);
     }

@@ -4,7 +4,7 @@ import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import { registeredMention } from './execution-fixture.ts';
-import { configureRouterAgent, fixture, freePort, json, response, stop } from './helpers.ts';
+import { configureRouterAgent, dshRegistrationFixture, fixture, freePort, json, response, stop } from './helpers.ts';
 
 interface Agent {
   id: string;
@@ -47,7 +47,9 @@ interface Detail {
   threadAgents: ThreadAgent[];
 }
 
-async function setup({ base }: { base: string }, directory: string) {
+async function setup(env: ReturnType<typeof fixture>, port: number) {
+  const initial = await env.startApp(port, undefined, { dsh: dshRegistrationFixture(env.directory) });
+  const { base } = initial;
   const primary = await json<Agent>(base, '/api/agents', {
     name: 'dsh',
     engineId: 'dsh',
@@ -61,11 +63,13 @@ async function setup({ base }: { base: string }, directory: string) {
     options: { reasoningEffort: 'high' },
   });
   await configureRouterAgent(base, { engineId: 'dsh', model: 'router-model' });
-  const project = await json<{ id: string }>(base, '/api/projects', {
+  await stop(initial);
+  const control = await env.startApp(port);
+  const project = await json<{ id: string }>(control.base, '/api/projects', {
     name: '多 Agent 协作项目',
-    path: directory,
+    path: env.directory,
   });
-  return { primary, helper, project };
+  return { control, primary, helper, project };
 }
 
 function queuedWork(post: Post): Work {
@@ -102,8 +106,7 @@ function recordCounts(directory: string): Record<string, number> {
 
 test('按注册名邀请 Agent 加入 Thread，按临时名接续原会话，工作顺序不受普通 Post 影响', async (t) => {
   const env = fixture(t, 'mention-invitations');
-  const control = await env.startApp(await freePort());
-  const { primary, helper, project } = await setup(control, env.directory);
+  const { control, primary, helper, project } = await setup(env, await freePort());
   const registered = await json(control.base, '/api/agents');
   const first = await json<Detail>(control.base, '/api/threads', {
     clientId: randomUUID(),
@@ -185,8 +188,7 @@ test('按注册名邀请 Agent 加入 Thread，按临时名接续原会话，工
 
 test('拒绝无效目标及其他 Thread 的 Agent，区分同名的注册 Agent 与本 Thread 的 Agent', async (t) => {
   const env = fixture(t, 'mention-rollback');
-  const control = await env.startApp(await freePort());
-  const { project, primary, helper } = await setup(control, env.directory);
+  const { control, project, primary, helper } = await setup(env, await freePort());
   const source = await json<Detail>(control.base, '/api/threads', {
     clientId: randomUUID(),
     projectId: project.id,
@@ -259,7 +261,7 @@ test('拒绝无效目标及其他 Thread 的 Agent，区分同名的注册 Agent
     work: 6,
     registered_agent: 2,
   });
-  const collision = await json<Agent>(control.base, '/api/agents', { name: foreign.name, engineId: 'dsh' });
+  const collision = await json<Agent>(control.base, '/api/agents', { name: foreign.name, engineId: 'fake' });
   const sourceEndpoint = `/api/threads/${source.thread.id}/posts`;
   const sameBody = '选择同一个显示名称。';
   const [newInvitation, continuation] = await Promise.all([
@@ -282,8 +284,7 @@ test('拒绝无效目标及其他 Thread 的 Agent，区分同名的注册 Agent
 test('并发重放不重复邀请，重启后名字、会话及排队记录保持绑定', async (t) => {
   const env = fixture(t, 'mention-replay');
   const port = await freePort();
-  const control = await env.startApp(port);
-  const { project, primary, helper } = await setup(control, env.directory);
+  const { control, project, primary, helper } = await setup(env, port);
   const registered = await json(control.base, '/api/agents');
   const target = registeredMention(primary);
   const create = {

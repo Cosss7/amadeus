@@ -58,13 +58,6 @@ func (s *Service) SetRouterAgent(ctx context.Context, config RouterExecutionConf
 	if len(config.Options) == 0 {
 		config.Options = nil
 	}
-	registration, ok := s.engines.RouterRegistration(config.EngineID)
-	if !ok {
-		return RouterAgent{}, problem("invalid_argument", "Christina 不支持此引擎")
-	}
-	if err := registration.ValidateRouterRegistration(config.Model, config.Options); err != nil {
-		return RouterAgent{}, problem("invalid_argument", err.Error())
-	}
 	var router RouterAgent
 	err := s.change(ctx, func(tx *sql.Tx) error {
 		var err error
@@ -74,6 +67,16 @@ func (s *Service) SetRouterAgent(ctx context.Context, config RouterExecutionConf
 		}
 		if router.Config != nil && router.Config.equal(config) {
 			return nil
+		}
+		registration, ok := s.engines.RouterRegistration(config.EngineID)
+		if !ok {
+			return problem("invalid_argument", "Christina 不支持此引擎")
+		}
+		if err := s.requireLocalEngine(config.EngineID); err != nil {
+			return err
+		}
+		if err := registration.ValidateRouterRegistration(config.Model, config.Options); err != nil {
+			return problem("invalid_argument", err.Error())
 		}
 		var busy bool
 		if err := tx.QueryRowContext(ctx, `select exists(select 1 from work

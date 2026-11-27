@@ -94,8 +94,11 @@ test('Christina 从不同 Thread 接续同项目会话，只接收触发帖并�
 });
 
 test('Christina 仅在自身有未结算工作时阻止更换执行配置', async (t) => {
-  const env = await executionFixture(t, 'router-registration-change', { maxConcurrent: 2, routerModel: 'old-router' });
-  const { base } = env.app;
+  const env = await executionFixture(t, 'router-registration-change', {
+    maxConcurrent: 2,
+    routerModel: 'old-router',
+    registerDsh: true,
+  });
   await env.agent('runner', 'test/wait');
   const worker = await env.createThread('Worker 保持运行', '保持运行', env.invite('runner'));
   const workerID = work(worker.posts[0]!).id;
@@ -105,13 +108,22 @@ test('Christina 仅在自身有未结算工作时阻止更换执行配置', asyn
   assert.equal(oldRouter.dispatch.config.model, 'old-router');
 
   const offlineConfig = { engineId: 'dsh', model: 'offline-model', options: { reasoningEffort: 'high' } };
-  const invalid = await response(base, '/api/router-agent', { ...offlineConfig, options: { profile: 'sdk' } }, 'PUT');
+  const invalid = await response(
+    env.app.base,
+    '/api/router-agent',
+    { ...offlineConfig, options: { profile: 'sdk' } },
+    'PUT',
+  );
   assert.equal(invalid.status, 400);
-  assert.deepEqual((await configureRouterAgent(base, offlineConfig)).config, offlineConfig);
+  assert.deepEqual((await configureRouterAgent(env.app.base, offlineConfig)).config, offlineConfig);
+  assert.equal(work((await env.detail(worker.thread.id)).posts[0]!).state, 'running');
+  await stop(env.app);
+  const restarted = await env.startApp();
+  const { base } = restarted;
 
   await env.agent('helper', 'worker-model');
   const fallback = await env.createThread('首轮准备不可用', '按触发帖开始', env.invite('helper'));
-  const fallbackWork = await env.waitRun(work(fallback.posts[0]!).id, (run) => run.state === 'completed', env.app);
+  const fallbackWork = await env.waitRun(work(fallback.posts[0]!).id, (run) => run.state === 'completed', restarted);
   assert.equal(fallbackWork.dispatch.config.model, 'worker-model');
   assert.deepEqual(
     env
@@ -155,5 +167,4 @@ test('Christina 仅在自身有未结算工作时阻止更换执行配置', asyn
   const history = await env.detail(waiting.thread.id);
   assert.equal(work(history.posts.find((post) => post.id === waiting.posts[0]!.id)!).state, 'cancelled');
   assert.ok(history.posts.some((post) => post.author.id === env.routerAgent.id));
-  assert.equal(work((await env.detail(worker.thread.id)).posts[0]!).state, 'running');
 });

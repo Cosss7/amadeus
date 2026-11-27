@@ -41,7 +41,7 @@ func runLocal(ctx context.Context, config startup.Config, launcherDone <-chan er
 		return err
 	}
 	events := app.NewEventStream()
-	projects := project.New(database.DB, registry, events.Publish)
+	projects := project.New(database.DB, registry, engines, events.Publish)
 	execution, err := executor.NewWithDatabase(executor.Config{
 		MaxConcurrent: config.Execution.MaxConcurrent, GitBin: config.Execution.GitBin, Roots: config.Execution.Roots,
 	}, registry, engines, database.DB)
@@ -71,7 +71,7 @@ func runLocal(ctx context.Context, config startup.Config, launcherDone <-chan er
 	}()
 	go func() { linkDone <- execution.Serve(linkCtx, right) }()
 	server := &http.Server{
-		Handler:           app.NewHandler(static, projects, registry, events, engines),
+		Handler:           app.NewHandler(static, projects, registry, events),
 		ReadHeaderTimeout: 5 * time.Second,
 	}
 	serverDone := make(chan error, 1)

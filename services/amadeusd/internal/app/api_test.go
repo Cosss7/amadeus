@@ -11,6 +11,7 @@ import (
 	"testing"
 	"testing/fstest"
 
+	p "github.com/Cosss7/amadeus/packages/protocol"
 	"github.com/Cosss7/amadeus/services/amadeusd/internal/app/project"
 	"github.com/Cosss7/amadeus/services/amadeusd/internal/engine"
 	"github.com/Cosss7/amadeus/services/amadeusd/internal/engine/dsh"
@@ -34,9 +35,9 @@ func testAPIUnconfigured(t *testing.T, drivers ...engine.Driver) (*project.Servi
 	t.Cleanup(func() { database.Close() })
 	registry := testEngineRegistry(t, drivers...)
 	events := NewEventStream()
-	projects := project.New(database.DB, registry, events.Publish)
+	projects := project.New(database.DB, registry, testEngineReports(drivers...), events.Publish)
 	static := fstest.MapFS{"index.html": {Data: []byte("test")}}
-	server := httptest.NewServer(NewHandler(static, projects, registry, events, nil))
+	server := httptest.NewServer(NewHandler(static, projects, registry, events))
 	t.Cleanup(server.Close)
 	return projects, server
 }
@@ -50,6 +51,14 @@ func testEngineRegistry(t *testing.T, drivers ...engine.Driver) *engine.Registry
 		}
 	}
 	return registry
+}
+
+func testEngineReports(drivers ...engine.Driver) []p.EngineRegistration {
+	reports := []p.EngineRegistration{{ID: "fake", Available: true}, {ID: "dsh", Available: true}}
+	for _, driver := range drivers {
+		reports = append(reports, p.EngineRegistration{ID: driver.Definition().ID, Available: true})
+	}
+	return reports
 }
 
 type reviewEngine struct{ *fake.Driver }
@@ -74,7 +83,7 @@ func (reviewEngine) ValidateRegistration(model string, options map[string]json.R
 	return nil
 }
 
-func TestAgentRegistrationUsesEachEngineCatalogAndValidationWhileOffline(t *testing.T) {
+func TestAgentRegistrationUsesEachEngineCatalogAndValidation(t *testing.T) {
 	_, server := testAPIUnconfigured(t, reviewEngine{fake.New()})
 	var state struct {
 		Engines []engineView
@@ -85,7 +94,7 @@ func TestAgentRegistrationUsesEachEngineCatalogAndValidationWhileOffline(t *test
 		t.Fatal("review engine missing from catalog")
 	}
 	view := state.Engines[index]
-	if view.Available || !view.SupportsReasoningEffort || len(view.Models) != 1 ||
+	if !view.Available || !view.SupportsReasoningEffort || len(view.Models) != 1 ||
 		view.Models[0].ID != "review-model" || !slices.Equal(view.Models[0].ReasoningEfforts, []string{"high"}) {
 		t.Fatalf("unexpected engine catalog: %+v", view)
 	}
