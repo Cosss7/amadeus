@@ -10,7 +10,7 @@ import (
 
 func activeRouter(t *testing.T, s *projectFixture) (Project, Run, ThreadDetail) {
 	t.Helper()
-	ctx := testUserContext()
+	ctx := t.Context()
 	project, registration := executionProject(t, s)
 	router, err := s.SetRouterAgent(ctx, RouterExecutionConfig{EngineID: "fake", Model: "router-model"})
 	if err != nil {
@@ -27,7 +27,7 @@ func activeRouter(t *testing.T, s *projectFixture) (Project, Run, ThreadDetail) 
 
 func TestRouterConfigurationChangeWaitsForResourceRelease(t *testing.T) {
 	s := testStore(t, ":memory:")
-	ctx := testUserContext()
+	ctx := t.Context()
 	_, run, _ := activeRouter(t, s)
 	config := RouterExecutionConfig{EngineID: "fake", Model: "another-model"}
 	accept(t, s, "result", terminal(run, 4, p.Completed))
@@ -66,7 +66,7 @@ func requireToolCode(t *testing.T, err error, expected string) {
 func toolValue[T any](t *testing.T, s *projectFixture, request p.ThreadToolRequest) T {
 	t.Helper()
 	var decoded T
-	value, err := s.HandleThreadTool(testUserContext(), request)
+	value, err := s.HandleThreadTool(t.Context(), request)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -82,7 +82,7 @@ func toolValue[T any](t *testing.T, s *projectFixture, request p.ThreadToolReque
 
 func TestRouterCreatesThreadAndDelegatesToNewAndExistingWorker(t *testing.T) {
 	s := testStore(t, ":memory:")
-	ctx := testUserContext()
+	ctx := t.Context()
 	project, run, trigger := activeRouter(t, s)
 	registered := registeredMention(t, s, "helper")
 	create := routerToolRequest(run, "create_thread", "create", "", `{ "title":"Triage","tags":["issue"],"body":"请处理 <file>","mention":{"kind":"registered_agent","id":"`+registered.ID+`"}}`)
@@ -92,7 +92,7 @@ func TestRouterCreatesThreadAndDelegatesToNewAndExistingWorker(t *testing.T) {
 	}
 	created := toolValue[createdThread](t, s, create)
 	replay := toolValue[createdThread](t, s, create)
-	if created.Thread.ProjectID != project.ID || len(created.Thread.Tags) != 1 || created.Post.Author.ID != run.Dispatch.Execution.AgentID || created.Post.Work == nil || replay.Post.ID != created.Post.ID {
+	if created.Thread.ProjectID != project.ID || created.Thread.CreatorID != run.Dispatch.Execution.AgentID || len(created.Thread.Tags) != 1 || created.Post.Author.ID != run.Dispatch.Execution.AgentID || created.Post.Work == nil || replay.Post.ID != created.Post.ID {
 		t.Fatal(created, replay)
 	}
 	worker := created.Post.Work
@@ -116,9 +116,30 @@ func TestRouterCreatesThreadAndDelegatesToNewAndExistingWorker(t *testing.T) {
 	}
 }
 
+func TestRouterCannotWriteToAnotherProject(t *testing.T) {
+	s := testStore(t, ":memory:")
+	ctx := t.Context()
+	_, run, _ := activeRouter(t, s)
+	other, err := s.CreateProject(ctx, ProjectInput{Name: "Other", Path: "/other"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	outside, err := s.CreateThread(ctx, CreateThreadInput{ClientID: "outside", ProjectID: other.ID, Title: "Other", Body: "另一个项目的讨论"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := routerToolRequest(run, "publish_post", "outside-project", outside.Thread.ID, `{"body":"尝试跨项目发帖"}`)
+	_, err = s.HandleThreadTool(ctx, request)
+	requireToolCode(t, err, "forbidden")
+	loaded, err := s.Thread(ctx, outside.Thread.ID)
+	if err != nil || len(loaded.Posts) != 1 {
+		t.Fatal(loaded, err)
+	}
+}
+
 func TestRouterPublishesNewWorkerWithPreparedContext(t *testing.T) {
 	s := testStore(t, ":memory:")
-	ctx := testUserContext()
+	ctx := t.Context()
 	project, router, source := activeRouter(t, s)
 	registered := registeredMention(t, s, "helper")
 	_, err := s.HandleThreadTool(ctx, routerToolRequest(router, "prepare_worker_context", "wrong-mode", "", `{}`))
@@ -162,13 +183,13 @@ func TestWorkerCannotMutateThreadThroughRouterTool(t *testing.T) {
 	run := claim(t, s, registration)
 	sent(t, s, run)
 	request := routerToolRequest(run, "update_thread", "edit", thread.Thread.ID, `{"title":"Changed"}`)
-	_, err := s.HandleThreadTool(testUserContext(), request)
+	_, err := s.HandleThreadTool(t.Context(), request)
 	requireToolCode(t, err, "forbidden")
 }
 
 func TestRouterClosesTriggerThreadWithExactlyOneFinalReply(t *testing.T) {
 	s := testStore(t, ":memory:")
-	ctx := testUserContext()
+	ctx := t.Context()
 	_, run, trigger := activeRouter(t, s)
 	threadID := trigger.Thread.ID
 	pending, err := s.CreatePost(ctx, threadID, CreatePostInput{ClientID: "pending", Body: "还有工作", Mention: registeredMention(t, s, "helper")})

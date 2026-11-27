@@ -15,7 +15,7 @@ type mentionBinding struct {
 	router      RouterAgent
 }
 
-func locateMention(ctx context.Context, tx *sql.Tx, threadID, ownerID string, input MentionInput) (mentionBinding, error) {
+func locateMention(ctx context.Context, tx *sql.Tx, threadID string, input MentionInput) (mentionBinding, error) {
 	var binding mentionBinding
 	if strings.TrimSpace(input.ID) == "" {
 		return binding, problem("invalid_argument", "请选择有效的提及对象")
@@ -24,7 +24,7 @@ func locateMention(ctx context.Context, tx *sql.Tx, threadID, ownerID string, in
 	var err error
 	switch input.Kind {
 	case "router_agent":
-		binding.router, err = routerAgent(ctx, tx, ownerID)
+		binding.router, err = routerAgent(ctx, tx)
 		if err != nil {
 			return binding, err
 		}
@@ -33,12 +33,10 @@ func locateMention(ctx context.Context, tx *sql.Tx, threadID, ownerID string, in
 		}
 		binding.Name = binding.router.Name
 	case "registered_agent":
-		binding.agent, err = one[RegisteredAgent](ctx, tx, "select body from registered_agent where id=? and owner_id=?", input.ID, ownerID)
+		binding.agent, err = one[RegisteredAgent](ctx, tx, "select body from registered_agent where id=?", input.ID)
 		binding.Name = binding.agent.Name
 	case "thread_agent":
-		binding.threadAgent, err = one[ThreadAgent](ctx, tx, `select thread_agent.body from thread_agent
- join registered_agent on registered_agent.id=thread_agent.registered_agent_id
- where thread_agent.id=? and thread_agent.thread_id=? and registered_agent.owner_id=?`, input.ID, threadID, ownerID)
+		binding.threadAgent, err = one[ThreadAgent](ctx, tx, "select body from thread_agent where id=? and thread_id=?", input.ID, threadID)
 		binding.Name = binding.threadAgent.Name
 	default:
 		return binding, problem("invalid_argument", "未知的提及类型")

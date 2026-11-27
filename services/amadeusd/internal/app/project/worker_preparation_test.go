@@ -11,7 +11,7 @@ import (
 
 func TestInitialWorkerInputUsesOnlyChristinasSelectionAndResumesWithUnseenPosts(t *testing.T) {
 	s := testStore(t, ":memory:")
-	ctx := testUserContext()
+	ctx := t.Context()
 	project, registration := executionProject(t, s)
 	registration.MaxConcurrent = 2
 	router, err := s.SetRouterAgent(ctx, RouterExecutionConfig{EngineID: "fake"})
@@ -129,7 +129,7 @@ func TestWorkerPreparationFallbackAndCancellation(t *testing.T) {
 	for _, name := range []string{"empty", "failed", "timeout", "cancelled"} {
 		t.Run(name, func(t *testing.T) {
 			s := testStore(t, ":memory:")
-			ctx := testUserContext()
+			ctx := t.Context()
 			project, registration := executionProject(t, s)
 			if _, err := s.SetRouterAgent(ctx, RouterExecutionConfig{EngineID: "fake"}); err != nil {
 				t.Fatal(err)

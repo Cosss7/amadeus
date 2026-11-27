@@ -28,6 +28,8 @@
 
 ### 目标模型
 
+此处记录首版重构的模型。现行的注册归属和 Post 作者规则见[单机协作使用固定的人类参与者](../../../.agents/notes/implemented/simplification/2026-11-27-local-participants-without-accounts.md)。
+
 | 对象 | 职责与关联 |
 | --- | --- |
 | 单用户身份 | 作为注册配置和用户 Post 的归属，不引入多人账号流程 |

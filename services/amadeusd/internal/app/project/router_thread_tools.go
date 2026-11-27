@@ -103,9 +103,9 @@ func applyRouterThreadTool(ctx context.Context, tx *sql.Tx, run Run, work Work, 
 	projectID := run.Dispatch.Execution.ProjectID
 	author := Author{Kind: "agent", ID: run.Dispatch.Execution.AgentID, Name: routerAgentName}
 	if input.Action == "create_thread" {
-		return createRouterThread(ctx, tx, projectID, work.InitiatorID, author, input.Params)
+		return createRouterThread(ctx, tx, projectID, author, input.Params)
 	}
-	thread, err := ownedThread(ctx, tx, input.ThreadID, work.InitiatorID)
+	thread, err := loadThread(ctx, tx, input.ThreadID)
 	if err != nil {
 		return nil, err
 	}
@@ -128,11 +128,11 @@ func applyRouterThreadTool(ctx context.Context, tx *sql.Tx, run Run, work Work, 
 		if err := decodeThreadToolParams(input.Params, &params); err != nil {
 			return nil, err
 		}
-		binding, err := routerWorkerTarget(ctx, tx, thread.ID, work.InitiatorID, params.Mention, false)
+		binding, err := routerWorkerTarget(ctx, tx, thread.ID, params.Mention, false)
 		if err != nil {
 			return nil, err
 		}
-		post, err := publishPost(ctx, tx, thread.ID, author, work.InitiatorID, nil, params.Body, binding, "")
+		post, err := publishPost(ctx, tx, thread.ID, author, nil, params.Body, binding, "")
 		if err != nil {
 			return nil, err
 		}
@@ -156,7 +156,7 @@ func applyRouterThreadTool(ctx context.Context, tx *sql.Tx, run Run, work Work, 
 		if err := decodeThreadToolParams(input.Params, &params); err != nil {
 			return nil, err
 		}
-		return closeRouterThread(ctx, tx, run, work, thread, author, params.FinalBody)
+		return closeRouterThread(ctx, tx, run, thread, author, params.FinalBody)
 	case "reopen_thread":
 		if err := decodeThreadToolParams(input.Params, &struct{}{}); err != nil {
 			return nil, err
@@ -167,7 +167,7 @@ func applyRouterThreadTool(ctx context.Context, tx *sql.Tx, run Run, work Work, 
 	}
 }
 
-func createRouterThread(ctx context.Context, tx *sql.Tx, projectID, ownerID string, author Author, raw json.RawMessage) (any, error) {
+func createRouterThread(ctx context.Context, tx *sql.Tx, projectID string, author Author, raw json.RawMessage) (any, error) {
 	var params struct {
 		Title         string                  `json:"title"`
 		Tags          []string                `json:"tags"`
@@ -186,7 +186,7 @@ func createRouterThread(ctx context.Context, tx *sql.Tx, projectID, ownerID stri
 	if err != nil {
 		return nil, err
 	}
-	if _, err := ownedProject(ctx, tx, projectID, ownerID); err != nil {
+	if _, err := loadProject(ctx, tx, projectID); err != nil {
 		return nil, err
 	}
 	thread := Thread{ID: id("thread"), ProjectID: projectID, CreatorID: author.ID, Title: title, Tags: tags, CreatedAt: now()}
@@ -195,14 +195,14 @@ func createRouterThread(ctx context.Context, tx *sql.Tx, projectID, ownerID stri
 	if err != nil {
 		return nil, err
 	}
-	if err := save(ctx, tx, "insert into thread(id,project_id,owner_id,client_id,creation_input,body) values(?,?,?,?,?,?)", thread, thread.ID, projectID, ownerID, clientID, string(creation)); err != nil {
+	if err := save(ctx, tx, "insert into thread(id,project_id,client_id,creation_input,body) values(?,?,?,?,?)", thread, thread.ID, projectID, clientID, string(creation)); err != nil {
 		return nil, err
 	}
-	binding, err := routerWorkerTarget(ctx, tx, thread.ID, ownerID, params.Mention, true)
+	binding, err := routerWorkerTarget(ctx, tx, thread.ID, params.Mention, true)
 	if err != nil {
 		return nil, err
 	}
-	post, err := publishPost(ctx, tx, thread.ID, author, ownerID, nil, params.Body, binding, "")
+	post, err := publishPost(ctx, tx, thread.ID, author, nil, params.Body, binding, "")
 	if err != nil {
 		return nil, err
 	}
@@ -215,14 +215,14 @@ func createRouterThread(ctx context.Context, tx *sql.Tx, projectID, ownerID stri
 	}{thread, post}, nil
 }
 
-func routerWorkerTarget(ctx context.Context, tx *sql.Tx, threadID, ownerID string, mention *MentionInput, firstPost bool) (*mentionBinding, error) {
+func routerWorkerTarget(ctx context.Context, tx *sql.Tx, threadID string, mention *MentionInput, firstPost bool) (*mentionBinding, error) {
 	if mention != nil && mention.Kind != "registered_agent" && mention.Kind != "thread_agent" {
 		return nil, problem("invalid_argument", "交办需要指定注册 Agent 或目标 Thread 的参与者")
 	}
-	return selectMention(ctx, tx, threadID, ownerID, mention, firstPost)
+	return selectMention(ctx, tx, threadID, mention, firstPost)
 }
 
-func closeRouterThread(ctx context.Context, tx *sql.Tx, run Run, work Work, thread Thread, author Author, body string) (Thread, error) {
+func closeRouterThread(ctx context.Context, tx *sql.Tx, run Run, thread Thread, author Author, body string) (Thread, error) {
 	if thread.ID != run.ThreadID {
 		if body != "" {
 			return thread, problem("invalid_argument", "只有关闭触发 Thread 时才填写最终回复")
@@ -235,11 +235,11 @@ func closeRouterThread(ctx context.Context, tx *sql.Tx, run Run, work Work, thre
 	if run.FinalPostID != "" {
 		return thread, problem("conflict", "本轮已经发布最终回复")
 	}
-	post, err := publishPost(ctx, tx, thread.ID, author, work.InitiatorID, "final:"+run.ID, body, nil, "")
+	post, err := publishPost(ctx, tx, thread.ID, author, "final:"+run.ID, body, nil, "")
 	if err != nil {
 		return thread, err
 	}
-	closed, err := closeThread(ctx, tx, thread, work.ID)
+	closed, err := closeThread(ctx, tx, thread, run.WorkID)
 	if err != nil {
 		return thread, err
 	}

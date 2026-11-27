@@ -40,10 +40,7 @@ func runLocal(ctx context.Context, config startup.Config, control <-chan error, 
 	if err != nil {
 		return err
 	}
-	api, err := app.NewLocal(ctx, database.DB, registry)
-	if err != nil {
-		return fmt.Errorf("open local project store: %w", err)
-	}
+	api := app.NewLocal(database.DB, registry)
 	listener, err := net.Listen("tcp", config.Addr)
 	if err != nil {
 		return err

@@ -32,7 +32,7 @@ func (s *Service) HandleThreadTool(ctx context.Context, request p.ThreadToolRequ
 		return nil, err
 	}
 	defer tx.Rollback()
-	run, work, err := toolRun(ctx, tx, request)
+	run, _, err := toolRun(ctx, tx, request)
 	if err != nil {
 		return nil, threadToolError(err)
 	}
@@ -40,13 +40,13 @@ func (s *Service) HandleThreadTool(ctx context.Context, request p.ThreadToolRequ
 		if err := decodeThreadToolParams(request.Params, &struct{}{}); err != nil {
 			return nil, threadToolError(err)
 		}
-		threads, err := many[Thread](ctx, tx, "select body from thread where project_id=? and owner_id=? order by rowid", run.Dispatch.Execution.ProjectID, work.InitiatorID)
+		threads, err := many[Thread](ctx, tx, "select body from thread where project_id=? order by rowid", run.Dispatch.Execution.ProjectID)
 		if err != nil {
 			return nil, err
 		}
 		var registered []Mention
 		if run.Dispatch.Config.Role == "router" {
-			configured, err := agents(ctx, tx, work.InitiatorID)
+			configured, err := agents(ctx, tx)
 			if err != nil {
 				return nil, err
 			}
@@ -71,7 +71,7 @@ func (s *Service) HandleThreadTool(ctx context.Context, request p.ThreadToolRequ
 	if params.AfterSequence < 0 {
 		return nil, &p.ThreadToolError{Code: "invalid_argument", Message: "afterSequence 必须为非负整数"}
 	}
-	thread, err := ownedThread(ctx, tx, request.ThreadID, work.InitiatorID)
+	thread, err := loadThread(ctx, tx, request.ThreadID)
 	if err != nil {
 		return nil, threadToolError(err)
 	}

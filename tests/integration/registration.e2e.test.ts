@@ -4,7 +4,6 @@ import { fixture, freePort, json, response } from './helpers.ts';
 
 interface RegisteredAgent {
   id: string;
-  ownerId: string;
   name: string;
   engineId: string;
   model?: string;
@@ -44,8 +43,6 @@ test('同引擎多份注册配置独立保存，允许保存不可用的引擎�
     options: { profile: 'sdk-minimal', reasoningEffort: 'high' },
   });
   assert.notEqual(primary.id, helper.id);
-  assert.equal(primary.ownerId, control.user.userId);
-  assert.equal(helper.ownerId, control.user.userId);
   assert.deepEqual(primary.options, { profile: 'sdk', reasoningEffort: 'off' });
   assert.deepEqual(helper.options, { profile: 'sdk-minimal', reasoningEffort: 'high' });
   const listed = await json<RegisteredAgent[]>(control.base, '/api/agents');

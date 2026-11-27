@@ -34,10 +34,7 @@ func testExecutionAPI(t *testing.T) (*API, *httptest.Server, *sql.DB) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { db.Close() })
-	api, err := NewLocal(t.Context(), db.DB, testEngineRegistry(t))
-	if err != nil {
-		t.Fatal(err)
-	}
+	api := NewLocal(db.DB, testEngineRegistry(t))
 	server := httptest.NewServer(api.Handler(fstest.MapFS{"index.html": {Data: []byte("test")}}))
 	t.Cleanup(server.Close)
 	configureTestRouter(t, server)
@@ -239,8 +236,8 @@ func (wire *recoveryWire) readFrame() p.Frame {
 
 func TestConnectionRecoveryAppliesOnlyCurrentObservationsAndReplaysCommittedResults(t *testing.T) {
 	api, _, db := testExecutionAPI(t)
-	store, user := api.projects, api.local
-	ctx, cancel := context.WithTimeout(project.WithUser(context.Background(), user), 12*time.Second)
+	store := api.projects
+	ctx, cancel := context.WithTimeout(t.Context(), 12*time.Second)
 	defer cancel()
 	created, err := store.CreateProject(ctx, project.ProjectInput{Name: "A", Path: "/repo"})
 	if err != nil {

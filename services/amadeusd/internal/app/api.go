@@ -25,7 +25,6 @@ const version = "0.1.0"
 
 type API struct {
 	projects    *project.Service
-	local       project.User
 	engines     *engine.Registry
 	events      *eventStream
 	executionMu sync.Mutex
@@ -41,19 +40,11 @@ func (a *API) handler(static fs.FS) http.Handler {
 	mux.HandleFunc("GET /health", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, map[string]any{"ok": true, "version": version, "pid": os.Getpid()})
 	})
-	requestIdentity := func(next http.HandlerFunc) http.HandlerFunc {
-		return func(w http.ResponseWriter, r *http.Request) {
-			next(w, r.WithContext(project.WithUser(r.Context(), a.local)))
-		}
-	}
-	userRoute := func(pattern string, handler http.HandlerFunc) {
-		mux.HandleFunc(pattern, requestIdentity(handler))
-	}
-	jsonUserRoute := func(pattern string, handler http.HandlerFunc) {
-		mux.HandleFunc(pattern, withJSONBodyReadDeadline(requestIdentity(handler)))
+	jsonRoute := func(pattern string, handler http.HandlerFunc) {
+		mux.HandleFunc(pattern, withJSONBodyReadDeadline(handler))
 	}
 	projectWriteRoute := func(pattern string, handler http.HandlerFunc) {
-		jsonUserRoute(pattern, func(w http.ResponseWriter, r *http.Request) {
+		jsonRoute(pattern, func(w http.ResponseWriter, r *http.Request) {
 			if err := projects.RequireRouterAgent(r.Context()); err != nil {
 				a.reply(w, nil, err, 200)
 				return
@@ -61,13 +52,13 @@ func (a *API) handler(static fs.FS) http.Handler {
 			handler(w, r)
 		})
 	}
-	userRoute("GET /api/events", a.events.serve)
-	userRoute("GET /api/state", a.state)
-	userRoute("GET /api/agents", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("GET /api/events", a.events.serve)
+	mux.HandleFunc("GET /api/state", a.state)
+	mux.HandleFunc("GET /api/agents", func(w http.ResponseWriter, r *http.Request) {
 		v, err := projects.Agents(r.Context())
 		a.reply(w, v, err, 200)
 	})
-	jsonUserRoute("POST /api/agents", func(w http.ResponseWriter, r *http.Request) {
+	jsonRoute("POST /api/agents", func(w http.ResponseWriter, r *http.Request) {
 		var input struct {
 			Name     string                     `json:"name"`
 			EngineID string                     `json:"engineId"`
@@ -82,7 +73,7 @@ func (a *API) handler(static fs.FS) http.Handler {
 		})
 		a.reply(w, v, err, 201)
 	})
-	jsonUserRoute("PUT /api/router-agent", func(w http.ResponseWriter, r *http.Request) {
+	jsonRoute("PUT /api/router-agent", func(w http.ResponseWriter, r *http.Request) {
 		var input project.RouterExecutionConfig
 		if !decodeBody(w, r, &input, "engineId") {
 			return
@@ -90,7 +81,7 @@ func (a *API) handler(static fs.FS) http.Handler {
 		router, err := projects.SetRouterAgent(r.Context(), input)
 		a.reply(w, router, err, 200)
 	})
-	userRoute("GET /api/projects", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("GET /api/projects", func(w http.ResponseWriter, r *http.Request) {
 		v, err := projects.Projects(r.Context())
 		a.reply(w, v, err, 200)
 	})
@@ -105,7 +96,7 @@ func (a *API) handler(static fs.FS) http.Handler {
 		v, err := projects.CreateProject(r.Context(), project.ProjectInput{Name: input.Name, Path: input.Path})
 		a.reply(w, v, err, 201)
 	})
-	userRoute("GET /api/projects/{id}/directory", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("GET /api/projects/{id}/directory", func(w http.ResponseWriter, r *http.Request) {
 		v, err := projects.ProjectLocation(r.Context(), r.PathValue("id"))
 		a.reply(w, v.Directory(), err, 200)
 	})
@@ -129,7 +120,7 @@ func (a *API) handler(static fs.FS) http.Handler {
 		v, err := projects.RetryProjectLocation(r.Context(), r.PathValue("id"), input.CommandID)
 		a.reply(w, v.Directory(), err, 200)
 	})
-	userRoute("GET /api/threads", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("GET /api/threads", func(w http.ResponseWriter, r *http.Request) {
 		v, err := projects.Threads(r.Context())
 		a.reply(w, v, err, 200)
 	})
@@ -141,7 +132,7 @@ func (a *API) handler(static fs.FS) http.Handler {
 		v, err := projects.CreateThread(r.Context(), input)
 		a.reply(w, v, err, 201)
 	})
-	userRoute("GET /api/threads/{id}", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("GET /api/threads/{id}", func(w http.ResponseWriter, r *http.Request) {
 		v, err := projects.Thread(r.Context(), r.PathValue("id"))
 		a.reply(w, v, err, 200)
 	})
@@ -177,7 +168,7 @@ func (a *API) handler(static fs.FS) http.Handler {
 		v, err := projects.CreatePost(r.Context(), r.PathValue("id"), input)
 		a.reply(w, v, err, 201)
 	})
-	userRoute("GET /api/threads/{id}/posts/{postId}/revisions", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("GET /api/threads/{id}/posts/{postId}/revisions", func(w http.ResponseWriter, r *http.Request) {
 		versions, err := projects.PostRevisions(r.Context(), r.PathValue("id"), r.PathValue("postId"))
 		a.reply(w, versions, err, 200)
 	})
@@ -300,8 +291,6 @@ func (a *API) reply(w http.ResponseWriter, value any, err error, status int) {
 		if errors.As(err, &business) {
 			status := 400
 			switch business.Code {
-			case "unauthorized":
-				status = 401
 			case "forbidden", "router_agent_required":
 				status = 403
 			case "not_found":

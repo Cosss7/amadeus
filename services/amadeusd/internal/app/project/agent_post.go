@@ -25,14 +25,12 @@ Post 最多包含一个实际提及，目标须来自 mentionTargets。不带提
 需要用户回答或作决定时，在 Post 中用 @ 加 mentionTargets 中 kind 为 user 的目标名发问。这会将问题放到用户首页，用户答复后由当前 Thread Agent 接续工作。发帖后继续正常结束本轮。
 本轮完整最终回复会自动发布，无需为同一份最终回复再次调用发帖工具。`
 
-func agentMentionTargets(ctx context.Context, tx *sql.Tx, threadID, ownerID string) ([]Mention, error) {
-	agents, err := agents(ctx, tx, ownerID)
+func agentMentionTargets(ctx context.Context, tx *sql.Tx, threadID string) ([]Mention, error) {
+	agents, err := agents(ctx, tx)
 	if err != nil {
 		return nil, err
 	}
-	threadAgents, err := many[ThreadAgent](ctx, tx, `select thread_agent.body from thread_agent
- join registered_agent on registered_agent.id=thread_agent.registered_agent_id
- where thread_agent.thread_id=? and registered_agent.owner_id=? order by thread_agent.rowid`, threadID, ownerID)
+	threadAgents, err := many[ThreadAgent](ctx, tx, "select body from thread_agent where thread_id=? order by rowid", threadID)
 	if err != nil {
 		return nil, err
 	}
@@ -46,36 +44,31 @@ func agentMentionTargets(ctx context.Context, tx *sql.Tx, threadID, ownerID stri
 		targets = append(targets, Mention{Kind: "thread_agent", ID: threadAgent.ID, Name: threadAgent.Name})
 		names[threadAgent.Name] = true
 	}
-	var displayName string
-	if err := tx.QueryRowContext(ctx, "select display_name from local_identity where id=?", ownerID).Scan(&displayName); err != nil {
-		return nil, err
-	}
-	name := displayName
+	name := localHumanName
 	for suffix := 2; names[name]; suffix++ {
-		name = fmt.Sprintf("%s-%d", displayName, suffix)
+		name = fmt.Sprintf("%s-%d", localHumanName, suffix)
 	}
-	return append(targets, Mention{Kind: "user", ID: ownerID, Name: name}), nil
+	return append(targets, Mention{Kind: "user", ID: localHumanID, Name: name}), nil
 }
 
 // Agent-authored Posts use the directory frozen with the originating Run.
 // A name added after dispatch cannot authorize a mention on that Run.
-func publishRunPost(ctx context.Context, tx *sql.Tx, run Run, author Author, initiatorID, clientID, body string) (Post, error) {
+func publishRunPost(ctx context.Context, tx *sql.Tx, run Run, author Author, clientID, body string) (Post, error) {
 	if run.Dispatch.Config.Role == "router" {
-		thread, err := ownedThread(ctx, tx, run.ThreadID, initiatorID)
+		thread, err := loadThread(ctx, tx, run.ThreadID)
 		if err != nil {
 			return Post{}, err
 		}
-		if thread.ProjectID != run.Dispatch.Execution.ProjectID || author.ID != "router-"+initiatorID {
+		if thread.ProjectID != run.Dispatch.Execution.ProjectID || author.ID != routerAgentID {
 			return Post{}, problem("forbidden", "原工作已无权在当前 Thread 发帖")
 		}
-		return publishPost(ctx, tx, run.ThreadID, author, initiatorID, clientID, body, nil, "")
+		return publishPost(ctx, tx, run.ThreadID, author, clientID, body, nil, "")
 	}
 	var allowed bool
 	if err := tx.QueryRowContext(ctx, `select exists(select 1 from thread
  join thread_agent on thread_agent.thread_id=thread.id and thread_agent.id=? and thread_agent.session_id=?
- join registered_agent agent on agent.id=thread_agent.registered_agent_id
- where thread.id=? and thread.owner_id=? and agent.owner_id=thread.owner_id and agent.id=?)`,
-		run.Dispatch.Execution.AgentID, run.Dispatch.Execution.SessionID, run.ThreadID, initiatorID, run.RegisteredAgentID).Scan(&allowed); err != nil {
+ where thread.id=? and thread.project_id=? and thread_agent.registered_agent_id=?)`,
+		run.Dispatch.Execution.AgentID, run.Dispatch.Execution.SessionID, run.ThreadID, run.Dispatch.Execution.ProjectID, run.RegisteredAgentID).Scan(&allowed); err != nil {
 		return Post{}, err
 	}
 	if !allowed {
@@ -101,20 +94,20 @@ func publishRunPost(ctx context.Context, tx *sql.Tx, run Run, author Author, ini
 		}
 	}
 	if mention == nil {
-		return publishPost(ctx, tx, run.ThreadID, author, initiatorID, clientID, body, nil, "")
+		return publishPost(ctx, tx, run.ThreadID, author, clientID, body, nil, "")
 	}
 	if mention.Kind == "user" {
-		if mention.ID != initiatorID {
+		if mention.ID != localHumanID {
 			return Post{}, problem("forbidden", "只能提及当前 Thread 的本机用户")
 		}
-		return publishPost(ctx, tx, run.ThreadID, author, initiatorID, clientID, body, &mentionBinding{Mention: *mention}, "")
+		return publishPost(ctx, tx, run.ThreadID, author, clientID, body, &mentionBinding{Mention: *mention}, "")
 	}
 	input := &MentionInput{Kind: mention.Kind, ID: mention.ID}
-	binding, err := selectMention(ctx, tx, run.ThreadID, initiatorID, input, false)
+	binding, err := selectMention(ctx, tx, run.ThreadID, input, false)
 	if err != nil {
 		return Post{}, err
 	}
-	return publishPost(ctx, tx, run.ThreadID, author, initiatorID, clientID, body, binding, "")
+	return publishPost(ctx, tx, run.ThreadID, author, clientID, body, binding, "")
 }
 
 func runAuthor(ctx context.Context, tx *sql.Tx, run Run) (Author, error) {
@@ -192,7 +185,7 @@ func (s *Service) AcceptPostRequest(ctx context.Context, messageID string, reque
 		if work.PreparesWorkID != "" {
 			err = problem("forbidden", "准备 Worker 上下文时只能提交上下文选择")
 		} else {
-			post, err = publishRunPost(ctx, tx, run, author, work.InitiatorID, clientID, request.Body)
+			post, err = publishRunPost(ctx, tx, run, author, clientID, request.Body)
 		}
 		if err != nil {
 			var business *Error

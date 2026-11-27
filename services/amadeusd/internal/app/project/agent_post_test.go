@@ -17,7 +17,7 @@ func activePost(run Run, requestID, body string) p.AgentPostRequest {
 
 func receivePost(t *testing.T, s *projectFixture, messageID string, request p.AgentPostRequest) p.AgentPostResult {
 	t.Helper()
-	result, err := s.AcceptPostRequest(testUserContext(), messageID, request)
+	result, err := s.AcceptPostRequest(t.Context(), messageID, request)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -28,7 +28,7 @@ func receivePost(t *testing.T, s *projectFixture, messageID string, request p.Ag
 }
 
 func TestActivePostsKeepOriginalWorkAndPublishEachOperationOnce(t *testing.T) {
-	ctx := testUserContext()
+	ctx := t.Context()
 	s := testStore(t, ":memory:")
 	project, registration := executionProject(t, s)
 	detail := executionThread(t, s, project, "first")
@@ -60,7 +60,7 @@ func TestActivePostsKeepOriginalWorkAndPublishEachOperationOnce(t *testing.T) {
 }
 
 func TestActivePostRejectionIsDurableAndDoesNotCreateCorrectionWork(t *testing.T) {
-	ctx := testUserContext()
+	ctx := t.Context()
 	s := testStore(t, ":memory:")
 	project, registration := executionProject(t, s)
 	detail := executionThread(t, s, project, "first")
@@ -91,7 +91,7 @@ func TestActivePostRejectionIsDurableAndDoesNotCreateCorrectionWork(t *testing.T
 }
 
 func TestActivePostProvesSessionMayExistWithoutAcceptingBackground(t *testing.T) {
-	ctx := testUserContext()
+	ctx := t.Context()
 	s := testStore(t, ":memory:")
 	project, registration := executionProject(t, s)
 	detail := executionThread(t, s, project, "first")
@@ -136,7 +136,7 @@ func TestActivePostProvesSessionMayExistWithoutAcceptingBackground(t *testing.T)
 func TestActivePostDatabaseFailureRollsBackPublicationAndDecision(t *testing.T) {
 	for _, body := range []string{"@helper 新邀请", "@unknown"} {
 		t.Run(body, func(t *testing.T) {
-			ctx := testUserContext()
+			ctx := t.Context()
 			s := testStore(t, ":memory:")
 			project, registration := executionProject(t, s)
 			detail := executionThread(t, s, project, "first")
@@ -173,7 +173,7 @@ func TestActivePostDatabaseFailureRollsBackPublicationAndDecision(t *testing.T) 
 }
 
 func TestLateActivePostSurvivesTerminalRestartAndNewerWork(t *testing.T) {
-	ctx := testUserContext()
+	ctx := t.Context()
 	filename := filepath.Join(t.TempDir(), "active-post.db")
 	s := testStore(t, filename)
 	project, registration := executionProject(t, s)
@@ -210,7 +210,7 @@ func TestLateActivePostSurvivesTerminalRestartAndNewerWork(t *testing.T) {
 }
 
 func TestActivePostRejectsChangedIdentityAndSharedFrame(t *testing.T) {
-	ctx := testUserContext()
+	ctx := t.Context()
 	s := testStore(t, ":memory:")
 	project, registration := executionProject(t, s)
 	detail := executionThread(t, s, project, "first")
@@ -254,7 +254,7 @@ func TestActivePostRejectsChangedIdentityAndSharedFrame(t *testing.T) {
 }
 
 func TestToolInstructionsAndMentionTargetsAreFrozenWithInput(t *testing.T) {
-	ctx := testUserContext()
+	ctx := t.Context()
 	s := testStore(t, ":memory:")
 	project, registration := executionProject(t, s)
 	detail := executionThread(t, s, project, "first")
@@ -276,7 +276,7 @@ func TestToolInstructionsAndMentionTargetsAreFrozenWithInput(t *testing.T) {
 	if !reflect.DeepEqual(input.MentionTargets, []Mention{
 		{Kind: "registered_agent", ID: run.RegisteredAgentID, Name: "helper"},
 		{Kind: "thread_agent", ID: detail.ThreadAgents[0].ID, Name: detail.ThreadAgents[0].Name},
-		{Kind: "user", ID: testUser.ID, Name: testUser.DisplayName},
+		{Kind: "user", ID: localHumanID, Name: localHumanName},
 	}) {
 		t.Fatal(input.MentionTargets)
 	}
@@ -298,7 +298,7 @@ func TestReplayedAgentPublicationsUseOnlyUniqueTargetsFromOriginalRun(t *testing
 		{"registered after claim", "late-helper", "invalid_argument"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			ctx := testUserContext()
+			ctx := t.Context()
 			filename := filepath.Join(t.TempDir(), "publication.db")
 			s := testStore(t, filename)
 			project, registration := executionProject(t, s)
@@ -339,8 +339,8 @@ func TestReplayedAgentPublicationsUseOnlyUniqueTargetsFromOriginalRun(t *testing
 				t.Fatal(activity, completed, view)
 			}
 			for _, post := range view.Posts[1:] {
-				if post.Work == nil || post.Work.InitiatorID != testUser.ID || post.Author.ID != detail.ThreadAgents[0].ID {
-					t.Fatal("Agent publication lost its original author or initiator", post)
+				if post.Work == nil || post.Work.PostID != post.ID || post.Author.ID != detail.ThreadAgents[0].ID {
+					t.Fatal("Agent publication lost its original author or work binding", post)
 				}
 			}
 		})

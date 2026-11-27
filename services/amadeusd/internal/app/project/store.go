@@ -12,10 +12,8 @@ import (
 )
 
 const schema = `
-create table if not exists local_identity (
- id text primary key not null, display_name text not null);
 create table if not exists project (
- id text primary key, name text not null, creator_id text not null references local_identity(id), body text not null);
+ id text primary key, name text not null, body text not null);
 create table if not exists project_directory_attempt (
  command_id text primary key, project_id text not null references project(id),
  state text not null, request text not null, body text not null, result text, result_message_id text unique);
@@ -23,14 +21,12 @@ create table if not exists project_directory (
  project_id text primary key not null references project(id),
  command_id text not null references project_directory_attempt(command_id));
 create table if not exists registered_agent (
- id text primary key, owner_id text not null, name text not null, body text not null,
- unique(owner_id,name));
+ id text primary key, name text not null unique, body text not null);
 create table if not exists router_agent (
- owner_id text primary key references local_identity(id), body text not null);
+ singleton integer primary key check (singleton=1), body text not null);
 create table if not exists thread (
  id text primary key, project_id text not null references project(id),
- owner_id text not null,client_id text not null,creation_input text not null,body text not null,
- unique(owner_id,client_id));
+ client_id text not null unique,creation_input text not null,body text not null);
 create table if not exists post (
  publication_order integer primary key autoincrement,
  id text not null unique,thread_id text not null references thread(id),
@@ -48,9 +44,8 @@ create view if not exists current_post as
  from post left join post_revision revision on revision.revision_order=(
    select revision_order from post_revision where post_id=post.id order by revision_order desc limit 1);
 create table if not exists pending_question (
- post_id text primary key not null references post(id),thread_id text not null references thread(id),
- user_id text not null references local_identity(id));
-create index if not exists pending_question_thread on pending_question(thread_id,user_id);
+ post_id text primary key not null references post(id),thread_id text not null references thread(id));
+create index if not exists pending_question_thread on pending_question(thread_id);
 create table if not exists session (
  id text primary key,thread_id text references thread(id),project_id text references project(id),
  registered_agent_id text references registered_agent(id),body text not null,
@@ -110,10 +105,11 @@ type Service struct {
 }
 
 func InitSchema(tx *sql.Tx) error {
-	var previousThreadAgentSchema, previousNodeSchema bool
+	var previousThreadAgentSchema, previousNodeSchema, previousIdentitySchema bool
 	if err := tx.QueryRow(`select exists(select 1 from sqlite_master where type='table' and name='participant')
  or exists(select 1 from pragma_table_info('work') where name='participant_id'),
- exists(select 1 from sqlite_master where type='table' and name='node_identity')`).Scan(&previousThreadAgentSchema, &previousNodeSchema); err != nil {
+ exists(select 1 from sqlite_master where type='table' and name='node_identity'),
+ exists(select 1 from sqlite_master where type='table' and name='local_identity')`).Scan(&previousThreadAgentSchema, &previousNodeSchema, &previousIdentitySchema); err != nil {
 		return err
 	}
 	if previousThreadAgentSchema {
@@ -121,6 +117,9 @@ func InitSchema(tx *sql.Tx) error {
 	}
 	if previousNodeSchema {
 		return errors.New("execution nodes use an earlier development schema; use a new database path")
+	}
+	if previousIdentitySchema {
+		return errors.New("local collaboration uses an earlier development schema; use a new database path")
 	}
 	if _, err := tx.Exec(schema); err != nil {
 		return err

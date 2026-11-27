@@ -1,7 +1,6 @@
 package project
 
 import (
-	"context"
 	"database/sql"
 	"encoding/json"
 	"path/filepath"
@@ -36,16 +35,11 @@ func testStore(t *testing.T, filename string) *projectFixture {
 			t.Fatal(err)
 		}
 	}
-	s := &projectFixture{Service: New(database.DB, registry, nil), database: database}
-	if _, err := s.db.Exec(`insert into local_identity(id,display_name)
- values(?,?) on conflict(id) do nothing`, testUser.ID, testUser.DisplayName); err != nil {
-		t.Fatal(err)
-	}
-	return s
+	return &projectFixture{Service: New(database.DB, registry, nil), database: database}
 }
 
 func TestRegistrationsAndProjectDirectoryAreIndependentAcrossRestart(t *testing.T) {
-	ctx := testUserContext()
+	ctx := t.Context()
 	filename := filepath.Join(t.TempDir(), "config.db")
 	s := testStore(t, filename)
 	first, err := s.CreateAgent(ctx, AgentInput{Name: "dsh", EngineID: "dsh", Model: "first-model", Options: map[string]json.RawMessage{"reasoningEffort": json.RawMessage(`"off"`)}})
@@ -56,7 +50,7 @@ func TestRegistrationsAndProjectDirectoryAreIndependentAcrossRestart(t *testing.
 	if err != nil {
 		t.Fatal(err)
 	}
-	if first.ID == second.ID || first.OwnerID != testUser.ID || second.OwnerID != testUser.ID {
+	if first.ID == second.ID {
 		t.Fatal(first, second)
 	}
 	if _, err := s.CreateAgent(ctx, AgentInput{Name: "dsh", EngineID: "fake"}); err == nil {
@@ -91,7 +85,7 @@ func TestRegistrationsAndProjectDirectoryAreIndependentAcrossRestart(t *testing.
 
 func TestInvalidRegistrationLeavesNoRecords(t *testing.T) {
 	s := testStore(t, ":memory:")
-	ctx := testUserContext()
+	ctx := t.Context()
 	cases := []AgentInput{
 		{Name: " ", EngineID: "dsh"}, {Name: "with space", EngineID: "dsh"}, {Name: "@dsh", EngineID: "dsh"},
 		{Name: "x", EngineID: "unsupported"},
@@ -116,7 +110,7 @@ func TestInvalidRegistrationLeavesNoRecords(t *testing.T) {
 }
 
 func TestProjectDirectoryResultMatchesOriginalProjectAndCommand(t *testing.T) {
-	ctx := testUserContext()
+	ctx := t.Context()
 	s := testStore(t, ":memory:")
 	project, err := s.CreateProject(ctx, ProjectInput{Name: "A", Path: "C:/code/repo"})
 	if err != nil {
@@ -177,10 +171,4 @@ func TestForeignDatabaseIsUnchangedWhenRejected(t *testing.T) {
 	if err := db.QueryRow("select value from original").Scan(&value); err != nil || value != "keep" {
 		t.Fatal(value, err)
 	}
-}
-
-var testUser = User{ID: "test-user", DisplayName: "你"}
-
-func testUserContext() context.Context {
-	return WithUser(context.Background(), testUser)
 }

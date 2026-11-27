@@ -171,7 +171,7 @@ test('按注册名邀请 Agent 加入 Thread，按临时名接续原会话，工
     queue.map((work) => work.postId),
     [firstPost.id, invited.id, continued.id, other.id],
   );
-  assert.ok(detail.posts.every((post) => post.author.kind === 'user' && post.author.name === control.user.displayName));
+  assert.ok(detail.posts.every((post) => post.author.kind === 'user' && post.author.name === '你'));
   assert.deepEqual(await json(control.base, '/api/agents'), registered);
   assert.deepEqual(recordCounts(env.directory), {
     thread: 1,

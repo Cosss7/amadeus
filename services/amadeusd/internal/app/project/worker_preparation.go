@@ -18,13 +18,13 @@ func insertPostWork(ctx context.Context, tx *sql.Tx, post *Post) error {
 	var preparationID any
 	var deadline any
 	var selection any = "{}"
-	if first && post.Author.ID != "router-"+work.InitiatorID {
-		router, err := routerAgent(ctx, tx, work.InitiatorID)
+	if first && post.Author.ID != routerAgentID {
+		router, err := routerAgent(ctx, tx)
 		if err != nil {
 			return err
 		}
 		if router.Config != nil {
-			thread, err := ownedThread(ctx, tx, work.ThreadID, work.InitiatorID)
+			thread, err := loadThread(ctx, tx, work.ThreadID)
 			if err != nil {
 				return err
 			}
@@ -33,7 +33,7 @@ func insertPostWork(ctx context.Context, tx *sql.Tx, post *Post) error {
 				return err
 			}
 			preparation := Work{
-				ID: id("work"), ThreadID: work.ThreadID, PostID: post.ID, InitiatorID: work.InitiatorID,
+				ID: id("work"), ThreadID: work.ThreadID, PostID: post.ID,
 				RouterAgentID: router.ID, ThreadAgentName: router.Name, SessionID: session.ID,
 				PreparesWorkID: work.ID, Sequence: work.Sequence, State: "queued", CreatedAt: work.CreatedAt,
 			}

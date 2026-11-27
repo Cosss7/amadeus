@@ -20,7 +20,7 @@ erDiagram
     Work ||--o{ Run : "包含执行尝试"
 ```
 
-一个 Project 汇集同一项目的讨论和项目级会话。每条 Thread 与首条 Post 一起建立，其后每条 Post 记录谁发表了什么。一条 Post 可以只记录交流，也可以向 Agent 交办一项 Work，或向用户提出一个待回答问题。ThreadAgent 是一条 Thread 中可被再次提及的具名 Worker，Christina 是用户的 Router，在每个 Project 中接续各自的 Session。
+一个 Project 汇集同一项目的讨论和项目级会话。每条 Thread 与首条 Post 一起建立，其后每条 Post 记录谁发表了什么。一条 Post 可以只记录交流，也可以向 Agent 交办一项 Work，或向用户提出一个待回答问题。ThreadAgent 是一条 Thread 中可被再次提及的具名 Worker，Christina 是本机实例的 Router，在每个 Project 中接续各自的 Session。
 
 - [Thread、Post 与待回答问题](threads.md)说明讨论记录、发布与关闭规则。
 - [Agent 身份与会话](agents.md)说明邀请、接续及 Worker 和 Router 的协作权限。

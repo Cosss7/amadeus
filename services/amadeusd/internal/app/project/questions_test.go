@@ -10,7 +10,7 @@ import (
 )
 
 func TestAgentQuestionsStayPendingUntilExplicitReply(t *testing.T) {
-	ctx := testUserContext()
+	ctx := t.Context()
 	filename := filepath.Join(t.TempDir(), "questions.db")
 	s := testStore(t, filename)
 	project, registration := executionProject(t, s)
@@ -51,7 +51,7 @@ func TestAgentQuestionsStayPendingUntilExplicitReply(t *testing.T) {
 		t.Fatal(loaded, err)
 	}
 	for _, post := range loaded.Posts[1:] {
-		if !post.NeedsReply || post.Mention == nil || post.Mention.Kind != "user" || post.Mention.ID != testUser.ID || post.Work != nil {
+		if !post.NeedsReply || post.Mention == nil || post.Mention.Kind != "user" || post.Mention.ID != localHumanID || post.Work != nil {
 			t.Fatal(post)
 		}
 	}
@@ -108,10 +108,10 @@ func TestAgentQuestionsStayPendingUntilExplicitReply(t *testing.T) {
 }
 
 func TestAgentQuestionAliasDoesNotOverrideExistingRegistration(t *testing.T) {
-	ctx := testUserContext()
+	ctx := t.Context()
 	s := testStore(t, ":memory:")
 	project, registration := executionProject(t, s)
-	registerTestAgent(t, s, testUser.DisplayName, "")
+	registerTestAgent(t, s, localHumanName, "")
 	detail := executionThread(t, s, project, "first")
 	run := claim(t, s, registration)
 	sent(t, s, run)

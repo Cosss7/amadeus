@@ -22,18 +22,11 @@ func editPost(ctx context.Context, tx *sql.Tx, thread Thread, postID, body strin
 }
 
 func (s *Service) PostRevisions(ctx context.Context, threadID, postID string) ([]PostRevision, error) {
-	user, err := requestUser(ctx)
-	if err != nil {
-		return nil, err
-	}
 	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return nil, err
 	}
 	defer tx.Rollback()
-	if _, err := ownedThread(ctx, tx, threadID, user.ID); err != nil {
-		return nil, err
-	}
 	original, err := one[Post](ctx, tx, "select body from post where thread_id=? and id=?", threadID, postID)
 	if err != nil {
 		return nil, err

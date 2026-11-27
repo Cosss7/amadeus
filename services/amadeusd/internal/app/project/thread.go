@@ -10,10 +10,6 @@ import (
 
 func (s *Service) CreateThread(ctx context.Context, input CreateThreadInput) (ThreadDetail, error) {
 	var detail ThreadDetail
-	user, err := requestUser(ctx)
-	if err != nil {
-		return detail, err
-	}
 	input.ClientID = strings.TrimSpace(input.ClientID)
 	input.ProjectID = strings.TrimSpace(input.ProjectID)
 	if input.ClientID == "" {
@@ -22,6 +18,7 @@ func (s *Service) CreateThread(ctx context.Context, input CreateThreadInput) (Th
 	if input.ProjectID == "" {
 		return detail, problem("invalid_argument", "请选择 Thread 所属项目")
 	}
+	var err error
 	input.Title, err = validateThreadTitle(input.Title)
 	if err != nil {
 		return detail, err
@@ -35,36 +32,36 @@ func (s *Service) CreateThread(ctx context.Context, input CreateThreadInput) (Th
 		return detail, err
 	}
 	err = s.change(ctx, func(tx *sql.Tx) error {
-		project, err := ownedProject(ctx, tx, input.ProjectID, user.ID)
+		project, err := loadProject(ctx, tx, input.ProjectID)
 		if err != nil {
 			return err
 		}
 		var priorID, priorInput string
-		err = tx.QueryRowContext(ctx, "select id,creation_input from thread where owner_id=? and client_id=?", user.ID, input.ClientID).Scan(&priorID, &priorInput)
+		err = tx.QueryRowContext(ctx, "select id,creation_input from thread where client_id=?", input.ClientID).Scan(&priorID, &priorInput)
 		if err == nil {
 			if priorInput != string(creationInput) {
 				return problem("conflict", "同一提交身份不能用于不同的 Thread 内容或提及对象")
 			}
-			detail, err = threadDetail(ctx, tx, priorID, user.ID)
+			detail, err = threadDetail(ctx, tx, priorID)
 			return err
 		}
 		if !errors.Is(err, sql.ErrNoRows) {
 			return err
 		}
-		thread := Thread{ID: id("thread"), ProjectID: project.ID, CreatorID: user.ID, Title: input.Title, Tags: input.Tags, CreatedAt: now()}
-		if err := save(ctx, tx, "insert into thread(id,project_id,owner_id,client_id,creation_input,body) values(?,?,?,?,?,?)", thread, thread.ID, project.ID, user.ID, input.ClientID, string(creationInput)); err != nil {
+		thread := Thread{ID: id("thread"), ProjectID: project.ID, CreatorID: localHumanID, Title: input.Title, Tags: input.Tags, CreatedAt: now()}
+		if err := save(ctx, tx, "insert into thread(id,project_id,client_id,creation_input,body) values(?,?,?,?,?)", thread, thread.ID, project.ID, input.ClientID, string(creationInput)); err != nil {
 			return err
 		}
 		// Thread creation and ordinary posting have independent operation identities.
-		binding, err := selectMention(ctx, tx, thread.ID, user.ID, input.Mention, true)
+		binding, err := selectMention(ctx, tx, thread.ID, input.Mention, true)
 		if err != nil {
 			return err
 		}
-		_, err = publishPost(ctx, tx, thread.ID, Author{Kind: "user", ID: user.ID, Name: user.DisplayName}, user.ID, nil, input.Body, binding, "")
+		_, err = publishPost(ctx, tx, thread.ID, localHumanAuthor(), nil, input.Body, binding, "")
 		if err != nil {
 			return err
 		}
-		detail, err = threadDetail(ctx, tx, thread.ID, user.ID)
+		detail, err = threadDetail(ctx, tx, thread.ID)
 		return err
 	})
 	return detail, err
@@ -72,10 +69,6 @@ func (s *Service) CreateThread(ctx context.Context, input CreateThreadInput) (Th
 
 func (s *Service) CreatePost(ctx context.Context, threadID string, input CreatePostInput) (Post, error) {
 	var post Post
-	user, err := requestUser(ctx)
-	if err != nil {
-		return post, err
-	}
 	input.ClientID = strings.TrimSpace(input.ClientID)
 	if input.ClientID == "" {
 		return post, problem("invalid_argument", "提交身份 clientId 不能为空")
@@ -83,11 +76,11 @@ func (s *Service) CreatePost(ctx context.Context, threadID string, input CreateP
 	if input.ReplyToPostID != "" && input.Mention != nil {
 		return post, problem("invalid_argument", "回答问题时会自动提及提问的 Thread Agent")
 	}
-	err = s.change(ctx, func(tx *sql.Tx) error {
-		if _, err := ownedThread(ctx, tx, threadID, user.ID); err != nil {
+	err := s.change(ctx, func(tx *sql.Tx) error {
+		if _, err := loadThread(ctx, tx, threadID); err != nil {
 			return err
 		}
-		prior, err := many[Post](ctx, tx, "select body from post where thread_id=? and author_kind='user' and author_id=? and client_id=?", threadID, user.ID, input.ClientID)
+		prior, err := many[Post](ctx, tx, "select body from post where thread_id=? and author_kind='user' and author_id=? and client_id=?", threadID, localHumanID, input.ClientID)
 		if err != nil {
 			return err
 		}
@@ -97,7 +90,7 @@ func (s *Service) CreatePost(ctx context.Context, threadID string, input CreateP
 				(input.ReplyToPostID == "" && !sameMention(post.Mention, input.Mention)) {
 				return problem("conflict", "同一提交身份不能用于不同的 Post 内容、提及对象或回复目标")
 			}
-			if _, err := selectMention(ctx, tx, threadID, user.ID, input.Mention, false); err != nil {
+			if _, err := selectMention(ctx, tx, threadID, input.Mention, false); err != nil {
 				return err
 			}
 			works, err := many[Work](ctx, tx, "select body from work where post_id=?", post.ID)
@@ -114,8 +107,7 @@ func (s *Service) CreatePost(ctx context.Context, threadID string, input CreateP
 			var authorID string
 			err := tx.QueryRowContext(ctx, `select post.author_id from pending_question
  join post on post.id=pending_question.post_id
- where pending_question.post_id=? and pending_question.thread_id=? and pending_question.user_id=?`,
-				input.ReplyToPostID, threadID, user.ID).Scan(&authorID)
+ where pending_question.post_id=? and pending_question.thread_id=?`, input.ReplyToPostID, threadID).Scan(&authorID)
 			if errors.Is(err, sql.ErrNoRows) {
 				return problem("conflict", "待回答的问题不存在或已处理")
 			}
@@ -123,16 +115,16 @@ func (s *Service) CreatePost(ctx context.Context, threadID string, input CreateP
 				return err
 			}
 			kind := "thread_agent"
-			if authorID == "router-"+user.ID {
+			if authorID == routerAgentID {
 				kind = "router_agent"
 			}
 			input.Mention = &MentionInput{Kind: kind, ID: authorID}
 		}
-		binding, err := selectMention(ctx, tx, threadID, user.ID, input.Mention, false)
+		binding, err := selectMention(ctx, tx, threadID, input.Mention, false)
 		if err != nil {
 			return err
 		}
-		post, err = publishPost(ctx, tx, threadID, Author{Kind: "user", ID: user.ID, Name: user.DisplayName}, user.ID, input.ClientID, input.Body, binding, input.ReplyToPostID)
+		post, err = publishPost(ctx, tx, threadID, localHumanAuthor(), input.ClientID, input.Body, binding, input.ReplyToPostID)
 		if err != nil || input.ReplyToPostID == "" {
 			return err
 		}
@@ -149,18 +141,18 @@ func sameMention(stored *Mention, input *MentionInput) bool {
 	return stored.ID == input.ID && stored.Kind == input.Kind
 }
 
-func selectMention(ctx context.Context, tx *sql.Tx, threadID, ownerID string, input *MentionInput, firstPost bool) (*mentionBinding, error) {
+func selectMention(ctx context.Context, tx *sql.Tx, threadID string, input *MentionInput, firstPost bool) (*mentionBinding, error) {
 	if input == nil {
 		return nil, nil
 	}
 	if firstPost && input.Kind != "registered_agent" && input.Kind != "router_agent" {
 		return nil, problem("invalid_argument", "首条 Post 只能邀请注册 Agent 或提及 Christina")
 	}
-	binding, err := locateMention(ctx, tx, threadID, ownerID, *input)
+	binding, err := locateMention(ctx, tx, threadID, *input)
 	return &binding, err
 }
 
-func publishPost(ctx context.Context, tx *sql.Tx, threadID string, author Author, initiatorID string, clientID any, body string, binding *mentionBinding, replyToPostID string) (Post, error) {
+func publishPost(ctx context.Context, tx *sql.Tx, threadID string, author Author, clientID any, body string, binding *mentionBinding, replyToPostID string) (Post, error) {
 	post := Post{ID: id("post"), ThreadID: threadID, Author: author, Body: body, CreatedAt: now(), ReplyToPostID: replyToPostID}
 	var closed bool
 	if err := tx.QueryRowContext(ctx, "select json_extract(body,'$.closedAt') is not null from thread where id=?", threadID).Scan(&closed); err != nil {
@@ -176,7 +168,7 @@ func publishPost(ctx context.Context, tx *sql.Tx, threadID string, author Author
 		post.Mention = &binding.Mention
 	}
 	if binding != nil && binding.Kind != "user" {
-		work, err := bindPostWork(ctx, tx, post, initiatorID, *binding)
+		work, err := bindPostWork(ctx, tx, post, *binding)
 		if err != nil {
 			return post, err
 		}
@@ -194,7 +186,7 @@ func publishPost(ctx context.Context, tx *sql.Tx, threadID string, author Author
 		return post, err
 	}
 	if post.Mention != nil && post.Mention.Kind == "user" {
-		_, err := tx.ExecContext(ctx, "insert into pending_question(post_id,thread_id,user_id) values(?,?,?)", post.ID, threadID, post.Mention.ID)
+		_, err := tx.ExecContext(ctx, "insert into pending_question(post_id,thread_id) values(?,?)", post.ID, threadID)
 		return post, err
 	}
 	if post.Work != nil {
@@ -203,10 +195,10 @@ func publishPost(ctx context.Context, tx *sql.Tx, threadID string, author Author
 	return post, nil
 }
 
-func bindPostWork(ctx context.Context, tx *sql.Tx, post Post, initiatorID string, binding mentionBinding) (Work, error) {
-	work := Work{ID: id("work"), ThreadID: post.ThreadID, PostID: post.ID, InitiatorID: initiatorID, State: "queued", CreatedAt: now()}
+func bindPostWork(ctx context.Context, tx *sql.Tx, post Post, binding mentionBinding) (Work, error) {
+	work := Work{ID: id("work"), ThreadID: post.ThreadID, PostID: post.ID, State: "queued", CreatedAt: now()}
 	if binding.Kind == "router_agent" {
-		thread, err := ownedThread(ctx, tx, post.ThreadID, initiatorID)
+		thread, err := loadThread(ctx, tx, post.ThreadID)
 		if err != nil {
 			return work, err
 		}
@@ -229,29 +221,25 @@ func bindPostWork(ctx context.Context, tx *sql.Tx, post Post, initiatorID string
 
 func (s *Service) Thread(ctx context.Context, threadID string) (ThreadDetail, error) {
 	var detail ThreadDetail
-	user, err := requestUser(ctx)
-	if err != nil {
-		return detail, err
-	}
 	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return detail, err
 	}
 	defer tx.Rollback()
-	detail, err = threadDetail(ctx, tx, threadID, user.ID)
+	detail, err = threadDetail(ctx, tx, threadID)
 	if err != nil {
 		return detail, err
 	}
 	return detail, tx.Commit()
 }
 
-func ownedThread(ctx context.Context, q queryer, threadID, userID string) (Thread, error) {
-	return one[Thread](ctx, q, "select body from thread where id=? and owner_id=?", threadID, userID)
+func loadThread(ctx context.Context, q queryer, threadID string) (Thread, error) {
+	return one[Thread](ctx, q, "select body from thread where id=?", threadID)
 }
 
-func threadDetail(ctx context.Context, q queryer, threadID, userID string) (ThreadDetail, error) {
+func threadDetail(ctx context.Context, q queryer, threadID string) (ThreadDetail, error) {
 	var detail ThreadDetail
-	thread, err := ownedThread(ctx, q, threadID, userID)
+	thread, err := loadThread(ctx, q, threadID)
 	if err != nil {
 		return detail, err
 	}
@@ -261,8 +249,8 @@ func threadDetail(ctx context.Context, q queryer, threadID, userID string) (Thre
 	}
 	posts, err := many[Post](ctx, q, `select
 	case when pending_question.post_id is null then current_post.body else json_patch(current_post.body,'{"needsReply":true}') end
- from current_post left join pending_question on pending_question.post_id=current_post.id and pending_question.user_id=? and ?
- where current_post.thread_id=? order by current_post.sequence`, userID, thread.ClosedAt == "", threadID)
+ from current_post left join pending_question on pending_question.post_id=current_post.id and ?
+ where current_post.thread_id=? order by current_post.sequence`, thread.ClosedAt == "", threadID)
 	if err != nil {
 		return detail, err
 	}
@@ -300,19 +288,15 @@ func threadDetail(ctx context.Context, q queryer, threadID, userID string) (Thre
 }
 
 func (s *Service) Threads(ctx context.Context) ([]ThreadSummary, error) {
-	user, err := requestUser(ctx)
-	if err != nil {
-		return nil, err
-	}
 	rows, err := s.db.QueryContext(ctx, `select thread.body,project.body,latest.body,question.body
  from thread join project on project.id=thread.project_id
  join current_post latest on latest.thread_id=thread.id
  left join current_post question on json_extract(thread.body,'$.closedAt') is null and question.publication_order=(
    select min(question_post.publication_order) from pending_question
    join post question_post on question_post.id=pending_question.post_id
-   where pending_question.thread_id=thread.id and pending_question.user_id=thread.owner_id)
- where thread.owner_id=? and latest.sequence=(select max(sequence) from post where thread_id=thread.id)
- order by question.publication_order is null, question.publication_order, latest.publication_order desc`, user.ID)
+   where pending_question.thread_id=thread.id)
+ where latest.sequence=(select max(sequence) from post where thread_id=thread.id)
+ order by question.publication_order is null, question.publication_order, latest.publication_order desc`)
 	if err != nil {
 		return nil, err
 	}

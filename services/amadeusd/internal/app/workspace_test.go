@@ -54,8 +54,8 @@ func prepareThreadFixture(t *testing.T, ctx context.Context, store *project.Serv
 
 func TestWorkspaceConnectionCommitsResultsWithOutboxDeletion(t *testing.T) {
 	api, server, db := testExecutionAPI(t)
-	store, user := api.projects, api.local
-	ctx, cancel := context.WithTimeout(project.WithUser(context.Background(), user), 8*time.Second)
+	store := api.projects
+	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
 	defer cancel()
 	created, err := store.CreateProject(ctx, project.ProjectInput{Name: "A", Path: "/repo"})
 	if err != nil {

@@ -11,7 +11,10 @@ import (
 	"strings"
 )
 
-const routerAgentName = "Christina"
+const (
+	routerAgentID   = "router"
+	routerAgentName = "Christina"
+)
 
 type RouterAgent struct {
 	ID     string                 `json:"id"`
@@ -25,10 +28,10 @@ type RouterExecutionConfig struct {
 	Options  map[string]json.RawMessage `json:"options,omitempty"`
 }
 
-func routerAgent(ctx context.Context, q queryer, userID string) (RouterAgent, error) {
-	router := RouterAgent{ID: "router-" + userID, Name: routerAgentName}
+func routerAgent(ctx context.Context, q queryer) (RouterAgent, error) {
+	router := RouterAgent{ID: routerAgentID, Name: routerAgentName}
 	var config []byte
-	err := q.QueryRowContext(ctx, "select body from router_agent where owner_id=?", userID).Scan(&config)
+	err := q.QueryRowContext(ctx, "select body from router_agent where singleton=1").Scan(&config)
 	if errors.Is(err, sql.ErrNoRows) {
 		return router, nil
 	}
@@ -39,11 +42,7 @@ func routerAgent(ctx context.Context, q queryer, userID string) (RouterAgent, er
 }
 
 func (s *Service) RequireRouterAgent(ctx context.Context) error {
-	user, err := requestUser(ctx)
-	if err != nil {
-		return err
-	}
-	router, err := routerAgent(ctx, s.db, user.ID)
+	router, err := routerAgent(ctx, s.db)
 	if err != nil {
 		return err
 	}
@@ -54,10 +53,6 @@ func (s *Service) RequireRouterAgent(ctx context.Context) error {
 }
 
 func (s *Service) SetRouterAgent(ctx context.Context, config RouterExecutionConfig) (RouterAgent, error) {
-	user, err := requestUser(ctx)
-	if err != nil {
-		return RouterAgent{}, err
-	}
 	config.EngineID = strings.TrimSpace(config.EngineID)
 	config.Model = strings.TrimSpace(config.Model)
 	if len(config.Options) == 0 {
@@ -71,9 +66,9 @@ func (s *Service) SetRouterAgent(ctx context.Context, config RouterExecutionConf
 		return RouterAgent{}, problem("invalid_argument", err.Error())
 	}
 	var router RouterAgent
-	err = s.change(ctx, func(tx *sql.Tx) error {
+	err := s.change(ctx, func(tx *sql.Tx) error {
 		var err error
-		router, err = routerAgent(ctx, tx, user.ID)
+		router, err = routerAgent(ctx, tx)
 		if err != nil {
 			return err
 		}
@@ -82,19 +77,19 @@ func (s *Service) SetRouterAgent(ctx context.Context, config RouterExecutionConf
 		}
 		var busy bool
 		if err := tx.QueryRowContext(ctx, `select exists(select 1 from work
- join session on session.id=work.session_id join project on project.id=session.project_id
- where project.creator_id=? and (work.state in ('queued','dispatching','running','correcting','unknown','awaiting_post')
- or exists(select 1 from execution_run where execution_run.work_id=work.id and (capacity_held=1 or thread_held=1))))`, user.ID).Scan(&busy); err != nil {
+ join session on session.id=work.session_id
+ where session.project_id is not null and (work.state in ('queued','dispatching','running','correcting','unknown','awaiting_post')
+ or exists(select 1 from execution_run where execution_run.work_id=work.id and (capacity_held=1 or thread_held=1))))`).Scan(&busy); err != nil {
 			return err
 		}
 		if busy {
 			return problem("conflict", "Christina 还有待完成的工作，请结束这些工作后更改执行配置")
 		}
-		if _, err := tx.ExecContext(ctx, `delete from router_project_session where project_id in (select id from project where creator_id=?)`, user.ID); err != nil {
+		if _, err := tx.ExecContext(ctx, "delete from router_project_session"); err != nil {
 			return err
 		}
-		if err := save(ctx, tx, `insert into router_agent(owner_id,body) values(?,?)
- on conflict(owner_id) do update set body=excluded.body`, config, user.ID); err != nil {
+		if err := save(ctx, tx, `insert into router_agent(singleton,body) values(1,?)
+ on conflict(singleton) do update set body=excluded.body`, config); err != nil {
 			return err
 		}
 		router.Config = &config

@@ -9,7 +9,7 @@ func (s *Service) CancelQueuedWork(ctx context.Context, threadID, workID string)
 	var work Work
 	err := s.change(ctx, func(tx *sql.Tx) error {
 		var err error
-		work, err = workForInitiator(ctx, tx, threadID, workID)
+		work, err = publishedWorkByThread(ctx, tx, threadID, workID)
 		if err != nil {
 			return err
 		}
@@ -38,17 +38,6 @@ func (s *Service) CancelQueuedWork(ctx context.Context, threadID, workID string)
 	return work, nil
 }
 
-func workForInitiator(ctx context.Context, tx *sql.Tx, threadID, workID string) (Work, error) {
-	user, err := requestUser(ctx)
-	if err != nil {
-		return Work{}, err
-	}
-	if _, err := ownedThread(ctx, tx, threadID, user.ID); err != nil {
-		return Work{}, err
-	}
-	work, err := one[Work](ctx, tx, "select body from work where id=? and thread_id=? and post_id is not null", workID, threadID)
-	if err == nil && work.InitiatorID != user.ID {
-		return Work{}, problem("forbidden", "只有发起人可以取消或停止这项工作")
-	}
-	return work, err
+func publishedWorkByThread(ctx context.Context, tx *sql.Tx, threadID, workID string) (Work, error) {
+	return one[Work](ctx, tx, "select body from work where id=? and thread_id=? and post_id is not null", workID, threadID)
 }

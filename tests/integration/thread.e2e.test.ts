@@ -15,6 +15,8 @@ interface Author {
   id: string;
   name: string;
 }
+const localAuthor: Author = { kind: 'user', id: 'local-user', name: '你' };
+
 interface Post {
   id: string;
   threadId: string;
@@ -52,7 +54,6 @@ async function createProject(app: { base: string }, directory: string, name = 'T
 test('Thread 与首条 Post 同时创建，失败不残留记录，普通正文保留段落和代码', async (t) => {
   const env = fixture(t, 'thread-validation');
   const control = await env.startApp(await freePort());
-  const user = { kind: 'user', id: control.user.userId, name: control.user.displayName };
   const project = await createProject(control, env.directory);
   const clientId = randomUUID();
   const input = { clientId, projectId: project.id, title: '项目背景', body: '普通交流' };
@@ -82,7 +83,7 @@ test('Thread 与首条 Post 同时创建，失败不残留记录，普通正文�
   assert.equal(created.posts[0]?.threadId, created.thread.id);
   assert.equal(created.posts[0]?.body, body);
   assert.equal(created.posts[0]?.sequence, 1);
-  assert.deepEqual(created.posts[0]?.author, user);
+  assert.deepEqual(created.posts[0]?.author, localAuthor);
   assert.ok(Number.isFinite(Date.parse(created.posts[0]!.createdAt)));
   const endpoint = `/api/threads/${created.thread.id}/posts`;
   const replyId = randomUUID();
@@ -99,7 +100,7 @@ test('Thread 与首条 Post 同时创建，失败不残留记录，普通正文�
     body: '示例 `@dsh` 和邮箱 dev@example.com 都属于普通内容。',
   });
   assert.equal(accepted.sequence, 2);
-  assert.deepEqual(accepted.author, user);
+  assert.deepEqual(accepted.author, localAuthor);
   assert.equal((await response(control.base, '/api/threads/missing-thread')).status, 404);
   assert.equal(
     (await response(control.base, '/api/threads/missing-thread/posts', { clientId: randomUUID(), body: '普通回复' }))
@@ -152,7 +153,6 @@ test('列表按最近正式 Post 排序，进程重启后可直接读取 Thread 
   const env = fixture(t, 'thread-persistence');
   const port = await freePort();
   const control = await env.startApp(port);
-  const user = { kind: 'user', id: control.user.userId, name: control.user.displayName };
   const firstProject = await createProject(control, env.directory, '甲项目');
   const secondProject = await createProject(control, env.directory, '乙项目');
   const first = await json<Detail>(control.base, '/api/threads', {
@@ -187,7 +187,7 @@ test('列表按最近正式 Post 排序，进程重启后可直接读取 Thread 
   );
   assert.equal(ordered[0]?.lastPost.id, reply.id);
   assert.equal(ordered[0]?.lastPost.createdAt, reply.createdAt);
-  assert.deepEqual(ordered[0]?.lastPost.author, user);
+  assert.deepEqual(ordered[0]?.lastPost.author, localAuthor);
   assert.equal(ordered[0]?.lastPost.excerpt, reply.body);
   await stop(control);
   const restored = await env.startApp(port);

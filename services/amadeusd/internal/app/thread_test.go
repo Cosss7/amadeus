@@ -1,7 +1,6 @@
 package app
 
 import (
-	"context"
 	"encoding/json"
 	"testing"
 
@@ -17,9 +16,8 @@ func threadAgentTarget(id string) *project.MentionInput {
 }
 
 func TestThreadAPITransactionsAndReadOnlyAuthors(t *testing.T) {
-	store, server, user := testAPI(t)
-	ctx := project.WithUser(context.Background(), user)
-	p, err := store.CreateProject(ctx, project.ProjectInput{Name: "A", Path: "/repo"})
+	store, server := testAPI(t)
+	p, err := store.CreateProject(t.Context(), project.ProjectInput{Name: "A", Path: "/repo"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -57,16 +55,16 @@ func TestThreadAPITransactionsAndReadOnlyAuthors(t *testing.T) {
 	if len(saved.Posts) != 3 || saved.Posts[0].ID != detail.Posts[0].ID || saved.Posts[1].ID != post.ID || saved.Posts[2].ID != literal.ID {
 		t.Fatal(saved)
 	}
-	if saved.Posts[1].Author.Name != "你" || saved.Posts[1].Author.ID != user.ID {
-		t.Fatal("author came from input", saved.Posts[1].Author)
+	if saved.Posts[1].Author != (project.Author{Kind: "user", ID: "local-user", Name: "你"}) {
+		t.Fatal("expected local human author", saved.Posts[1].Author)
 	}
 	call(t, server, "GET", "/api/threads/missing", "", 404, nil)
 	call(t, server, "POST", "/api/threads/missing/posts", `{"clientId":"new","body":"消息"}`, 404, nil)
 }
 
 func TestMentionAPIKeepsThreadAgentBindingsAndCannotForgeAgentAuthors(t *testing.T) {
-	store, server, user := testAPIUnconfigured(t)
-	ctx := project.WithUser(context.Background(), user)
+	store, server := testAPIUnconfigured(t)
+	ctx := t.Context()
 	registered, err := store.CreateAgent(ctx, project.AgentInput{Name: "dsh", EngineID: "dsh"})
 	if err != nil {
 		t.Fatal(err)

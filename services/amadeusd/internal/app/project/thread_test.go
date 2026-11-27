@@ -16,7 +16,7 @@ import (
 
 func threadProject(t *testing.T, s *projectFixture) Project {
 	t.Helper()
-	project, err := s.CreateProject(testUserContext(), ProjectInput{Name: "Project A", Path: "/repo"})
+	project, err := s.CreateProject(t.Context(), ProjectInput{Name: "Project A", Path: "/repo"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -36,7 +36,7 @@ func requireCode(t *testing.T, err error, code string) {
 }
 
 func TestThreadCreationAndPostingAreDurableAndIdempotent(t *testing.T) {
-	ctx := testUserContext()
+	ctx := t.Context()
 	filename := filepath.Join(t.TempDir(), "thread.db")
 	s := testStore(t, filename)
 	project := threadProject(t, s)
@@ -45,7 +45,7 @@ func TestThreadCreationAndPostingAreDurableAndIdempotent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if detail.Thread.ProjectID != project.ID || detail.Thread.CreatorID != testUser.ID || detail.Thread.Title != input.Title || detail.Project != project || len(detail.Posts) != 1 || detail.Posts[0].Body != input.Body || detail.Posts[0].Sequence != 1 || detail.Posts[0].Author != (Author{Kind: "user", ID: testUser.ID, Name: testUser.DisplayName}) {
+	if detail.Thread.ProjectID != project.ID || detail.Thread.CreatorID != localHumanID || detail.Thread.Title != input.Title || detail.Project != project || len(detail.Posts) != 1 || detail.Posts[0].Body != input.Body || detail.Posts[0].Sequence != 1 || detail.Posts[0].Author != localHumanAuthor() {
 		t.Fatal(detail)
 	}
 	again, err := s.CreateThread(ctx, input)
@@ -99,7 +99,7 @@ func TestThreadCreationAndPostingAreDurableAndIdempotent(t *testing.T) {
 }
 
 func TestRejectedThreadAndPostDoNotReserveClientID(t *testing.T) {
-	ctx := testUserContext()
+	ctx := t.Context()
 	s := testStore(t, ":memory:")
 	project := threadProject(t, s)
 	valid := threadInput(project, "create")
@@ -145,7 +145,7 @@ func TestRejectedThreadAndPostDoNotReserveClientID(t *testing.T) {
 }
 
 func TestFirstPostFailureRollsBackThreadAndAllowsRetry(t *testing.T) {
-	ctx := testUserContext()
+	ctx := t.Context()
 	s := testStore(t, ":memory:")
 	project := threadProject(t, s)
 	if _, err := s.db.Exec("create trigger reject_post before insert on post begin select raise(abort,'injected write failure'); end"); err != nil {
@@ -171,7 +171,7 @@ func TestFirstPostFailureRollsBackThreadAndAllowsRetry(t *testing.T) {
 }
 
 func TestConcurrentPostsHaveOneDurableResultPerOperation(t *testing.T) {
-	ctx := testUserContext()
+	ctx := t.Context()
 	s := testStore(t, ":memory:")
 	project := threadProject(t, s)
 	detail, err := s.CreateThread(ctx, threadInput(project, "create"))
@@ -221,7 +221,7 @@ func TestConcurrentPostsHaveOneDurableResultPerOperation(t *testing.T) {
 }
 
 func TestConcurrentConflictingOperationsHaveOnlyOneWinner(t *testing.T) {
-	ctx := testUserContext()
+	ctx := t.Context()
 	s := testStore(t, ":memory:")
 	project := threadProject(t, s)
 	const callers = 8
@@ -277,7 +277,7 @@ func TestConcurrentConflictingOperationsHaveOnlyOneWinner(t *testing.T) {
 }
 
 func TestThreadReadsDoNotWriteAndListTiesFollowPublicationOrder(t *testing.T) {
-	ctx := testUserContext()
+	ctx := t.Context()
 	s := testStore(t, ":memory:")
 	project := threadProject(t, s)
 	first, err := s.CreateThread(ctx, threadInput(project, "first"))
@@ -349,39 +349,59 @@ func TestPreviousSchemaIsRejectedWithoutMigration(t *testing.T) {
 	}
 }
 
-func TestNodeSchemaRequiresNewDevelopmentDatabase(t *testing.T) {
-	filename := filepath.Join(t.TempDir(), "previous.db")
-	old, err := localdb.Open(filename, func(tx *sql.Tx) error {
-		_, err := tx.Exec(`create table node_identity(id text primary key);
-insert into node_identity values('local-node');`)
-		return err
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := old.Close(); err != nil {
-		t.Fatal(err)
-	}
-	store, err := localdb.Open(filename, InitSchema)
-	if err == nil {
-		store.Close()
-		t.Fatal("opened a previous execution node schema")
-	}
-	if !strings.Contains(err.Error(), "use a new database path") {
-		t.Fatal(err)
-	}
-	old, err = localdb.Open(filename)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer old.Close()
-	var id string
-	if err := old.DB.QueryRow("select id from node_identity").Scan(&id); err != nil || id != "local-node" {
-		t.Fatal("previous node record was changed", id, err)
-	}
-	var count int
-	if err := old.DB.QueryRow("select count(*) from sqlite_master where type='table'").Scan(&count); err != nil || count != 1 {
-		t.Fatal("previous schema was changed", count, err)
+func TestPreviousIdentitySchemasRequireNewDevelopmentDatabase(t *testing.T) {
+	for _, schema := range []struct {
+		name, setup, read, value string
+	}{
+		{
+			name: "execution node",
+			setup: `create table node_identity(id text primary key);
+insert into node_identity values('local-node');`,
+			read:  "select id from node_identity",
+			value: "local-node",
+		},
+		{
+			name: "local identity",
+			setup: `create table local_identity(id text primary key not null, display_name text not null);
+insert into local_identity values('local-user', '你');`,
+			read:  "select display_name from local_identity where id='local-user'",
+			value: "你",
+		},
+	} {
+		t.Run(schema.name, func(t *testing.T) {
+			filename := filepath.Join(t.TempDir(), "previous.db")
+			old, err := localdb.Open(filename, func(tx *sql.Tx) error {
+				_, err := tx.Exec(schema.setup)
+				return err
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := old.Close(); err != nil {
+				t.Fatal(err)
+			}
+			store, err := localdb.Open(filename, InitSchema)
+			if err == nil {
+				store.Close()
+				t.Fatal("opened a previous development schema")
+			}
+			if !strings.Contains(err.Error(), "use a new database path") {
+				t.Fatal(err)
+			}
+			old, err = localdb.Open(filename)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer old.Close()
+			var value string
+			if err := old.DB.QueryRow(schema.read).Scan(&value); err != nil || value != schema.value {
+				t.Fatal("previous identity was changed", value, err)
+			}
+			var count int
+			if err := old.DB.QueryRow("select count(*) from sqlite_master where type='table'").Scan(&count); err != nil || count != 1 {
+				t.Fatal("previous schema was changed", count, err)
+			}
+		})
 	}
 }
 
@@ -458,7 +478,7 @@ join participant on participant.id=work.participant_id where work.id='work-old'`
 
 func TestThreadModelUsesExpectedJSONFields(t *testing.T) {
 	s := testStore(t, ":memory:")
-	detail, err := s.CreateThread(testUserContext(), threadInput(threadProject(t, s), "create"))
+	detail, err := s.CreateThread(t.Context(), threadInput(threadProject(t, s), "create"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -478,7 +498,7 @@ func TestThreadModelUsesExpectedJSONFields(t *testing.T) {
 		t.Fatal(string(encoded))
 	}
 	registered := registerTestAgent(t, s, "helper", "")
-	invitation, err := s.CreatePost(testUserContext(), detail.Thread.ID, CreatePostInput{
+	invitation, err := s.CreatePost(t.Context(), detail.Thread.ID, CreatePostInput{
 		ClientID: "invite", Body: "开始工作", Mention: &MentionInput{Kind: "registered_agent", ID: registered.ID},
 	})
 	if err != nil {
@@ -497,7 +517,7 @@ func TestThreadModelUsesExpectedJSONFields(t *testing.T) {
 	if err := json.Unmarshal(encoded, &response); err != nil || !strings.HasPrefix(response.Work.ThreadAgentID, "thread_agent-") || response.Work.ThreadAgentName != "helper-anna" {
 		t.Fatal(string(encoded), err)
 	}
-	detail, err = s.Thread(testUserContext(), detail.Thread.ID)
+	detail, err = s.Thread(t.Context(), detail.Thread.ID)
 	if err != nil {
 		t.Fatal(err)
 	}

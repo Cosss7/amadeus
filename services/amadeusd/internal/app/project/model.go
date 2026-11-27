@@ -9,13 +9,11 @@ import (
 type Project struct {
 	ID        string `json:"id"`
 	Name      string `json:"name"`
-	CreatorID string `json:"creatorId"`
 	CreatedAt string `json:"createdAt"`
 }
 
 type RegisteredAgent struct {
 	ID        string                     `json:"id"`
-	OwnerID   string                     `json:"ownerId"`
 	Name      string                     `json:"name"`
 	EngineID  string                     `json:"engineId"`
 	Model     string                     `json:"model,omitempty"`
@@ -123,7 +121,6 @@ type Work struct {
 	ID                 string          `json:"id"`
 	ThreadID           string          `json:"threadId"`
 	PostID             string          `json:"postId"`
-	InitiatorID        string          `json:"initiatorId"`
 	ThreadAgentID      string          `json:"threadAgentId,omitempty"`
 	RouterAgentID      string          `json:"routerAgentId,omitempty"`
 	PreparesWorkID     string          `json:"preparesWorkId,omitempty"`

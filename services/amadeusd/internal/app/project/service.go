@@ -11,11 +11,7 @@ import (
 var agentName = regexp.MustCompile(`^[\p{L}\p{N}_-]+$`)
 
 func (s *Service) CreateAgent(ctx context.Context, input AgentInput) (RegisteredAgent, error) {
-	user, err := requestUser(ctx)
-	if err != nil {
-		return RegisteredAgent{}, err
-	}
-	a := RegisteredAgent{ID: id("agent"), OwnerID: user.ID, Name: strings.TrimSpace(input.Name), EngineID: strings.TrimSpace(input.EngineID), Model: strings.TrimSpace(input.Model), Options: input.Options, CreatedAt: now()}
+	a := RegisteredAgent{ID: id("agent"), Name: strings.TrimSpace(input.Name), EngineID: strings.TrimSpace(input.EngineID), Model: strings.TrimSpace(input.Model), Options: input.Options, CreatedAt: now()}
 	if a.Name == "" || !agentName.MatchString(a.Name) || utf8.RuneCountInString(a.Name) > 64 {
 		return a, problem("invalid_argument", "注册名须为 1～64 个字母、数字、下划线或连字符")
 	}
@@ -26,37 +22,29 @@ func (s *Service) CreateAgent(ctx context.Context, input AgentInput) (Registered
 	if err := registration.ValidateRegistration(a.Model, a.Options); err != nil {
 		return a, problem("invalid_argument", err.Error())
 	}
-	err = s.change(ctx, func(tx *sql.Tx) error {
+	err := s.change(ctx, func(tx *sql.Tx) error {
 		var count int
-		if err := tx.QueryRowContext(ctx, "select count(*) from registered_agent where owner_id=? and name=?", user.ID, a.Name).Scan(&count); err != nil {
+		if err := tx.QueryRowContext(ctx, "select count(*) from registered_agent where name=?", a.Name).Scan(&count); err != nil {
 			return err
 		}
 		if count != 0 {
 			return problem("conflict", "注册名已被占用")
 		}
-		return save(ctx, tx, "insert into registered_agent(id,owner_id,name,body) values(?,?,?,?)", a, a.ID, a.OwnerID, a.Name)
+		return save(ctx, tx, "insert into registered_agent(id,name,body) values(?,?,?)", a, a.ID, a.Name)
 	})
 	return a, err
 }
 
 func (s *Service) Agents(ctx context.Context) ([]RegisteredAgent, error) {
-	user, err := requestUser(ctx)
-	if err != nil {
-		return nil, err
-	}
-	return agents(ctx, s.db, user.ID)
+	return agents(ctx, s.db)
 }
 
-func agents(ctx context.Context, q queryer, userID string) ([]RegisteredAgent, error) {
-	return many[RegisteredAgent](ctx, q, "select body from registered_agent where owner_id=? order by rowid", userID)
+func agents(ctx context.Context, q queryer) ([]RegisteredAgent, error) {
+	return many[RegisteredAgent](ctx, q, "select body from registered_agent order by rowid")
 }
 
 func (s *Service) CreateProject(ctx context.Context, input ProjectInput) (Project, error) {
-	user, err := requestUser(ctx)
-	if err != nil {
-		return Project{}, err
-	}
-	p := Project{ID: id("project"), Name: strings.TrimSpace(input.Name), CreatorID: user.ID, CreatedAt: now()}
+	p := Project{ID: id("project"), Name: strings.TrimSpace(input.Name), CreatedAt: now()}
 	if p.Name == "" {
 		return p, problem("invalid_argument", "项目名称不能为空")
 	}
@@ -65,7 +53,7 @@ func (s *Service) CreateProject(ctx context.Context, input ProjectInput) (Projec
 		return p, err
 	}
 	err = s.change(ctx, func(tx *sql.Tx) error {
-		if err := save(ctx, tx, "insert into project(id,name,creator_id,body) values(?,?,?,?)", p, p.ID, p.Name, p.CreatorID); err != nil {
+		if err := save(ctx, tx, "insert into project(id,name,body) values(?,?,?)", p, p.ID, p.Name); err != nil {
 			return err
 		}
 		_, err := queueProjectLocation(ctx, tx, p.ID, path)
@@ -75,15 +63,7 @@ func (s *Service) CreateProject(ctx context.Context, input ProjectInput) (Projec
 }
 
 func (s *Service) Projects(ctx context.Context) ([]Project, error) {
-	user, err := requestUser(ctx)
-	if err != nil {
-		return nil, err
-	}
-	return projects(ctx, s.db, user.ID)
-}
-
-func projects(ctx context.Context, q queryer, userID string) ([]Project, error) {
-	return many[Project](ctx, q, "select body from project where creator_id=? order by rowid", userID)
+	return many[Project](ctx, s.db, "select body from project order by rowid")
 }
 
 func (s *Service) Project(ctx context.Context, projectID string) (Project, error) {
@@ -92,8 +72,4 @@ func (s *Service) Project(ctx context.Context, projectID string) (Project, error
 
 func loadProject(ctx context.Context, q queryer, projectID string) (Project, error) {
 	return one[Project](ctx, q, "select body from project where id=?", projectID)
-}
-
-func ownedProject(ctx context.Context, q queryer, projectID, userID string) (Project, error) {
-	return one[Project](ctx, q, "select body from project where id=? and creator_id=?", projectID, userID)
 }

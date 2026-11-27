@@ -13,7 +13,7 @@ import (
 )
 
 func TestJSONBodyHTTPValidation(t *testing.T) {
-	_, server, _ := testAPI(t)
+	_, server := testAPI(t)
 	const bodyLimit = 1 << 20
 	const valid = `{"name":"Accepted","path":"/project"}`
 	const mediaType = "application/json"
@@ -71,7 +71,7 @@ func TestJSONBodyHTTPValidation(t *testing.T) {
 }
 
 func TestJSONBodyReadTimeoutRejectsWrite(t *testing.T) {
-	_, server, _ := testAPI(t)
+	_, server := testAPI(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 	defer cancel()
 	reader, writer := io.Pipe()
@@ -102,7 +102,7 @@ func TestJSONBodyReadTimeoutRejectsWrite(t *testing.T) {
 }
 
 func TestJSONBodyStrictFields(t *testing.T) {
-	_, server, _ := testAPI(t)
+	_, server := testAPI(t)
 	var accepted project.Project
 	call(t, server, http.MethodPost, "/api/projects", `{"name":"验收","path":"/project"}`, http.StatusCreated, &accepted)
 	agent := `{"name":"Assistant","engineId":"dsh"`

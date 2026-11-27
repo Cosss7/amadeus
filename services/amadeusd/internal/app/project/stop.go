@@ -60,7 +60,7 @@ func (s *Service) StopWork(ctx context.Context, threadID, workID string) (Work, 
 	var work Work
 	err := s.change(ctx, func(tx *sql.Tx) error {
 		var err error
-		work, err = workForInitiator(ctx, tx, threadID, workID)
+		work, err = publishedWorkByThread(ctx, tx, threadID, workID)
 		if err != nil {
 			return err
 		}

@@ -11,8 +11,8 @@ import (
 
 func TestStopReceiptNeedsProofAndSurvivesReplayWithoutInventingResult(t *testing.T) {
 	api, server, db := testExecutionAPI(t)
-	store, user := api.projects, api.local
-	ctx, cancel := context.WithTimeout(project.WithUser(context.Background(), user), 12*time.Second)
+	store := api.projects
+	ctx, cancel := context.WithTimeout(t.Context(), 12*time.Second)
 	defer cancel()
 	helper, err := store.CreateAgent(ctx, project.AgentInput{Name: "helper", EngineID: "fake"})
 	if err != nil {

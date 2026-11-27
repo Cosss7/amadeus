@@ -12,7 +12,7 @@ import (
 
 func registerTestAgent(t *testing.T, s *projectFixture, name, model string) RegisteredAgent {
 	t.Helper()
-	agent, err := s.CreateAgent(testUserContext(), AgentInput{Name: name, EngineID: "dsh", Model: model})
+	agent, err := s.CreateAgent(t.Context(), AgentInput{Name: name, EngineID: "dsh", Model: model})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -21,7 +21,7 @@ func registerTestAgent(t *testing.T, s *projectFixture, name, model string) Regi
 
 func registeredMention(t *testing.T, s *projectFixture, name string) *MentionInput {
 	t.Helper()
-	agents, err := s.Agents(testUserContext())
+	agents, err := s.Agents(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -48,7 +48,7 @@ func tableCount(t *testing.T, s *projectFixture, table string) int {
 }
 
 func TestInvitationsAndContinuationsKeepIndependentSessionBindings(t *testing.T) {
-	ctx := testUserContext()
+	ctx := t.Context()
 	filename := filepath.Join(t.TempDir(), "collaboration.db")
 	s := testStore(t, filename)
 	project := threadProject(t, s)
@@ -109,7 +109,7 @@ func TestInvitationsAndContinuationsKeepIndependentSessionBindings(t *testing.T)
 }
 
 func TestExplicitMentionValidationHasNoSideEffects(t *testing.T) {
-	ctx := testUserContext()
+	ctx := t.Context()
 	s := testStore(t, ":memory:")
 	project := threadProject(t, s)
 	registerTestAgent(t, s, "dsh", "model")
@@ -150,7 +150,7 @@ func TestExplicitMentionValidationHasNoSideEffects(t *testing.T) {
 }
 
 func TestSameNameTargetsRemainDistinctAndTextIsInert(t *testing.T) {
-	ctx := testUserContext()
+	ctx := t.Context()
 	s := testStore(t, ":memory:")
 	project := threadProject(t, s)
 	registerTestAgent(t, s, "dsh", "default")
@@ -183,7 +183,7 @@ func TestSameNameTargetsRemainDistinctAndTextIsInert(t *testing.T) {
 }
 
 func TestWorkCreationFailureRollsBackEveryPublicationRecord(t *testing.T) {
-	ctx := testUserContext()
+	ctx := t.Context()
 	s := testStore(t, ":memory:")
 	project := threadProject(t, s)
 	registerTestAgent(t, s, "dsh", "model")
@@ -221,7 +221,7 @@ func TestWorkCreationFailureRollsBackEveryPublicationRecord(t *testing.T) {
 }
 
 func TestConcurrentInvitationsAreUniqueAndWorkOrderMatchesPosts(t *testing.T) {
-	ctx := testUserContext()
+	ctx := t.Context()
 	s := testStore(t, ":memory:")
 	project := threadProject(t, s)
 	registerTestAgent(t, s, "dsh", "model")
@@ -282,7 +282,7 @@ func TestConcurrentInvitationsAreUniqueAndWorkOrderMatchesPosts(t *testing.T) {
 }
 
 func TestPostWorkIsReadFromAuthoritativeWorkRecord(t *testing.T) {
-	ctx := testUserContext()
+	ctx := t.Context()
 	s := testStore(t, ":memory:")
 	project := threadProject(t, s)
 	registerTestAgent(t, s, "dsh", "model")

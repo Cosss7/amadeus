@@ -61,18 +61,11 @@ func saveWorkspace(ctx context.Context, tx *sql.Tx, workspace Workspace) error {
 // retry, including after another attempt fails, cannot start a third attempt.
 func (s *Service) RetryWorkspace(ctx context.Context, threadID, commandID string) (Workspace, error) {
 	var workspace Workspace
-	user, err := requestUser(ctx)
-	if err != nil {
-		return workspace, err
-	}
 	commandID = strings.TrimSpace(commandID)
 	if commandID == "" {
 		return workspace, problem("invalid_argument", "重试必须指定当前准备请求")
 	}
-	err = s.change(ctx, func(tx *sql.Tx) error {
-		if _, err := ownedThread(ctx, tx, threadID, user.ID); err != nil {
-			return err
-		}
+	err := s.change(ctx, func(tx *sql.Tx) error {
 		stored, err := one[Workspace](ctx, tx, "select body from workspace where thread_id=?", threadID)
 		if err != nil {
 			return err

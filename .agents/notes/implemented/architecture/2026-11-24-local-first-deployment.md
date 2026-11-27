@@ -6,11 +6,11 @@
 
 ## 决定
 
-单机版由一个本机 `amadeusd` 进程提供 Web、项目与 Thread 存储、任务调度和执行。Web 只监听回环地址，使用本机身份记录作者和发起人。多人协作仍在产品愿景里。 [本机实例](../../../../docs/reference/local-instance.md) · [本机协作模型](../../../../docs/domain/README.md) · [云端协作场景](../../../../docs/vision.md#us-008)
+单机版由一个本机 `amadeusd` 进程提供 Web、项目与 Thread 存储、任务调度和执行。Web 只监听回环地址。单机版初次交付使用本机身份记录作者和发起人，后续决定删除固定账号、由协作服务直接记录 Post 作者。多人协作仍在产品愿景里。 [本机实例](../../../../docs/reference/local-instance.md) · [本机协作模型](../../../../docs/domain/README.md) · [固定的人类参与者](../simplification/2026-11-27-local-participants-without-accounts.md) · [云端协作场景](../../../../docs/vision.md#us-008)
 
 `amadeusd` 保存项目、Thread/Post、参与者、逻辑 Session 和 Work，通过进程内链路向执行器派发命令并接收结果。执行器持有本机工作区、引擎会话和执行账本。外部引擎和 Git 会产生进程外副作用，因此保留命令身份、持久执行记录、结果去重和停止证明。重启后未知的执行须先核实。 [发帖事务](../../../../services/amadeusd/internal/app/project/thread.go) · [进程内执行链路](../../../../services/amadeusd/internal/executor/link.go)
 
-单机交付移除了独立控制面、开户和密码会话、成员管理、远程节点登记及本机 WebSocket 接线。项目目录直接绑定到项目，工作区绑定到 Thread，执行证据按原 Run、命令和实例核对。作者和发起人继续记录在对应业务数据中。
+单机初次交付移除了独立控制面、开户和密码会话、成员管理、远程节点登记及本机 WebSocket 接线。项目目录直接绑定到项目，工作区绑定到 Thread，执行证据按原 Run、命令和实例核对。
 
 **旧控制面及多人协作的 Git 基线是 `c63803a`（`c63803afbb225568f78be4cab1e34066490f07d8`）。** 独立控制面、账号与成员权限、节点连接、Web 界面和回归用例均可从该提交找回。可用 `git show c63803a:services/control-plane/internal/project/project_members.go` 查成员授权与撤权，或用 `git ls-tree -r --name-only c63803a -- services/control-plane services/amadeusd apps/web tests/integration` 查看旧代码和用例。云端开发按届时的账号、项目权限和设备授权模型，从这份基线挑选可复用的逻辑和用例。
 

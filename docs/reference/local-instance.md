@@ -12,7 +12,7 @@
 
 同一数据库路径一次只由一个服务实例占用。协作服务维护讨论和工作记录，执行器维护执行账本。两者共用本机数据库。协作服务接收执行结果时，应用结果和确认接收必须一起成功，失败时原结果仍可重新交付。工作区文件与引擎进程的变化在这次提交之外。[数据库独占](../../services/amadeusd/internal/localdb/database.go) · [结果接收事务](../../services/amadeusd/internal/app/project/pending_result.go)
 
-从带节点记录的开发库切换时，用 `database` 或 `--db` 指定新文件，原开发库可保存在原路径。[开发期数据库版本](../../.agents/notes/implemented/architecture/2026-11-23-pre-release-database-version.md)
+服务拒绝打开带旧本机身份表（`local_identity`）或旧节点记录的开发库。切换时用 `database` 或 `--db` 指定新的数据库文件，原开发库可保存在原路径。[结构检查](../../services/amadeusd/internal/app/project/store.go) · [开发期数据库版本](../../.agents/notes/implemented/architecture/2026-11-23-pre-release-database-version.md)
 
 服务关闭时先暂停派发，再让执行器收尾。已经保存、来不及交付的执行事实可以在重启后补传。若已观察到的终态始终无法保存，服务以失败退出，下次启动依据账本核实原执行。[服务关闭](../../services/amadeusd/local_daemon.go) · [终态保存失败与重启用例](../../tests/integration/fact-persistence.e2e.test.ts)
 

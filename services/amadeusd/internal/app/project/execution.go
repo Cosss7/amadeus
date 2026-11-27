@@ -180,7 +180,7 @@ func (s *Service) ClaimNextRun(ctx context.Context, maxConcurrent int, engines [
 			if work.RouterAgentID != "" {
 				err = prepareRouterRun(&run, work, trigger, publicationError)
 			} else {
-				err = prepareWorkerRun(ctx, tx, &run, work, project, thread, session, agent, trigger, publicationError)
+				err = prepareWorkerRun(ctx, tx, &run, work, project, thread, session, trigger, publicationError)
 			}
 			if err != nil {
 				return err
@@ -245,7 +245,7 @@ func prepareRouterRun(run *Run, work Work, trigger Post, publicationError *feedb
 	return err
 }
 
-func prepareWorkerRun(ctx context.Context, tx *sql.Tx, run *Run, work Work, project Project, thread Thread, session Session, agent RegisteredAgent, trigger Post, publicationError *feedbackInput) error {
+func prepareWorkerRun(ctx context.Context, tx *sql.Tx, run *Run, work Work, project Project, thread Thread, session Session, trigger Post, publicationError *feedbackInput) error {
 	workspace, err := one[Workspace](ctx, tx, "select body from workspace where thread_id=?", work.ThreadID)
 	if err != nil {
 		return err
@@ -280,7 +280,7 @@ func prepareWorkerRun(ctx context.Context, tx *sql.Tx, run *Run, work Work, proj
 			return post.ID == trigger.ID || slices.Contains(session.ReceivedPostSequences, post.Sequence)
 		})
 	}
-	targets, err := agentMentionTargets(ctx, tx, work.ThreadID, agent.OwnerID)
+	targets, err := agentMentionTargets(ctx, tx, work.ThreadID)
 	if err != nil {
 		return err
 	}

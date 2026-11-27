@@ -17,7 +17,7 @@ func final(run Run, body string) p.Result {
 }
 
 func TestFinalReplyAndNextWorkAreOneDurablePublication(t *testing.T) {
-	ctx := testUserContext()
+	ctx := t.Context()
 	s := testStore(t, ":memory:")
 	project, registration := executionProject(t, s)
 	detail := executionThread(t, s, project, "first")
@@ -48,7 +48,7 @@ func TestFinalReplyAndNextWorkAreOneDurablePublication(t *testing.T) {
 }
 
 func TestInvalidFinalReplyCreatesSameWorkCorrectionAndNoPost(t *testing.T) {
-	ctx := testUserContext()
+	ctx := t.Context()
 	s := testStore(t, ":memory:")
 	project, registration := executionProject(t, s)
 	detail := executionThread(t, s, project, "first")
@@ -98,7 +98,7 @@ func TestInvalidFinalReplyCreatesSameWorkCorrectionAndNoPost(t *testing.T) {
 }
 
 func TestFinalPostDatabaseFailureLeavesFactRetryable(t *testing.T) {
-	ctx := testUserContext()
+	ctx := t.Context()
 	s := testStore(t, ":memory:")
 	project, registration := executionProject(t, s)
 	detail := executionThread(t, s, project, "first")
@@ -127,7 +127,7 @@ func TestFinalPostDatabaseFailureLeavesFactRetryable(t *testing.T) {
 }
 
 func TestPublicationFeedbackWriteFailureRollsBackResult(t *testing.T) {
-	ctx := testUserContext()
+	ctx := t.Context()
 	s := testStore(t, ":memory:")
 	project, registration := executionProject(t, s)
 	detail := executionThread(t, s, project, "first")
@@ -162,7 +162,7 @@ func TestPublicationFeedbackWriteFailureRollsBackResult(t *testing.T) {
 }
 
 func TestCorrectionClaimFailureKeepsOriginalThreadOwner(t *testing.T) {
-	ctx := testUserContext()
+	ctx := t.Context()
 	s := testStore(t, ":memory:")
 	project, registration := executionProject(t, s)
 	detail := executionThread(t, s, project, "first")
@@ -200,7 +200,7 @@ func TestCorrectionClaimFailureKeepsOriginalThreadOwner(t *testing.T) {
 }
 
 func TestUnadmittedAndCapacityRetryKeepPublicationFeedback(t *testing.T) {
-	ctx := testUserContext()
+	ctx := t.Context()
 	s := testStore(t, ":memory:")
 	project, registration := executionProject(t, s)
 	detail := executionThread(t, s, project, "first")
@@ -249,7 +249,7 @@ func TestUnadmittedAndCapacityRetryKeepPublicationFeedback(t *testing.T) {
 }
 
 func TestRestartAndDuplicateOutputDoNotRepeatFinalPost(t *testing.T) {
-	ctx := testUserContext()
+	ctx := t.Context()
 	filename := filepath.Join(t.TempDir(), "publish.db")
 	s := testStore(t, filename)
 	project, registration := executionProject(t, s)
@@ -291,7 +291,7 @@ func TestRestartAndDuplicateOutputDoNotRepeatFinalPost(t *testing.T) {
 func TestMissingReplyAndUnrecoverableCorrectionDoNotHangThread(t *testing.T) {
 	for _, body := range []string{"", "@unknown"} {
 		t.Run(body, func(t *testing.T) {
-			ctx := testUserContext()
+			ctx := t.Context()
 			s := testStore(t, ":memory:")
 			project, registration := executionProject(t, s)
 			detail := executionThread(t, s, project, "first")

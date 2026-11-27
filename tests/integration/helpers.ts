@@ -203,7 +203,7 @@ export function fixture(t: TestContext, label: string) {
       },
       () => process.log(),
     );
-    return { ...process, base, user: { userId: 'local-user', displayName: '你' } };
+    return { ...process, base };
   };
   return { directory, launch, binary, startApp };
 }

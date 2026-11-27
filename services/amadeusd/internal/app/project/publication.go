@@ -53,7 +53,7 @@ func releaseThreadOwner(ctx context.Context, tx *sql.Tx, threadID string) error 
 
 // Native result, publication decision and spawned work share one transaction.
 // A database failure leaves the original result pending for redelivery.
-func publishFinalResult(ctx context.Context, tx *sql.Tx, run *Run, initiatorID string) error {
+func publishFinalResult(ctx context.Context, tx *sql.Tx, run *Run) error {
 	if run.Result == nil || run.Result.State != p.Completed || run.FinalPostID != "" || run.PublicationFailure != nil || run.Failure != nil {
 		return nil
 	}
@@ -68,7 +68,7 @@ func publishFinalResult(ctx context.Context, tx *sql.Tx, run *Run, initiatorID s
 	if _, err := tx.ExecContext(ctx, "savepoint result_publication"); err != nil {
 		return err
 	}
-	post, err := publishRunPost(ctx, tx, *run, author, initiatorID, "final:"+run.ID, run.Result.Output)
+	post, err := publishRunPost(ctx, tx, *run, author, "final:"+run.ID, run.Result.Output)
 	if err != nil {
 		var business *Error
 		if !errors.As(err, &business) || business.Code != "invalid_argument" && business.Code != "conflict" && business.Code != "forbidden" {
@@ -87,7 +87,7 @@ func publishFinalResult(ctx context.Context, tx *sql.Tx, run *Run, initiatorID s
 
 func updateResultWork(ctx context.Context, tx *sql.Tx, run *Run, work *Work) error {
 	if work.PreparesWorkID == "" {
-		if err := publishFinalResult(ctx, tx, run, work.InitiatorID); err != nil {
+		if err := publishFinalResult(ctx, tx, run); err != nil {
 			return err
 		}
 	}

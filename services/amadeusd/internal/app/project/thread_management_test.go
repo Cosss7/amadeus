@@ -8,7 +8,7 @@ import (
 )
 
 func TestThreadManagementRetainsCreateAndPostReplays(t *testing.T) {
-	ctx := testUserContext()
+	ctx := t.Context()
 	s := testStore(t, ":memory:")
 	project := threadProject(t, s)
 	input := threadInput(project, "create")
@@ -70,7 +70,7 @@ func TestThreadManagementRetainsCreateAndPostReplays(t *testing.T) {
 }
 
 func TestThreadCloseChecksWorkAndDefersPendingQuestions(t *testing.T) {
-	ctx := testUserContext()
+	ctx := t.Context()
 	s := testStore(t, ":memory:")
 	project, registration := executionProject(t, s)
 	detail := executionThread(t, s, project, "first")

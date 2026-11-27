@@ -1,10 +1,10 @@
 # 本机 HTTP 接口
 
-浏览器和其他本机客户端通过回环地址访问协作服务。服务核对本机主机名或地址，浏览器写请求还须通过同源检查。服务为请求绑定本机用户身份，协作模型以该身份校验资源归属和记录发言作者。[本机 HTTP 入口](../../services/amadeusd/internal/app/local.go) · [路由与身份绑定](../../services/amadeusd/internal/app/api.go) · [Thread 协作](../domain/collaboration/README.md)
+浏览器和其他本机客户端通过回环地址访问协作服务。服务核对本机主机名或地址，浏览器写请求还须通过跨源保护。协作路由操作本实例的项目、Thread 和 Agent 注册，用户发帖时由协作服务记录本机人类作者。[本机 HTTP 入口](../../services/amadeusd/internal/app/local.go) · [协作路由](../../services/amadeusd/internal/app/api.go) · [发帖与作者](../domain/collaboration/threads.md)
 
-## 身份与提交
+## 配置与提交
 
-客户端通过 `PUT /api/router-agent` 保存本机用户的 Router 执行配置。请求包含 `engineId`，可同时提供 `model` 和 `options`。状态快照通过 `routerAgent.config` 返回已保存的配置，通过 `routerEngines` 提供 Router 可用的配置目录和各引擎的当前状态。项目、Thread、发帖、重试、取消和停止等写接口执行[本机协作的准备条件](../domain/collaboration/agents.md#注册与本机准备)。[Router 接口与请求门禁](../../services/amadeusd/internal/app/api.go)
+客户端通过 `PUT /api/router-agent` 保存本实例的 Router 执行配置。请求包含 `engineId`，可同时提供 `model` 和 `options`。状态快照通过 `routerAgent.config` 返回已保存的配置，通过 `routerEngines` 提供 Router 可用的配置目录和各引擎的当前状态。项目、Thread、发帖、重试、取消和停止等写接口执行[本机协作的准备条件](../domain/collaboration/agents.md#注册与本机准备)。[Router 接口与请求门禁](../../services/amadeusd/internal/app/api.go)
 
 创建 Thread 和发表用户 Post 使用客户端提交身份 `clientId`。客户端丢失响应后，按原身份重送原参数，适用[发布与重试规则](../domain/collaboration/threads.md#发布与重试)。写请求的成功响应确认本次操作已提交。停止请求可能返回停止待确认，客户端从后续 Work 快照读取进展。[提交实现](../../services/amadeusd/internal/app/project/thread.go) · [停止响应](../../services/amadeusd/internal/app/project/stop.go)
 

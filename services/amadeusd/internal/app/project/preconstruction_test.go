@@ -9,7 +9,7 @@ import (
 func TestBeforeConstructionRefusalsReleaseReservationAndPermitFirstNativeStart(t *testing.T) {
 	for _, code := range []string{"capacity", "executor_shutdown", "workspace_unavailable", "local_policy", "tool_environment", "engine_not_opened"} {
 		t.Run(code, func(t *testing.T) {
-			ctx := testUserContext()
+			ctx := t.Context()
 			s := testStore(t, ":memory:")
 			project, registration := executionProject(t, s)
 			detail := executionThread(t, s, project, "first")
@@ -48,7 +48,7 @@ func TestBeforeConstructionRefusalsReleaseReservationAndPermitFirstNativeStart(t
 func TestBeforeConstructionRefusalReleasesOnlyThisAttemptWhenNativeHistoryExists(t *testing.T) {
 	for _, code := range []string{"tool_environment", "engine_not_opened"} {
 		t.Run(code, func(t *testing.T) {
-			ctx := testUserContext()
+			ctx := t.Context()
 			s := testStore(t, ":memory:")
 			project, registration := executionProject(t, s)
 			detail := executionThread(t, s, project, "first")
@@ -86,7 +86,7 @@ func TestBeforeConstructionRefusalReleasesOnlyThisAttemptWhenNativeHistoryExists
 }
 
 func TestBeforeConstructionRefusalRejectsContradictoryNativeFactsThatArriveLate(t *testing.T) {
-	ctx := testUserContext()
+	ctx := t.Context()
 	s := testStore(t, ":memory:")
 	project, registration := executionProject(t, s)
 	detail := executionThread(t, s, project, "first")
@@ -122,7 +122,7 @@ func TestBeforeConstructionFailureCodesDoNotOverrideUncertaintyOrNativeEvidence(
 			name = "native-observed"
 		}
 		t.Run(name, func(t *testing.T) {
-			ctx := testUserContext()
+			ctx := t.Context()
 			s := testStore(t, ":memory:")
 			project, registration := executionProject(t, s)
 			executionThread(t, s, project, "first")
@@ -144,7 +144,7 @@ func TestBeforeConstructionFailureCodesDoNotOverrideUncertaintyOrNativeEvidence(
 }
 
 func TestRejectedFactoryWithStopProofStillRequiresNativeAbsenceEvidence(t *testing.T) {
-	ctx := testUserContext()
+	ctx := t.Context()
 	s := testStore(t, ":memory:")
 	project, registration := executionProject(t, s)
 	detail := executionThread(t, s, project, "first")

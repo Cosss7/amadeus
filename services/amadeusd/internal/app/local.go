@@ -13,14 +13,10 @@ import (
 	"github.com/Cosss7/amadeus/services/amadeusd/internal/engine"
 )
 
-func NewLocal(ctx context.Context, db *sql.DB, engines *engine.Registry) (*API, error) {
+func NewLocal(db *sql.DB, engines *engine.Registry) *API {
 	events := newEventStream()
 	projects := project.New(db, engines, events.publish)
-	user, err := projects.LocalIdentity(ctx)
-	if err != nil {
-		return nil, err
-	}
-	return &API{projects: projects, local: user, events: events, engines: engines}, nil
+	return &API{projects: projects, events: events, engines: engines}
 }
 
 func (a *API) CloseEventStreams() { a.events.close() }

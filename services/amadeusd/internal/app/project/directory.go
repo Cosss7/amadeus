@@ -35,36 +35,32 @@ type Directory struct {
 }
 
 func (s *Service) Directory(ctx context.Context) (Directory, error) {
-	user, err := requestUser(ctx)
-	if err != nil {
-		return Directory{}, err
-	}
 	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return Directory{}, err
 	}
 	defer tx.Rollback()
-	projects, err := projectsWithDirectory(ctx, tx, user.ID)
+	projects, err := projectsWithDirectory(ctx, tx)
 	if err != nil {
 		return Directory{}, err
 	}
-	agents, err := agents(ctx, tx, user.ID)
+	agents, err := agents(ctx, tx)
 	if err != nil {
 		return Directory{}, err
 	}
-	router, err := routerAgent(ctx, tx, user.ID)
+	router, err := routerAgent(ctx, tx)
 	if err != nil {
 		return Directory{}, err
 	}
 	return Directory{Projects: projects, Agents: agents, Router: router}, tx.Commit()
 }
 
-func projectsWithDirectory(ctx context.Context, q queryer, userID string) ([]ProjectWithDirectory, error) {
+func projectsWithDirectory(ctx context.Context, q queryer) ([]ProjectWithDirectory, error) {
 	rows, err := q.QueryContext(ctx, `
 select project.body, attempt.body from project
 left join project_directory location on location.project_id=project.id
 left join project_directory_attempt attempt on attempt.command_id=location.command_id
-where project.creator_id=? order by project.rowid`, userID)
+order by project.rowid`)
 	if err != nil {
 		return nil, err
 	}

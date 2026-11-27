@@ -1,6 +1,6 @@
 # 交办与执行尝试
 
-Work 表示一条 Post 交办的工作，记录其发起人、承接的 ThreadAgent 或 RouterAgent，以及使用的逻辑 Session。Run 表示执行这项工作的一次尝试。一项刚交办的 Work 可以仍在排队。同一项 Work 也可以先后有多个 Run。 [工作登记](../../../services/amadeusd/internal/app/project/thread.go) · [尝试的建立](../../../services/amadeusd/internal/app/project/execution.go)
+Work 表示一条 Post 交办的工作，记录触发 Post、承接的 ThreadAgent 或 RouterAgent，以及使用的逻辑 Session。要查看是谁交办，可读取触发 Post 的作者。Run 表示执行这项工作的一次尝试。一项刚交办的 Work 可以仍在排队。同一项 Work 也可以先后有多个 Run。 [工作登记](../../../services/amadeusd/internal/app/project/thread.go) · [尝试的建立](../../../services/amadeusd/internal/app/project/execution.go)
 
 ## 工作与尝试
 
@@ -22,4 +22,4 @@ Worker 接续会话时收到尚未交付的讨论，正文使用领取时的最�
 
 ## 取消与停止
 
-Work 的发起人可以取消仍在排队且没有占用执行资源的工作。若调度器已领取该 Work，发起人可以请求停止它当前占用资源的 Run。协作记录停止意图，阻止该 Work 再次派发或开始回复修正。尚未发送的尝试可直接收回，已经运行的尝试要等原执行的资源释放得到确认。停止与完成相遇时，已产生且通过校验的最终回复仍可发表。[取消排队工作](../../../services/amadeusd/internal/app/project/interruption.go) · [停止判定](../../../services/amadeusd/internal/app/project/stop.go) · [停止与结果的先后顺序](../../../services/amadeusd/internal/app/project/stop_test.go)
+本机用户可以取消仍在排队且没有占用执行资源的工作。若调度器已领取该 Work，用户可以请求停止它当前占用资源的 Run。协作服务核对目标 Work 属于请求指定的 Thread，记录停止意图，阻止该 Work 再次派发或开始回复修正。尚未发送的尝试可直接收回，已经运行的尝试要等原执行的资源释放得到确认。停止与完成相遇时，已产生且通过校验的最终回复仍可发表。[取消排队工作](../../../services/amadeusd/internal/app/project/interruption.go) · [停止判定](../../../services/amadeusd/internal/app/project/stop.go) · [停止与结果的先后顺序](../../../services/amadeusd/internal/app/project/stop_test.go)

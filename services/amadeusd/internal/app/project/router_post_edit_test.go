@@ -8,7 +8,7 @@ import (
 
 func TestRouterPostEditPreservesOriginalWorkInput(t *testing.T) {
 	s := testStore(t, ":memory:")
-	ctx := testUserContext()
+	ctx := t.Context()
 	project, router, source := activeRouter(t, s)
 	target := executionThread(t, s, project, "worker-target")
 	original := target.Posts[0]

@@ -7,7 +7,7 @@ import (
 )
 
 func TestRejectedInputReportsFailureAndWaitsForRelease(t *testing.T) {
-	ctx := testUserContext()
+	ctx := t.Context()
 	s := testStore(t, ":memory:")
 	project, registration := executionProject(t, s)
 	detail := executionThread(t, s, project, "first")
@@ -51,7 +51,7 @@ func TestRejectedInputReportsFailureAndWaitsForRelease(t *testing.T) {
 }
 
 func TestObservationIssuePreservesAcceptedInputAndCanRecover(t *testing.T) {
-	ctx := testUserContext()
+	ctx := t.Context()
 	s := testStore(t, ":memory:")
 	project, registration := executionProject(t, s)
 	detail := executionThread(t, s, project, "first")
@@ -101,7 +101,7 @@ func TestObservationIssuePreservesAcceptedInputAndCanRecover(t *testing.T) {
 }
 
 func TestConfirmedReleaseWithoutTerminalSettlesAttemptWithoutInventingResult(t *testing.T) {
-	ctx := testUserContext()
+	ctx := t.Context()
 	s := testStore(t, ":memory:")
 	project, registration := executionProject(t, s)
 	detail := executionThread(t, s, project, "first")

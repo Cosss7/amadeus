@@ -1,15 +1,14 @@
 package app
 
 import (
-	"context"
 	"testing"
 
 	"github.com/Cosss7/amadeus/services/amadeusd/internal/app/project"
 )
 
 func TestQueuedCancellationAPIKeepsPostAndThreadAgentAddress(t *testing.T) {
-	store, server, user := testAPI(t)
-	ctx := project.WithUser(context.Background(), user)
+	store, server := testAPI(t)
+	ctx := t.Context()
 	agent, err := store.CreateAgent(ctx, project.AgentInput{Name: "dsh", EngineID: "dsh"})
 	if err != nil {
 		t.Fatal(err)

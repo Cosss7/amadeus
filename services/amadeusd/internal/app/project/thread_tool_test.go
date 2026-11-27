@@ -9,7 +9,7 @@ import (
 
 func TestThreadToolAllowsProjectReadsForEitherRole(t *testing.T) {
 	s := testStore(t, ":memory:")
-	ctx := testUserContext()
+	ctx := t.Context()
 	project, registration := executionProject(t, s)
 	workerThread := executionThread(t, s, project, "worker")
 	other, err := s.CreateProject(ctx, ProjectInput{Name: "Other", Path: "/other"})

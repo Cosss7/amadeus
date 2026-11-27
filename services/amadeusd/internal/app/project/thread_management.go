@@ -9,31 +9,27 @@ import (
 )
 
 func (s *Service) UpdateThread(ctx context.Context, threadID string, input ThreadUpdate) (Thread, error) {
-	return s.changeOwnedThread(ctx, threadID, func(tx *sql.Tx, thread Thread) (Thread, error) {
+	return s.changeThread(ctx, threadID, func(tx *sql.Tx, thread Thread) (Thread, error) {
 		return updateThread(ctx, tx, thread, input)
 	})
 }
 
 func (s *Service) CloseThread(ctx context.Context, threadID string) (Thread, error) {
-	return s.changeOwnedThread(ctx, threadID, func(tx *sql.Tx, thread Thread) (Thread, error) {
+	return s.changeThread(ctx, threadID, func(tx *sql.Tx, thread Thread) (Thread, error) {
 		return closeThread(ctx, tx, thread, "")
 	})
 }
 
 func (s *Service) ReopenThread(ctx context.Context, threadID string) (Thread, error) {
-	return s.changeOwnedThread(ctx, threadID, func(tx *sql.Tx, thread Thread) (Thread, error) {
+	return s.changeThread(ctx, threadID, func(tx *sql.Tx, thread Thread) (Thread, error) {
 		return reopenThread(ctx, tx, thread)
 	})
 }
 
-func (s *Service) changeOwnedThread(ctx context.Context, threadID string, change func(*sql.Tx, Thread) (Thread, error)) (Thread, error) {
-	user, err := requestUser(ctx)
-	if err != nil {
-		return Thread{}, err
-	}
+func (s *Service) changeThread(ctx context.Context, threadID string, change func(*sql.Tx, Thread) (Thread, error)) (Thread, error) {
 	var result Thread
-	err = s.change(ctx, func(tx *sql.Tx) error {
-		thread, err := ownedThread(ctx, tx, threadID, user.ID)
+	err := s.change(ctx, func(tx *sql.Tx) error {
+		thread, err := loadThread(ctx, tx, threadID)
 		if err != nil {
 			return err
 		}

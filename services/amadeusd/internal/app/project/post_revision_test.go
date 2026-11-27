@@ -9,7 +9,7 @@ import (
 )
 
 func TestPostRevisionKeepsOriginalForReplayAndRefreshesViews(t *testing.T) {
-	ctx := testUserContext()
+	ctx := t.Context()
 	s := testStore(t, ":memory:")
 	project := threadProject(t, s)
 	create := threadInput(project, "thread")
@@ -28,12 +28,12 @@ func TestPostRevisionKeepsOriginalForReplayAndRefreshesViews(t *testing.T) {
 	}
 	var viewChanges []ViewChanges
 	s.viewsChanged = func(change ViewChanges) { viewChanges = append(viewChanges, change) }
-	editor := Author{Kind: "agent", ID: "router-" + testUser.ID, Name: "Christina"}
+	editor := Author{Kind: "agent", ID: routerAgentID, Name: "Christina"}
 	edit := func(postID, body string) Post {
 		t.Helper()
 		var edited Post
 		if err := s.change(ctx, func(tx *sql.Tx) error {
-			thread, err := ownedThread(ctx, tx, threadID, testUser.ID)
+			thread, err := loadThread(ctx, tx, threadID)
 			if err != nil {
 				return err
 			}
@@ -93,7 +93,7 @@ func TestPostRevisionKeepsOriginalForReplayAndRefreshesViews(t *testing.T) {
 }
 
 func TestPostRevisionPreservesPendingQuestionAndItsReplyTarget(t *testing.T) {
-	ctx := testUserContext()
+	ctx := t.Context()
 	s := testStore(t, ":memory:")
 	project, registration := executionProject(t, s)
 	detail := executionThread(t, s, project, "first")
@@ -110,7 +110,7 @@ func TestPostRevisionPreservesPendingQuestionAndItsReplyTarget(t *testing.T) {
 	threadID := detail.Thread.ID
 	const revision = "请确认更新后的规格。"
 	if err := s.change(ctx, func(tx *sql.Tx) error {
-		_, err := editPost(ctx, tx, detail.Thread, question.PostID, revision, Author{Kind: "agent", ID: "router-" + testUser.ID, Name: "Christina"})
+		_, err := editPost(ctx, tx, detail.Thread, question.PostID, revision, Author{Kind: "agent", ID: routerAgentID, Name: "Christina"})
 		return err
 	}); err != nil {
 		t.Fatal(err)
@@ -120,7 +120,7 @@ func TestPostRevisionPreservesPendingQuestionAndItsReplyTarget(t *testing.T) {
 		t.Fatal(list, err)
 	}
 	loaded, err := s.Thread(ctx, threadID)
-	if err != nil || len(loaded.Posts) != 3 || loaded.Posts[1].Body != revision || !loaded.Posts[1].NeedsReply || loaded.Posts[1].Mention == nil || loaded.Posts[1].Mention.Kind != "user" || loaded.Posts[1].Mention.ID != testUser.ID {
+	if err != nil || len(loaded.Posts) != 3 || loaded.Posts[1].Body != revision || !loaded.Posts[1].NeedsReply || loaded.Posts[1].Mention == nil || loaded.Posts[1].Mention.Kind != "user" || loaded.Posts[1].Mention.ID != localHumanID {
 		t.Fatal(loaded, err)
 	}
 	answer, err := s.CreatePost(ctx, threadID, CreatePostInput{ClientID: "answer", ReplyToPostID: question.PostID, Body: "确认规格"})

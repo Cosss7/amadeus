@@ -18,27 +18,24 @@ import (
 	"github.com/Cosss7/amadeus/services/amadeusd/internal/localdb"
 )
 
-func testAPI(t *testing.T) (*project.Service, *httptest.Server, project.User) {
+func testAPI(t *testing.T) (*project.Service, *httptest.Server) {
 	t.Helper()
-	store, server, user := testAPIUnconfigured(t)
+	store, server := testAPIUnconfigured(t)
 	configureTestRouter(t, server)
-	return store, server, user
+	return store, server
 }
 
-func testAPIUnconfigured(t *testing.T, drivers ...engine.Driver) (*project.Service, *httptest.Server, project.User) {
+func testAPIUnconfigured(t *testing.T, drivers ...engine.Driver) (*project.Service, *httptest.Server) {
 	t.Helper()
 	database, err := localdb.Open(":memory:", project.InitSchema)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { database.Close() })
-	api, err := NewLocal(t.Context(), database.DB, testEngineRegistry(t, drivers...))
-	if err != nil {
-		t.Fatal(err)
-	}
+	api := NewLocal(database.DB, testEngineRegistry(t, drivers...))
 	server := httptest.NewServer(api.Handler(fstest.MapFS{"index.html": {Data: []byte("test")}}))
 	t.Cleanup(server.Close)
-	return api.projects, server, api.local
+	return api.projects, server
 }
 
 func testEngineRegistry(t *testing.T, drivers ...engine.Driver) *engine.Registry {
@@ -75,7 +72,7 @@ func (reviewEngine) ValidateRegistration(model string, options map[string]json.R
 }
 
 func TestAgentRegistrationUsesEachEngineCatalogAndValidationWhileOffline(t *testing.T) {
-	_, server, _ := testAPIUnconfigured(t, reviewEngine{fake.New()})
+	_, server := testAPIUnconfigured(t, reviewEngine{fake.New()})
 	var state struct {
 		Executor *executorView
 		Engines  []engineView
@@ -137,7 +134,7 @@ func call(t *testing.T, server *httptest.Server, method, path, body string, stat
 }
 
 func TestRegistryAPIRejectsInvalidWritesWithoutChangingRecords(t *testing.T) {
-	_, server, _ := testAPIUnconfigured(t)
+	_, server := testAPIUnconfigured(t)
 	var agent project.RegisteredAgent
 	call(t, server, "POST", "/api/agents", `{"name":"dsh","engineId":"dsh","model":"model-a"}`, 201, &agent)
 	for _, body := range []string{
@@ -169,7 +166,7 @@ func TestRegistryAPIRejectsInvalidWritesWithoutChangingRecords(t *testing.T) {
 }
 
 func TestLocalAPIRestrictsDirectoriesAndNetworkOrigins(t *testing.T) {
-	_, server, _ := testAPI(t)
+	_, server := testAPI(t)
 	call(t, server, "GET", "/api/session", "", 404, nil)
 	call(t, server, "GET", "/api/nodes", "", 404, nil)
 	call(t, server, "GET", "/ws/amadeusd", "", 404, nil)

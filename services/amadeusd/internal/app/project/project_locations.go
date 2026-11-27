@@ -27,13 +27,7 @@ func normalizeProjectPath(path string) (string, error) {
 }
 
 func (s *Service) ProjectLocation(ctx context.Context, projectID string) (ProjectLocation, error) {
-	user, err := requestUser(ctx)
-	if err != nil {
-		return ProjectLocation{}, err
-	}
-	return one[ProjectLocation](ctx, s.db, currentProjectLocation+`
- join project on project.id=location.project_id
- where location.project_id=? and project.creator_id=?`, projectID, user.ID)
+	return one[ProjectLocation](ctx, s.db, currentProjectLocation+" where location.project_id=?", projectID)
 }
 
 func (s *Service) SetProjectLocation(ctx context.Context, projectID, path string) (ProjectLocation, error) {
@@ -53,12 +47,8 @@ func (s *Service) RetryProjectLocation(ctx context.Context, projectID, commandID
 
 func (s *Service) changeProjectLocation(ctx context.Context, projectID, path, retryID string) (ProjectLocation, error) {
 	var location ProjectLocation
-	user, err := requestUser(ctx)
-	if err != nil {
-		return location, err
-	}
-	err = s.change(ctx, func(tx *sql.Tx) error {
-		if _, err := ownedProject(ctx, tx, projectID, user.ID); err != nil {
+	err := s.change(ctx, func(tx *sql.Tx) error {
+		if _, err := loadProject(ctx, tx, projectID); err != nil {
 			return err
 		}
 		current, err := many[ProjectLocation](ctx, tx, currentProjectLocation+" where location.project_id=?", projectID)

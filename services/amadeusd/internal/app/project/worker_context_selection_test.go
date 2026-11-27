@@ -8,7 +8,7 @@ import (
 
 func TestWorkerContextFreezesSelectedVersionsInPublicationOrder(t *testing.T) {
 	s := testStore(t, ":memory:")
-	ctx := testUserContext()
+	ctx := t.Context()
 	project, router, discussion := activeRouter(t, s)
 	threadID := discussion.Thread.ID
 	original := discussion.Posts[0]

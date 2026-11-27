@@ -21,7 +21,7 @@ func workspaceResult(request p.PrepareWorkspace, state string) p.WorkspacePrepar
 
 func readyTestDirectory(t *testing.T, s *projectFixture, projectID string) {
 	t.Helper()
-	ctx := testUserContext()
+	ctx := t.Context()
 	requests, err := s.PendingProjectLocations(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -44,7 +44,7 @@ func pendingTestWorkspace(t *testing.T, s *projectFixture, detail ThreadDetail) 
 	t.Helper()
 	workspace := detail.Workspace
 	readyTestDirectory(t, s, workspace.ProjectID)
-	requests, err := s.PendingWorkspaceRequests(testUserContext())
+	requests, err := s.PendingWorkspaceRequests(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -58,7 +58,7 @@ func pendingTestWorkspace(t *testing.T, s *projectFixture, detail ThreadDetail) 
 }
 
 func TestWorkspacePreparationStartsOnFirstWorkAndIsDurable(t *testing.T) {
-	ctx := testUserContext()
+	ctx := t.Context()
 	filename := filepath.Join(t.TempDir(), "workspace.db")
 	s := testStore(t, filename)
 	project := threadProject(t, s)
@@ -141,7 +141,7 @@ func TestWorkspacePreparationStartsOnFirstWorkAndIsDurable(t *testing.T) {
 }
 
 func TestFailedWorkspaceRetryIsIdempotentAndPreservesCollaboration(t *testing.T) {
-	ctx := testUserContext()
+	ctx := t.Context()
 	s := testStore(t, ":memory:")
 	project := threadProject(t, s)
 	if _, err := s.CreateAgent(ctx, AgentInput{Name: "helper", EngineID: "fake"}); err != nil {
@@ -216,7 +216,7 @@ func TestFailedWorkspaceRetryIsIdempotentAndPreservesCollaboration(t *testing.T)
 }
 
 func TestWorkspaceWritesAreAtomicWithCreationAndResult(t *testing.T) {
-	ctx := testUserContext()
+	ctx := t.Context()
 	s := testStore(t, ":memory:")
 	project := threadProject(t, s)
 	if _, err := s.CreateAgent(ctx, AgentInput{Name: "helper", EngineID: "fake"}); err != nil {
@@ -268,7 +268,7 @@ func TestWorkspaceWritesAreAtomicWithCreationAndResult(t *testing.T) {
 }
 
 func TestFirstReplyWorkAndPreparationCommitTogether(t *testing.T) {
-	ctx := testUserContext()
+	ctx := t.Context()
 	s := testStore(t, ":memory:")
 	project := threadProject(t, s)
 	if _, err := s.CreateAgent(ctx, AgentInput{Name: "helper", EngineID: "fake"}); err != nil {
