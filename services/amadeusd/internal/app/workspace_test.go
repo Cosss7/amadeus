@@ -53,8 +53,8 @@ func prepareThreadFixture(t *testing.T, ctx context.Context, store *project.Serv
 }
 
 func TestWorkspaceConnectionCommitsResultsWithOutboxDeletion(t *testing.T) {
-	api, server, db := testExecutionAPI(t)
-	store := api.projects
+	fixture := testExecutionAPI(t)
+	store, server, db := fixture.projects, fixture.server, fixture.db
 	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
 	defer cancel()
 	created, err := store.CreateProject(ctx, project.ProjectInput{Name: "A", Path: "/repo"})
@@ -68,7 +68,7 @@ func TestWorkspaceConnectionCommitsResultsWithOutboxDeletion(t *testing.T) {
 	if detail.Workspace == nil || detail.Workspace.State != "queued" {
 		t.Fatal(detail.Workspace)
 	}
-	wire := connectExecution(t, ctx, api, db, 1, nil)
+	wire := fixture.connect(t, ctx, 1, nil)
 	location, ok := wire.readFrame().Message.(*p.PrepareProject)
 	if !ok || location.ProjectID != created.ID || location.Directory != "/repo" {
 		t.Fatal("did not receive the project directory preparation", location)
@@ -93,7 +93,7 @@ func TestWorkspaceConnectionCommitsResultsWithOutboxDeletion(t *testing.T) {
 	if !wire.pending("wrong-workspace") {
 		t.Fatal("invalid result removed from the pending queue")
 	}
-	wire = connectExecution(t, ctx, api, db, 1, nil)
+	wire = fixture.connect(t, ctx, 1, nil)
 	repeated := wire.readFrame().Message.(*p.PrepareWorkspace)
 	if *repeated != *request {
 		t.Fatal("reconnection changed preparation identity", repeated, request)
@@ -116,7 +116,7 @@ func TestWorkspaceConnectionCommitsResultsWithOutboxDeletion(t *testing.T) {
 	if _, err := db.Exec("drop trigger fail_workspace_dequeue"); err != nil {
 		t.Fatal(err)
 	}
-	wire = connectExecution(t, ctx, api, db, 1, nil)
+	wire = fixture.connect(t, ctx, 1, nil)
 	replayed, ok := wire.readFrame().Message.(*p.PrepareWorkspace)
 	if !ok || *replayed != *request {
 		t.Fatal("reconnection did not replay the original preparation", replayed, request)

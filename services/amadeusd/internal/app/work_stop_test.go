@@ -10,8 +10,8 @@ import (
 )
 
 func TestStopReceiptNeedsProofAndSurvivesReplayWithoutInventingResult(t *testing.T) {
-	api, server, db := testExecutionAPI(t)
-	store := api.projects
+	fixture := testExecutionAPI(t)
+	store, server := fixture.projects, fixture.server
 	ctx, cancel := context.WithTimeout(t.Context(), 12*time.Second)
 	defer cancel()
 	helper, err := store.CreateAgent(ctx, project.AgentInput{Name: "helper", EngineID: "fake"})
@@ -29,7 +29,7 @@ func TestStopReceiptNeedsProofAndSurvivesReplayWithoutInventingResult(t *testing
 	prepareThreadFixture(t, ctx, store, thread, "/repo/worktree")
 	engines := []p.EngineRegistration{{ID: "fake", Available: true, Capabilities: p.Capabilities{Resume: true, Interrupt: p.InterruptTurn}}}
 	connect := func() *recoveryWire {
-		return connectExecution(t, ctx, api, db, 1, engines)
+		return fixture.connect(t, ctx, 1, engines)
 	}
 	wire := connect()
 	dispatch := wire.readNewWorkerDispatch(store)

@@ -12,8 +12,8 @@ import (
 )
 
 func TestExecutionConnectionPublishesOnceAndAdvancesFIFOAfterStop(t *testing.T) {
-	api, server, db := testExecutionAPI(t)
-	store := api.projects
+	fixture := testExecutionAPI(t)
+	store, server := fixture.projects, fixture.server
 	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
 	defer cancel()
 	configuration, err := store.CreateAgent(ctx, project.AgentInput{Name: "helper", EngineID: "fake", Model: "test/slow"})
@@ -38,7 +38,7 @@ func TestExecutionConnectionPublishesOnceAndAdvancesFIFOAfterStop(t *testing.T) 
 		t.Fatal(err)
 	}
 	engines := []p.EngineRegistration{{ID: "fake", Available: true, Capabilities: p.Capabilities{Resume: true, Interrupt: p.InterruptTurn}}}
-	wire := connectExecution(t, ctx, api, db, 1, engines)
+	wire := fixture.connect(t, ctx, 1, engines)
 	dispatch := wire.readNewWorkerDispatch(store)
 	if dispatch.Execution.AgentID != thread.ThreadAgents[0].ID || dispatch.Execution.SessionID != thread.ThreadAgents[0].SessionID || dispatch.Config.Model != configuration.Model || dispatch.Workspace == nil || dispatch.Workspace.ID != thread.Workspace.ID || strings.Contains(dispatch.Input, "排队期间补充背景") {
 		t.Fatal("incorrect dispatch", dispatch)

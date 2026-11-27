@@ -16,7 +16,7 @@ import (
 const eventHeartbeatInterval = 15 * time.Second
 const eventWriteTimeout = 2 * time.Second
 
-type eventStream struct {
+type EventStream struct {
 	mu          sync.Mutex
 	subscribers map[*eventSubscriber]struct{}
 	done        chan struct{}
@@ -27,14 +27,14 @@ type eventSubscriber struct {
 	pending project.ViewChanges
 }
 
-func newEventStream() *eventStream {
-	return &eventStream{
+func NewEventStream() *EventStream {
+	return &EventStream{
 		subscribers: make(map[*eventSubscriber]struct{}),
 		done:        make(chan struct{}),
 	}
 }
 
-func (stream *eventStream) subscribe() *eventSubscriber {
+func (stream *EventStream) subscribe() *eventSubscriber {
 	stream.mu.Lock()
 	defer stream.mu.Unlock()
 	select {
@@ -47,13 +47,13 @@ func (stream *eventStream) subscribe() *eventSubscriber {
 	return subscriber
 }
 
-func (stream *eventStream) unsubscribe(subscriber *eventSubscriber) {
+func (stream *EventStream) unsubscribe(subscriber *eventSubscriber) {
 	stream.mu.Lock()
 	defer stream.mu.Unlock()
 	delete(stream.subscribers, subscriber)
 }
 
-func (stream *eventStream) publish(changes project.ViewChanges) {
+func (stream *EventStream) Publish(changes project.ViewChanges) {
 	stream.mu.Lock()
 	defer stream.mu.Unlock()
 	for subscriber := range stream.subscribers {
@@ -73,7 +73,7 @@ func (stream *eventStream) publish(changes project.ViewChanges) {
 	}
 }
 
-func (stream *eventStream) take(subscriber *eventSubscriber) project.ViewChanges {
+func (stream *EventStream) take(subscriber *eventSubscriber) project.ViewChanges {
 	stream.mu.Lock()
 	defer stream.mu.Unlock()
 	changes := subscriber.pending
@@ -87,7 +87,7 @@ func (stream *eventStream) take(subscriber *eventSubscriber) project.ViewChanges
 	return changes
 }
 
-func (stream *eventStream) close() {
+func (stream *EventStream) Close() {
 	stream.mu.Lock()
 	defer stream.mu.Unlock()
 	select {
@@ -97,7 +97,7 @@ func (stream *eventStream) close() {
 	}
 }
 
-func (stream *eventStream) serve(w http.ResponseWriter, r *http.Request) {
+func (stream *EventStream) serve(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		w.Header().Set("Allow", http.MethodGet)
 		w.WriteHeader(http.StatusMethodNotAllowed)

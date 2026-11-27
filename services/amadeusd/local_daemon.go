@@ -40,7 +40,9 @@ func runLocal(ctx context.Context, config startup.Config, control <-chan error, 
 	if err != nil {
 		return err
 	}
-	api := app.NewLocal(database.DB, registry)
+	events := app.NewEventStream()
+	projects := project.New(database.DB, registry, events.Publish)
+	scheduler := app.NewExecutionScheduler(projects, events.Publish)
 	listener, err := net.Listen("tcp", config.Addr)
 	if err != nil {
 		return err
@@ -53,7 +55,7 @@ func runLocal(ctx context.Context, config startup.Config, control <-chan error, 
 		return err
 	}
 	defer func() { result = errors.Join(result, execution.Close()) }()
-	execution.SetThreadToolHandler(api.HandleThreadTool)
+	execution.SetThreadToolHandler(projects.HandleThreadTool)
 
 	linkCtx, cancelLink := context.WithCancel(context.Background())
 	defer cancelLink()
@@ -63,10 +65,13 @@ func runLocal(ctx context.Context, config startup.Config, control <-chan error, 
 	defer left.Close()
 	linkDone := make(chan error, 2)
 	go func() {
-		linkDone <- api.RunExecution(linkCtx, dispatchCtx, left, execution.ObserveRuns, config.Execution.MaxConcurrent, engines)
+		linkDone <- scheduler.Run(linkCtx, dispatchCtx, left, execution.ObserveRuns, config.Execution.MaxConcurrent, engines)
 	}()
 	go func() { linkDone <- execution.Serve(linkCtx, right) }()
-	server := &http.Server{Handler: api.Handler(static), ReadHeaderTimeout: 5 * time.Second}
+	server := &http.Server{
+		Handler:           app.NewHandler(static, projects, registry, events, scheduler.Status),
+		ReadHeaderTimeout: 5 * time.Second,
+	}
 	serverDone := make(chan error, 1)
 	go func() { serverDone <- server.Serve(listener) }()
 	log.Printf("Amadeus listening on http://%s; local database: %s", listener.Addr(), config.Database)
@@ -97,7 +102,7 @@ func runLocal(ctx context.Context, config startup.Config, control <-chan error, 
 			continue
 		}
 		pauseDispatch()
-		api.CloseEventStreams()
+		events.Close()
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		if err := server.Shutdown(shutdownCtx); err != nil {
 			result = errors.Join(result, err, server.Close())

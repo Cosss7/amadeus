@@ -13,8 +13,6 @@ import (
 	"mime"
 	"net/http"
 	"os"
-	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/Cosss7/amadeus/services/amadeusd/internal/app/project"
@@ -23,19 +21,10 @@ import (
 
 const version = "0.1.0"
 
-type API struct {
-	projects    *project.Service
-	engines     *engine.Registry
-	events      *eventStream
-	executionMu sync.Mutex
-	execution   atomic.Pointer[executionPeer]
-}
-
 const jsonBodyReadTimeout = 5 * time.Second
 const maxJSONBodyBytes = 1 << 20
 
-func (a *API) handler(static fs.FS) http.Handler {
-	projects := a.projects
+func NewHandler(static fs.FS, projects *project.Service, engines *engine.Registry, events *EventStream, executionStatus func() ExecutionStatus) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /health", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, map[string]any{"ok": true, "version": version, "pid": os.Getpid()})
@@ -46,17 +35,19 @@ func (a *API) handler(static fs.FS) http.Handler {
 	projectWriteRoute := func(pattern string, handler http.HandlerFunc) {
 		jsonRoute(pattern, func(w http.ResponseWriter, r *http.Request) {
 			if err := projects.RequireRouterAgent(r.Context()); err != nil {
-				a.reply(w, nil, err, 200)
+				reply(w, nil, err, 200)
 				return
 			}
 			handler(w, r)
 		})
 	}
-	mux.HandleFunc("GET /api/events", a.events.serve)
-	mux.HandleFunc("GET /api/state", a.state)
+	mux.HandleFunc("GET /api/events", events.serve)
+	mux.HandleFunc("GET /api/state", func(w http.ResponseWriter, r *http.Request) {
+		writeState(w, r, projects, engines, executionStatus())
+	})
 	mux.HandleFunc("GET /api/agents", func(w http.ResponseWriter, r *http.Request) {
 		v, err := projects.Agents(r.Context())
-		a.reply(w, v, err, 200)
+		reply(w, v, err, 200)
 	})
 	jsonRoute("POST /api/agents", func(w http.ResponseWriter, r *http.Request) {
 		var input struct {
@@ -71,7 +62,7 @@ func (a *API) handler(static fs.FS) http.Handler {
 		v, err := projects.CreateAgent(r.Context(), project.AgentInput{
 			Name: input.Name, EngineID: input.EngineID, Model: input.Model, Options: input.Options,
 		})
-		a.reply(w, v, err, 201)
+		reply(w, v, err, 201)
 	})
 	jsonRoute("PUT /api/router-agent", func(w http.ResponseWriter, r *http.Request) {
 		var input project.RouterExecutionConfig
@@ -79,11 +70,11 @@ func (a *API) handler(static fs.FS) http.Handler {
 			return
 		}
 		router, err := projects.SetRouterAgent(r.Context(), input)
-		a.reply(w, router, err, 200)
+		reply(w, router, err, 200)
 	})
 	mux.HandleFunc("GET /api/projects", func(w http.ResponseWriter, r *http.Request) {
 		v, err := projects.Projects(r.Context())
-		a.reply(w, v, err, 200)
+		reply(w, v, err, 200)
 	})
 	projectWriteRoute("POST /api/projects", func(w http.ResponseWriter, r *http.Request) {
 		var input struct {
@@ -94,11 +85,11 @@ func (a *API) handler(static fs.FS) http.Handler {
 			return
 		}
 		v, err := projects.CreateProject(r.Context(), project.ProjectInput{Name: input.Name, Path: input.Path})
-		a.reply(w, v, err, 201)
+		reply(w, v, err, 201)
 	})
 	mux.HandleFunc("GET /api/projects/{id}/directory", func(w http.ResponseWriter, r *http.Request) {
 		v, err := projects.ProjectLocation(r.Context(), r.PathValue("id"))
-		a.reply(w, v.Directory(), err, 200)
+		reply(w, v.Directory(), err, 200)
 	})
 	projectWriteRoute("PUT /api/projects/{id}/directory", func(w http.ResponseWriter, r *http.Request) {
 		var input struct {
@@ -108,7 +99,7 @@ func (a *API) handler(static fs.FS) http.Handler {
 			return
 		}
 		v, err := projects.SetProjectLocation(r.Context(), r.PathValue("id"), input.Path)
-		a.reply(w, v.Directory(), err, 200)
+		reply(w, v.Directory(), err, 200)
 	})
 	projectWriteRoute("POST /api/projects/{id}/directory/retry", func(w http.ResponseWriter, r *http.Request) {
 		var input struct {
@@ -118,11 +109,11 @@ func (a *API) handler(static fs.FS) http.Handler {
 			return
 		}
 		v, err := projects.RetryProjectLocation(r.Context(), r.PathValue("id"), input.CommandID)
-		a.reply(w, v.Directory(), err, 200)
+		reply(w, v.Directory(), err, 200)
 	})
 	mux.HandleFunc("GET /api/threads", func(w http.ResponseWriter, r *http.Request) {
 		v, err := projects.Threads(r.Context())
-		a.reply(w, v, err, 200)
+		reply(w, v, err, 200)
 	})
 	projectWriteRoute("POST /api/threads", func(w http.ResponseWriter, r *http.Request) {
 		var input project.CreateThreadInput
@@ -130,11 +121,11 @@ func (a *API) handler(static fs.FS) http.Handler {
 			return
 		}
 		v, err := projects.CreateThread(r.Context(), input)
-		a.reply(w, v, err, 201)
+		reply(w, v, err, 201)
 	})
 	mux.HandleFunc("GET /api/threads/{id}", func(w http.ResponseWriter, r *http.Request) {
 		v, err := projects.Thread(r.Context(), r.PathValue("id"))
-		a.reply(w, v, err, 200)
+		reply(w, v, err, 200)
 	})
 	projectWriteRoute("PATCH /api/threads/{id}", func(w http.ResponseWriter, r *http.Request) {
 		var input project.ThreadUpdate
@@ -142,7 +133,7 @@ func (a *API) handler(static fs.FS) http.Handler {
 			return
 		}
 		v, err := projects.UpdateThread(r.Context(), r.PathValue("id"), input)
-		a.reply(w, v, err, 200)
+		reply(w, v, err, 200)
 	})
 	projectWriteRoute("POST /api/threads/{id}/close", func(w http.ResponseWriter, r *http.Request) {
 		var input struct{}
@@ -150,7 +141,7 @@ func (a *API) handler(static fs.FS) http.Handler {
 			return
 		}
 		v, err := projects.CloseThread(r.Context(), r.PathValue("id"))
-		a.reply(w, v, err, 200)
+		reply(w, v, err, 200)
 	})
 	projectWriteRoute("POST /api/threads/{id}/reopen", func(w http.ResponseWriter, r *http.Request) {
 		var input struct{}
@@ -158,7 +149,7 @@ func (a *API) handler(static fs.FS) http.Handler {
 			return
 		}
 		v, err := projects.ReopenThread(r.Context(), r.PathValue("id"))
-		a.reply(w, v, err, 200)
+		reply(w, v, err, 200)
 	})
 	projectWriteRoute("POST /api/threads/{id}/posts", func(w http.ResponseWriter, r *http.Request) {
 		var input project.CreatePostInput
@@ -166,11 +157,11 @@ func (a *API) handler(static fs.FS) http.Handler {
 			return
 		}
 		v, err := projects.CreatePost(r.Context(), r.PathValue("id"), input)
-		a.reply(w, v, err, 201)
+		reply(w, v, err, 201)
 	})
 	mux.HandleFunc("GET /api/threads/{id}/posts/{postId}/revisions", func(w http.ResponseWriter, r *http.Request) {
 		versions, err := projects.PostRevisions(r.Context(), r.PathValue("id"), r.PathValue("postId"))
-		a.reply(w, versions, err, 200)
+		reply(w, versions, err, 200)
 	})
 	projectWriteRoute("POST /api/threads/{id}/workspace/retry", func(w http.ResponseWriter, r *http.Request) {
 		var input struct {
@@ -180,7 +171,7 @@ func (a *API) handler(static fs.FS) http.Handler {
 			return
 		}
 		v, err := projects.RetryWorkspace(r.Context(), r.PathValue("id"), input.CommandID)
-		a.reply(w, v, err, 200)
+		reply(w, v, err, 200)
 	})
 	projectWriteRoute("POST /api/threads/{id}/works/{workId}/cancel", func(w http.ResponseWriter, r *http.Request) {
 		var input struct{}
@@ -188,7 +179,7 @@ func (a *API) handler(static fs.FS) http.Handler {
 			return
 		}
 		work, err := projects.CancelQueuedWork(r.Context(), r.PathValue("id"), r.PathValue("workId"))
-		a.reply(w, work, err, 200)
+		reply(w, work, err, 200)
 	})
 	projectWriteRoute("POST /api/threads/{id}/works/{workId}/stop", func(w http.ResponseWriter, r *http.Request) {
 		var input struct{}
@@ -196,21 +187,20 @@ func (a *API) handler(static fs.FS) http.Handler {
 			return
 		}
 		work, err := projects.StopWork(r.Context(), r.PathValue("id"), r.PathValue("workId"))
-		a.reply(w, work, err, 200)
+		reply(w, work, err, 200)
 	})
 	mux.HandleFunc("GET /api/", func(w http.ResponseWriter, r *http.Request) { writeError(w, 404, "not_found", "API 不存在") })
 	mux.Handle("GET /", http.FileServerFS(static))
-	return mux
+	return localOnly(mux)
 }
 
-func (a *API) state(w http.ResponseWriter, r *http.Request) {
-	directory, err := a.projects.Directory(r.Context())
+func writeState(w http.ResponseWriter, r *http.Request, projects *project.Service, engines *engine.Registry, execution ExecutionStatus) {
+	directory, err := projects.Directory(r.Context())
 	if err != nil {
-		a.reply(w, nil, err, 200)
+		reply(w, nil, err, 200)
 		return
 	}
-	peer := a.execution.Load()
-	a.reply(w, struct {
+	reply(w, struct {
 		Version       string                         `json:"version"`
 		Now           time.Time                      `json:"now"`
 		Executor      executorView                   `json:"executor"`
@@ -222,12 +212,12 @@ func (a *API) state(w http.ResponseWriter, r *http.Request) {
 	}{
 		Version:       version,
 		Now:           time.Now(),
-		Executor:      executorView{Ready: peer != nil},
+		Executor:      executorView{Ready: execution.Ready},
 		Projects:      directory.Projects,
 		Agents:        directory.Agents,
 		RouterAgent:   directory.Router,
-		Engines:       a.engineViews(peer),
-		RouterEngines: a.routerEngineViews(peer),
+		Engines:       engineViews(engines, execution),
+		RouterEngines: routerEngineViews(engines, execution),
 	}, nil, 200)
 }
 
@@ -243,32 +233,32 @@ type engineView struct {
 	engine.RegistrationChoices
 }
 
-func (a *API) engineViews(peer *executionPeer) []engineView {
-	registrations := a.engines.Registrations()
+func engineViews(engines *engine.Registry, execution ExecutionStatus) []engineView {
+	registrations := engines.Registrations()
 	views := make([]engineView, 0, len(registrations))
 	for _, registration := range registrations {
-		views = append(views, engineViewFor(peer, registration.Definition().ID, registration.RegistrationChoices()))
+		views = append(views, engineViewFor(execution, registration.Definition().ID, registration.RegistrationChoices()))
 	}
 	return views
 }
 
-func (a *API) routerEngineViews(peer *executionPeer) []engineView {
-	registrations := a.engines.RouterRegistrations()
+func routerEngineViews(engines *engine.Registry, execution ExecutionStatus) []engineView {
+	registrations := engines.RouterRegistrations()
 	views := make([]engineView, 0, len(registrations))
 	for _, registration := range registrations {
-		views = append(views, engineViewFor(peer, registration.Definition().ID, registration.RouterRegistrationChoices()))
+		views = append(views, engineViewFor(execution, registration.Definition().ID, registration.RouterRegistrationChoices()))
 	}
 	return views
 }
 
-func engineViewFor(peer *executionPeer, id string, choices engine.RegistrationChoices) engineView {
+func engineViewFor(execution ExecutionStatus, id string, choices engine.RegistrationChoices) engineView {
 	view := engineView{ID: id, DefaultName: id, RegistrationChoices: choices}
-	if peer == nil {
+	if !execution.Ready {
 		view.Reason = "执行器尚未就绪"
 		return view
 	}
 	view.Reason = "执行器未提供该引擎"
-	for _, report := range peer.engines {
+	for _, report := range execution.Engines {
 		if report.ID != id {
 			continue
 		}
@@ -285,7 +275,7 @@ func engineViewFor(peer *executionPeer, id string, choices engine.RegistrationCh
 	return view
 }
 
-func (a *API) reply(w http.ResponseWriter, value any, err error, status int) {
+func reply(w http.ResponseWriter, value any, err error, status int) {
 	if err != nil {
 		var business *project.Error
 		if errors.As(err, &business) {

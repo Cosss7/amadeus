@@ -27,32 +27,44 @@ type recoveryWire struct {
 	err  error
 }
 
-func testExecutionAPI(t *testing.T) (*API, *httptest.Server, *sql.DB) {
+type executionFixture struct {
+	projects  *project.Service
+	scheduler *ExecutionScheduler
+	events    *EventStream
+	server    *httptest.Server
+	db        *sql.DB
+}
+
+func testExecutionAPI(t *testing.T) executionFixture {
 	t.Helper()
 	db, err := localdb.Open(filepath.Join(t.TempDir(), "amadeus.db"), project.InitSchema, executor.InitSchema)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { db.Close() })
-	api := NewLocal(db.DB, testEngineRegistry(t))
-	server := httptest.NewServer(api.Handler(fstest.MapFS{"index.html": {Data: []byte("test")}}))
+	registry := testEngineRegistry(t)
+	events := NewEventStream()
+	projects := project.New(db.DB, registry, events.Publish)
+	scheduler := NewExecutionScheduler(projects, events.Publish)
+	static := fstest.MapFS{"index.html": {Data: []byte("test")}}
+	server := httptest.NewServer(NewHandler(static, projects, registry, events, scheduler.Status))
 	t.Cleanup(server.Close)
 	configureTestRouter(t, server)
-	return api, server, db.DB
+	return executionFixture{projects: projects, scheduler: scheduler, events: events, server: server, db: db.DB}
 }
 
-func connectExecution(t *testing.T, ctx context.Context, api *API, db *sql.DB, maxConcurrent int, engines []p.EngineRegistration, observers ...observeRuns) *recoveryWire {
+func (f executionFixture) connect(t *testing.T, ctx context.Context, maxConcurrent int, engines []p.EngineRegistration, observers ...observeRuns) *recoveryWire {
 	t.Helper()
-	executor, scheduler := p.NewLocalLink()
-	wire := &recoveryWire{t: t, ctx: ctx, db: db, link: executor, done: make(chan struct{})}
+	executor, link := p.NewLocalLink()
+	wire := &recoveryWire{t: t, ctx: ctx, db: f.db, link: executor, done: make(chan struct{})}
 	observe := func(context.Context, []string) ([]p.Observation, error) { return nil, nil }
 	if len(observers) != 0 {
 		observe = observers[0]
 	}
 	go func() {
 		defer close(wire.done)
-		defer scheduler.Close()
-		wire.err = api.RunExecution(ctx, ctx, scheduler, observe, maxConcurrent, engines)
+		defer link.Close()
+		wire.err = f.scheduler.Run(ctx, ctx, link, observe, maxConcurrent, engines)
 	}()
 	t.Cleanup(wire.close)
 	return wire
@@ -235,8 +247,8 @@ func (wire *recoveryWire) readFrame() p.Frame {
 }
 
 func TestConnectionRecoveryAppliesOnlyCurrentObservationsAndReplaysCommittedResults(t *testing.T) {
-	api, _, db := testExecutionAPI(t)
-	store := api.projects
+	fixture := testExecutionAPI(t)
+	store := fixture.projects
 	ctx, cancel := context.WithTimeout(t.Context(), 12*time.Second)
 	defer cancel()
 	created, err := store.CreateProject(ctx, project.ProjectInput{Name: "A", Path: "/repo"})
@@ -268,12 +280,12 @@ func TestConnectionRecoveryAppliesOnlyCurrentObservationsAndReplaysCommittedResu
 			return nil, ctx.Err()
 		}
 	}
-	wire := connectExecution(t, ctx, api, db, 1, engines)
+	wire := fixture.connect(t, ctx, 1, engines)
 	dispatch := wire.readNewWorkerDispatch(store)
 	wire.persistDispatch(dispatch)
 	// A crash can occur after admission and before even its first receipt.
 	wire.close()
-	wire = connectExecution(t, ctx, api, db, 1, engines, observe)
+	wire = fixture.connect(t, ctx, 1, engines, observe)
 	awaitQuery := func() {
 		t.Helper()
 		select {
@@ -327,7 +339,7 @@ func TestConnectionRecoveryAppliesOnlyCurrentObservationsAndReplaysCommittedResu
 	// can consume the original pending result and replay its notification.
 	wire.persistResult("pending-result", result)
 	wire.close()
-	wire = connectExecution(t, ctx, api, db, 1, engines, observe)
+	wire = fixture.connect(t, ctx, 1, engines, observe)
 	awaitQuery()
 	wire.notifyResult("pending-result", result.CommandID)
 	wire.send("pending-result", p.LocalResultReady{CommandID: result.CommandID})

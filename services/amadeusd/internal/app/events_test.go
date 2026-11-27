@@ -24,7 +24,8 @@ type receivedChange struct {
 }
 
 func TestEventsReportCommittedViewChanges(t *testing.T) {
-	api, server, db := testExecutionAPI(t)
+	fixture := testExecutionAPI(t)
+	server, db := fixture.server, fixture.db
 	first, second := openEvents(t, server), openEvents(t, server)
 	check := func(want receivedChange) {
 		t.Helper()
@@ -63,19 +64,19 @@ func TestEventsReportCommittedViewChanges(t *testing.T) {
 
 	ctx := t.Context()
 	peer := &executionPeer{maxConcurrent: 1}
-	if err := api.attachExecution(ctx, peer); err != nil {
+	if err := fixture.scheduler.attachExecution(ctx, peer); err != nil {
 		t.Fatal(err)
 	}
 	check(receivedChange{State: true})
-	if run, err := api.projects.ClaimNextRun(ctx, peer.maxConcurrent, peer.engines); err != nil || run != nil {
+	if run, err := fixture.projects.ClaimNextRun(ctx, peer.maxConcurrent, peer.engines); err != nil || run != nil {
 		t.Fatalf("expected an empty scheduling pass, got %v, %v", run, err)
 	}
-	requests, err := api.projects.PendingProjectLocations(ctx)
+	requests, err := fixture.projects.PendingProjectLocations(ctx)
 	if err != nil || len(requests) != 1 {
 		t.Fatalf("expected one directory attempt, got %v, %v", requests, err)
 	}
 	request := requests[0]
-	if dispatched, err := api.projects.MarkProjectLocationDispatched(ctx, request); err != nil || !dispatched {
+	if dispatched, err := fixture.projects.MarkProjectLocationDispatched(ctx, request); err != nil || !dispatched {
 		t.Fatalf("dispatch directory preparation: %v, %v", dispatched, err)
 	}
 	check(receivedChange{State: true})
@@ -88,7 +89,7 @@ func TestEventsReportCommittedViewChanges(t *testing.T) {
 		begin select raise(abort,'injected transaction failure'); end`); err != nil {
 		t.Fatal(err)
 	}
-	if err := api.projects.AcceptProjectLocationResult(ctx, "project-failed", result); err == nil {
+	if err := fixture.projects.AcceptProjectLocationResult(ctx, "project-failed", result); err == nil {
 		t.Fatal("expected the transaction to roll back")
 	}
 	if _, err := db.Exec("drop trigger reject_change"); err != nil {
@@ -102,7 +103,7 @@ func TestEventsReportCommittedViewChanges(t *testing.T) {
 	call(t, server, "POST", endpoint+"/works/"+detail.Posts[0].Work.ID+"/cancel", `{}`, 200, nil)
 	check(receivedChange{ThreadIDs: threadIDs})
 
-	if err := api.projects.AcceptProjectLocationResult(ctx, "project-failed", result); err != nil {
+	if err := fixture.projects.AcceptProjectLocationResult(ctx, "project-failed", result); err != nil {
 		t.Fatal(err)
 	}
 	check(receivedChange{State: true, ThreadIDs: threadIDs})
@@ -111,9 +112,9 @@ func TestEventsReportCommittedViewChanges(t *testing.T) {
 		t.Fatalf("the event did not lead to a committed workspace update: %+v", detail)
 	}
 
-	api.detachExecution(peer)
+	fixture.scheduler.detachExecution(peer)
 	check(receivedChange{State: true})
-	api.CloseEventStreams()
+	fixture.events.Close()
 	if _, err := first.ReadByte(); !errors.Is(err, io.EOF) {
 		t.Fatalf("event stream did not close cleanly: %v", err)
 	}
@@ -146,12 +147,12 @@ func openEvents(t *testing.T, server *httptest.Server) *bufio.Reader {
 }
 
 func TestEventStreamCoalescesChangesWithoutDroppingThreadIDs(t *testing.T) {
-	stream := newEventStream()
+	stream := NewEventStream()
 	subscriber := stream.subscribe()
-	stream.publish(project.ViewChanges{State: true, ThreadIDs: map[string]struct{}{"a": {}}})
+	stream.Publish(project.ViewChanges{State: true, ThreadIDs: map[string]struct{}{"a": {}}})
 	<-subscriber.wake
-	stream.publish(project.ViewChanges{Threads: true, ThreadIDs: map[string]struct{}{"a": {}, "b": {}}})
-	stream.publish(project.ViewChanges{ThreadIDs: map[string]struct{}{"c": {}}})
+	stream.Publish(project.ViewChanges{Threads: true, ThreadIDs: map[string]struct{}{"a": {}, "b": {}}})
+	stream.Publish(project.ViewChanges{ThreadIDs: map[string]struct{}{"c": {}}})
 	if got := stream.take(subscriber); !got.State || !got.Threads || !reflect.DeepEqual(got.ThreadIDs, map[string]struct{}{"a": {}, "b": {}, "c": {}}) {
 		t.Fatalf("changes were lost before the stream could write: %+v", got)
 	}
@@ -160,7 +161,7 @@ func TestEventStreamCoalescesChangesWithoutDroppingThreadIDs(t *testing.T) {
 		t.Fatal("already read changes woke the subscriber a second time")
 	default:
 	}
-	stream.publish(project.ViewChanges{State: true})
+	stream.Publish(project.ViewChanges{State: true})
 	select {
 	case <-subscriber.wake:
 		if got := stream.take(subscriber); !got.State || got.Threads || len(got.ThreadIDs) != 0 {

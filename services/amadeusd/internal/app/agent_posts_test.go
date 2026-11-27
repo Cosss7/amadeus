@@ -10,8 +10,8 @@ import (
 )
 
 func TestAgentPostDecisionSurvivesLostResponseAndActivityEnd(t *testing.T) {
-	api, _, db := testExecutionAPI(t)
-	store := api.projects
+	fixture := testExecutionAPI(t)
+	store := fixture.projects
 	ctx, cancel := context.WithTimeout(t.Context(), 12*time.Second)
 	defer cancel()
 	helper, err := store.CreateAgent(ctx, project.AgentInput{Name: "helper", EngineID: "fake"})
@@ -29,7 +29,7 @@ func TestAgentPostDecisionSurvivesLostResponseAndActivityEnd(t *testing.T) {
 	prepareThreadFixture(t, ctx, store, thread, "/repo/worktree")
 	engines := []p.EngineRegistration{{ID: "fake", Available: true, Capabilities: p.Capabilities{Resume: true, Interrupt: p.InterruptTurn}}}
 	connect := func() *recoveryWire {
-		return connectExecution(t, ctx, api, db, 1, engines)
+		return fixture.connect(t, ctx, 1, engines)
 	}
 	wire := connect()
 	dispatch := wire.readNewWorkerDispatch(store)

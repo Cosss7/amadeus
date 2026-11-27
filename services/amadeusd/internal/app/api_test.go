@@ -32,10 +32,13 @@ func testAPIUnconfigured(t *testing.T, drivers ...engine.Driver) (*project.Servi
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { database.Close() })
-	api := NewLocal(database.DB, testEngineRegistry(t, drivers...))
-	server := httptest.NewServer(api.Handler(fstest.MapFS{"index.html": {Data: []byte("test")}}))
+	registry := testEngineRegistry(t, drivers...)
+	events := NewEventStream()
+	projects := project.New(database.DB, registry, events.Publish)
+	static := fstest.MapFS{"index.html": {Data: []byte("test")}}
+	server := httptest.NewServer(NewHandler(static, projects, registry, events, func() ExecutionStatus { return ExecutionStatus{} }))
 	t.Cleanup(server.Close)
-	return api.projects, server
+	return projects, server
 }
 
 func testEngineRegistry(t *testing.T, drivers ...engine.Driver) *engine.Registry {

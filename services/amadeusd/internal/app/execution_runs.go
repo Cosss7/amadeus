@@ -11,53 +11,53 @@ import (
 	"github.com/Cosss7/amadeus/services/amadeusd/internal/app/project"
 )
 
-func (a *API) attachExecution(ctx context.Context, peer *executionPeer) error {
-	a.executionMu.Lock()
-	defer a.executionMu.Unlock()
-	if a.execution.Load() != nil {
+func (s *ExecutionScheduler) attachExecution(ctx context.Context, peer *executionPeer) error {
+	s.executionMu.Lock()
+	defer s.executionMu.Unlock()
+	if s.execution.Load() != nil {
 		return errors.New("executor is already attached")
 	}
-	if err := a.projects.RecoverLocalRuns(ctx); err != nil {
+	if err := s.projects.RecoverLocalRuns(ctx); err != nil {
 		return err
 	}
-	a.execution.Store(peer)
-	a.events.publish(project.ViewChanges{State: true})
+	s.execution.Store(peer)
+	s.viewsChanged(project.ViewChanges{State: true})
 	return nil
 }
 
-func (a *API) detachExecution(peer *executionPeer) {
-	a.executionMu.Lock()
-	defer a.executionMu.Unlock()
-	if a.execution.CompareAndSwap(peer, nil) {
-		a.events.publish(project.ViewChanges{State: true})
+func (s *ExecutionScheduler) detachExecution(peer *executionPeer) {
+	s.executionMu.Lock()
+	defer s.executionMu.Unlock()
+	if s.execution.CompareAndSwap(peer, nil) {
+		s.viewsChanged(project.ViewChanges{State: true})
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 		defer cancel()
-		if err := a.projects.MarkExecutionsUncertain(ctx); err != nil {
+		if err := s.projects.MarkExecutionsUncertain(ctx); err != nil {
 			log.Printf("mark pending executions uncertain: %v", err)
 		}
 	}
 }
 
-func (a *API) dispatchRuns(ctx context.Context, peer *executionPeer) error {
+func (s *ExecutionScheduler) dispatchRuns(ctx context.Context, peer *executionPeer) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
 	storeCtx := context.WithoutCancel(ctx)
-	if err := a.dispatchStops(ctx, peer); err != nil {
+	if err := s.dispatchStops(ctx, peer); err != nil {
 		return err
 	}
-	pending, err := a.projects.PendingRuns(storeCtx)
+	pending, err := s.projects.PendingRuns(storeCtx)
 	if err != nil {
 		return err
 	}
-	if err := a.reconcileRuns(ctx, peer, pending); err != nil {
+	if err := s.reconcileRuns(ctx, peer, pending); err != nil {
 		return err
 	}
 	for _, run := range pending {
 		// A sent input may already have executed. Reconnection is resolved by
 		// reconciliation, never by issuing another dispatch here.
 		if !run.Sent {
-			if err := a.sendRun(ctx, peer, run); err != nil {
+			if err := s.sendRun(ctx, peer, run); err != nil {
 				return err
 			}
 		}
@@ -66,21 +66,21 @@ func (a *API) dispatchRuns(ctx context.Context, peer *executionPeer) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		run, err := a.projects.ClaimNextRun(storeCtx, peer.maxConcurrent, peer.engines)
+		run, err := s.projects.ClaimNextRun(storeCtx, peer.maxConcurrent, peer.engines)
 		if err != nil {
 			return err
 		}
 		if run == nil {
 			break
 		}
-		if err := a.sendRun(ctx, peer, *run); err != nil {
+		if err := s.sendRun(ctx, peer, *run); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func (a *API) reconcileRuns(ctx context.Context, peer *executionPeer, pending []project.Run) error {
+func (s *ExecutionScheduler) reconcileRuns(ctx context.Context, peer *executionPeer, pending []project.Run) error {
 	if time.Since(peer.lastReconciliation) < time.Second {
 		return nil
 	}
@@ -104,12 +104,12 @@ func (a *API) reconcileRuns(ctx context.Context, peer *executionPeer, pending []
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	return a.projects.ApplyObservations(context.WithoutCancel(ctx), observations)
+	return s.projects.ApplyObservations(context.WithoutCancel(ctx), observations)
 }
 
-func (a *API) dispatchStops(ctx context.Context, peer *executionPeer) error {
+func (s *ExecutionScheduler) dispatchStops(ctx context.Context, peer *executionPeer) error {
 	storeCtx := context.WithoutCancel(ctx)
-	requests, err := a.projects.PendingStops(storeCtx)
+	requests, err := s.projects.PendingStops(storeCtx)
 	if err != nil {
 		return err
 	}
@@ -120,7 +120,7 @@ func (a *API) dispatchStops(ctx context.Context, peer *executionPeer) error {
 		if !last.IsZero() && time.Since(last) < time.Second {
 			continue
 		}
-		ready, err := a.projects.MarkStopDispatched(storeCtx, request.ID)
+		ready, err := s.projects.MarkStopDispatched(storeCtx, request.ID)
 		if err != nil {
 			return err
 		}
@@ -136,11 +136,11 @@ func (a *API) dispatchStops(ctx context.Context, peer *executionPeer) error {
 	return nil
 }
 
-func (a *API) sendRun(ctx context.Context, peer *executionPeer, run project.Run) error {
+func (s *ExecutionScheduler) sendRun(ctx context.Context, peer *executionPeer, run project.Run) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	ready, err := a.projects.MarkRunDispatched(context.WithoutCancel(ctx), run.ID)
+	ready, err := s.projects.MarkRunDispatched(context.WithoutCancel(ctx), run.ID)
 	if err != nil || !ready {
 		return err
 	}
