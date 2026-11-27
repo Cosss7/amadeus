@@ -2,15 +2,27 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/Cosss7/amadeus/packages/startup"
 	"github.com/Cosss7/amadeus/services/amadeusd/internal/engine"
 	"github.com/Cosss7/amadeus/services/amadeusd/internal/engine/dsh"
 	"github.com/Cosss7/amadeus/services/amadeusd/internal/engine/fake"
 )
+
+func TestLocalStartupRejectsUnknownEngine(t *testing.T) {
+	config := startup.Config{Engines: startup.EngineConfigs{"unknown": json.RawMessage(`{}`)}}
+	if err := resolveLocalEngines(&config); err == nil || !strings.Contains(err.Error(), "engines.unknown") {
+		t.Fatalf("resolve engine configuration: %v", err)
+	}
+	if _, _, err := localEngines(t.Context(), config.Engines); err == nil || !strings.Contains(err.Error(), "engines.unknown") {
+		t.Fatalf("assemble managed engine configuration: %v", err)
+	}
+}
 
 func TestEngineRegistrationReportsProbeAvailability(t *testing.T) {
 	executable, err := os.Executable()

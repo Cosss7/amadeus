@@ -19,15 +19,6 @@ import (
 	"github.com/Cosss7/amadeus/services/amadeusd/internal/process"
 )
 
-type Options struct {
-	Command     []string                       `json:"command"`
-	EntryScript string                         `json:"entryScript,omitempty"`
-	Profile     string                         `json:"profile"`
-	Provider    string                         `json:"provider"`
-	Model       string                         `json:"model"`
-	Home        string                         `json:"home"`
-	Models      map[string]map[string][]string `json:"models,omitempty"`
-}
 type Driver struct{ Options Options }
 
 var caps = p.Capabilities{Resume: true, Interrupt: p.InterruptProcess}

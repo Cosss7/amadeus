@@ -2,6 +2,8 @@
 
 一个 `amadeusd` 实例在同一进程内提供 Web 页面、本机 HTTP 接口、协作服务与执行器。CLI 将解析后的配置作为一个 JSON 对象写入托管子进程的 stdin，并保持管道开启。子进程读到 EOF 后进入正常停机流程。[服务组装](../../services/amadeusd/local_daemon.go) · [托管入口](../../services/amadeusd/main.go) · [启动器](../../apps/cli/src/main.ts)
 
+托管 JSON 的 `execution` 携带授权目录、Git 程序和并发上限，`engines` 按引擎 ID 携带已解析的启动配置。配置解析阶段处理默认值、环境变量覆盖和路径解析，托管进程使用解析结果启动。[启动配置](../../packages/startup/config.go) · [引擎适配器](engines.md)
+
 ## 实例归属
 
 服务先恢复执行账本，再核对协作侧未结的 Run。初始恢复成功后，服务才开始监听 HTTP。启动器按代码目录和服务地址登记实例，核对 `/health` 返回的 PID 确实来自本次启动的子进程后，才报告服务就绪。各引擎的可用性在目录快照中单独报告。停止请求也需要核对本次启动器的身份，地址上有服务应答但归属无法确认时，停止操作报错。[服务启动](../../services/amadeusd/local_daemon.go) · [健康检查](../../apps/cli/src/main.ts) · [实例身份核对](../../apps/cli/src/instance-control.ts) · [目录快照](http.md#快照与通知)

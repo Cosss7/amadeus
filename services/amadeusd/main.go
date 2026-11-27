@@ -13,9 +13,7 @@ import (
 	"syscall"
 	"time"
 
-	p "github.com/Cosss7/amadeus/packages/protocol"
 	"github.com/Cosss7/amadeus/packages/startup"
-	"github.com/Cosss7/amadeus/services/amadeusd/internal/engine"
 	"github.com/Cosss7/amadeus/services/amadeusd/internal/posttool"
 	"github.com/Cosss7/amadeus/services/amadeusd/internal/process"
 )
@@ -36,7 +34,7 @@ func main() {
 	flag.StringVar(&options.Addr, "addr", "", "Local Web address")
 	flag.StringVar(&options.DB, "db", "", "Local database path")
 	flag.StringVar(&options.WorkDir, "work-dir", "", "Override the local work directory root")
-	flag.StringVar(&options.NodeExecutable, "node-executable", "", "Node.js executable for the dsh entry point")
+	flag.StringVar(&options.NodeExecutable, "node-executable", "", "Node.js executable available to engine adapters")
 	managed := flag.Bool("managed", false, "Read configuration from the launcher pipe and stop when it closes")
 	resolve := flag.Bool("resolve-config", false, "Write the resolved configuration as JSON and exit")
 	checkEnvironment := flag.Bool("check-environment", false, "Check operating-system execution identity and exit")
@@ -84,6 +82,9 @@ func main() {
 		if err != nil {
 			log.Fatal(err)
 		}
+		if err := resolveLocalEngines(&config); err != nil {
+			log.Fatal(err)
+		}
 		if *resolve {
 			if err := json.NewEncoder(os.Stdout).Encode(config); err != nil {
 				log.Fatal(err)
@@ -94,16 +95,4 @@ func main() {
 	if err := runLocal(ctx, config, launcherDone); err != nil && !errors.Is(err, context.Canceled) {
 		log.Fatalf("amadeusd: %v", err)
 	}
-}
-
-func probeEngine(ctx context.Context, driver engine.Driver) p.EngineRegistration {
-	definition := driver.Definition()
-	probe, err := driver.Probe(ctx, p.SessionConfig{EngineID: definition.ID, Cwd: "."})
-	registration := p.EngineRegistration{ID: definition.ID, Version: probe.Version, Capabilities: probe.Capabilities, Available: probe.Available, Diagnostic: probe.Diagnostic}
-	if err != nil {
-		registration.Available = false
-		registration.Diagnostic = err.Error()
-		registration.Capabilities = definition.Capabilities
-	}
-	return registration
 }

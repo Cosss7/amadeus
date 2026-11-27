@@ -34,6 +34,8 @@ execution:
 
 默认只监听本机环回地址，允许使用启动目录或当前系统用户主目录下的项目。可用 `execution.roots` 配置允许范围，或用 `--work-dir DIR` 为本次启动指定单个目录。配置在启动时读取，修改后重启生效。服务只读配置文件。引擎和工具以运行 `amadeusd` 的系统用户权限执行。
 
+本机执行器通过 `execution` 设置授权目录、并发上限和 Git 程序。各引擎的启动配置按引擎 ID 放在顶层 `engines` 下。[引擎配置参考](docs/reference/engines.md)
+
 从保存节点记录的开发库更新时，用 `database` 或 `--db` 指定新的开发库文件。
 
 ```sh
@@ -51,10 +53,10 @@ Windows 启动器将构建产物复制到 `%LOCALAPPDATA%/Amadeus/runtime/`，�
 
 ## 使用真实 dsh
 
-准备可用的 profile、认证与原生历史目录，在 `.amadeus/config.yaml` 中配置以下内容，再运行 `pnpm start`。
+准备可用的 profile、认证与原生历史目录，在 `.amadeus/config.yaml` 中配置以下内容，再运行 `pnpm start`。已有的 `execution.dsh` 配置应移至顶层 `engines.dsh`。
 
 ```yaml
-execution:
+engines:
   dsh:
     command:
       - 'C:/Program Files/nodejs/node.exe'

@@ -51,7 +51,10 @@ async function environment(t: TestContext, name: string, initialize = true) {
   const port = await freePort();
   const database = path.join(env.directory, 'projects.db');
   const startApp = () => env.startApp(port, database, { maxConcurrent: 2 });
-  const initial = await env.startApp(port, database, { maxConcurrent: 2, dsh: dshRegistrationFixture(env.directory) });
+  const initial = await env.startApp(port, database, {
+    maxConcurrent: 2,
+    engines: { dsh: dshRegistrationFixture(env.directory) },
+  });
   const dsh = await json<{ id: string }>(initial.base, '/api/agents', { name: 'dsh', engineId: 'dsh' });
   await configureRouterAgent(initial.base, { engineId: 'dsh' });
   await stop(initial);

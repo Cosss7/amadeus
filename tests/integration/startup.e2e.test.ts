@@ -269,6 +269,7 @@ addr: 127.0.0.1:${port}
 database: projects.db
 execution:
   roots: [${JSON.stringify(repository)}]
+engines:
   dsh:
     command: [${JSON.stringify(process.execPath)}, ${JSON.stringify(firstBin)}, "file argument"]
     profile: file-profile

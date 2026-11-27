@@ -100,9 +100,14 @@ create table if not exists work_stop (
  state text not null,body text not null);
 `
 
+type registrationLookup interface {
+	Registration(string) (engine.Registration, bool)
+	RouterRegistration(string) (engine.RouterRegistration, bool)
+}
+
 type Service struct {
 	db            *sql.DB
-	engines       *engine.Registry
+	engines       registrationLookup
 	engineReports []p.EngineRegistration
 	viewsChanged  func(ViewChanges)
 }
@@ -153,7 +158,7 @@ func InitSchema(tx *sql.Tx) error {
 	return err
 }
 
-func New(db *sql.DB, engines *engine.Registry, reports []p.EngineRegistration, viewsChanged func(ViewChanges)) *Service {
+func New(db *sql.DB, engines registrationLookup, reports []p.EngineRegistration, viewsChanged func(ViewChanges)) *Service {
 	return &Service{db: db, engines: engines, engineReports: slices.Clone(reports), viewsChanged: viewsChanged}
 }
 

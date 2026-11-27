@@ -15,28 +15,24 @@ import (
 	"github.com/Cosss7/amadeus/packages/startup"
 	"github.com/Cosss7/amadeus/services/amadeusd/internal/app"
 	"github.com/Cosss7/amadeus/services/amadeusd/internal/app/project"
-	"github.com/Cosss7/amadeus/services/amadeusd/internal/engine"
-	"github.com/Cosss7/amadeus/services/amadeusd/internal/engine/dsh"
-	"github.com/Cosss7/amadeus/services/amadeusd/internal/engine/fake"
 	"github.com/Cosss7/amadeus/services/amadeusd/internal/executor"
 	"github.com/Cosss7/amadeus/services/amadeusd/internal/localdb"
-	"github.com/Cosss7/amadeus/services/amadeusd/internal/process"
 )
 
 //go:embed web
 var webFS embed.FS
 
 func runLocal(ctx context.Context, config startup.Config, launcherDone <-chan error) (result error) {
+	registry, engines, err := localEngines(ctx, config.Engines)
+	if err != nil {
+		return err
+	}
 	database, err := localdb.Open(config.Database, project.InitSchema, executor.InitSchema)
 	if err != nil {
 		return fmt.Errorf("open Amadeus local database: %w", err)
 	}
 	defer func() { result = errors.Join(result, database.Close()) }()
 	static, err := fs.Sub(webFS, "web")
-	if err != nil {
-		return err
-	}
-	registry, engines, err := localEngines(ctx, dsh.Options(config.Execution.Dsh))
 	if err != nil {
 		return err
 	}
@@ -117,21 +113,4 @@ func runLocal(ctx context.Context, config startup.Config, launcherDone <-chan er
 		}
 		return result
 	}
-}
-
-func localEngines(ctx context.Context, dshOptions dsh.Options) (*engine.Registry, []p.EngineRegistration, error) {
-	if len(dshOptions.Command) > 0 {
-		if err := process.CheckExecutionIdentity(); err != nil {
-			return nil, nil, err
-		}
-	}
-	registry := &engine.Registry{}
-	var engines []p.EngineRegistration
-	for _, driver := range []engine.Driver{fake.NewScripted(), &dsh.Driver{Options: dshOptions}} {
-		if err := registry.Register(driver); err != nil {
-			return nil, nil, err
-		}
-		engines = append(engines, probeEngine(ctx, driver))
-	}
-	return registry, engines, nil
 }

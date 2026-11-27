@@ -481,7 +481,7 @@ test('each real scenario first Post passes actual publication rules with its eng
   const harness = new Harness(root, path.join(env.directory, 'harness'), config, scenarios[0], checked.git);
   await withHarness(harness, async () => {
     // Complete registration with the local fixture, then disable execution before posting.
-    harness.localConfig.execution.dsh.command = [];
+    harness.localConfig.engines.dsh.command = [];
     await harness.restart();
     const create = harness.create.bind(harness);
     for (const scenario of scenarios) {

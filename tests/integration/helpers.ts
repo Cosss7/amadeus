@@ -192,7 +192,7 @@ export function fixture(t: TestContext, label: string) {
       maxConcurrent?: number;
       roots?: string[];
       env?: NodeJS.ProcessEnv | undefined;
-      dsh?: ReturnType<typeof dshRegistrationFixture>;
+      engines?: Record<string, object>;
     } = {},
   ) => {
     const addr = `127.0.0.1:${port}`;
@@ -205,8 +205,8 @@ export function fixture(t: TestContext, label: string) {
         maxConcurrent: options.maxConcurrent ?? 1,
         roots: options.roots ?? [directory],
         gitBin: gitExecutable(),
-        dsh: options.dsh,
       },
+      engines: options.engines,
     });
     await waitForApp(base, process);
     return { ...process, base };

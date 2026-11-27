@@ -8,8 +8,8 @@ interface LaunchConfiguration {
     roots: string[];
     gitBin: string;
     maxConcurrent: number;
-    dsh: { command: string[]; entryScript?: string; profile: string; provider: string; model: string; home: string };
   };
+  engines: Record<string, unknown>;
 }
 
 const valueOptions = new Set(['--config', '--addr', '--db', '--work-dir']);

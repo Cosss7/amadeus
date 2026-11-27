@@ -49,6 +49,7 @@ export async function runBrowserRegression(check) {
   const config = path.join(directory, 'config.yaml');
   const configContents = `execution:
   maxConcurrent: 1
+engines:
   dsh:
     home: dsh-home
     models:

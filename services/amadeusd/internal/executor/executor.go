@@ -29,9 +29,14 @@ type Config struct {
 	Roots         []string
 }
 
+type sessionOpener interface {
+	Open(context.Context, engine.OpenOptions) (engine.Session, error)
+	Resume(context.Context, p.SessionHandle, engine.OpenOptions) (engine.Session, error)
+}
+
 type Executor struct {
 	config             Config
-	registry           *engine.Registry
+	opener             sessionOpener
 	engines            []p.EngineRegistration
 	journal            *journal
 	mu                 sync.Mutex
@@ -58,7 +63,7 @@ type Executor struct {
 	terminals          map[string]*terminalProgress
 }
 
-func NewWithDatabase(config Config, registry *engine.Registry, engines []p.EngineRegistration, db *sql.DB) (*Executor, error) {
+func NewWithDatabase(config Config, opener sessionOpener, engines []p.EngineRegistration, db *sql.DB) (*Executor, error) {
 	if config.MaxConcurrent <= 0 {
 		return nil, fmt.Errorf("maxConcurrent must be positive")
 	}
@@ -98,7 +103,7 @@ func NewWithDatabase(config Config, registry *engine.Registry, engines []p.Engin
 	}
 	r := &Executor{
 		config:         config,
-		registry:       registry,
+		opener:         opener,
 		engines:        slices.Clone(engines),
 		journal:        j,
 		sessions:       map[string]*liveSession{},
@@ -365,9 +370,9 @@ func (r *Executor) execute(ctx context.Context, d p.Dispatch) {
 		}
 		var opened engine.Session
 		if d.Resume != nil {
-			opened, err = r.registry.Resume(ctx, *d.Resume, options)
+			opened, err = r.opener.Resume(ctx, *d.Resume, options)
 		} else {
-			opened, err = r.registry.Open(ctx, options)
+			opened, err = r.opener.Open(ctx, options)
 		}
 		if err == nil {
 			session = &liveSession{Session: opened}

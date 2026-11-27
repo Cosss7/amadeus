@@ -22,7 +22,9 @@ interface RegisteredAgent {
 
 test('同引擎多份注册配置独立保存，不能修改或删除', async (t) => {
   const env = fixture(t, 'agent-registration');
-  const control = await env.startApp(await freePort(), undefined, { dsh: dshRegistrationFixture(env.directory) });
+  const control = await env.startApp(await freePort(), undefined, {
+    engines: { dsh: dshRegistrationFixture(env.directory) },
+  });
   const { engines } = await json<{
     engines: Array<{
       id: string;
@@ -83,7 +85,9 @@ test('同引擎多份注册配置独立保存，不能修改或删除', async (t
 
 test('注册重名和非法配置被拒绝，不覆盖已有注册或留下失败记录', async (t) => {
   const env = fixture(t, 'agent-validation');
-  const control = await env.startApp(await freePort(), undefined, { dsh: dshRegistrationFixture(env.directory) });
+  const control = await env.startApp(await freePort(), undefined, {
+    engines: { dsh: dshRegistrationFixture(env.directory) },
+  });
   const unexpectedField = await response(control.base, '/api/agents', {
     name: 'dsh',
     engineId: 'dsh',
@@ -122,7 +126,7 @@ test('注册重名和非法配置被拒绝，不覆盖已有注册或留下失�
 test('重启未发现引擎后保留已注册配置，拒绝新注册和更换为该引擎', async (t) => {
   const env = fixture(t, 'agent-registration-after-restart');
   const dshFixture = dshRegistrationFixture(env.directory);
-  const initial = await env.startApp(await freePort(), undefined, { dsh: dshFixture });
+  const initial = await env.startApp(await freePort(), undefined, { engines: { dsh: dshFixture } });
   const worker = await json<RegisteredAgent>(initial.base, '/api/agents', {
     name: 'worker',
     engineId: 'dsh',
@@ -133,7 +137,7 @@ test('重启未发现引擎后保留已注册配置，拒绝新注册和更换�
   await stop(initial);
   renameSync(dshFixture.entryScript, dshFixture.entryScript + '.disabled');
 
-  const { base } = await env.startApp(await freePort(), undefined, { dsh: dshFixture });
+  const { base } = await env.startApp(await freePort(), undefined, { engines: { dsh: dshFixture } });
   type EngineStatus = { id: string; available: boolean; reason: string };
   const state = await json<{
     agents: RegisteredAgent[];

@@ -21,26 +21,17 @@ import (
 const DefaultFile = ".amadeus/config.yaml"
 
 type Config struct {
-	Addr      string    `json:"addr" yaml:"addr"`
-	Database  string    `json:"database" yaml:"database"`
-	Execution Execution `json:"execution" yaml:"execution"`
+	Addr         string        `json:"addr" yaml:"addr"`
+	Database     string        `json:"database" yaml:"database"`
+	Execution    Execution     `json:"execution" yaml:"execution"`
+	Engines      EngineConfigs `json:"engines,omitempty" yaml:"engines"`
+	EngineSource EngineSource  `json:"-" yaml:"-"`
 }
 
 type Execution struct {
 	MaxConcurrent int      `json:"maxConcurrent" yaml:"maxConcurrent"`
 	Roots         []string `json:"roots" yaml:"roots"`
 	GitBin        string   `json:"gitBin" yaml:"gitBin"`
-	Dsh           Dsh      `json:"dsh" yaml:"dsh"`
-}
-
-type Dsh struct {
-	Command     []string                       `json:"command" yaml:"command"`
-	EntryScript string                         `json:"entryScript,omitempty" yaml:"-"`
-	Profile     string                         `json:"profile" yaml:"profile"`
-	Provider    string                         `json:"provider" yaml:"provider"`
-	Model       string                         `json:"model" yaml:"model"`
-	Home        string                         `json:"home" yaml:"home"`
-	Models      map[string]map[string][]string `json:"models,omitempty" yaml:"models"`
 }
 
 // Options lists the explicit process entry overrides. An empty File selects
@@ -63,7 +54,8 @@ func Load(options Options) (Config, error) {
 	if filename == "" {
 		filename = DefaultFile
 	}
-	filename = resolvePath(cwd, filename)
+	filename = ResolvePath(cwd, filename)
+	config.EngineSource = EngineSource{WorkingDir: cwd, FileDir: filepath.Dir(filename), NodeExecutable: options.NodeExecutable}
 	data, err := os.ReadFile(filename)
 	if err == nil {
 		if err := decodeConfig(data, &config); err != nil {
@@ -85,7 +77,7 @@ func Load(options Options) (Config, error) {
 	if options.DB != "" {
 		config.Database = resolveDatabase(cwd, options.DB)
 	}
-	if err := applyExecutionEnvironment(&config.Execution, cwd, options.NodeExecutable); err != nil {
+	if err := applyExecutionEnvironment(&config.Execution, cwd); err != nil {
 		return Config{}, err
 	}
 	applyRootOverride(&config.Execution, cwd, options.WorkDir)
@@ -98,12 +90,8 @@ func Load(options Options) (Config, error) {
 func defaults(cwd string) Config {
 	home, _ := os.UserHomeDir()
 	roots := []string{cwd}
-	dshHome := ""
-	if home != "" {
-		dshHome = filepath.Join(home, ".dsh")
-		if home != cwd {
-			roots = append(roots, home)
-		}
+	if home != "" && home != cwd {
+		roots = append(roots, home)
 	}
 	return Config{
 		Addr:     "127.0.0.1:7801",
@@ -111,7 +99,6 @@ func defaults(cwd string) Config {
 		Execution: Execution{
 			MaxConcurrent: 4,
 			Roots:         roots,
-			Dsh:           Dsh{Profile: "sdk-minimal", Provider: "deepseek-official", Model: "deepseek-flash", Home: dshHome},
 		},
 	}
 }
@@ -160,36 +147,12 @@ func (config *Config) resolveFilePaths(dir string) {
 	config.Database = resolveDatabase(dir, config.Database)
 	execution := &config.Execution
 	for i, root := range execution.Roots {
-		execution.Roots[i] = resolvePath(dir, root)
+		execution.Roots[i] = ResolvePath(dir, root)
 	}
-	execution.GitBin = resolveExecutable(dir, execution.GitBin)
-	command := execution.Dsh.Command
-	if len(command) != 0 {
-		command[0] = resolveExecutable(dir, command[0])
-	}
-	if len(command) > 1 && command[1] != "" && !strings.HasPrefix(command[1], "-") {
-		switch strings.ToLower(filepath.Base(command[0])) {
-		case "node", "node.exe", "nodejs":
-			command[1] = resolvePath(dir, command[1])
-			execution.Dsh.EntryScript = command[1]
-		}
-	}
-	execution.Dsh.Home = resolvePath(dir, execution.Dsh.Home)
+	execution.GitBin = ResolveExecutable(dir, execution.GitBin)
 }
 
-func applyExecutionEnvironment(execution *Execution, cwd, nodeExecutable string) error {
-	for _, entry := range []struct {
-		name   string
-		target *string
-	}{
-		{"AMADEUS_DSH_PROFILE", &execution.Dsh.Profile},
-		{"AMADEUS_DSH_PROVIDER", &execution.Dsh.Provider},
-		{"AMADEUS_DSH_MODEL", &execution.Dsh.Model},
-	} {
-		if value := os.Getenv(entry.name); value != "" {
-			*entry.target = value
-		}
-	}
+func applyExecutionEnvironment(execution *Execution, cwd string) error {
 	if value := os.Getenv("AMADEUS_MAX_CONCURRENT"); value != "" {
 		capacity, err := strconv.Atoi(value)
 		if err != nil {
@@ -198,24 +161,7 @@ func applyExecutionEnvironment(execution *Execution, cwd, nodeExecutable string)
 		execution.MaxConcurrent = capacity
 	}
 	if value := os.Getenv("AMADEUS_GIT_BIN"); value != "" {
-		execution.GitBin = resolveExecutable(cwd, value)
-	}
-	if value := os.Getenv("AMADEUS_DSH_BIN"); value != "" {
-		if nodeExecutable == "" {
-			nodeExecutable = "node"
-			if binary, err := exec.LookPath(nodeExecutable); err == nil {
-				nodeExecutable = binary
-			}
-		}
-		execution.Dsh.EntryScript = resolvePath(cwd, value)
-		execution.Dsh.Command = []string{resolveExecutable(cwd, nodeExecutable), execution.Dsh.EntryScript}
-	}
-	home := os.Getenv("AMADEUS_DSH_HOME")
-	if home == "" {
-		home = os.Getenv("DSH_HOME")
-	}
-	if home != "" {
-		execution.Dsh.Home = resolvePath(cwd, home)
+		execution.GitBin = ResolveExecutable(cwd, value)
 	}
 	return nil
 }
@@ -225,11 +171,11 @@ func applyRootOverride(execution *Execution, cwd, workDir string) {
 		workDir = os.Getenv("AMADEUS_WORK_DIR")
 	}
 	if workDir != "" {
-		execution.Roots = []string{resolvePath(cwd, workDir)}
+		execution.Roots = []string{ResolvePath(cwd, workDir)}
 	}
 }
 
-func resolvePath(dir, value string) string {
+func ResolvePath(dir, value string) string {
 	if value == "" || filepath.IsAbs(value) {
 		return value
 	}
@@ -240,12 +186,12 @@ func resolveDatabase(dir, value string) string {
 	if value == ":memory:" {
 		return value
 	}
-	return resolvePath(dir, value)
+	return ResolvePath(dir, value)
 }
 
-func resolveExecutable(dir, value string) string {
+func ResolveExecutable(dir, value string) string {
 	if strings.ContainsAny(value, `/\`) {
-		return resolvePath(dir, value)
+		return ResolvePath(dir, value)
 	}
 	return value
 }
@@ -286,36 +232,7 @@ func (execution Execution) validate() error {
 	if execution.MaxConcurrent < 1 {
 		return errors.New("execution.maxConcurrent requires a positive integer")
 	}
-	if len(execution.Dsh.Command) > 0 {
-		if strings.TrimSpace(execution.Dsh.Command[0]) == "" {
-			return errors.New("execution.dsh.command requires a launch program as its first entry")
-		}
-		if execution.Dsh.Home == "" {
-			return errors.New("execution.dsh.home requires a directory when the system user home cannot be determined")
-		}
-	}
-	for profile, models := range execution.Dsh.Models {
-		if invalidCatalogValue(profile) {
-			return errors.New("execution.dsh.models requires a profile name")
-		}
-		for model, efforts := range models {
-			if invalidCatalogValue(model) {
-				return errors.New("execution.dsh.models requires a model ID")
-			}
-			seen := make(map[string]bool, len(efforts))
-			for _, effort := range efforts {
-				if invalidCatalogValue(effort) || seen[effort] {
-					return errors.New("execution.dsh.models requires distinct, nonempty reasoning efforts per model")
-				}
-				seen[effort] = true
-			}
-		}
-	}
 	return validateRoots(execution.Roots)
-}
-
-func invalidCatalogValue(value string) bool {
-	return value == "" || value != strings.TrimSpace(value)
 }
 
 func validateRoots(roots []string) error {

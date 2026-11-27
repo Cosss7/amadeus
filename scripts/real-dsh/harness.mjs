@@ -254,6 +254,8 @@ export class Harness {
         maxConcurrent: 1,
         roots: [this.directory],
         gitBin: this.git,
+      },
+      engines: {
         dsh: {
           ...this.config.dsh,
           model: 'deepseek-flash',

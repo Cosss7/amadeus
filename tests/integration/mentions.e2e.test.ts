@@ -48,7 +48,7 @@ interface Detail {
 }
 
 async function setup(env: ReturnType<typeof fixture>, port: number) {
-  const initial = await env.startApp(port, undefined, { dsh: dshRegistrationFixture(env.directory) });
+  const initial = await env.startApp(port, undefined, { engines: { dsh: dshRegistrationFixture(env.directory) } });
   const { base } = initial;
   const primary = await json<Agent>(base, '/api/agents', {
     name: 'dsh',

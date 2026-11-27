@@ -24,10 +24,15 @@ const version = "0.1.0"
 const jsonBodyReadTimeout = 5 * time.Second
 const maxJSONBodyBytes = 1 << 20
 
-func NewHandler(static fs.FS, projects *project.Service, registry *engine.Registry, events *EventStream) http.Handler {
+type registrationCatalog interface {
+	Registrations() []engine.Registration
+	RouterRegistrations() []engine.RouterRegistration
+}
+
+func NewHandler(static fs.FS, projects *project.Service, catalog registrationCatalog, events *EventStream) http.Handler {
 	mux := http.NewServeMux()
-	engines := engineViews(registry, projects)
-	routerEngines := routerEngineViews(registry, projects)
+	engines := engineViews(catalog, projects)
+	routerEngines := routerEngineViews(catalog, projects)
 	mux.HandleFunc("GET /health", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, map[string]any{"ok": true, "version": version, "pid": os.Getpid()})
 	})
@@ -229,8 +234,8 @@ type engineView struct {
 	engine.RegistrationChoices
 }
 
-func engineViews(registry *engine.Registry, projects *project.Service) []engineView {
-	registrations := registry.Registrations()
+func engineViews(catalog registrationCatalog, projects *project.Service) []engineView {
+	registrations := catalog.Registrations()
 	views := make([]engineView, 0, len(registrations))
 	for _, registration := range registrations {
 		views = append(views, engineViewFor(projects, registration.Definition().ID, registration.RegistrationChoices()))
@@ -238,8 +243,8 @@ func engineViews(registry *engine.Registry, projects *project.Service) []engineV
 	return views
 }
 
-func routerEngineViews(registry *engine.Registry, projects *project.Service) []engineView {
-	registrations := registry.RouterRegistrations()
+func routerEngineViews(catalog registrationCatalog, projects *project.Service) []engineView {
+	registrations := catalog.RouterRegistrations()
 	views := make([]engineView, 0, len(registrations))
 	for _, registration := range registrations {
 		views = append(views, engineViewFor(projects, registration.Definition().ID, registration.RouterRegistrationChoices()))

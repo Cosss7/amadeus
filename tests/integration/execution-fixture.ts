@@ -250,7 +250,7 @@ export async function executionFixture(
   const port = await freePort();
   const database = path.join(env.directory, 'projects.db');
   const startApp = (dsh?: ReturnType<typeof dshRegistrationFixture>) =>
-    env.startApp(port, database, { maxConcurrent, ...(dsh ? { dsh } : {}) });
+    env.startApp(port, database, { maxConcurrent, ...(dsh ? { engines: { dsh } } : {}) });
   const app = await startApp(registerDsh ? dshRegistrationFixture(env.directory) : undefined);
   const { base } = app;
   const allRuns = () => readBodies<Run>(database, 'execution_run');

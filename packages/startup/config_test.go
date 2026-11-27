@@ -13,7 +13,7 @@ func isolateEnvironment(t *testing.T) {
 	t.Helper()
 	for _, entry := range os.Environ() {
 		name, _, _ := strings.Cut(entry, "=")
-		if strings.HasPrefix(name, "AMADEUS_") || name == "DSH_HOME" {
+		if strings.HasPrefix(name, "AMADEUS_") {
 			t.Setenv(name, "")
 		}
 	}
@@ -38,16 +38,10 @@ database: 'data/projects.db'
 execution:
   gitBin: './tools/my git'
   roots: ['stored repo']
-  dsh:
-    command: ['./tools/custom node', '--flag', 'value with spaces']
-    profile: file-profile
-    provider: file-provider
-    home: 'stored home'
 `)
-	t.Setenv("AMADEUS_DSH_PROFILE", "environment-profile")
 	t.Setenv("AMADEUS_ADDR", "127.0.0.1:7803")
 	t.Setenv("AMADEUS_WORK_DIR", "environment repo")
-	config, err := Load(Options{File: filename, Addr: "127.0.0.1:7804", WorkDir: "cli repo"})
+	config, err := Load(Options{File: filename, Addr: "127.0.0.1:7804", WorkDir: "cli repo", NodeExecutable: "custom-node"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -58,44 +52,29 @@ execution:
 	if config.Execution.GitBin != filepath.Join(base, "tools", "my git") || !reflect.DeepEqual(config.Execution.Roots, []string{filepath.Join(cwd, "cli repo")}) {
 		t.Fatalf("workspace configuration: git %q, roots %q", config.Execution.GitBin, config.Execution.Roots)
 	}
-	dsh := config.Execution.Dsh
-	if !reflect.DeepEqual(dsh.Command, []string{filepath.Join(base, "tools", "custom node"), "--flag", "value with spaces"}) ||
-		dsh.Home != filepath.Join(base, "stored home") || dsh.Profile != "environment-profile" || dsh.Provider != "file-provider" || dsh.Model != "deepseek-flash" {
-		t.Fatalf("dsh settings: %+v", dsh)
-	}
-	t.Setenv("AMADEUS_DSH_BIN", "actual entry.js")
-	t.Setenv("DSH_HOME", "dsh home")
-	config, err = Load(Options{File: filename, NodeExecutable: "custom-node"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	dsh = config.Execution.Dsh
-	if !reflect.DeepEqual(dsh.Command, []string{"custom-node", filepath.Join(cwd, "actual entry.js")}) ||
-		dsh.EntryScript != filepath.Join(cwd, "actual entry.js") ||
-		dsh.Home != filepath.Join(cwd, "dsh home") || dsh.Profile != "environment-profile" || dsh.Provider != "file-provider" {
-		t.Fatalf("environment command and home overrides: %+v", dsh)
+	if config.EngineSource != (EngineSource{WorkingDir: cwd, FileDir: base, NodeExecutable: "custom-node"}) {
+		t.Fatalf("source context: %+v", config.EngineSource)
 	}
 
-	t.Setenv("AMADEUS_DSH_HOME", "amadeus dsh home")
-	t.Setenv("AMADEUS_DSH_PROFILE", "")
+	config, err = Load(Options{File: filename})
+	if err != nil || !reflect.DeepEqual(config.Execution.Roots, []string{filepath.Join(cwd, "environment repo")}) {
+		t.Fatalf("environment roots %q: %v", config.Execution.Roots, err)
+	}
 	t.Setenv("AMADEUS_WORK_DIR", "")
-	config, err = Load(Options{File: filename, NodeExecutable: "custom-node"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if config.Execution.Dsh.Home != filepath.Join(cwd, "amadeus dsh home") || config.Execution.Dsh.Profile != "file-profile" {
-		t.Fatalf("home override or restored profile: %+v", config.Execution.Dsh)
-	}
-	if !reflect.DeepEqual(config.Execution.Roots, []string{filepath.Join(base, "stored repo")}) {
-		t.Fatalf("configured roots: %q", config.Execution.Roots)
+	config, err = Load(Options{File: filename})
+	if err != nil || !reflect.DeepEqual(config.Execution.Roots, []string{filepath.Join(base, "stored repo")}) {
+		t.Fatalf("configured roots %q: %v", config.Execution.Roots, err)
 	}
 }
 
-func TestLoadPreservesResolvedDshEntryInManagedConfiguration(t *testing.T) {
+func TestLoadForwardsEngineSettingsInManagedConfiguration(t *testing.T) {
 	isolateEnvironment(t)
-	filename := writeConfiguration(t, `execution:
-  dsh:
-    command: ['node', './tools/dsh entry.js', 'relative argument']
+	filename := writeConfiguration(t, `engines:
+  sample:
+    command: ['./tools/agent', 'relative argument']
+    presets:
+      tiny: [low, high]
+  another: {}
 `)
 	config, err := Load(Options{File: filename})
 	if err != nil {
@@ -109,10 +88,28 @@ func TestLoadPreservesResolvedDshEntryInManagedConfiguration(t *testing.T) {
 	if err := json.Unmarshal(data, &managed); err != nil {
 		t.Fatal(err)
 	}
-	entry := filepath.Join(filepath.Dir(filename), "tools", "dsh entry.js")
-	dsh := managed.Execution.Dsh
-	if dsh.EntryScript != entry || !reflect.DeepEqual(dsh.Command, []string{"node", entry, "relative argument"}) {
-		t.Fatalf("managed dsh command %q with entry %q", dsh.Command, dsh.EntryScript)
+	var settings struct {
+		Command []string
+		Presets map[string][]string
+	}
+	if err := DecodeEngine(managed.Engines["sample"], &settings); err != nil {
+		t.Fatal(err)
+	}
+	if managed.EngineSource != (EngineSource{}) || !reflect.DeepEqual(config.Engines, managed.Engines) ||
+		!reflect.DeepEqual(settings.Command, []string{"./tools/agent", "relative argument"}) || !reflect.DeepEqual(settings.Presets["tiny"], []string{"low", "high"}) {
+		t.Fatalf("managed settings: %+v, decoded: %+v", managed, settings)
+	}
+}
+
+func TestDecodeEngineKeepsDefaultsAndRejectsMalformedSettings(t *testing.T) {
+	options := struct{ Name string }{Name: "default"}
+	if err := DecodeEngine(nil, &options); err != nil || options.Name != "default" {
+		t.Fatalf("absent engine settings changed defaults: %+v, %v", options, err)
+	}
+	for _, raw := range []string{`null`, `[]`, `{"name": ["secret"]}`, `{"secret": true}`, `{} {}`} {
+		if err := DecodeEngine(json.RawMessage(raw), &options); err == nil || strings.Contains(err.Error(), "secret") {
+			t.Fatalf("expected a safe error for %s, got %v", raw, err)
+		}
 	}
 }
 
@@ -124,7 +121,7 @@ func TestLoadOptionalDefaultAndExplicitPath(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(config.Execution.Dsh.Command) != 0 || config.Database != filepath.Join(cwd, ".amadeus", "projects.db") || config.Execution.Roots[0] != cwd {
+	if len(config.Engines) != 0 || config.Database != filepath.Join(cwd, ".amadeus", "projects.db") || config.Execution.Roots[0] != cwd {
 		t.Fatalf("default configuration: %+v", config)
 	}
 	if _, err := Load(Options{File: DefaultFile}); err == nil {
@@ -138,13 +135,13 @@ func TestLoadOptionalDefaultAndExplicitPath(t *testing.T) {
 func TestLoadRejectsInvalidExecutionSettings(t *testing.T) {
 	isolateEnvironment(t)
 	t.Setenv("AMADEUS_MAX_CONCURRENT", "invalid")
-	filename := writeConfiguration(t, "execution:\n  roots: ['updated repo']\n  dsh:\n    command: ['']\n")
+	filename := writeConfiguration(t, "execution:\n  maxConcurrent: 0\n")
 	if _, err := Load(Options{File: filename}); err == nil || !strings.Contains(err.Error(), "AMADEUS_MAX_CONCURRENT") {
 		t.Fatalf("invalid execution environment: %v", err)
 	}
 	t.Setenv("AMADEUS_MAX_CONCURRENT", "")
-	if _, err := Load(Options{File: filename}); err == nil || !strings.Contains(err.Error(), "execution.dsh.command") {
-		t.Fatalf("dsh command with an empty launch program: %v", err)
+	if _, err := Load(Options{File: filename}); err == nil || !strings.Contains(err.Error(), "execution.maxConcurrent") {
+		t.Fatalf("zero execution concurrency: %v", err)
 	}
 }
 
@@ -179,6 +176,9 @@ func TestConfigErrorsDoNotExposeInputValues(t *testing.T) {
 		{"execution:\n  " + secret + ": 25\n", "unknown configuration field"},
 		{"database: " + secret + "\ndatabase: duplicate\n", "duplicate configuration field"},
 		{"database: " + secret + "\n---\nexecution: {}\n", "one YAML document"},
+		{"engines: [" + secret + "]\n", "wrong type"},
+		{"engines:\n  " + secret + ": {}\n  " + secret + ": {}\n", "duplicate configuration field"},
+		{"engines:\n  sample:\n    " + secret + ": 1\n    " + secret + ": 2\n", "duplicate configuration field"},
 	} {
 		_, err := Load(Options{File: writeConfiguration(t, test.yaml)})
 		if err == nil || !strings.Contains(err.Error(), test.want) || strings.Contains(err.Error(), secret) {

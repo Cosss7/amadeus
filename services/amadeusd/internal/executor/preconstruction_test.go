@@ -329,7 +329,7 @@ func TestPreconstructionProbeErrorCanRetryWithoutLosingItsCause(t *testing.T) {
 				driver.probeFailure.Store(&cause)
 				close(driver.probeRelease)
 			}
-			unexpected, openErr := r.registry.Open(context.Background(), engine.OpenOptions{SessionID: original.Execution.SessionID, Config: original.Config})
+			unexpected, openErr := r.opener.Open(context.Background(), engine.OpenOptions{SessionID: original.Execution.SessionID, Config: original.Config})
 			if unexpected != nil || !errors.Is(openErr, cause) || driver.creates.Load() != 0 {
 				t.Fatal("wrapping the probe error lost its cause or invoked Create", unexpected, openErr, driver.creates.Load())
 			}
