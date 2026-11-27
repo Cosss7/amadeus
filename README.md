@@ -63,6 +63,8 @@ execution:
     profile: sdk-minimal
 ```
 
+`command` 使用 `node` 加脚本路径时，脚本的相对路径以配置文件所在目录为基准。启动探测检查 Node 和脚本文件。
+
 `AMADEUS_DSH_BIN` 可临时指定 JavaScript 入口，CLI 用当前 Node.js 执行该入口。`AMADEUS_DSH_PROFILE`、`AMADEUS_DSH_PROVIDER`、`AMADEUS_DSH_MODEL` 和 `AMADEUS_DSH_HOME` 分别覆盖对应字段。`home` 还可从 `DSH_HOME` 读取，默认使用 `~/.dsh`。
 
 ## 测试与验收

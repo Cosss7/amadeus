@@ -8,7 +8,7 @@ interface LaunchConfiguration {
     roots: string[];
     gitBin: string;
     maxConcurrent: number;
-    dsh: { command: string[]; profile: string; provider: string; model: string; home: string };
+    dsh: { command: string[]; entryScript?: string; profile: string; provider: string; model: string; home: string };
   };
 }
 

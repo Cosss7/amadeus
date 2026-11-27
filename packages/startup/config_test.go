@@ -1,6 +1,7 @@
 package startup
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -70,6 +71,7 @@ execution:
 	}
 	dsh = config.Execution.Dsh
 	if !reflect.DeepEqual(dsh.Command, []string{"custom-node", filepath.Join(cwd, "actual entry.js")}) ||
+		dsh.EntryScript != filepath.Join(cwd, "actual entry.js") ||
 		dsh.Home != filepath.Join(cwd, "dsh home") || dsh.Profile != "environment-profile" || dsh.Provider != "file-provider" {
 		t.Fatalf("environment command and home overrides: %+v", dsh)
 	}
@@ -86,6 +88,31 @@ execution:
 	}
 	if !reflect.DeepEqual(config.Execution.Roots, []string{filepath.Join(base, "stored repo")}) {
 		t.Fatalf("configured roots: %q", config.Execution.Roots)
+	}
+}
+
+func TestLoadPreservesResolvedDshEntryInManagedConfiguration(t *testing.T) {
+	isolateEnvironment(t)
+	filename := writeConfiguration(t, `execution:
+  dsh:
+    command: ['node', './tools/dsh entry.js', 'relative argument']
+`)
+	config, err := Load(Options{File: filename})
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := json.Marshal(config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var managed Config
+	if err := json.Unmarshal(data, &managed); err != nil {
+		t.Fatal(err)
+	}
+	entry := filepath.Join(filepath.Dir(filename), "tools", "dsh entry.js")
+	dsh := managed.Execution.Dsh
+	if dsh.EntryScript != entry || !reflect.DeepEqual(dsh.Command, []string{"node", entry, "relative argument"}) {
+		t.Fatalf("managed dsh command %q with entry %q", dsh.Command, dsh.EntryScript)
 	}
 }
 

@@ -34,12 +34,13 @@ type Execution struct {
 }
 
 type Dsh struct {
-	Command  []string                       `json:"command" yaml:"command"`
-	Profile  string                         `json:"profile" yaml:"profile"`
-	Provider string                         `json:"provider" yaml:"provider"`
-	Model    string                         `json:"model" yaml:"model"`
-	Home     string                         `json:"home" yaml:"home"`
-	Models   map[string]map[string][]string `json:"models,omitempty" yaml:"models"`
+	Command     []string                       `json:"command" yaml:"command"`
+	EntryScript string                         `json:"entryScript,omitempty" yaml:"-"`
+	Profile     string                         `json:"profile" yaml:"profile"`
+	Provider    string                         `json:"provider" yaml:"provider"`
+	Model       string                         `json:"model" yaml:"model"`
+	Home        string                         `json:"home" yaml:"home"`
+	Models      map[string]map[string][]string `json:"models,omitempty" yaml:"models"`
 }
 
 // Options lists the explicit process entry overrides. An empty File selects
@@ -162,8 +163,16 @@ func (config *Config) resolveFilePaths(dir string) {
 		execution.Roots[i] = resolvePath(dir, root)
 	}
 	execution.GitBin = resolveExecutable(dir, execution.GitBin)
-	if len(execution.Dsh.Command) != 0 {
-		execution.Dsh.Command[0] = resolveExecutable(dir, execution.Dsh.Command[0])
+	command := execution.Dsh.Command
+	if len(command) != 0 {
+		command[0] = resolveExecutable(dir, command[0])
+	}
+	if len(command) > 1 && command[1] != "" && !strings.HasPrefix(command[1], "-") {
+		switch strings.ToLower(filepath.Base(command[0])) {
+		case "node", "node.exe", "nodejs":
+			command[1] = resolvePath(dir, command[1])
+			execution.Dsh.EntryScript = command[1]
+		}
 	}
 	execution.Dsh.Home = resolvePath(dir, execution.Dsh.Home)
 }
@@ -198,7 +207,8 @@ func applyExecutionEnvironment(execution *Execution, cwd, nodeExecutable string)
 				nodeExecutable = binary
 			}
 		}
-		execution.Dsh.Command = []string{resolveExecutable(cwd, nodeExecutable), resolvePath(cwd, value)}
+		execution.Dsh.EntryScript = resolvePath(cwd, value)
+		execution.Dsh.Command = []string{resolveExecutable(cwd, nodeExecutable), execution.Dsh.EntryScript}
 	}
 	home := os.Getenv("AMADEUS_DSH_HOME")
 	if home == "" {

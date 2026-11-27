@@ -20,12 +20,13 @@ import (
 )
 
 type Options struct {
-	Command  []string                       `json:"command"`
-	Profile  string                         `json:"profile"`
-	Provider string                         `json:"provider"`
-	Model    string                         `json:"model"`
-	Home     string                         `json:"home"`
-	Models   map[string]map[string][]string `json:"models,omitempty"`
+	Command     []string                       `json:"command"`
+	EntryScript string                         `json:"entryScript,omitempty"`
+	Profile     string                         `json:"profile"`
+	Provider    string                         `json:"provider"`
+	Model       string                         `json:"model"`
+	Home        string                         `json:"home"`
+	Models      map[string]map[string][]string `json:"models,omitempty"`
 }
 type Driver struct{ Options Options }
 
@@ -47,6 +48,15 @@ func (d *Driver) Probe(ctx context.Context, config p.SessionConfig) (engine.Prob
 	}
 	if err != nil {
 		return engine.Probe{Version: "stdio-v1", Diagnostic: err.Error(), Capabilities: caps}, nil
+	}
+	if script := d.Options.EntryScript; script != "" {
+		info, err := os.Stat(script)
+		if err != nil {
+			return engine.Probe{Version: "stdio-v1", Diagnostic: fmt.Sprintf("dsh entry script: %v", err), Capabilities: caps}, nil
+		}
+		if !info.Mode().IsRegular() {
+			return engine.Probe{Version: "stdio-v1", Diagnostic: fmt.Sprintf("dsh entry script %q is not a regular file", script), Capabilities: caps}, nil
+		}
 	}
 	return engine.Probe{Available: true, Version: "stdio-v1", Diagnostic: "launch program is available; authentication and model access are verified during execution", Capabilities: caps}, nil
 }
