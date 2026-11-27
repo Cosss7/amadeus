@@ -11,6 +11,9 @@ const readThreadInstructions = "需要读取其他发言时，运行 AMADEUS_POS
 type workerPromptPost struct {
 	ID            string `xml:"id,attr"`
 	Author        string `xml:"author,attr"`
+	AuthorKind    string `xml:"author_kind,attr"`
+	EditedBy      string `xml:"edited_by,attr,omitempty"`
+	EditedByKind  string `xml:"edited_by_kind,attr,omitempty"`
 	ReplyToPostID string `xml:"reply_to_post_id,attr,omitempty"`
 	Body          string `xml:",innerxml"`
 }
@@ -41,11 +44,15 @@ func renderWorkerPrompt(project Project, thread Thread, threadAgent ThreadAgent,
 	input.WriteString("\n</execution_context>\n\n")
 
 	writePost := func(tag string, post Post) error {
-		encoder := xml.NewEncoder(&input)
-		return encoder.EncodeElement(workerPromptPost{
-			ID: post.ID, Author: post.Author.Name, ReplyToPostID: post.ReplyToPostID,
+		block := workerPromptPost{
+			ID: post.ID, Author: post.Author.Name, AuthorKind: post.Author.Kind, ReplyToPostID: post.ReplyToPostID,
 			Body: "\n" + promptXMLText.Replace(post.Body) + "\n",
-		}, xml.StartElement{Name: xml.Name{Local: tag}})
+		}
+		if post.EditedBy != nil {
+			block.EditedBy = post.EditedBy.Name
+			block.EditedByKind = post.EditedBy.Kind
+		}
+		return xml.NewEncoder(&input).EncodeElement(block, xml.StartElement{Name: xml.Name{Local: tag}})
 	}
 	if err := writePost("trigger_post", trigger); err != nil {
 		return "", err

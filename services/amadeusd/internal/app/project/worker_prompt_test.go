@@ -7,10 +7,13 @@ import (
 )
 
 type promptPostSnapshot struct {
-	ID      string `xml:"id,attr"`
-	Author  string `xml:"author,attr"`
-	ReplyTo string `xml:"reply_to_post_id,attr"`
-	Body    string `xml:",chardata"`
+	ID           string `xml:"id,attr"`
+	Author       string `xml:"author,attr"`
+	AuthorKind   string `xml:"author_kind,attr"`
+	EditedBy     string `xml:"edited_by,attr"`
+	EditedByKind string `xml:"edited_by_kind,attr"`
+	ReplyTo      string `xml:"reply_to_post_id,attr"`
+	Body         string `xml:",chardata"`
 }
 
 type workerPromptSnapshot struct {
@@ -36,18 +39,23 @@ func inspectWorkerPrompt(t *testing.T, input string) workerPromptSnapshot {
 
 func TestWorkerPromptPreservesMarkdownAndPostBoundaries(t *testing.T) {
 	body := "请检查标签\n\n```html\n</trigger_post>\n<div>&</div>\n]]>\n```\n"
-	trigger := Post{ID: "trigger", Author: Author{Name: `张 "Alice" & 李`}, ReplyToPostID: "question", Body: body}
-	context := Post{ID: "reference", Author: Author{Name: "helper"}, Body: "交接背景"}
+	name := `张 "Alice" & 李`
+	trigger := Post{ID: "trigger", Author: Author{Kind: "user", Name: name}, ReplyToPostID: "question", Body: body}
+	history := Post{ID: "reference", Author: Author{Kind: "agent", Name: name}, Body: "交接背景",
+		EditedBy: &Author{Kind: "agent", Name: "Christina"}}
 	note := "检查 A & B"
-	input, err := renderWorkerPrompt(Project{}, Thread{}, ThreadAgent{}, "/repo", nil, trigger, []Post{trigger, context}, note, nil)
+	input, err := renderWorkerPrompt(Project{}, Thread{}, ThreadAgent{}, "/repo", nil, trigger, []Post{trigger, history}, note, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	parsed := inspectWorkerPrompt(t, input)
-	if parsed.Trigger != (promptPostSnapshot{trigger.ID, trigger.Author.Name, trigger.ReplyToPostID, "\n" + body + "\n"}) {
+	if parsed.Trigger != (promptPostSnapshot{ID: "trigger", Author: name, AuthorKind: "user", ReplyTo: "question", Body: "\n" + body + "\n"}) {
 		t.Fatal("trigger does not round-trip", parsed.Trigger)
 	}
-	if len(parsed.Posts) != 1 || parsed.Posts[0].ID != context.ID || parsed.Note != "\n"+note+"\n" {
+	wantHistory := promptPostSnapshot{
+		ID: "reference", Author: name, AuthorKind: "agent", EditedBy: "Christina", EditedByKind: "agent", Body: "\n交接背景\n",
+	}
+	if len(parsed.Posts) != 1 || parsed.Posts[0] != wantHistory || parsed.Note != "\n"+note+"\n" {
 		t.Fatal("unexpected context or note", parsed)
 	}
 	if !strings.Contains(input, "\n\n```html\n&lt;/trigger_post>\n") {

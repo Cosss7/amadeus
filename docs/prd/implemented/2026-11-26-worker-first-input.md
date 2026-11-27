@@ -25,12 +25,12 @@ ThreadAgent 可通过已有的 `read-thread --thread-id <id>` 按需读取本 Th
 
 Worker 收到的提示词用自然语言说明如何处理本轮交办，用 XML 标签标出 Post 和补充说明。触发 Post 放在 `<trigger_post>`。Christina 选中的 Post 按发表顺序放在 `<context_posts>` 内，每条用 `<post>` 标出，每个 Post ID 最多出现一次。Christina 的说明放在 `<router_note>`。两个补充区块各自在有内容时出现。[Anthropic 提示词最佳实践](https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/claude-prompting-best-practices#structure-prompts-with-xml-tags) · [OpenAI 提示词指南](https://developers.openai.com/api/docs/guides/prompt-engineering#message-formatting-with-markdown-and-xml)
 
-每条 Post 的标签只需 `id` 和作者显示名 `author`。有明确回复对象时加 `reply_to_post_id`，便于回查。Thread ID 随整轮输入提供一次。标签内保留 Markdown 正文的换行和代码块，属性和正文按 XML 规则转义。下例是 Christina 选择什么都不加时，提示词中与 Post 有关的部分。
+每条 Post 的标签带有 `id`、作者类型 `author_kind`（`user` 或 `agent`）和作者显示名 `author`。历史 Post 的正文是已编辑的版本时，另带编辑者类型 `edited_by_kind` 和编辑者显示名 `edited_by`。有明确回复对象时加 `reply_to_post_id`，便于回查。Thread ID 随整轮输入提供一次。标签内保留 Markdown 正文的换行和代码块，属性和正文按 XML 规则转义。下例是 Christina 选择什么都不加时，提示词中与 Post 有关的部分。
 
 ```text
 请处理触发帖中的交办。需要更多讨论时，可以读取本 Thread。
 
-<trigger_post id="post-12" author="Alice">
+<trigger_post id="post-12" author_kind="user" author="你">
 @codex 请评审这个改动。
 
 重点看失败后能否重试。
@@ -40,7 +40,7 @@ Worker 收到的提示词用自然语言说明如何处理本轮交办，用 XML
 ## 验收条件
 
 1. 在已有讨论的 Thread 中邀请注册 Agent。Christina 明确选择什么都不加后，排队期间又新增了 Post，并编辑了触发 Post。Worker 首轮只有一个 `<trigger_post>` 区块，正文为初版，且输入中省略 `<context_posts>` 和 `<router_note>`。在同一 Thread 再次邀请同一注册名，会创建独立会话并遵循同一规则。
-2. Christina 为评审选择一条已编辑的交接 Post 并附上说明。Worker 实际收到原触发 Post、指定版本的交接 Post 和可辨认的 Christina 说明。选择后再编辑交接 Post，已确定的输入使用原选择的版本。Worker 按需读取讨论时得到最新正文，包括未选中的发言。
+2. Christina 为评审选择一条已编辑的交接 Post 并附上说明。Worker 实际收到原触发 Post、指定版本的交接 Post 和可辨认的 Christina 说明。交接 Post 同时标记原作者和所选版本的编辑者。选择后再编辑交接 Post，已确定的输入使用原选择的版本。Worker 按需读取讨论时得到最新正文，包括未选中的发言。
 3. Christina 先于 Worker 完成上下文准备。选择为空、准备失败或超时时，Worker 在资源可用后按触发 Post 开始。重复交付或迟到的结果不会创建第二个 Worker 或修改本次输入。Christina 直接发帖交办时，可以同时提交选择。
 4. 用户通过 `@ThreadAgent` 接续原 Session。即使首轮选中的背景包含较晚的 Post，下一轮仍能补充此前未送达的较早 Post。
-5. 核对引擎实际收到的提示词，触发 Post 和选中的 Post 使用相同的属性及正文格式。Christina 仅附说明时，输入包含 `<router_note>` 并省略 `<context_posts>`。Post 带有回复目标时，可按 ID 回查。正文包含 Markdown 代码块及形似结束标签的文本时，保持原有换行和代码围栏，正文仍完整位于对应的 Post 区块内。
+5. 核对引擎实际收到的提示词，触发 Post 和选中的 Post 使用相同的属性及正文格式。用户与 Agent 同名时，可按 `author_kind` 区分。Christina 仅附说明时，输入包含 `<router_note>` 并省略 `<context_posts>`。Post 带有回复目标时，可按 ID 回查。正文包含 Markdown 代码块及形似结束标签的文本时，保持原有换行和代码围栏，正文仍完整位于对应的 Post 区块内。
