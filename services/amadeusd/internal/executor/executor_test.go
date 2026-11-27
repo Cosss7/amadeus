@@ -334,16 +334,18 @@ func TestLocalPolicyRequiresAuthorizedProjectRepositoryAndEngine(t *testing.T) {
 				}
 				config.projectDirectory = filepath.Join(config.Roots[0], "project")
 				d.Config.Cwd = filepath.Join(config.Roots[0], "sibling")
+			case "outside roots":
+				previous := testExecutor(t, config)
+				if err := previous.Close(); err != nil {
+					t.Fatal(err)
+				}
+				config.Roots = []string{t.TempDir()}
+				config.projectDirectory = ""
 			case "engine":
 				d.Config.EngineID = "not-registered"
 			}
 			r := testExecutor(t, config)
 			defer r.Close()
-			if kind == "outside roots" {
-				if err := r.UpdateAuthorization([]string{t.TempDir()}); err != nil {
-					t.Fatal(err)
-				}
-			}
 			if err := r.Handle(context.Background(), &d); err != nil {
 				t.Fatal(err)
 			}

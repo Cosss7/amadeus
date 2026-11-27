@@ -76,12 +76,16 @@ execution:
 
 	t.Setenv("AMADEUS_DSH_HOME", "amadeus dsh home")
 	t.Setenv("AMADEUS_DSH_PROFILE", "")
+	t.Setenv("AMADEUS_WORK_DIR", "")
 	config, err = Load(Options{File: filename, NodeExecutable: "custom-node"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if config.Execution.Dsh.Home != filepath.Join(cwd, "amadeus dsh home") || config.Execution.Dsh.Profile != "file-profile" {
 		t.Fatalf("home override or restored profile: %+v", config.Execution.Dsh)
+	}
+	if !reflect.DeepEqual(config.Execution.Roots, []string{filepath.Join(base, "stored repo")}) {
+		t.Fatalf("configured roots: %q", config.Execution.Roots)
 	}
 }
 
@@ -104,17 +108,10 @@ func TestLoadOptionalDefaultAndExplicitPath(t *testing.T) {
 	}
 }
 
-func TestAuthorizationReloadIgnoresUnrelatedExecutionSettings(t *testing.T) {
+func TestLoadRejectsInvalidExecutionSettings(t *testing.T) {
 	isolateEnvironment(t)
 	t.Setenv("AMADEUS_MAX_CONCURRENT", "invalid")
 	filename := writeConfiguration(t, "execution:\n  roots: ['updated repo']\n  dsh:\n    command: ['']\n")
-	config, err := Load(Options{File: filename, AuthorizationOnly: true})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !reflect.DeepEqual(config.Execution.Roots, []string{filepath.Join(filepath.Dir(filename), "updated repo")}) {
-		t.Fatalf("updated roots: %q", config.Execution.Roots)
-	}
 	if _, err := Load(Options{File: filename}); err == nil || !strings.Contains(err.Error(), "AMADEUS_MAX_CONCURRENT") {
 		t.Fatalf("invalid execution environment: %v", err)
 	}

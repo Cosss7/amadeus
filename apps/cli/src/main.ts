@@ -54,7 +54,7 @@ async function waitForExit(child: ChildProcess, timeoutMs: number): Promise<bool
 async function up(args: string[]): Promise<void> {
   if (!existsSync(AMADEUSD)) throw new Error(`${AMADEUSD} is missing. Run pnpm build first.`);
   const binary = runtimeExecutables(ROOT, [AMADEUSD])[0]!;
-  const { effective, filename, authorization } = launchConfiguration(binary, args);
+  const { effective, filename } = launchConfiguration(binary, args);
   const base = serviceBase(effective.addr);
   checkRuntimeNode(binary);
 
@@ -106,7 +106,7 @@ async function up(args: string[]): Promise<void> {
   daemon.on('exit', (code) => {
     if (!stopping) void stop(code ?? 1).catch(reportFailure);
   });
-  daemon.stdin.write(JSON.stringify({ type: 'start', config: effective, authorization }) + '\n');
+  daemon.stdin.write(JSON.stringify({ type: 'start', config: effective }) + '\n');
 
   const deadline = Date.now() + 15_000;
   for (;;) {

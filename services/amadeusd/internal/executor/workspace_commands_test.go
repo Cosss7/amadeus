@@ -212,13 +212,15 @@ func TestWorkspacePreparationRequiresExactRepositoryAuthorization(t *testing.T) 
 				}
 				config.projectDirectory = filepath.Join(config.Roots[0], "authorized")
 				request.Repository = filepath.Join(config.Roots[0], "sibling")
-			}
-			r := noEngineExecutor(t, config)
-			if kind == "outside roots" {
-				if err := r.UpdateAuthorization([]string{t.TempDir()}); err != nil {
+			case "outside roots":
+				previous := noEngineExecutor(t, config)
+				if err := previous.Close(); err != nil {
 					t.Fatal(err)
 				}
+				config.Roots = []string{t.TempDir()}
+				config.projectDirectory = ""
 			}
+			r := noEngineExecutor(t, config)
 			err := r.Handle(context.Background(), &request)
 			if err != nil {
 				t.Fatal(err)

@@ -78,10 +78,7 @@ func (r *Executor) runProjectCommand(command projectCommand) {
 	// Keep the binding check and the successful journal commit serialized.
 	r.projectPreparation.Lock()
 	defer r.projectPreparation.Unlock()
-	r.mu.Lock()
-	roots := r.config.Roots
-	r.mu.Unlock()
-	directory, git, err := r.prepareProjectDirectory(command.Request, roots)
+	directory, git, err := r.prepareProjectDirectory(command.Request)
 	if r.ctx.Err() != nil {
 		return
 	}
@@ -101,11 +98,11 @@ func (r *Executor) runProjectCommand(command projectCommand) {
 	r.notify()
 }
 
-func (r *Executor) prepareProjectDirectory(request p.PrepareProject, roots []string) (string, bool, error) {
+func (r *Executor) prepareProjectDirectory(request p.PrepareProject) (string, bool, error) {
 	if err := r.ctx.Err(); err != nil {
 		return "", false, err
 	}
-	directory, err := workspace.ProjectPath(roots, request.Directory)
+	directory, err := workspace.ProjectPath(r.config.Roots, request.Directory)
 	if err != nil {
 		return "", false, err
 	}

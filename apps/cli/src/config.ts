@@ -17,7 +17,7 @@ const valueOptions = new Set(['--config', '--addr', '--db', '--work-dir']);
 export function launchConfiguration(binary: string, argv: string[]) {
   const args = ['-node-executable', process.execPath];
   const seen = new Set<string>();
-  const authorization = { directory: process.cwd(), file: '', workDir: '' };
+  let file = '';
   for (let index = 0; index < argv.length; index += 2) {
     const arg = argv[index]!;
     if (!valueOptions.has(arg)) throw new Error(`Unknown argument: ${arg}`);
@@ -25,8 +25,7 @@ export function launchConfiguration(binary: string, argv: string[]) {
     seen.add(arg);
     const value = argv[index + 1];
     if (!value || value.startsWith('--')) throw new Error(`${arg} requires a value`);
-    if (arg === '--config') authorization.file = value;
-    if (arg === '--work-dir') authorization.workDir = value;
+    if (arg === '--config') file = value;
     args.push(arg, value);
   }
 
@@ -44,5 +43,5 @@ export function launchConfiguration(binary: string, argv: string[]) {
   } catch {
     throw new Error('Invalid response from the Amadeus configuration loader');
   }
-  return { filename: path.resolve(authorization.file || '.amadeus/config.yaml'), effective, authorization };
+  return { filename: path.resolve(file || '.amadeus/config.yaml'), effective };
 }

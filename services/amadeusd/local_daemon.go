@@ -26,7 +26,7 @@ import (
 //go:embed web
 var webFS embed.FS
 
-func runLocal(ctx context.Context, config startup.Config, control <-chan error, roots <-chan []string) (result error) {
+func runLocal(ctx context.Context, config startup.Config, control <-chan error) (result error) {
 	database, err := localdb.Open(config.Database, project.InitSchema, executor.InitSchema)
 	if err != nil {
 		return fmt.Errorf("open Amadeus local database: %w", err)
@@ -91,14 +91,6 @@ func runLocal(ctx context.Context, config startup.Config, control <-chan error, 
 				err = errors.New("local execution link stopped unexpectedly")
 			}
 			result, stopping, exited = err, true, 1
-		case allowed, open := <-roots:
-			if !open {
-				roots = nil
-				continue
-			}
-			if err := execution.UpdateAuthorization(allowed); err != nil {
-				log.Printf("Update local authorization: %v", err)
-			}
 		}
 		if !stopping {
 			continue

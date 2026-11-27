@@ -22,6 +22,7 @@ interface ProjectDirectory {
   state: string;
   commandId: string;
   resolvedPath?: string;
+  failure?: { code: string; message: string };
 }
 
 interface State {
@@ -50,7 +51,7 @@ async function stopLauncher(env: ReturnType<typeof fixture>, owner: RunningProce
   }
 }
 
-test('直接启动本地项目，保持配置只读并在重启后恢复项目和 Agent 注册', async (t) => {
+test('目录授权在启动时生效，重启后恢复项目和 Agent 注册', async (t) => {
   const env = fixture(t, 'startup');
   const port = await freePort();
   const base = `http://127.0.0.1:${port}`;
@@ -107,11 +108,25 @@ execution:
     const registered = await json(base, '/api/agents');
     await configureRouterAgent(base, { engineId: 'dsh', model: 'router-model' });
     const stateOf = (project: { id: string }) => json<ProjectDirectory>(base, `/api/projects/${project.id}/directory`);
-    const settled = (project: { id: string }, expected: string) =>
-      waitFor(async () => {
+    const settled = async (project: { id: string }, expected: 'ready' | 'failed') => {
+      const directory = await waitFor(async () => {
         const directory = await stateOf(project);
-        return directory.state === expected ? directory : undefined;
-      }, `project directory enters ${expected}`);
+        return directory.state === 'ready' || directory.state === 'failed' ? directory : undefined;
+      }, `project ${project.id} directory preparation`);
+      assert.equal(directory.state, expected, JSON.stringify(directory));
+      return directory;
+    };
+    const retry = async (project: { id: string }, commandId: string, expected: 'ready' | 'failed') => {
+      const queued = await json<ProjectDirectory>(base, `/api/projects/${project.id}/directory/retry`, { commandId });
+      assert.notEqual(queued.commandId, commandId);
+      const directory = await settled(project, expected);
+      assert.equal(directory.commandId, queued.commandId);
+      return directory;
+    };
+    const assertOutsideRoots = (directory: ProjectDirectory) => {
+      assert.equal(directory.failure?.code, 'project_directory_unavailable');
+      assert.match(directory.failure.message, /不在允许的范围内/);
+    };
     const created = await json<{ id: string }>(base, '/api/projects', {
       name: '本机项目',
       path: repository,
@@ -135,7 +150,13 @@ execution:
       name: '第二个本机项目',
       path: root,
     });
-    await Promise.all([settled(outside, 'failed'), settled(redirected, 'failed'), settled(second, 'ready')]);
+    const [outsideFailure, redirectedFailure] = await Promise.all([
+      settled(outside, 'failed'),
+      settled(redirected, 'failed'),
+      settled(second, 'ready'),
+    ]);
+    assertOutsideRoots(outsideFailure);
+    assert.equal(redirectedFailure.failure?.code, 'project_directory_unavailable');
     const directoryPath = `/api/projects/${second.id}/directory`;
     const updatedPath = path.join(root, 'replacement');
     initializeRepository(updatedPath);
@@ -151,27 +172,31 @@ execution:
 
     const updatedConfig = config([root, outsideDirectory]);
     writeFileSync(configPath, updatedConfig);
-    let retried = '';
-    await waitFor(async () => {
-      const location = await stateOf(outside);
-      if (location?.state === 'ready') return true;
-      if (location?.state === 'failed' && location.commandId !== retried) {
-        retried = location.commandId;
-        await json(base, `/api/projects/${outside.id}/directory/retry`, { commandId: retried });
-      }
-      return undefined;
-    }, 'restart-free authorization of an existing project directory');
+    // Exercise real retries across the previous 500 ms configuration polling interval.
+    const deadline = performance.now() + 1000;
+    let denied = outsideFailure;
+    do {
+      denied = await retry(outside, denied.commandId, 'failed');
+      assertOutsideRoots(denied);
+    } while (performance.now() < deadline);
     await stopCli();
     assert.equal(child.child.exitCode, 0, child.log());
     assert.equal(readFileSync(configPath, 'utf8'), updatedConfig);
     child = start();
     const restored = await ready();
     assert.deepEqual(await json(base, '/api/agents'), registered);
-    assert.deepEqual(await settled(created, 'ready'), prepared);
+    assert.deepEqual(await stateOf(created), prepared);
+    assert.deepEqual(await stateOf(second), updated);
+    assert.deepEqual(await stateOf(outside), denied);
     assert.deepEqual(
       restored.projects.map((project) => project.id).sort(),
       [created.id, outside.id, redirected.id, second.id].sort(),
     );
+    const authorized = await retry(outside, denied.commandId, 'ready');
+    assert.equal(authorized.path, outsideDirectory);
+    assert.equal(authorized.resolvedPath, outsideDirectory);
+    const stillRedirected = await retry(redirected, redirectedFailure.commandId, 'failed');
+    assert.equal(stillRedirected.failure?.code, 'project_directory_unavailable');
     assert.equal(readFileSync(configPath, 'utf8'), updatedConfig);
   } finally {
     await stopCli();

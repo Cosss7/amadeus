@@ -18,4 +18,4 @@
 
 ## 目录授权
 
-本机配置决定本实例可使用哪些目录。运行中可以更新授权范围，执行器核实新范围内的每个根目录后才整体替换旧授权。随后准备或使用工作区时，即使项目目录早已登记，仍须按当前授权核实真实路径及项目归属。[目录授权更新](../../services/amadeusd/launcher.go) · [授权生效与执行前核验](../../services/amadeusd/internal/executor/executor.go) · [工作区使用条件](../domain/execution/workspaces.md)
+本机配置决定本实例可使用哪些目录。执行器在启动时核实每个授权根目录，配置修改在重启后生效。准备或使用工作区时，即使项目目录早已登记，仍须按本次启动的授权核实真实路径及项目归属。[启动配置](../../packages/startup/config.go) · [授权生效与执行前核验](../../services/amadeusd/internal/executor/executor.go) · [工作区使用条件](../domain/execution/workspaces.md)

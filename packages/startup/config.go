@@ -45,23 +45,17 @@ type Dsh struct {
 // Options lists the explicit process entry overrides. An empty File selects
 // the optional configuration at DefaultFile in the invocation directory.
 type Options struct {
-	Directory         string
-	File              string
-	AuthorizationOnly bool
-	Addr              string
-	DB                string
-	WorkDir           string
-	NodeExecutable    string
+	File           string
+	Addr           string
+	DB             string
+	WorkDir        string
+	NodeExecutable string
 }
 
 func Load(options Options) (Config, error) {
-	cwd := options.Directory
-	if cwd == "" {
-		var err error
-		cwd, err = os.Getwd()
-		if err != nil {
-			return Config{}, err
-		}
+	cwd, err := os.Getwd()
+	if err != nil {
+		return Config{}, err
 	}
 	config := defaults(cwd)
 	filename := options.File
@@ -77,10 +71,6 @@ func Load(options Options) (Config, error) {
 		config.resolveFilePaths(filepath.Dir(filename))
 	} else if options.File != "" || !errors.Is(err, os.ErrNotExist) {
 		return Config{}, fmt.Errorf("read deployment configuration: %w", err)
-	}
-	if options.AuthorizationOnly {
-		applyRootOverride(&config.Execution, cwd, options.WorkDir)
-		return config, validateRoots(config.Execution.Roots)
 	}
 	if value := os.Getenv("AMADEUS_ADDR"); value != "" {
 		config.Addr = value

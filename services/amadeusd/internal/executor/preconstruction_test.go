@@ -423,21 +423,26 @@ func TestPreconstructionRefusalDoesNotEraseAnEarlierNativeSession(t *testing.T) 
 	config := testConfig(t)
 	driver := &preconstructionDriver{Scripted: fake.NewScripted()}
 	r := preconstructionRuntime(t, config, driver)
-	defer r.Close()
+	t.Cleanup(func() { r.Close() })
 	original := testDispatch(config)
 	first := requireFirstNativeStart(t, r, driver, original, 1)
 	waitCommand(t, r, original.CommandID, func(rec record) bool { return rec.Result != nil && rec.Cleanup != nil && rec.Cleanup.ConfirmsStop() })
-	if err := r.UpdateAuthorization([]string{t.TempDir()}); err != nil {
+	if err := r.Close(); err != nil {
 		t.Fatal(err)
 	}
+	config.projectDirectory = ""
+	narrowed := config
+	narrowed.Roots = []string{t.TempDir()}
+	r = preconstructionRuntime(t, narrowed, driver)
 	refused := nextPreconstructionDispatch(original, "policy-with-existing-history")
 	if err := r.Handle(context.Background(), &refused); err != nil {
 		t.Fatal(err)
 	}
 	requirePreconstructionRefusal(t, r, refused.CommandID, "local_policy")
-	if err := r.UpdateAuthorization(config.Roots); err != nil {
+	if err := r.Close(); err != nil {
 		t.Fatal(err)
 	}
+	r = preconstructionRuntime(t, config, driver)
 	retry := nextPreconstructionDispatch(original, "retry-with-existing-history")
 	if err := r.Handle(context.Background(), &retry); err != nil {
 		t.Fatal(err)

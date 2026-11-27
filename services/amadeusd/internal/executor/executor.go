@@ -684,20 +684,6 @@ func canonicalAuthorizationRoots(roots []string) ([]string, error) {
 	return canonical, nil
 }
 
-func (r *Executor) UpdateAuthorization(roots []string) error {
-	canonical, err := canonicalAuthorizationRoots(roots)
-	if err != nil {
-		return err
-	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if r.closed {
-		return engine.ErrClosed
-	}
-	r.config.Roots = canonical
-	return nil
-}
-
 // Caller holds mu. Releasing an idle native instance gets its own fact and cannot
 // rewrite the original result or steal a sequence from a later active turn.
 func (r *Executor) publishReleaseLocked(session engine.Session, proof p.StopEvidence) error {

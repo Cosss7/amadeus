@@ -56,7 +56,6 @@ func main() {
 	defer cancel()
 	var config startup.Config
 	var control chan error
-	var roots chan []string
 	if *managed {
 		if flag.NFlag() != 1 {
 			log.Fatal("Managed startup receives configuration only from the launcher")
@@ -70,10 +69,6 @@ func main() {
 		config = *first.Config
 		control = make(chan error, 1)
 		go func() { control <- receiveControl(decoder) }()
-		if source := first.Authorization; source != nil {
-			options = startup.Options{Directory: source.Directory, File: source.File, WorkDir: source.WorkDir}
-			roots = make(chan []string, 1)
-		}
 	} else {
 		var err error
 		config, err = startup.Load(options)
@@ -86,12 +81,8 @@ func main() {
 			}
 			return
 		}
-		roots = make(chan []string, 1)
 	}
-	if roots != nil {
-		go watchAuthorization(ctx, options, config.Execution.Roots, roots)
-	}
-	if err := runLocal(ctx, config, control, roots); err != nil && !errors.Is(err, context.Canceled) {
+	if err := runLocal(ctx, config, control); err != nil && !errors.Is(err, context.Canceled) {
 		log.Fatalf("amadeusd: %v", err)
 	}
 }
