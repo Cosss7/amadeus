@@ -165,11 +165,8 @@ export async function runBrowserRegression(check) {
         return false;
       }
     }, 'local Amadeus health');
-    await wait(async () => {
-      const state = await request('/api/state');
-      assert.equal(state.engines.find((engine) => engine.id === 'dsh')?.available, false);
-      return state.executor.ready;
-    }, 'executor ready');
+    const state = await request('/api/state');
+    assert.equal(state.engines.find((engine) => engine.id === 'dsh')?.available, false);
   };
   const stopApp = async () => {
     if (!app || hasExited(app)) return;

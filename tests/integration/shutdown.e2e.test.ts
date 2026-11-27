@@ -121,19 +121,6 @@ async function ready(owner: Owner): Promise<void> {
     },
     () => 'CLI health: ' + owner.log(),
   );
-  await eventually(
-    async () => {
-      if (owner.failure()) throw owner.failure();
-      if (owner.child.exitCode !== null || owner.child.signalCode !== null) throw new Error(owner.log());
-      try {
-        const state = await request(owner.base, '/api/state');
-        return state.executor.ready || undefined;
-      } catch {
-        return undefined;
-      }
-    },
-    () => 'CLI did not become ready: ' + owner.log(),
-  );
 }
 
 async function record(owner: Owner): Promise<InstanceRecord> {
@@ -247,12 +234,11 @@ test(
     assert.equal(result.code, 0, result.stderr);
     await stopped(a);
     assert.deepEqual(readFileSync(a.config), configuration, 'down should leave deployment settings read-only');
-    assert.equal((await request(b.base, '/api/state')).executor.ready, true);
+    assert.equal(await online(b.base), true);
 
     const restarted = env.launch(Number(new URL(a.base).port), 'first');
     await ready(restarted);
     const state = await request(restarted.base, '/api/state');
-    assert.equal(state.executor.ready, true);
     assert.equal(
       state.projects.some((item: any) => item.id === project.id),
       true,

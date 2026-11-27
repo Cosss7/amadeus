@@ -28,11 +28,10 @@ type recoveryWire struct {
 }
 
 type executionFixture struct {
-	projects  *project.Service
-	scheduler *ExecutionScheduler
-	events    *EventStream
-	server    *httptest.Server
-	db        *sql.DB
+	projects *project.Service
+	events   *EventStream
+	server   *httptest.Server
+	db       *sql.DB
 }
 
 func testExecutionAPI(t *testing.T) executionFixture {
@@ -45,16 +44,18 @@ func testExecutionAPI(t *testing.T) executionFixture {
 	registry := testEngineRegistry(t)
 	events := NewEventStream()
 	projects := project.New(db.DB, registry, events.Publish)
-	scheduler := NewExecutionScheduler(projects, events.Publish)
 	static := fstest.MapFS{"index.html": {Data: []byte("test")}}
-	server := httptest.NewServer(NewHandler(static, projects, registry, events, scheduler.Status))
+	server := httptest.NewServer(NewHandler(static, projects, registry, events, nil))
 	t.Cleanup(server.Close)
 	configureTestRouter(t, server)
-	return executionFixture{projects: projects, scheduler: scheduler, events: events, server: server, db: db.DB}
+	return executionFixture{projects: projects, events: events, server: server, db: db.DB}
 }
 
 func (f executionFixture) connect(t *testing.T, ctx context.Context, maxConcurrent int, engines []p.EngineRegistration, observers ...observeRuns) *recoveryWire {
 	t.Helper()
+	if err := f.projects.RecoverLocalRuns(ctx); err != nil {
+		t.Fatal(err)
+	}
 	executor, link := p.NewLocalLink()
 	wire := &recoveryWire{t: t, ctx: ctx, db: f.db, link: executor, done: make(chan struct{})}
 	observe := func(context.Context, []string) ([]p.Observation, error) { return nil, nil }
@@ -64,7 +65,7 @@ func (f executionFixture) connect(t *testing.T, ctx context.Context, maxConcurre
 	go func() {
 		defer close(wire.done)
 		defer link.Close()
-		wire.err = f.scheduler.Run(ctx, ctx, link, observe, maxConcurrent, engines)
+		wire.err = RunExecution(ctx, ctx, f.projects, link, observe, maxConcurrent, engines)
 	}()
 	t.Cleanup(wire.close)
 	return wire

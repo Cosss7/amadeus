@@ -36,7 +36,7 @@ func testAPIUnconfigured(t *testing.T, drivers ...engine.Driver) (*project.Servi
 	events := NewEventStream()
 	projects := project.New(database.DB, registry, events.Publish)
 	static := fstest.MapFS{"index.html": {Data: []byte("test")}}
-	server := httptest.NewServer(NewHandler(static, projects, registry, events, func() ExecutionStatus { return ExecutionStatus{} }))
+	server := httptest.NewServer(NewHandler(static, projects, registry, events, nil))
 	t.Cleanup(server.Close)
 	return projects, server
 }
@@ -77,13 +77,9 @@ func (reviewEngine) ValidateRegistration(model string, options map[string]json.R
 func TestAgentRegistrationUsesEachEngineCatalogAndValidationWhileOffline(t *testing.T) {
 	_, server := testAPIUnconfigured(t, reviewEngine{fake.New()})
 	var state struct {
-		Executor *executorView
-		Engines  []engineView
+		Engines []engineView
 	}
 	call(t, server, "GET", "/api/state", "", 200, &state)
-	if state.Executor == nil || state.Executor.Ready {
-		t.Fatalf("expected an executor that is not ready, got %+v", state.Executor)
-	}
 	index := slices.IndexFunc(state.Engines, func(view engineView) bool { return view.ID == "review" })
 	if index == -1 {
 		t.Fatal("review engine missing from catalog")

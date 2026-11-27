@@ -106,10 +106,6 @@ test('重启单机应用后，回答待处理问题可用本机历史和原工�
       },
     });
     await waitForApp(base, child);
-    await waitFor(async () => {
-      const state = await json<{ executor: { ready: boolean } }>(base, '/api/state');
-      return state.executor.ready || undefined;
-    }, child.log);
     return child;
   };
 

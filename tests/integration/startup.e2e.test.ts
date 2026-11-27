@@ -25,7 +25,6 @@ interface ProjectDirectory {
 }
 
 interface State {
-  executor: { ready: boolean };
   engines: Array<{
     id: string;
     available: boolean;
@@ -81,16 +80,7 @@ execution:
   const stopCli = () => stopLauncher(env, child, port);
   const ready = async () => {
     await waitForApp(base, child);
-    return waitFor(async () => {
-      if (child.failure()) throw child.failure();
-      if (child.child.exitCode !== null) throw new Error(child.log());
-      try {
-        const state = await json<State>(base, '/api/state');
-        return state.executor.ready ? state : undefined;
-      } catch {
-        return undefined;
-      }
-    }, 'CLI readiness');
+    return json<State>(base, '/api/state');
   };
   try {
     const initial = await ready();
@@ -281,19 +271,6 @@ execution:
       await stopLauncher(env, child, port);
     });
     await waitForApp(base, child);
-    await waitFor(
-      async () => {
-        if (child.failure()) throw child.failure();
-        if (child.child.exitCode !== null) throw new Error(child.log());
-        try {
-          const state = await json<State>(base, '/api/state');
-          return state.executor.ready || undefined;
-        } catch {
-          return undefined;
-        }
-      },
-      () => child.log(),
-    );
     return child;
   };
   const first = await start({ AMADEUS_DSH_PROFILE: 'env-profile' });

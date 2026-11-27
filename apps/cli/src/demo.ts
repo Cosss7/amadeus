@@ -115,12 +115,9 @@ async function wait<T>(label: string, probe: () => Promise<T | undefined>): Prom
 let evidence: object | undefined;
 try {
   await wait('owned service startup', async () => log.includes(`Amadeus: ${base}\n`) || undefined);
-  await wait('executor readiness', async () => {
-    const state = await request('/api/state');
-    if (state.engines.some((engine: { id: string; available: boolean }) => engine.id === 'dsh' && engine.available))
-      throw new Error('The demo requires dsh to be unavailable');
-    return state.executor.ready || undefined;
-  });
+  const state = await request('/api/state');
+  if (state.engines.some((engine: { id: string; available: boolean }) => engine.id === 'dsh' && engine.available))
+    throw new Error('The demo requires dsh to be unavailable');
   await request('/api/router-agent', { engineId: 'fake' }, 'PUT');
   const agent = await request('/api/agents', { name: 'fake', engineId: 'fake' });
   const project = await request('/api/projects', {

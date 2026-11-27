@@ -196,13 +196,6 @@ export function fixture(t: TestContext, label: string) {
       },
     });
     await waitForApp(base, process);
-    await waitFor(
-      async () => {
-        const state = await json<{ executor: { ready: boolean } }>(base, '/api/state');
-        return state.executor.ready || undefined;
-      },
-      () => process.log(),
-    );
     return { ...process, base };
   };
   return { directory, launch, binary, startApp };

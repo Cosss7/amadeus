@@ -63,12 +63,7 @@ func TestEventsReportCommittedViewChanges(t *testing.T) {
 	call(t, server, "POST", "/api/threads", input, 201, nil) // An idempotent replay must remain silent.
 
 	ctx := t.Context()
-	peer := &executionPeer{maxConcurrent: 1}
-	if err := fixture.scheduler.attachExecution(ctx, peer); err != nil {
-		t.Fatal(err)
-	}
-	check(receivedChange{State: true})
-	if run, err := fixture.projects.ClaimNextRun(ctx, peer.maxConcurrent, peer.engines); err != nil || run != nil {
+	if run, err := fixture.projects.ClaimNextRun(ctx, 1, nil); err != nil || run != nil {
 		t.Fatalf("expected an empty scheduling pass, got %v, %v", run, err)
 	}
 	requests, err := fixture.projects.PendingProjectLocations(ctx)
@@ -112,8 +107,6 @@ func TestEventsReportCommittedViewChanges(t *testing.T) {
 		t.Fatalf("the event did not lead to a committed workspace update: %+v", detail)
 	}
 
-	fixture.scheduler.detachExecution(peer)
-	check(receivedChange{State: true})
 	fixture.events.Close()
 	if _, err := first.ReadByte(); !errors.Is(err, io.EOF) {
 		t.Fatalf("event stream did not close cleanly: %v", err)

@@ -4,40 +4,15 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"slices"
-	"sync"
-	"sync/atomic"
+	"log"
 	"time"
 
 	p "github.com/Cosss7/amadeus/packages/protocol"
 	"github.com/Cosss7/amadeus/services/amadeusd/internal/app/project"
 )
 
-type ExecutionScheduler struct {
-	projects     *project.Service
-	viewsChanged func(project.ViewChanges)
-	executionMu  sync.Mutex
-	execution    atomic.Pointer[executionPeer]
-}
-
-type ExecutionStatus struct {
-	Ready   bool
-	Engines []p.EngineRegistration
-}
-
-func NewExecutionScheduler(projects *project.Service, viewsChanged func(project.ViewChanges)) *ExecutionScheduler {
-	return &ExecutionScheduler{projects: projects, viewsChanged: viewsChanged}
-}
-
-func (s *ExecutionScheduler) Status() ExecutionStatus {
-	peer := s.execution.Load()
-	if peer == nil {
-		return ExecutionStatus{}
-	}
-	return ExecutionStatus{Ready: true, Engines: slices.Clone(peer.engines)}
-}
-
-type executionPeer struct {
+type executionScheduler struct {
+	projects           *project.Service
 	maxConcurrent      int
 	engines            []p.EngineRegistration
 	link               p.Link
@@ -48,23 +23,28 @@ type executionPeer struct {
 
 type observeRuns func(context.Context, []string) ([]p.Observation, error)
 
-// Run dispatches work and accepts durable execution facts. Dispatch can
-// stop independently while the executor flushes its pending facts.
-func (s *ExecutionScheduler) Run(lifetime, dispatchLifetime context.Context, link p.Link, observe observeRuns, maxConcurrent int, engines []p.EngineRegistration) (linkErr error) {
+// RunExecution dispatches work from the recovered store and accepts durable
+// execution facts. Dispatch can stop while the executor flushes its facts.
+func RunExecution(lifetime, dispatchLifetime context.Context, projects *project.Service, link p.Link, observe observeRuns, maxConcurrent int, engines []p.EngineRegistration) (linkErr error) {
+	scheduler := &executionScheduler{
+		projects: projects, link: link, observe: observe, maxConcurrent: maxConcurrent, engines: engines,
+	}
 	ctx, cancel := context.WithCancel(lifetime)
 	defer cancel()
-	peer := &executionPeer{maxConcurrent: maxConcurrent, engines: engines, link: link, observe: observe}
-	if err := s.attachExecution(ctx, peer); err != nil {
-		return fmt.Errorf("execution recovery: %w", err)
-	}
-	defer s.detachExecution(peer)
+	defer func() {
+		markCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		if err := projects.MarkExecutionsUncertain(markCtx); err != nil {
+			log.Printf("mark pending executions uncertain: %v", err)
+		}
+	}()
 
 	dispatchCtx, cancelDispatch := context.WithCancel(ctx)
 	afterDispatch := context.AfterFunc(dispatchLifetime, cancelDispatch)
 	defer afterDispatch()
 	writerDone := make(chan error, 1)
 	go func() {
-		err := s.dispatchRequests(dispatchCtx, peer)
+		err := scheduler.dispatchRequests(dispatchCtx)
 		if dispatchCtx.Err() != nil {
 			writerDone <- nil
 			return
@@ -84,7 +64,7 @@ func (s *ExecutionScheduler) Run(lifetime, dispatchLifetime context.Context, lin
 		if err != nil {
 			return err
 		}
-		if err := s.receiveExecution(ctx, peer, frame); err != nil {
+		if err := scheduler.receiveExecution(ctx, frame); err != nil {
 			return err
 		}
 	}
@@ -94,7 +74,7 @@ type executionPolicyError string
 
 func (e executionPolicyError) Error() string { return string(e) }
 
-func (s *ExecutionScheduler) receiveExecution(ctx context.Context, peer *executionPeer, frame p.Frame) error {
+func (s *executionScheduler) receiveExecution(ctx context.Context, frame p.Frame) error {
 	switch message := frame.Message.(type) {
 	case *p.WorkspacePrepared:
 		if err := s.projects.AcceptWorkspaceResult(ctx, frame.ID, *message); err != nil {
@@ -118,7 +98,7 @@ func (s *ExecutionScheduler) receiveExecution(ctx context.Context, peer *executi
 			return fmt.Errorf("%w: %v", executionPolicyError("Agent post does not match a persisted execution"), err)
 		}
 		// The executor keeps the request pending until it saves the decision.
-		return writeExecution(ctx, peer.link, "agent-post-result-"+message.RequestID, result)
+		return writeExecution(ctx, s.link, "agent-post-result-"+message.RequestID, result)
 	default:
 		return executionPolicyError("Unexpected execution fact")
 	}
@@ -138,7 +118,7 @@ func writeExecution(ctx context.Context, link p.Link, id string, message p.Messa
 	return link.Write(writeCtx, frame)
 }
 
-func (s *ExecutionScheduler) dispatchRequests(ctx context.Context, peer *executionPeer) error {
+func (s *executionScheduler) dispatchRequests(ctx context.Context) error {
 	ticker := time.NewTicker(250 * time.Millisecond)
 	defer ticker.Stop()
 	// Stop starting dispatch work when the link closes. Let an in-flight
@@ -146,56 +126,54 @@ func (s *ExecutionScheduler) dispatchRequests(ctx context.Context, peer *executi
 	storeCtx := context.WithoutCancel(ctx)
 	sent := map[string]time.Time{}
 	for ctx.Err() == nil {
-		if s.execution.Load() == peer {
-			locations, err := s.projects.PendingProjectLocations(storeCtx)
+		locations, err := s.projects.PendingProjectLocations(storeCtx)
+		if err != nil {
+			return err
+		}
+		pending := map[string]time.Time{}
+		for _, request := range locations {
+			last := sent[request.CommandID]
+			pending[request.CommandID] = last
+			if !last.IsZero() && time.Since(last) < 5*time.Second {
+				continue
+			}
+			ready, err := s.projects.MarkProjectLocationDispatched(storeCtx, request)
 			if err != nil {
 				return err
 			}
-			pending := map[string]time.Time{}
-			for _, request := range locations {
-				last := sent[request.CommandID]
-				pending[request.CommandID] = last
-				if !last.IsZero() && time.Since(last) < 5*time.Second {
-					continue
-				}
-				ready, err := s.projects.MarkProjectLocationDispatched(storeCtx, request)
-				if err != nil {
-					return err
-				}
-				if !ready {
-					continue
-				}
-				if err := writeExecution(ctx, peer.link, request.CommandID, request); err != nil {
-					return err
-				}
-				pending[request.CommandID] = time.Now()
+			if !ready {
+				continue
 			}
-			requests, err := s.projects.PendingWorkspaceRequests(storeCtx)
+			if err := writeExecution(ctx, s.link, request.CommandID, request); err != nil {
+				return err
+			}
+			pending[request.CommandID] = time.Now()
+		}
+		requests, err := s.projects.PendingWorkspaceRequests(storeCtx)
+		if err != nil {
+			return err
+		}
+		for _, request := range requests {
+			last := sent[request.CommandID]
+			pending[request.CommandID] = last
+			if !last.IsZero() && time.Since(last) < 5*time.Second {
+				continue
+			}
+			ready, err := s.projects.MarkWorkspaceDispatched(storeCtx, request)
 			if err != nil {
 				return err
 			}
-			for _, request := range requests {
-				last := sent[request.CommandID]
-				pending[request.CommandID] = last
-				if !last.IsZero() && time.Since(last) < 5*time.Second {
-					continue
-				}
-				ready, err := s.projects.MarkWorkspaceDispatched(storeCtx, request)
-				if err != nil {
-					return err
-				}
-				if !ready {
-					continue
-				}
-				if err := writeExecution(ctx, peer.link, request.CommandID, request); err != nil {
-					return err
-				}
-				pending[request.CommandID] = time.Now()
+			if !ready {
+				continue
 			}
-			sent = pending
-			if err := s.dispatchRuns(ctx, peer); err != nil {
+			if err := writeExecution(ctx, s.link, request.CommandID, request); err != nil {
 				return err
 			}
+			pending[request.CommandID] = time.Now()
+		}
+		sent = pending
+		if err := s.dispatchRuns(ctx); err != nil {
+			return err
 		}
 		select {
 		case <-ctx.Done():

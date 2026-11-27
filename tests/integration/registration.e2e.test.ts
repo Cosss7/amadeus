@@ -46,12 +46,8 @@ test('同引擎多份注册配置独立保存，允许保存不可用的引擎�
   assert.deepEqual(primary.options, { profile: 'sdk', reasoningEffort: 'off' });
   assert.deepEqual(helper.options, { profile: 'sdk-minimal', reasoningEffort: 'high' });
   const listed = await json<RegisteredAgent[]>(control.base, '/api/agents');
-  const directory = await json<{ agents: RegisteredAgent[]; executor: { ready: boolean }; engines: typeof engines }>(
-    control.base,
-    '/api/state',
-  );
+  const directory = await json<{ agents: RegisteredAgent[]; engines: typeof engines }>(control.base, '/api/state');
   assert.deepEqual(directory.agents, listed);
-  assert.equal(directory.executor.ready, true);
   assert.deepEqual(directory.engines, engines);
   assert.deepEqual(
     listed.find((agent) => agent.id === primary.id),

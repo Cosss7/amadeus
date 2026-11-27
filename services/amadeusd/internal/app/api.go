@@ -15,6 +15,7 @@ import (
 	"os"
 	"time"
 
+	p "github.com/Cosss7/amadeus/packages/protocol"
 	"github.com/Cosss7/amadeus/services/amadeusd/internal/app/project"
 	"github.com/Cosss7/amadeus/services/amadeusd/internal/engine"
 )
@@ -24,8 +25,10 @@ const version = "0.1.0"
 const jsonBodyReadTimeout = 5 * time.Second
 const maxJSONBodyBytes = 1 << 20
 
-func NewHandler(static fs.FS, projects *project.Service, engines *engine.Registry, events *EventStream, executionStatus func() ExecutionStatus) http.Handler {
+func NewHandler(static fs.FS, projects *project.Service, registry *engine.Registry, events *EventStream, reports []p.EngineRegistration) http.Handler {
 	mux := http.NewServeMux()
+	engines := engineViews(registry, reports)
+	routerEngines := routerEngineViews(registry, reports)
 	mux.HandleFunc("GET /health", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, map[string]any{"ok": true, "version": version, "pid": os.Getpid()})
 	})
@@ -43,7 +46,7 @@ func NewHandler(static fs.FS, projects *project.Service, engines *engine.Registr
 	}
 	mux.HandleFunc("GET /api/events", events.serve)
 	mux.HandleFunc("GET /api/state", func(w http.ResponseWriter, r *http.Request) {
-		writeState(w, r, projects, engines, executionStatus())
+		writeState(w, r, projects, engines, routerEngines)
 	})
 	mux.HandleFunc("GET /api/agents", func(w http.ResponseWriter, r *http.Request) {
 		v, err := projects.Agents(r.Context())
@@ -194,7 +197,7 @@ func NewHandler(static fs.FS, projects *project.Service, engines *engine.Registr
 	return localOnly(mux)
 }
 
-func writeState(w http.ResponseWriter, r *http.Request, projects *project.Service, engines *engine.Registry, execution ExecutionStatus) {
+func writeState(w http.ResponseWriter, r *http.Request, projects *project.Service, engines, routerEngines []engineView) {
 	directory, err := projects.Directory(r.Context())
 	if err != nil {
 		reply(w, nil, err, 200)
@@ -203,7 +206,6 @@ func writeState(w http.ResponseWriter, r *http.Request, projects *project.Servic
 	reply(w, struct {
 		Version       string                         `json:"version"`
 		Now           time.Time                      `json:"now"`
-		Executor      executorView                   `json:"executor"`
 		Projects      []project.ProjectWithDirectory `json:"projects"`
 		Agents        []project.RegisteredAgent      `json:"agents"`
 		RouterAgent   project.RouterAgent            `json:"routerAgent"`
@@ -212,17 +214,12 @@ func writeState(w http.ResponseWriter, r *http.Request, projects *project.Servic
 	}{
 		Version:       version,
 		Now:           time.Now(),
-		Executor:      executorView{Ready: execution.Ready},
 		Projects:      directory.Projects,
 		Agents:        directory.Agents,
 		RouterAgent:   directory.Router,
-		Engines:       engineViews(engines, execution),
-		RouterEngines: routerEngineViews(engines, execution),
+		Engines:       engines,
+		RouterEngines: routerEngines,
 	}, nil, 200)
-}
-
-type executorView struct {
-	Ready bool `json:"ready"`
 }
 
 type engineView struct {
@@ -233,32 +230,28 @@ type engineView struct {
 	engine.RegistrationChoices
 }
 
-func engineViews(engines *engine.Registry, execution ExecutionStatus) []engineView {
-	registrations := engines.Registrations()
+func engineViews(registry *engine.Registry, reports []p.EngineRegistration) []engineView {
+	registrations := registry.Registrations()
 	views := make([]engineView, 0, len(registrations))
 	for _, registration := range registrations {
-		views = append(views, engineViewFor(execution, registration.Definition().ID, registration.RegistrationChoices()))
+		views = append(views, engineViewFor(reports, registration.Definition().ID, registration.RegistrationChoices()))
 	}
 	return views
 }
 
-func routerEngineViews(engines *engine.Registry, execution ExecutionStatus) []engineView {
-	registrations := engines.RouterRegistrations()
+func routerEngineViews(registry *engine.Registry, reports []p.EngineRegistration) []engineView {
+	registrations := registry.RouterRegistrations()
 	views := make([]engineView, 0, len(registrations))
 	for _, registration := range registrations {
-		views = append(views, engineViewFor(execution, registration.Definition().ID, registration.RouterRegistrationChoices()))
+		views = append(views, engineViewFor(reports, registration.Definition().ID, registration.RouterRegistrationChoices()))
 	}
 	return views
 }
 
-func engineViewFor(execution ExecutionStatus, id string, choices engine.RegistrationChoices) engineView {
+func engineViewFor(reports []p.EngineRegistration, id string, choices engine.RegistrationChoices) engineView {
 	view := engineView{ID: id, DefaultName: id, RegistrationChoices: choices}
-	if !execution.Ready {
-		view.Reason = "执行器尚未就绪"
-		return view
-	}
 	view.Reason = "执行器未提供该引擎"
-	for _, report := range execution.Engines {
+	for _, report := range reports {
 		if report.ID != id {
 			continue
 		}

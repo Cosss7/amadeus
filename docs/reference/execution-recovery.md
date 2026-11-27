@@ -14,4 +14,4 @@
 
 执行器根据已保存的结果和释放证据重建未决命令的占用。要报告活动仍在运行，还须在本进程中找到与原执行匹配的活实例。缺少当前观察时保留待核实状态，并按原身份补交已确认的事实。[占用恢复](../../services/amadeusd/internal/executor/executor.go) · [运行观察](../../services/amadeusd/internal/executor/observations.go) · [执行契约](execution-protocol.md#重放与恢复)
 
-本机服务重启后，协作服务在已取得持久记录的独占权、尚未派发新工作时核对原命令。若执行账本里没有该命令，协作侧也没有回执、原生活动或停止回执等相反证据，则可确认当时没有接纳这次派发，解除先前占用。仍需执行的 Work 可以排队并建立新的 Run。运行中一次查询缺少观察时，原 Run 继续等待核实。[派发前恢复](../../services/amadeusd/internal/app/execution_runs.go) · [未接纳命令的判断](../../services/amadeusd/internal/app/project/reconcile.go) · [未派发与已观察实例的恢复用例](../../services/amadeusd/internal/app/project/reconcile_test.go)
+本机服务重启后，协作服务在已取得持久记录的独占权、尚未监听 HTTP 或派发新工作时核对原命令。若执行账本里没有该命令，协作侧也没有回执、原生活动或停止回执等相反证据，则可确认当时没有接纳这次派发，解除先前占用。仍需执行的 Work 可以排队并建立新的 Run。运行中一次查询缺少观察时，原 Run 继续等待核实。[派发前恢复](../../services/amadeusd/local_daemon.go) · [未接纳命令的判断](../../services/amadeusd/internal/app/project/reconcile.go) · [未派发与已观察实例的恢复用例](../../services/amadeusd/internal/app/project/reconcile_test.go)

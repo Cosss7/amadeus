@@ -196,13 +196,13 @@ export class Harness {
     await this.wait(
       async () => {
         try {
-          const state = await this.api('/api/state');
-          return state.executor.ready;
+          const health = await this.api('/health');
+          return health.ok && health.pid === this.app.child.pid;
         } catch {
           return undefined;
         }
       },
-      'executor readiness',
+      'owned Amadeus health',
       15000,
     );
   }

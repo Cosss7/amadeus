@@ -42,12 +42,6 @@ func runLocal(ctx context.Context, config startup.Config, control <-chan error, 
 	}
 	events := app.NewEventStream()
 	projects := project.New(database.DB, registry, events.Publish)
-	scheduler := app.NewExecutionScheduler(projects, events.Publish)
-	listener, err := net.Listen("tcp", config.Addr)
-	if err != nil {
-		return err
-	}
-	defer listener.Close()
 	execution, err := executor.NewWithDatabase(executor.Config{
 		MaxConcurrent: config.Execution.MaxConcurrent, GitBin: config.Execution.GitBin, Roots: config.Execution.Roots,
 	}, registry, engines, database.DB)
@@ -56,6 +50,14 @@ func runLocal(ctx context.Context, config startup.Config, control <-chan error, 
 	}
 	defer func() { result = errors.Join(result, execution.Close()) }()
 	execution.SetThreadToolHandler(projects.HandleThreadTool)
+	if err := projects.RecoverLocalRuns(ctx); err != nil {
+		return fmt.Errorf("recover local runs: %w", err)
+	}
+	listener, err := net.Listen("tcp", config.Addr)
+	if err != nil {
+		return err
+	}
+	defer listener.Close()
 
 	linkCtx, cancelLink := context.WithCancel(context.Background())
 	defer cancelLink()
@@ -65,11 +67,11 @@ func runLocal(ctx context.Context, config startup.Config, control <-chan error, 
 	defer left.Close()
 	linkDone := make(chan error, 2)
 	go func() {
-		linkDone <- scheduler.Run(linkCtx, dispatchCtx, left, execution.ObserveRuns, config.Execution.MaxConcurrent, engines)
+		linkDone <- app.RunExecution(linkCtx, dispatchCtx, projects, left, execution.ObserveRuns, config.Execution.MaxConcurrent, engines)
 	}()
 	go func() { linkDone <- execution.Serve(linkCtx, right) }()
 	server := &http.Server{
-		Handler:           app.NewHandler(static, projects, registry, events, scheduler.Status),
+		Handler:           app.NewHandler(static, projects, registry, events, engines),
 		ReadHeaderTimeout: 5 * time.Second,
 	}
 	serverDone := make(chan error, 1)
