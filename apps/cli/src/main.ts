@@ -64,7 +64,7 @@ async function up(args: string[]): Promise<void> {
   function stop(code: number): Promise<void> {
     stopping ??= (async () => {
       if (child && !childExited(child)) {
-        child.stdin?.end(JSON.stringify({ type: 'stop' }) + '\n');
+        child.stdin?.end();
         if (!(await waitForExit(child, 15_000))) {
           child.kill();
           if (!(await waitForExit(child, 5000))) {
@@ -106,7 +106,7 @@ async function up(args: string[]): Promise<void> {
   daemon.on('exit', (code) => {
     if (!stopping) void stop(code ?? 1).catch(reportFailure);
   });
-  daemon.stdin.write(JSON.stringify({ type: 'start', config: effective }) + '\n');
+  daemon.stdin.write(JSON.stringify(effective) + '\n');
 
   const deadline = Date.now() + 15_000;
   for (;;) {

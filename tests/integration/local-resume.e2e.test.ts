@@ -10,10 +10,10 @@ import {
   fixture,
   freePort,
   json,
-  sendNodeControl,
   stop,
   waitFor,
   waitForApp,
+  writeManagedConfig,
 } from './helpers.ts';
 
 const firstPrompt = '在工作区保存这次进度。';
@@ -92,17 +92,14 @@ test('重启单机应用后，回答待处理问题可用本机历史和原工�
 
   const start = async () => {
     const child = env.launch(env.binary('amadeusd'), ['-managed'], { controlPipe: true });
-    await sendNodeControl(child, {
-      type: 'start',
-      config: {
-        addr,
-        database: path.join(env.directory, 'projects.db'),
-        execution: {
-          roots: [repository],
-          maxConcurrent: 1,
-          gitBin: gitExecutable(),
-          dsh: { command: [process.execPath, sdkFile], home },
-        },
+    await writeManagedConfig(child, {
+      addr,
+      database: path.join(env.directory, 'projects.db'),
+      execution: {
+        roots: [repository],
+        maxConcurrent: 1,
+        gitBin: gitExecutable(),
+        dsh: { command: [process.execPath, sdkFile], home },
       },
     });
     await waitForApp(base, child);

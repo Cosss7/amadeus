@@ -12,7 +12,7 @@ import {
   type StopEvidence,
   type Work,
 } from './execution-fixture.ts';
-import { json, sendNodeControl, waitFor, type RunningProcess } from './helpers.ts';
+import { closeManagedInput, json, waitFor, type RunningProcess } from './helpers.ts';
 
 type Environment = Awaited<ReturnType<typeof executionFixture>>;
 
@@ -37,7 +37,7 @@ function assertTarget(env: Environment, stopped: Work, run: Run): void {
   assert.equal(env.stops().filter((record) => record.workId === stopped.id).length, 1);
 }
 async function gracefulNodeStop(node: RunningProcess): Promise<void> {
-  await sendNodeControl(node, { type: 'stop' });
+  closeManagedInput(node);
   await waitFor(
     async () => (node.child.exitCode !== null || node.child.signalCode !== null ? true : undefined),
     'node completed quiesce and persisted its stop facts',

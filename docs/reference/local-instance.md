@@ -1,6 +1,6 @@
 # 本机实例
 
-一个 `amadeusd` 实例在同一进程内提供 Web 页面、本机 HTTP 接口、协作服务与执行器。CLI 持有托管的服务子进程及其专用控制通道。[服务组装](../../services/amadeusd/local_daemon.go) · [进程托管](../../apps/cli/src/main.ts)
+一个 `amadeusd` 实例在同一进程内提供 Web 页面、本机 HTTP 接口、协作服务与执行器。CLI 将解析后的配置作为一个 JSON 对象写入托管子进程的 stdin，并保持管道开启。子进程读到 EOF 后进入正常停机流程。[服务组装](../../services/amadeusd/local_daemon.go) · [托管入口](../../services/amadeusd/main.go) · [启动器](../../apps/cli/src/main.ts)
 
 ## 实例归属
 

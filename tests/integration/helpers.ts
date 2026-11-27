@@ -30,17 +30,23 @@ export interface RunningProcess {
   closed: Promise<void>;
 }
 
-export async function sendNodeControl(process: RunningProcess, message: object): Promise<void> {
+export async function writeManagedConfig(process: RunningProcess, config: object): Promise<void> {
   const input = process.child.stdin;
-  assert.ok(input && !input.destroyed, 'The managed service control pipe is closed');
+  assert.ok(input && !input.destroyed && !input.writableEnded, 'The managed service input pipe is closed');
   await new Promise<void>((resolve, reject) => {
-    input.write(JSON.stringify(message) + '\n', (error) => (error ? reject(error) : resolve()));
+    input.write(JSON.stringify(config) + '\n', (error) => (error ? reject(error) : resolve()));
   });
+}
+
+export function closeManagedInput(process: RunningProcess): void {
+  const input = process.child.stdin;
+  assert.ok(input, 'The managed service requires an input pipe');
+  if (!input.destroyed && !input.writableEnded) input.end();
 }
 
 export async function stop(process: RunningProcess): Promise<void> {
   if (process.child.exitCode === null && process.child.signalCode === null && !process.failure()) {
-    if (process.child.stdin && !process.child.stdin.destroyed) process.child.stdin.end('{"type":"stop"}\n');
+    if (process.child.stdin) closeManagedInput(process);
     else process.child.kill();
   }
   let timeout: ReturnType<typeof setTimeout> | undefined;
@@ -183,16 +189,13 @@ export function fixture(t: TestContext, label: string) {
     const addr = `127.0.0.1:${port}`;
     const base = `http://${addr}`;
     const process = launch(binary('amadeusd'), ['-managed'], { controlPipe: true, env: options.env });
-    await sendNodeControl(process, {
-      type: 'start',
-      config: {
-        addr,
-        database: filename,
-        execution: {
-          maxConcurrent: options.maxConcurrent ?? 1,
-          roots: options.roots ?? [directory],
-          gitBin: gitExecutable(),
-        },
+    await writeManagedConfig(process, {
+      addr,
+      database: filename,
+      execution: {
+        maxConcurrent: options.maxConcurrent ?? 1,
+        roots: options.roots ?? [directory],
+        gitBin: gitExecutable(),
       },
     });
     await waitForApp(base, process);

@@ -26,7 +26,7 @@ import (
 //go:embed web
 var webFS embed.FS
 
-func runLocal(ctx context.Context, config startup.Config, control <-chan error) (result error) {
+func runLocal(ctx context.Context, config startup.Config, launcherDone <-chan error) (result error) {
 	database, err := localdb.Open(config.Database, project.InitSchema, executor.InitSchema)
 	if err != nil {
 		return fmt.Errorf("open Amadeus local database: %w", err)
@@ -82,7 +82,7 @@ func runLocal(ctx context.Context, config startup.Config, control <-chan error) 
 		select {
 		case <-ctx.Done():
 			stopping = true
-		case err := <-control:
+		case err := <-launcherDone:
 			result, stopping = err, true
 		case err := <-serverDone:
 			result, stopping = err, true

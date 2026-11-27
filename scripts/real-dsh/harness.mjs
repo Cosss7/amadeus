@@ -192,7 +192,7 @@ export class Harness {
   async startApp() {
     this.app = launchProcess(`amadeusd-${this.processes.length}`, this.executable, ['-managed'], this.root, [], true);
     this.processes.push(this.app);
-    this.app.child.stdin.write(JSON.stringify({ type: 'start', config: this.localConfig }) + '\n');
+    this.app.child.stdin.write(JSON.stringify(this.localConfig) + '\n');
     await this.wait(
       async () => {
         try {
@@ -366,7 +366,7 @@ export class Harness {
 
   async stopApp() {
     await stopProcess(this.app, async () => {
-      this.app.child.stdin.end('{"type":"stop"}\n');
+      this.app.child.stdin.end();
     });
   }
 

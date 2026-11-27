@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import { assertRunning, executionFixture, work } from './execution-fixture.ts';
-import { sendNodeControl, waitFor } from './helpers.ts';
+import { closeManagedInput, waitFor } from './helpers.ts';
 
 // Router context preparation must settle before these tests inject Worker execution faults.
 const workerDispatch = (row: string) =>
@@ -292,7 +292,7 @@ test('终态持续无法保存时有界关闭并报错，不将未保存事实�
     const beforeClose = await env.detail(created.thread.id);
     assert.equal(work(beforeClose.posts.find((post) => post.id === queued.id)!).state, 'queued');
     const requestedAt = Date.now();
-    await sendNodeControl(node, { type: 'stop' });
+    closeManagedInput(node);
     await waitFor(
       async () => (node.child.exitCode !== null || node.child.signalCode !== null ? true : undefined),
       () => 'service shutdown stalled under a persistent storage fault: ' + node.log(),
