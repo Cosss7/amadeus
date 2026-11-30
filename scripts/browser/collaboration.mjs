@@ -399,9 +399,18 @@ export async function collaborationRegression(browser) {
   const { workspace } = beforeRestart;
   assert.ok(workspace);
   await restart();
-  await command('Page.navigate', { url: base + '/#threads/' + thread.id });
+  const persistedThreadHash = '#threads/' + thread.id;
+  await command('Page.navigate', { url: base + '/' + persistedThreadHash });
+  await wait(
+    async () => (await evaluate('location.hash')) === persistedThreadHash,
+    'persisted Thread URL before reload',
+  );
+  const beforeReload = await evaluate('performance.timeOrigin');
   await command('Page.reload');
-  await wait(async () => (await heading()) === thread.title, 'persisted Thread opens directly after restart');
+  await wait(
+    async () => (await evaluate('performance.timeOrigin')) !== beforeReload && (await heading()) === thread.title,
+    'persisted Thread opens directly after restart',
+  );
   await rendered(beforeRestart);
   assert.deepEqual(await read(thread), beforeRestart);
 
