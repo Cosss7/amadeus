@@ -6,7 +6,7 @@
 
 服务启动时装配一个引擎适配器，将 Codex、dsh 和 fake 驱动交给它。适配器探测本机启动入口和必要配置，并向注册目录、协作调度和执行器提供同一份启动探测结果。打开或接续会话时，适配器按引擎 ID 选择驱动，依据本轮配置再次探测，并校验原生会话身份和能力。[驱动装配](../../services/amadeusd/adapter.go) · [能力校验](../../services/amadeusd/internal/adapter/adapter.go) · [能力与实际操作不一致的用例](../../services/amadeusd/internal/adapter/adapter_test.go)
 
-部署文件在 `engines.codex` 和 `engines.dsh` 下存放各驱动的启动配置。`execution` 存放执行器共用的 `roots`、`gitBin` 和 `maxConcurrent`。服务按固定字段读取 YAML，遇到未知字段时报告行号。各驱动依据自己的命令和目录约定处理默认值、文件路径、环境变量和合法性校验。例如，dsh 在解析 Node.js 启动命令和 `AMADEUS_DSH_BIN` 时记录要探测的脚本入口。[启动配置](../../services/amadeusd/local_config.go) · [dsh 配置解析](../../services/amadeusd/internal/adapter/dsh/config.go)
+部署文件在 `engines.codex` 和 `engines.dsh` 下存放各驱动的启动配置。`execution` 存放执行器共用的 `roots`、`gitBin` 和 `maxConcurrent`。服务按固定字段读取 YAML，遇到未知字段时报告行号。各驱动依据自己的命令和目录约定处理默认值、文件路径、环境变量和合法性校验。例如，dsh 在解析 Node.js 启动命令和 `AMADEUS_DSH_BIN` 时记录要探测的脚本入口。[启动配置](../../services/amadeusd/config.go) · [dsh 配置解析](../../services/amadeusd/internal/adapter/dsh/config.go)
 
 没有显式启动命令时，驱动按 `PATH` 顺序选择第一个匹配的入口。dsh 在 Windows 查找 `dsh.exe`，在 macOS 和 Linux 查找 `dsh`。启动探测只检查本机入口与必要配置，网络、认证和模型访问在实际执行时确认。[dsh 探测](../../services/amadeusd/internal/adapter/dsh/dsh.go)
 

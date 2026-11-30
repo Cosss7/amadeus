@@ -21,7 +21,7 @@ import (
 //go:embed web
 var webFS embed.FS
 
-func runLocal(ctx context.Context, config localConfig, launcherDone <-chan error) (result error) {
+func run(ctx context.Context, config daemonConfig, launcherDone <-chan error) (result error) {
 	adapter, err := newAdapter(ctx, config.Adapter)
 	if err != nil {
 		return err

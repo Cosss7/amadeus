@@ -21,7 +21,7 @@ import (
 
 const defaultConfigFile = ".amadeus/config.yaml"
 
-type localConfig struct {
+type daemonConfig struct {
 	Addr      string          `yaml:"addr"`
 	Database  string          `yaml:"database"`
 	Execution executionConfig `yaml:"execution"`
@@ -36,10 +36,10 @@ type executionConfig struct {
 
 // loadConfig reads the deployment file. An empty filename selects the optional
 // defaultConfigFile in the invocation directory.
-func loadConfig(file string) (localConfig, error) {
+func loadConfig(file string) (daemonConfig, error) {
 	cwd, err := os.Getwd()
 	if err != nil {
-		return localConfig{}, err
+		return daemonConfig{}, err
 	}
 	config := defaults(cwd)
 	filename := file
@@ -51,11 +51,11 @@ func loadConfig(file string) (localConfig, error) {
 	data, err := os.ReadFile(filename)
 	if err == nil {
 		if err := decodeConfig(data, &config); err != nil {
-			return localConfig{}, fmt.Errorf("deployment configuration %q: %w", filename, err)
+			return daemonConfig{}, fmt.Errorf("deployment configuration %q: %w", filename, err)
 		}
 		config.resolveFilePaths(fileDir)
 	} else if file != "" || !errors.Is(err, os.ErrNotExist) {
-		return localConfig{}, fmt.Errorf("read deployment configuration: %w", err)
+		return daemonConfig{}, fmt.Errorf("read deployment configuration: %w", err)
 	}
 	config.Adapter.launch = adapter.LaunchContext{
 		WorkingDir:       cwd,
@@ -69,7 +69,7 @@ func loadConfig(file string) (localConfig, error) {
 		config.Database = resolveDatabase(cwd, value)
 	}
 	if err := applyExecutionEnvironment(&config.Execution, cwd); err != nil {
-		return localConfig{}, err
+		return daemonConfig{}, err
 	}
 	if config.Execution.GitBin == "" {
 		config.Execution.GitBin = defaultGit()
@@ -77,13 +77,13 @@ func loadConfig(file string) (localConfig, error) {
 	return config, config.validate()
 }
 
-func defaults(cwd string) localConfig {
+func defaults(cwd string) daemonConfig {
 	home, _ := os.UserHomeDir()
 	roots := []string{cwd}
 	if home != "" && home != cwd {
 		roots = append(roots, home)
 	}
-	return localConfig{
+	return daemonConfig{
 		Addr:     "127.0.0.1:7801",
 		Database: filepath.Join(cwd, ".amadeus", "projects.db"),
 		Execution: executionConfig{
@@ -93,7 +93,7 @@ func defaults(cwd string) localConfig {
 	}
 }
 
-func decodeConfig(data []byte, config *localConfig) error {
+func decodeConfig(data []byte, config *daemonConfig) error {
 	decoder := yaml.NewDecoder(bytes.NewReader(data))
 	decoder.KnownFields(true)
 	if err := decoder.Decode(config); err != nil {
@@ -133,7 +133,7 @@ func yamlDiagnostic(err error) error {
 	return errors.New(issue)
 }
 
-func (config *localConfig) resolveFilePaths(dir string) {
+func (config *daemonConfig) resolveFilePaths(dir string) {
 	config.Database = resolveDatabase(dir, config.Database)
 	execution := &config.Execution
 	for i, root := range execution.Roots {
@@ -183,7 +183,7 @@ func defaultGit() string {
 	return "git"
 }
 
-func (config localConfig) validate() error {
+func (config daemonConfig) validate() error {
 	host, port, err := net.SplitHostPort(config.Addr)
 	number, portErr := strconv.Atoi(port)
 	if err != nil || portErr != nil || number < 1 || number > 65535 {

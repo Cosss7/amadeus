@@ -60,7 +60,7 @@ func main() {
 			return
 		}
 	}
-	if err := runLocal(ctx, config, launcherDone); err != nil && !errors.Is(err, context.Canceled) {
+	if err := run(ctx, config, launcherDone); err != nil && !errors.Is(err, context.Canceled) {
 		log.Fatalf("amadeusd: %v", err)
 	}
 }

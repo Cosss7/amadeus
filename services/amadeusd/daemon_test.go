@@ -15,7 +15,7 @@ import (
 	"github.com/Cosss7/amadeus/services/amadeusd/internal/localdb"
 )
 
-func TestRunLocalDoesNotAnnounceHTTPWhenRecoveryFails(t *testing.T) {
+func TestRunDoesNotAnnounceHTTPWhenRecoveryFails(t *testing.T) {
 	root := t.TempDir()
 	filename := filepath.Join(root, "projects.db")
 	database, err := localdb.Open(filename, project.InitSchema, executor.InitSchema)
@@ -42,7 +42,7 @@ func TestRunLocalDoesNotAnnounceHTTPWhenRecoveryFails(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
-	err = runLocal(ctx, localConfig{
+	err = run(ctx, daemonConfig{
 		Addr: "127.0.0.1:0", Database: filename,
 		Execution: executionConfig{MaxConcurrent: 1, Roots: []string{root}},
 		Adapter:   adapterConfig{launch: adapter.LaunchContext{DisableDiscovery: true}},

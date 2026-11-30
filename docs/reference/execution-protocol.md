@@ -1,6 +1,6 @@
 # 本机执行协议
 
-服务启动时将同一份引擎探测结果和并发上限交给执行器与协作服务。两者通过进程内链路提交派发、停止、执行证据与工具请求。业务语义和双方的决定权见[协作与执行的交接](../domain/execution-handoff.md)。[服务组装](../../services/amadeusd/local_daemon.go) · [消息定义](../../packages/protocol/messages.go) · [证据类型](../../packages/protocol/types.go)
+服务启动时将同一份引擎探测结果和并发上限交给执行器与协作服务。两者通过进程内链路提交派发、停止、执行证据与工具请求。业务语义和双方的决定权见[协作与执行的交接](../domain/execution-handoff.md)。[服务组装](../../services/amadeusd/daemon.go) · [消息定义](../../packages/protocol/messages.go) · [证据类型](../../packages/protocol/types.go)
 
 ## 命令与执行身份
 
