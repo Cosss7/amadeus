@@ -119,6 +119,7 @@ test('注册重名和非法配置被拒绝，不覆盖已有注册或留下失�
     { name: 'helper', engineId: 'dsh', options: { unsupported: true } },
     { name: 'helper', engineId: 'dsh', options: { maxTokens: 4096 } },
     { name: 'helper', engineId: 'dsh', options: { reasoningEffort: '' } },
+    { name: 'helper', engineId: 'dsh', options: { reasoningEffort: null } },
     { name: 'helper', engineId: 'dsh', options: { profile: 'sdk-minimal' } },
     { name: 'helper', engineId: 'dsh', options: { profile: 'web' } },
     { name: 'helper', engineId: 'dsh', options: { profile: '../sdk' } },

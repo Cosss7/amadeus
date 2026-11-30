@@ -51,7 +51,9 @@ func TestLegacyCommandsMigrateBeforeRecovery(t *testing.T) {
 	defer old.Close()
 	d := testDispatch(config)
 	d.Config.EngineID = "dsh"
-	d.Resume = &p.SessionHandle{EngineID: "dsh", SessionID: d.Execution.SessionID, NativeID: "existing-native"}
+	d.Config.Options.ReasoningEffort = "high"
+	d.Resume = &p.SessionHandle{EngineID: "dsh", SessionID: d.Execution.SessionID, NativeID: "existing-native",
+		Binding: p.SessionBinding{Cwd: "/repo", Home: "/history"}}
 	encodedDispatch, err := json.Marshal(d)
 	if err != nil {
 		t.Fatal(err)
@@ -61,7 +63,7 @@ func TestLegacyCommandsMigrateBeforeRecovery(t *testing.T) {
 		t.Fatal(err)
 	}
 	payload["resume"].(map[string]any)["metadata"] = map[string]string{"cwd": "/repo", "home": "/history", "resume": "true"}
-	payload["config"].(map[string]any)["options"] = map[string]int{"maxTokens": 1024}
+	payload["config"].(map[string]any)["options"].(map[string]any)["maxTokens"] = 1024
 	storeLegacyCommand(t, old, "dispatch", "admitted", p.Receipt{CommandID: d.CommandID, Execution: d.Execution, Admission: p.Admitted}, legacyFingerprint(t, "dispatch", payload))
 
 	cancel := p.Cancel{CommandID: "stop-command", Execution: d.Execution, InstanceID: "old-instance", Reason: "stop a known instance"}
@@ -75,7 +77,7 @@ func TestLegacyCommandsMigrateBeforeRecovery(t *testing.T) {
 	defer r.Close()
 	dispatch, found, err := r.journal.get(d.CommandID)
 	if err != nil || !found || dispatch.Dispatch == nil || dispatch.Dispatch.Input != d.Input ||
-		dispatch.Dispatch.Resume == nil || dispatch.Dispatch.Resume.NativeID != d.Resume.NativeID ||
+		dispatch.Dispatch.Resume == nil || *dispatch.Dispatch.Resume != *d.Resume || dispatch.Dispatch.Config != d.Config ||
 		dispatch.Receipt.Admission != p.Rejected || dispatch.Receipt.SessionNotCreated {
 		t.Fatal("migration lost the original resume identity or its recovery decision", dispatch, err)
 	}
@@ -83,7 +85,7 @@ func TestLegacyCommandsMigrateBeforeRecovery(t *testing.T) {
 	if err != nil || !found || stopped.Cancel == nil || *stopped.Cancel != cancel || !stopped.Receipt.Stop.ConfirmsRelease(false) {
 		t.Fatal("migration lost the original cancellation or its release proof", stopped, err)
 	}
-	if err := r.Handle(t.Context(), dispatch.Dispatch); err != nil {
+	if err := r.Handle(t.Context(), &d); err != nil {
 		t.Fatal("migrated dispatch could not be replayed", err)
 	}
 	if err := r.Handle(t.Context(), &cancel); err != nil {

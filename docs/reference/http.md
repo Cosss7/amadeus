@@ -6,6 +6,8 @@
 
 客户端通过 `PUT /api/router-agent` 保存本实例的 Router 执行配置。请求包含 `engineId`，可同时提供 `model` 和 `options`。状态快照通过 `routerAgent.config` 返回已保存的配置，通过 `routerEngines` 提供 Router 的配置目录和各引擎的启动探测状态。新增或变更配置须选用探测通过的引擎。重送已保存的配置会返回原配置。项目、Thread、发帖、重试、取消和停止等写接口执行[本机协作的准备条件](../domain/collaboration/agents.md#注册与本机准备)。[Router 接口与请求门禁](../../services/amadeusd/internal/app/api.go)
 
+Worker 注册与 Router 配置的 `options` 支持固定字段 `profile` 和 `reasoningEffort`，填写时使用非空字符串。dsh Worker 可选用 SDK profile，Codex 与 dsh 的两个角色均可选择推理强度。具体可用值由对应引擎和角色的目录决定。[注册选项](../../packages/protocol/engine_options.go) · [引擎配置目录](engines.md)
+
 创建 Thread 和发表用户 Post 使用客户端提交身份 `clientId`。客户端丢失响应后，按原身份重送原参数，适用[发布与重试规则](../domain/collaboration/threads.md#发布与重试)。写请求的成功响应确认本次操作已提交。停止请求可能返回停止待确认，客户端从后续 Work 快照读取进展。[提交实现](../../services/amadeusd/internal/app/project/thread.go) · [停止响应](../../services/amadeusd/internal/app/project/stop.go)
 
 ## Thread 管理

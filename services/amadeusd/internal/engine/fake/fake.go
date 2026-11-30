@@ -4,7 +4,6 @@ package fake
 import (
 	"context"
 	"crypto/rand"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"sync"
@@ -46,8 +45,8 @@ func (*Driver) Definition() engine.Definition {
 
 func (*Driver) RegistrationChoices() engine.RegistrationChoices { return engine.RegistrationChoices{} }
 
-func (*Driver) ValidateRegistration(_ string, options map[string]json.RawMessage) error {
-	if len(options) != 0 {
+func (*Driver) ValidateRegistration(_ string, options protocol.EngineOptions) error {
+	if options != (protocol.EngineOptions{}) {
 		return errors.New("fake 不支持额外引擎选项")
 	}
 	return nil
@@ -57,7 +56,7 @@ func (d *Driver) RouterRegistrationChoices() engine.RegistrationChoices {
 	return d.RegistrationChoices()
 }
 
-func (d *Driver) ValidateRouterRegistration(model string, options map[string]json.RawMessage) error {
+func (d *Driver) ValidateRouterRegistration(model string, options protocol.EngineOptions) error {
 	return d.ValidateRegistration(model, options)
 }
 

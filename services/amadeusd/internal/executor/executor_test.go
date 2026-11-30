@@ -2,7 +2,6 @@ package executor
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -101,7 +100,7 @@ func TestTurnCancellationKeepsSessionAndLateCancelCannotStopNextActivity(t *test
 	r := testExecutor(t, config)
 	defer r.Close()
 	d := testDispatch(config)
-	d.Config.Options = map[string]json.RawMessage{"delayMs": json.RawMessage(`-1`)}
+	d.Config.Model = "test/wait"
 	if err := r.Handle(context.Background(), &d); err != nil {
 		t.Fatal(err)
 	}

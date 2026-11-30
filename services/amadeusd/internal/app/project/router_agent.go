@@ -1,14 +1,13 @@
 package project
 
 import (
-	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
-	"encoding/json/jsontext"
 	"errors"
-	"maps"
 	"strings"
+
+	p "github.com/Cosss7/amadeus/packages/protocol"
 )
 
 const (
@@ -23,9 +22,9 @@ type RouterAgent struct {
 }
 
 type RouterExecutionConfig struct {
-	EngineID string                     `json:"engineId"`
-	Model    string                     `json:"model,omitempty"`
-	Options  map[string]json.RawMessage `json:"options,omitempty"`
+	EngineID string          `json:"engineId"`
+	Model    string          `json:"model,omitempty"`
+	Options  p.EngineOptions `json:"options,omitzero"`
 }
 
 func routerAgent(ctx context.Context, q queryer) (RouterAgent, error) {
@@ -55,9 +54,6 @@ func (s *Service) RequireRouterAgent(ctx context.Context) error {
 func (s *Service) SetRouterAgent(ctx context.Context, config RouterExecutionConfig) (RouterAgent, error) {
 	config.EngineID = strings.TrimSpace(config.EngineID)
 	config.Model = strings.TrimSpace(config.Model)
-	if len(config.Options) == 0 {
-		config.Options = nil
-	}
 	var router RouterAgent
 	err := s.change(ctx, func(tx *sql.Tx) error {
 		var err error
@@ -65,7 +61,7 @@ func (s *Service) SetRouterAgent(ctx context.Context, config RouterExecutionConf
 		if err != nil {
 			return err
 		}
-		if router.Config != nil && router.Config.equal(config) {
+		if router.Config != nil && *router.Config == config {
 			return nil
 		}
 		registration, ok := s.engines.RouterRegistration(config.EngineID)
@@ -99,15 +95,6 @@ func (s *Service) SetRouterAgent(ctx context.Context, config RouterExecutionConf
 		return nil
 	})
 	return router, err
-}
-
-func (config RouterExecutionConfig) equal(other RouterExecutionConfig) bool {
-	return config.EngineID == other.EngineID && config.Model == other.Model &&
-		maps.EqualFunc(config.Options, other.Options, func(a, b json.RawMessage) bool {
-			left, right := jsontext.Value(a).Clone(), jsontext.Value(b).Clone()
-			orderObjects := jsontext.ReorderRawObjects(true)
-			return left.Format(orderObjects) == nil && right.Format(orderObjects) == nil && bytes.Equal(left, right)
-		})
 }
 
 func routerSession(ctx context.Context, tx *sql.Tx, projectID string, router RouterAgent) (Session, error) {

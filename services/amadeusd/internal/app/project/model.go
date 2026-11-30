@@ -1,10 +1,6 @@
 package project
 
-import (
-	"encoding/json"
-
-	p "github.com/Cosss7/amadeus/packages/protocol"
-)
+import p "github.com/Cosss7/amadeus/packages/protocol"
 
 type Project struct {
 	ID        string `json:"id"`
@@ -13,33 +9,19 @@ type Project struct {
 }
 
 type RegisteredAgent struct {
-	ID        string                     `json:"id"`
-	Name      string                     `json:"name"`
-	EngineID  string                     `json:"engineId"`
-	Model     string                     `json:"model,omitempty"`
-	Options   map[string]json.RawMessage `json:"options,omitempty"`
-	CreatedAt string                     `json:"createdAt"`
-}
-
-func (a *RegisteredAgent) UnmarshalJSON(data []byte) error {
-	type storedAgent RegisteredAgent
-	var stored storedAgent
-	if err := json.Unmarshal(data, &stored); err != nil {
-		return err
-	}
-	delete(stored.Options, "maxTokens")
-	if len(stored.Options) == 0 {
-		stored.Options = nil
-	}
-	*a = RegisteredAgent(stored)
-	return nil
+	ID        string          `json:"id"`
+	Name      string          `json:"name"`
+	EngineID  string          `json:"engineId"`
+	Model     string          `json:"model,omitempty"`
+	Options   p.EngineOptions `json:"options,omitzero"`
+	CreatedAt string          `json:"createdAt"`
 }
 
 type AgentInput struct {
-	Name     string                     `json:"name"`
-	EngineID string                     `json:"engineId"`
-	Model    string                     `json:"model,omitempty"`
-	Options  map[string]json.RawMessage `json:"options,omitempty"`
+	Name     string          `json:"name"`
+	EngineID string          `json:"engineId"`
+	Model    string          `json:"model,omitempty"`
+	Options  p.EngineOptions `json:"options,omitzero"`
 }
 
 type ProjectInput struct {

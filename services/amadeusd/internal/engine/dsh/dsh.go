@@ -176,8 +176,8 @@ func (d *Driver) open(ctx context.Context, o engine.OpenOptions, resume *p.Sessi
 		return nil, engine.FailedOpenSession(errors.Join(cause, closeErr), s, proof)
 	}
 	init := map[string]any{"cwd": o.Config.Cwd, "provider": provider, "model": model}
-	if raw, ok := o.Config.Options[ReasoningEffortOption]; ok {
-		init[ReasoningEffortOption] = raw
+	if effort := o.Config.Options.ReasoningEffort; effort != "" {
+		init["reasoningEffort"] = effort
 	}
 	callCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
@@ -702,24 +702,11 @@ func (d *Driver) validateConfig(config p.SessionConfig) (string, error) {
 	if config.SystemPrompt != "" {
 		return "", fmt.Errorf("%w: native SDK does not expose a systemPrompt parameter", engine.ErrUnsupported)
 	}
-	profile := d.Options.Profile
-	for key, value := range config.Options {
-		switch key {
-		case ProfileOption:
-			selected, err := ParseProfile(value)
-			if err != nil {
-				return "", err
-			}
-			profile = selected
-		case ReasoningEffortOption:
-			if _, err := ParseReasoningEffort(value); err != nil {
-				return "", err
-			}
-		case "maxTokens":
-			// Frozen dispatches may still carry the retired setting.
-		default:
-			return "", fmt.Errorf("%w: dsh option %q", engine.ErrUnsupported, key)
+	if profile := string(config.Options.Profile); profile != "" {
+		if !validProfile(profile) {
+			return "", errors.New("profile 必须是有效的 dsh SDK profile 名称")
 		}
+		return profile, nil
 	}
-	return profile, nil
+	return d.Options.Profile, nil
 }

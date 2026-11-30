@@ -42,7 +42,7 @@ function AgentForm({
   const initialValues: AgentFormDraft = {
     engineId: savedConfig?.engineId ?? initialEngine?.id ?? '',
     modelName: savedConfig?.model ?? '',
-    reasoningEffort: typeof savedEffort === 'string' ? savedEffort : '',
+    reasoningEffort: savedEffort ?? '',
   };
   const [name, setName] = useState(initialEngine?.defaultName ?? '');
   const [draft, setDraft] = useState<AgentFormDraft | null>(routerAgent ? null : initialValues);
@@ -95,13 +95,14 @@ function AgentForm({
     setError('');
     setNotice('');
     try {
-      const options: Record<string, unknown> = {};
-      if (hasProfiles) options.profile = profile;
-      if (selectedEffort) options.reasoningEffort = selectedEffort;
+      const options = {
+        ...(hasProfiles ? { profile } : {}),
+        ...(selectedEffort ? { reasoningEffort: selectedEffort } : {}),
+      };
       const config: AgentExecutionConfig = {
         engineId,
         ...(model ? { model } : {}),
-        ...(Object.keys(options).length ? { options } : {}),
+        ...(hasProfiles || selectedEffort ? { options } : {}),
       };
       if (routerAgent) {
         const saved = await api.saveRouterAgent(config);

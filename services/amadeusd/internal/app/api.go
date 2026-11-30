@@ -57,18 +57,11 @@ func NewHandler(static fs.FS, projects *project.Service, catalog registrationCat
 		reply(w, v, err, 200)
 	})
 	jsonRoute("POST /api/agents", func(w http.ResponseWriter, r *http.Request) {
-		var input struct {
-			Name     string                     `json:"name"`
-			EngineID string                     `json:"engineId"`
-			Model    string                     `json:"model,omitempty"`
-			Options  map[string]json.RawMessage `json:"options,omitempty"`
-		}
+		var input project.AgentInput
 		if !decodeBody(w, r, &input, "name", "engineId") {
 			return
 		}
-		v, err := projects.CreateAgent(r.Context(), project.AgentInput{
-			Name: input.Name, EngineID: input.EngineID, Model: input.Model, Options: input.Options,
-		})
+		v, err := projects.CreateAgent(r.Context(), input)
 		reply(w, v, err, 201)
 	})
 	jsonRoute("PUT /api/router-agent", func(w http.ResponseWriter, r *http.Request) {

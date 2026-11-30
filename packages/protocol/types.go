@@ -129,12 +129,12 @@ func (h SessionHandle) Validate() error {
 }
 
 type SessionConfig struct {
-	EngineID     string                     `json:"engineId"`
-	Role         string                     `json:"role,omitempty"`
-	Cwd          string                     `json:"cwd"`
-	Model        string                     `json:"model,omitempty"`
-	SystemPrompt string                     `json:"systemPrompt,omitempty"`
-	Options      map[string]json.RawMessage `json:"options,omitempty"`
+	EngineID     string        `json:"engineId"`
+	Role         string        `json:"role,omitempty"`
+	Cwd          string        `json:"cwd"`
+	Model        string        `json:"model,omitempty"`
+	SystemPrompt string        `json:"systemPrompt,omitempty"`
+	Options      EngineOptions `json:"options,omitzero"`
 }
 
 func (c SessionConfig) Validate() error {
@@ -144,12 +144,7 @@ func (c SessionConfig) Validate() error {
 	if c.Role != "" && c.Role != "router" {
 		return fmt.Errorf("invalid execution role %q", c.Role)
 	}
-	for key, value := range c.Options {
-		if strings.TrimSpace(key) == "" || !json.Valid(value) {
-			return fmt.Errorf("invalid engine option %q", key)
-		}
-	}
-	return nil
+	return c.Options.Validate()
 }
 
 type Failure struct {

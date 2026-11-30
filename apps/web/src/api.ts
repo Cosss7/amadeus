@@ -43,7 +43,12 @@ interface ModelView {
 export interface AgentExecutionConfig {
   engineId: string;
   model?: string;
-  options?: Record<string, unknown>;
+  options?: AgentOptions;
+}
+
+interface AgentOptions {
+  profile?: string;
+  reasoningEffort?: string;
 }
 
 export interface AgentView extends AgentExecutionConfig {

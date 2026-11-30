@@ -2,7 +2,6 @@ package dsh
 
 import (
 	"encoding/json"
-	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -13,18 +12,9 @@ import (
 )
 
 const (
-	ProfileOption        = "profile"
 	defaultWorkerProfile = "sdk"
 	retiredWorkerProfile = "sdk-minimal"
 )
-
-func ParseProfile(raw json.RawMessage) (string, error) {
-	var name string
-	if json.Unmarshal(raw, &name) != nil || !validProfile(name) {
-		return "", errors.New("profile 必须是有效的 dsh SDK profile 名称")
-	}
-	return name, nil
-}
 
 // validProfile accepts profile names already stored with a Worker dispatch.
 func validProfile(name string) bool {

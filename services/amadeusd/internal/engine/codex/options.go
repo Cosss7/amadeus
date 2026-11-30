@@ -1,7 +1,6 @@
 package codex
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -10,12 +9,11 @@ import (
 	"slices"
 	"strings"
 
+	p "github.com/Cosss7/amadeus/packages/protocol"
 	"github.com/Cosss7/amadeus/packages/startup"
 	"github.com/Cosss7/amadeus/services/amadeusd/internal/engine"
 	"gopkg.in/yaml.v3"
 )
-
-const reasoningEffort = "reasoningEffort"
 
 type Options struct {
 	Command       startup.Command `yaml:"command"`
@@ -68,14 +66,14 @@ func (d *Driver) RegistrationChoices() engine.RegistrationChoices {
 	return choices
 }
 
-func (d *Driver) ValidateRegistration(model string, options map[string]json.RawMessage) error {
+func (d *Driver) ValidateRegistration(model string, options p.EngineOptions) error {
 	if model == "" {
 		model = d.registration.DefaultModel
 	}
-	effort, err := parseOptions(options)
-	if err != nil {
+	if err := validateSessionOptions(options); err != nil {
 		return err
 	}
+	effort := string(options.ReasoningEffort)
 	for _, entry := range d.registration.Models {
 		if effort != "" && entry.ID == model && !slices.Contains(entry.ReasoningEfforts, effort) {
 			return errors.New("所选模型不支持此推理强度")
@@ -84,22 +82,17 @@ func (d *Driver) ValidateRegistration(model string, options map[string]json.RawM
 	return nil
 }
 
-func parseOptions(options map[string]json.RawMessage) (effort string, err error) {
-	for key, value := range options {
-		if key != reasoningEffort {
-			return "", fmt.Errorf("不支持的 Codex 选项：%s", key)
-		}
-		if json.Unmarshal(value, &effort) != nil || effort == "" || effort != strings.TrimSpace(effort) {
-			return "", errors.New("reasoningEffort 必须是首尾无空白的非空字符串")
-		}
+func validateSessionOptions(options p.EngineOptions) error {
+	if options.Profile != "" {
+		return errors.New("不支持的 Codex 选项：profile")
 	}
-	return effort, nil
+	return options.Validate()
 }
 
 func (d *Driver) RouterRegistrationChoices() engine.RegistrationChoices {
 	return d.RegistrationChoices()
 }
 
-func (d *Driver) ValidateRouterRegistration(model string, options map[string]json.RawMessage) error {
+func (d *Driver) ValidateRouterRegistration(model string, options p.EngineOptions) error {
 	return d.ValidateRegistration(model, options)
 }

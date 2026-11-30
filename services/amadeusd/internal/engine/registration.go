@@ -2,9 +2,10 @@ package engine
 
 import (
 	"context"
-	"encoding/json"
 	"maps"
 	"slices"
+
+	p "github.com/Cosss7/amadeus/packages/protocol"
 )
 
 // RegistrationDiscovery is an optional startup lookup for native registration choices.
@@ -16,14 +17,14 @@ type RegistrationDiscovery interface {
 type Registration interface {
 	Definition() Definition
 	RegistrationChoices() RegistrationChoices
-	ValidateRegistration(model string, options map[string]json.RawMessage) error
+	ValidateRegistration(model string, options p.EngineOptions) error
 }
 
 // RouterRegistration describes the configuration supported for Router execution.
 type RouterRegistration interface {
 	Definition() Definition
 	RouterRegistrationChoices() RegistrationChoices
-	ValidateRouterRegistration(model string, options map[string]json.RawMessage) error
+	ValidateRouterRegistration(model string, options p.EngineOptions) error
 }
 
 type RegistrationChoices struct {

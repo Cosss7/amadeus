@@ -40,7 +40,7 @@ func (d *Driver) Probe(ctx context.Context, config p.SessionConfig) (engine.Prob
 	case config.SystemPrompt != "":
 		probe.Diagnostic = "Codex does not accept a custom system prompt"
 	default:
-		if _, err := parseOptions(config.Options); err != nil {
+		if err := validateSessionOptions(config.Options); err != nil {
 			probe.Diagnostic = err.Error()
 		} else if _, err := exec.LookPath(d.options.Command[0]); err != nil {
 			probe.Diagnostic = err.Error()
@@ -98,7 +98,7 @@ func (d *Driver) open(ctx context.Context, options engine.OpenOptions, resume *p
 		router.ctx, router.cancel = context.WithCancel(context.Background())
 	}
 	s := &session{
-		info: info, scope: app.scope, cwd: cwd, model: options.Config.Model, effort: options.Config.Options[reasoningEffort],
+		info: info, scope: app.scope, cwd: cwd, model: options.Config.Model, effort: string(options.Config.Options.ReasoningEffort),
 		networkAccess: bool(d.options.NetworkAccess), router: router, updates: make(chan engine.Update, 8),
 		interrupted: make(chan struct{}), stopping: make(chan struct{}, 1),
 	}

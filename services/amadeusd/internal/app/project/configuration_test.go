@@ -2,7 +2,6 @@ package project
 
 import (
 	"database/sql"
-	"encoding/json"
 	"path/filepath"
 	"reflect"
 	"testing"
@@ -43,11 +42,11 @@ func TestRegistrationsAndProjectDirectoryAreIndependentAcrossRestart(t *testing.
 	ctx := t.Context()
 	filename := filepath.Join(t.TempDir(), "config.db")
 	s := testStore(t, filename)
-	first, err := s.CreateAgent(ctx, AgentInput{Name: "dsh", EngineID: "dsh", Model: "first-model", Options: map[string]json.RawMessage{"reasoningEffort": json.RawMessage(`"off"`)}})
+	first, err := s.CreateAgent(ctx, AgentInput{Name: "dsh", EngineID: "dsh", Model: "first-model", Options: p.EngineOptions{ReasoningEffort: "off"}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	second, err := s.CreateAgent(ctx, AgentInput{Name: "helper", EngineID: "dsh", Model: "second-model", Options: map[string]json.RawMessage{"reasoningEffort": json.RawMessage(`"high"`)}})
+	second, err := s.CreateAgent(ctx, AgentInput{Name: "helper", EngineID: "dsh", Model: "second-model", Options: p.EngineOptions{ReasoningEffort: "high"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -90,9 +89,9 @@ func TestInvalidRegistrationLeavesNoRecords(t *testing.T) {
 	cases := []AgentInput{
 		{Name: " ", EngineID: "dsh"}, {Name: "with space", EngineID: "dsh"}, {Name: "@dsh", EngineID: "dsh"},
 		{Name: "x", EngineID: "unsupported"},
-		{Name: "x", EngineID: "dsh", Options: map[string]json.RawMessage{"reasoningEffort": json.RawMessage(`null`)}},
-		{Name: "x", EngineID: "dsh", Options: map[string]json.RawMessage{"secret": json.RawMessage(`"hidden"`)}},
-		{Name: "x", EngineID: "fake", Options: map[string]json.RawMessage{"reasoningEffort": json.RawMessage(`"off"`)}},
+		{Name: "x", EngineID: "dsh", Options: p.EngineOptions{ReasoningEffort: " "}},
+		{Name: "x", EngineID: "dsh", Options: p.EngineOptions{Profile: "../sdk"}},
+		{Name: "x", EngineID: "fake", Options: p.EngineOptions{ReasoningEffort: "off"}},
 	}
 	for _, input := range cases {
 		if _, err := s.CreateAgent(ctx, input); err == nil {

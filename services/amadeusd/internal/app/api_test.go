@@ -76,8 +76,8 @@ func (reviewEngine) RegistrationChoices() engine.RegistrationChoices {
 	}
 }
 
-func (reviewEngine) ValidateRegistration(model string, options map[string]json.RawMessage) error {
-	if model != "review-model" || string(options["reasoningEffort"]) != `"high"` {
+func (reviewEngine) ValidateRegistration(model string, options p.EngineOptions) error {
+	if model != "review-model" || options.ReasoningEffort != "high" {
 		return errors.New("review requires review-model and high reasoning effort")
 	}
 	return nil
@@ -100,10 +100,11 @@ func TestAgentRegistrationUsesEachEngineCatalogAndValidation(t *testing.T) {
 	}
 
 	call(t, server, "POST", "/api/agents", `{"name":"reviewer","engineId":"review","model":"review-model","options":{"reasoningEffort":"low"}}`, 400, nil)
+	call(t, server, "POST", "/api/agents", `{"name":"reviewer","engineId":"review","model":"review-model","options":{"reasoningEffort":"high","unsupported":true}}`, 400, nil)
 	call(t, server, "POST", "/api/agents", `{"name":"reviewer","engineId":" review ","model":" review-model ","options":{"reasoningEffort":"high"}}`, 201, nil)
 	var agents []project.RegisteredAgent
 	call(t, server, "GET", "/api/agents", "", 200, &agents)
-	if len(agents) != 1 || agents[0].EngineID != "review" || agents[0].Model != "review-model" || string(agents[0].Options["reasoningEffort"]) != `"high"` {
+	if len(agents) != 1 || agents[0].EngineID != "review" || agents[0].Model != "review-model" || agents[0].Options.ReasoningEffort != "high" {
 		t.Fatalf("unexpected registered agents: %+v", agents)
 	}
 }

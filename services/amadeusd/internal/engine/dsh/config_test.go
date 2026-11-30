@@ -1,7 +1,6 @@
 package dsh
 
 import (
-	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -130,7 +129,7 @@ func TestRetiredProfileRemainsValidForExistingDispatch(t *testing.T) {
 	if driver.Options.Profile != "sdk" {
 		t.Fatalf("unexpected default profile %q", driver.Options.Profile)
 	}
-	options := map[string]json.RawMessage{ProfileOption: json.RawMessage(`"sdk-minimal"`)}
+	options := p.EngineOptions{Profile: "sdk-minimal"}
 	if err := driver.ValidateRegistration("", options); err == nil {
 		t.Fatal("accepted sdk-minimal as a new Worker profile")
 	}

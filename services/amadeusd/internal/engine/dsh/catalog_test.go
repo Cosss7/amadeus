@@ -121,7 +121,7 @@ func TestExecutionModelWithoutNativeCatalog(t *testing.T) {
 	if model, err := catalog.executionModel("manual", "other-provider"); model != "manual" || err != nil {
 		t.Fatalf("manual model: %q (%v)", model, err)
 	}
-	if err := catalog.validateReasoningEffort("manual", map[string]json.RawMessage{ReasoningEffortOption: json.RawMessage(`"high"`)}); err != nil {
+	if err := catalog.validateReasoningEffort("manual", "high"); err != nil {
 		t.Fatalf("model without native metadata should reach native validation: %v", err)
 	}
 }

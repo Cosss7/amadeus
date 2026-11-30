@@ -32,19 +32,19 @@ func TestRouterRegistrationUsesDedicatedProfile(t *testing.T) {
 		choices.Models[0].ID != "shared-model" || !slices.Equal(choices.Models[0].ReasoningEfforts, []string{"low"}) {
 		t.Fatalf("unexpected Router choices: %+v", choices)
 	}
-	options := map[string]json.RawMessage{ReasoningEffortOption: json.RawMessage(`"low"`)}
+	options := p.EngineOptions{ReasoningEffort: "low"}
 	if err := driver.ValidateRouterRegistration("", options); err != nil {
 		t.Fatalf("cannot set Router effort for default model: %v", err)
 	}
-	options[ReasoningEffortOption] = json.RawMessage(`"high"`)
+	options.ReasoningEffort = "high"
 	if err := driver.ValidateRouterRegistration("", options); err == nil {
 		t.Fatal("Router registration accepted effort from Worker model catalog")
 	}
-	options[ProfileOption] = json.RawMessage(`"sdk"`)
+	options.Profile = "sdk"
 	if err := driver.ValidateRegistration("", options); err != nil {
 		t.Fatalf("cannot set Worker profile and effort: %v", err)
 	}
-	if err := driver.ValidateRouterRegistration("custom-model", options); err == nil || !strings.Contains(err.Error(), ProfileOption) {
+	if err := driver.ValidateRouterRegistration("custom-model", options); err == nil || !strings.Contains(err.Error(), "profile") {
 		t.Fatalf("Router registration did not reject Worker profile: %v", err)
 	}
 }

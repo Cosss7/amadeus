@@ -1,16 +1,12 @@
 package dsh
 
 import (
-	"encoding/json"
 	"errors"
-	"fmt"
 	"slices"
-	"strings"
 
+	p "github.com/Cosss7/amadeus/packages/protocol"
 	"github.com/Cosss7/amadeus/services/amadeusd/internal/engine"
 )
-
-const ReasoningEffortOption = "reasoningEffort"
 
 func (d *Driver) RegistrationChoices() engine.RegistrationChoices {
 	choices := engine.RegistrationChoices{
@@ -40,49 +36,34 @@ func (d *Driver) RouterRegistrationChoices() engine.RegistrationChoices {
 	}
 }
 
-func ParseReasoningEffort(raw json.RawMessage) (string, error) {
-	var effort string
-	if json.Unmarshal(raw, &effort) != nil || effort == "" || effort != strings.TrimSpace(effort) {
-		return "", errors.New("reasoningEffort 必须是首尾无空白的非空字符串")
-	}
-	return effort, nil
-}
-
-func (d *Driver) ValidateRegistration(model string, options map[string]json.RawMessage) error {
-	for key := range options {
-		if key != ProfileOption && key != ReasoningEffortOption {
-			return fmt.Errorf("不支持的 dsh 选项：%s", key)
-		}
+func (d *Driver) ValidateRegistration(model string, options p.EngineOptions) error {
+	if err := options.Validate(); err != nil {
+		return err
 	}
 	o := d.Options
 	profile := o.Profile
-	if raw, selected := options[ProfileOption]; selected {
-		name, err := ParseProfile(raw)
-		if err != nil || !slices.Contains(o.Profiles(), name) {
+	if name := string(options.Profile); name != "" {
+		if !slices.Contains(o.Profiles(), name) {
 			return errors.New("请选择可用的 dsh SDK profile")
 		}
 		profile = name
 	}
-	return d.catalogFor(profile, false).validateReasoningEffort(model, options)
+	return d.catalogFor(profile, false).validateReasoningEffort(model, string(options.ReasoningEffort))
 }
 
-func (d *Driver) ValidateRouterRegistration(model string, options map[string]json.RawMessage) error {
-	for key := range options {
-		if key != ReasoningEffortOption {
-			return fmt.Errorf("不支持的 Christina dsh 选项：%s", key)
-		}
+func (d *Driver) ValidateRouterRegistration(model string, options p.EngineOptions) error {
+	if options.Profile != "" {
+		return errors.New("不支持的 Christina dsh 选项：profile")
 	}
-	return d.routerCatalog.validateReasoningEffort(model, options)
-}
-
-func (catalog modelCatalog) validateReasoningEffort(model string, options map[string]json.RawMessage) error {
-	raw, selected := options[ReasoningEffortOption]
-	if !selected {
-		return nil
-	}
-	effort, err := ParseReasoningEffort(raw)
-	if err != nil {
+	if err := options.Validate(); err != nil {
 		return err
+	}
+	return d.routerCatalog.validateReasoningEffort(model, string(options.ReasoningEffort))
+}
+
+func (catalog modelCatalog) validateReasoningEffort(model, effort string) error {
+	if effort == "" {
+		return nil
 	}
 	if model == "" {
 		model = catalog.DefaultModel

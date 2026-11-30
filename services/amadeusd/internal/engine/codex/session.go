@@ -18,7 +18,7 @@ type session struct {
 	scope         *process.Scope
 	rpc           *rpc
 	cwd, model    string
-	effort        json.RawMessage
+	effort        string
 	networkAccess bool
 	router        *routerTools
 	updates       chan engine.Update
@@ -165,7 +165,7 @@ func (s *session) Submit(ctx context.Context, input p.Input) (p.Receipt, error) 
 			"excludeTmpdirEnvVar": true, "excludeSlashTmp": true,
 		},
 	}
-	if len(s.effort) > 0 {
+	if s.effort != "" {
 		params["effort"] = s.effort
 	}
 	if s.router != nil {

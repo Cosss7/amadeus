@@ -2,15 +2,12 @@
 package executor
 
 import (
-	"bytes"
 	"context"
 	"crypto/rand"
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
-	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -189,19 +186,6 @@ func (r *Executor) allowRepository(projectID, repository string) error {
 	_, err = r.journal.boundProjectDirectory(projectID, absolute)
 	return err
 }
-func sameDispatch(saved *p.Dispatch, incoming p.Dispatch) bool {
-	if saved == nil || !maps.EqualFunc(saved.Config.Options, incoming.Config.Options, func(recorded, submitted json.RawMessage) bool {
-		// Stored JSON option values already have their disk representation.
-		normalized, err := json.Marshal(submitted)
-		return err == nil && bytes.Equal(recorded, normalized)
-	}) {
-		return false
-	}
-	original := *saved
-	original.Config.Options, incoming.Config.Options = nil, nil
-	return reflect.DeepEqual(original, incoming)
-}
-
 func (r *Executor) dispatch(ctx context.Context, d p.Dispatch) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -220,7 +204,7 @@ func (r *Executor) dispatch(ctx context.Context, d p.Dispatch) error {
 		return err
 	}
 	if exists {
-		if !sameDispatch(prior.Dispatch, d) {
+		if !reflect.DeepEqual(prior.Dispatch, &d) {
 			return fmt.Errorf("command identity conflict")
 		}
 		err := r.journal.enqueue(prior.Receipt)
@@ -350,7 +334,7 @@ func (r *Executor) execute(ctx context.Context, d p.Dispatch) {
 	}
 	var session *liveSession
 	reused := false
-	if d.Workspace == nil && d.Resume != nil && canReuse && cached.Info().Handle != nil && cached.Info().Handle.NativeID == d.Resume.NativeID && reflect.DeepEqual(cachedConfig, d.Config) {
+	if d.Workspace == nil && d.Resume != nil && canReuse && cached.Info().Handle != nil && cached.Info().Handle.NativeID == d.Resume.NativeID && cachedConfig == d.Config {
 		if updater, ok := cached.Session.(engine.ToolEnvironmentUpdater); ok {
 			if err := updater.SetToolEnvironment(environment); err != nil {
 				r.refuse(d.CommandID, "tool_environment", engine.BeforeOpen(err))

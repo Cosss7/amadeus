@@ -34,12 +34,11 @@ func (d *Scripted) Resume(ctx context.Context, h p.SessionHandle, o engine.OpenO
 }
 
 func newScriptedSession(session *Session, o engine.OpenOptions) *scriptedSession {
-	return &scriptedSession{Session: session, options: o.Config.Options, model: o.Config.Model, toolEnvironment: o.ToolEnvironment, scheduled: map[string]bool{}}
+	return &scriptedSession{Session: session, model: o.Config.Model, toolEnvironment: o.ToolEnvironment, scheduled: map[string]bool{}}
 }
 
 type scriptedSession struct {
 	*Session
-	options         map[string]json.RawMessage
 	model           string
 	mu              sync.Mutex
 	scheduled       map[string]bool
@@ -75,7 +74,6 @@ func (s *scriptedSession) Submit(ctx context.Context, in p.Input) (p.Receipt, er
 	}
 	preparingContext := routerTask.Task == "prepare_worker_context"
 	delay := 100
-	json.Unmarshal(s.options["delayMs"], &delay)
 	if s.model == "test/slow" || s.model == "test/fail-once" || s.model == "test/correct-twice" {
 		delay = 1000
 	}
@@ -91,9 +89,6 @@ func (s *scriptedSession) Submit(ctx context.Context, in p.Input) (p.Receipt, er
 	if delay < 0 {
 		return r, nil
 	} // A controlled running activity for cancellation tests.
-	if delay > 60000 {
-		delay = 60000
-	}
 	taskContext, cancelTask := context.WithCancel(context.Background())
 	task := &scriptedTask{cancel: cancelTask, done: make(chan struct{})}
 	s.mu.Lock()

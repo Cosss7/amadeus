@@ -2,7 +2,6 @@ package executor
 
 import (
 	"context"
-	"encoding/json"
 	"testing"
 
 	p "github.com/Cosss7/amadeus/packages/protocol"
@@ -17,7 +16,7 @@ func TestJournalOwnershipUntilExecutorCloses(t *testing.T) {
 		t.Fatal("two daemons own the same ledger")
 	}
 	dispatch := testDispatch(config)
-	dispatch.Config.Options = map[string]json.RawMessage{"delayMs": json.RawMessage(`-1`)}
+	dispatch.Config.Model = "test/wait"
 	if err := r.Handle(context.Background(), &dispatch); err != nil {
 		t.Fatal(err)
 	}
