@@ -156,12 +156,12 @@ for (let message; (message = await receive());) {
       reply(modelPage(params, 'fixture-router'));
       break;
     case 'config/read':
-      reply({ config: { model: 'fixture-router-config-default', mcp_servers: { 'custom.inherited': { enabled: true } } } });
+      reply({ config: { mcp_servers: { 'custom.inherited': { enabled: true } } } });
       break;
     case 'thread/start':
       assert.equal(routerExecution, true);
       assert.equal(existsSync(historyFile), false);
-      assert.equal(params.model, 'fixture-router');
+      assert.equal(params.model, undefined);
       assertRouterConfig(params);
       assert.ok(params.dynamicTools.some(({ name, type }) => name === 'prepare_worker_context' && type === 'function'));
       history = { id: randomUUID(), turns: 0 };
@@ -250,10 +250,14 @@ interface EngineCatalogs {
   routerEngines: CatalogEngine[];
 }
 
-const assertCodexCatalog = (engines: CatalogEngine[], selected: string) => {
+const assertCodexCatalog = (
+  engines: CatalogEngine[],
+  selected: string,
+  defaultModel = selected + '-config-default',
+) => {
   const codex = engines.find(({ id }) => id === 'codex');
   assert.equal(codex?.available, true);
-  assert.equal(codex.defaultModel, selected + '-config-default');
+  assert.equal(codex.defaultModel, defaultModel);
   assert.deepEqual(Object.fromEntries(codex.models?.map(({ id, reasoningEfforts }) => [id, reasoningEfforts]) ?? []), {
     [selected]: ['low', 'high'],
     [selected + '-config-default']: ['medium'],
@@ -368,8 +372,8 @@ test('Codex Christina 读写同项目讨论，并在重启后从另一条 Thread
   const initial = await start();
   const { base } = initial;
   const { routerEngines } = await json<EngineCatalogs>(base, '/api/state');
-  assertCodexCatalog(routerEngines, 'fixture-router');
-  const config = { engineId: 'codex', model: 'fixture-router', options: { reasoningEffort: 'high' } };
+  assertCodexCatalog(routerEngines, 'fixture-router', 'fixture-router');
+  const config = { engineId: 'codex', options: { reasoningEffort: 'high' } };
   const router = await configureRouterAgent(base, config);
   assert.deepEqual(router.config, config);
   assert.deepEqual(await json(base, '/api/agents'), []);

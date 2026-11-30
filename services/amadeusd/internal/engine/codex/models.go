@@ -44,13 +44,15 @@ func readModels(ctx context.Context, rpc *rpc) (engine.RegistrationChoices, erro
 	seenModels := make(map[string]bool)
 	seenCursors := make(map[string]bool)
 	choices := engine.RegistrationChoices{}
+	var catalogDefault string
 	params := map[string]any{"limit": 100, "includeHidden": false}
 	for {
 		var page struct {
 			Data []struct {
-				Model   string `json:"model"`
-				Hidden  bool   `json:"hidden"`
-				Efforts []struct {
+				Model     string `json:"model"`
+				Hidden    bool   `json:"hidden"`
+				IsDefault bool   `json:"isDefault"`
+				Efforts   []struct {
 					Value string `json:"reasoningEffort"`
 				} `json:"supportedReasoningEfforts"`
 			} `json:"data"`
@@ -64,6 +66,9 @@ func readModels(ctx context.Context, rpc *rpc) (engine.RegistrationChoices, erro
 				continue
 			}
 			seenModels[model.Model] = true
+			if model.IsDefault && catalogDefault == "" {
+				catalogDefault = model.Model
+			}
 			entry := engine.Model{ID: model.Model, ReasoningEfforts: []string{}}
 			for _, effort := range model.Efforts {
 				if effort.Value != "" && !slices.Contains(entry.ReasoningEfforts, effort.Value) {
@@ -88,6 +93,12 @@ func readModels(ctx context.Context, rpc *rpc) (engine.RegistrationChoices, erro
 	}
 	if _, err := rpc.call(ctx, "config/read", map[string]any{}, &settings, nil); err == nil {
 		choices.DefaultModel = strings.TrimSpace(settings.Config.Model)
+		if choices.DefaultModel == "" {
+			choices.DefaultModel = catalogDefault
+			if choices.DefaultModel == "" && len(choices.Models) > 0 {
+				choices.DefaultModel = choices.Models[0].ID
+			}
+		}
 	}
 	return choices, nil
 }
