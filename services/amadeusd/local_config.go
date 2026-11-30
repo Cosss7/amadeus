@@ -1,5 +1,4 @@
-// Package startup resolves deployment settings and hands typed values to service entry points.
-package startup
+package main
 
 import (
 	"bytes"
@@ -15,39 +14,47 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/Cosss7/amadeus/packages/startup"
+	"github.com/Cosss7/amadeus/services/amadeusd/internal/engine/codex"
+	"github.com/Cosss7/amadeus/services/amadeusd/internal/engine/dsh"
 	"gopkg.in/yaml.v3"
 )
 
-const DefaultFile = ".amadeus/config.yaml"
+const defaultConfigFile = ".amadeus/config.yaml"
 
-type Config struct {
-	Addr         string        `yaml:"addr"`
-	Database     string        `yaml:"database"`
-	Execution    Execution     `yaml:"execution"`
-	Engines      EngineConfigs `yaml:"engines"`
-	EngineSource EngineSource  `yaml:"-"`
+type localConfig struct {
+	Addr         string               `yaml:"addr"`
+	Database     string               `yaml:"database"`
+	Execution    executionConfig      `yaml:"execution"`
+	Engines      engineConfigs        `yaml:"engines"`
+	EngineSource startup.EngineSource `yaml:"-"`
 }
 
-type Execution struct {
+type engineConfigs struct {
+	Codex codex.Options `yaml:"codex"`
+	DSH   dsh.Config    `yaml:"dsh"`
+}
+
+type executionConfig struct {
 	MaxConcurrent int      `yaml:"maxConcurrent"`
 	Roots         []string `yaml:"roots"`
 	GitBin        string   `yaml:"gitBin"`
 }
 
-// Load reads the deployment file. An empty filename selects the optional
-// DefaultFile in the invocation directory.
-func Load(file string) (Config, error) {
+// loadConfig reads the deployment file. An empty filename selects the optional
+// defaultConfigFile in the invocation directory.
+func loadConfig(file string) (localConfig, error) {
 	cwd, err := os.Getwd()
 	if err != nil {
-		return Config{}, err
+		return localConfig{}, err
 	}
 	config := defaults(cwd)
 	filename := file
 	if filename == "" {
-		filename = DefaultFile
+		filename = defaultConfigFile
 	}
-	filename = ResolvePath(cwd, filename)
-	config.EngineSource = EngineSource{
+	filename = startup.ResolvePath(cwd, filename)
+	config.EngineSource = startup.EngineSource{
 		WorkingDir:       cwd,
 		FileDir:          filepath.Dir(filename),
 		DisableDiscovery: os.Getenv("AMADEUS_DISABLE_ENGINE_DISCOVERY") == "1",
@@ -55,11 +62,11 @@ func Load(file string) (Config, error) {
 	data, err := os.ReadFile(filename)
 	if err == nil {
 		if err := decodeConfig(data, &config); err != nil {
-			return Config{}, fmt.Errorf("deployment configuration %q: %w", filename, err)
+			return localConfig{}, fmt.Errorf("deployment configuration %q: %w", filename, err)
 		}
 		config.resolveFilePaths(filepath.Dir(filename))
 	} else if file != "" || !errors.Is(err, os.ErrNotExist) {
-		return Config{}, fmt.Errorf("read deployment configuration: %w", err)
+		return localConfig{}, fmt.Errorf("read deployment configuration: %w", err)
 	}
 	if value := os.Getenv("AMADEUS_ADDR"); value != "" {
 		config.Addr = value
@@ -68,7 +75,7 @@ func Load(file string) (Config, error) {
 		config.Database = resolveDatabase(cwd, value)
 	}
 	if err := applyExecutionEnvironment(&config.Execution, cwd); err != nil {
-		return Config{}, err
+		return localConfig{}, err
 	}
 	if config.Execution.GitBin == "" {
 		config.Execution.GitBin = defaultGit()
@@ -76,23 +83,23 @@ func Load(file string) (Config, error) {
 	return config, config.validate()
 }
 
-func defaults(cwd string) Config {
+func defaults(cwd string) localConfig {
 	home, _ := os.UserHomeDir()
 	roots := []string{cwd}
 	if home != "" && home != cwd {
 		roots = append(roots, home)
 	}
-	return Config{
+	return localConfig{
 		Addr:     "127.0.0.1:7801",
 		Database: filepath.Join(cwd, ".amadeus", "projects.db"),
-		Execution: Execution{
+		Execution: executionConfig{
 			MaxConcurrent: 4,
 			Roots:         roots,
 		},
 	}
 }
 
-func decodeConfig(data []byte, config *Config) error {
+func decodeConfig(data []byte, config *localConfig) error {
 	decoder := yaml.NewDecoder(bytes.NewReader(data))
 	decoder.KnownFields(true)
 	if err := decoder.Decode(config); err != nil {
@@ -132,16 +139,16 @@ func yamlDiagnostic(err error) error {
 	return errors.New(issue)
 }
 
-func (config *Config) resolveFilePaths(dir string) {
+func (config *localConfig) resolveFilePaths(dir string) {
 	config.Database = resolveDatabase(dir, config.Database)
 	execution := &config.Execution
 	for i, root := range execution.Roots {
-		execution.Roots[i] = ResolvePath(dir, root)
+		execution.Roots[i] = startup.ResolvePath(dir, root)
 	}
-	execution.GitBin = ResolveExecutable(dir, execution.GitBin)
+	execution.GitBin = startup.ResolveExecutable(dir, execution.GitBin)
 }
 
-func applyExecutionEnvironment(execution *Execution, cwd string) error {
+func applyExecutionEnvironment(execution *executionConfig, cwd string) error {
 	if value := os.Getenv("AMADEUS_MAX_CONCURRENT"); value != "" {
 		capacity, err := strconv.Atoi(value)
 		if err != nil {
@@ -150,33 +157,19 @@ func applyExecutionEnvironment(execution *Execution, cwd string) error {
 		execution.MaxConcurrent = capacity
 	}
 	if value := os.Getenv("AMADEUS_GIT_BIN"); value != "" {
-		execution.GitBin = ResolveExecutable(cwd, value)
+		execution.GitBin = startup.ResolveExecutable(cwd, value)
 	}
 	if workDir := os.Getenv("AMADEUS_WORK_DIR"); workDir != "" {
-		execution.Roots = []string{ResolvePath(cwd, workDir)}
+		execution.Roots = []string{startup.ResolvePath(cwd, workDir)}
 	}
 	return nil
-}
-
-func ResolvePath(dir, value string) string {
-	if value == "" || filepath.IsAbs(value) {
-		return value
-	}
-	return filepath.Join(dir, value)
 }
 
 func resolveDatabase(dir, value string) string {
 	if value == ":memory:" {
 		return value
 	}
-	return ResolvePath(dir, value)
-}
-
-func ResolveExecutable(dir, value string) string {
-	if strings.ContainsAny(value, `/\`) {
-		return ResolvePath(dir, value)
-	}
-	return value
+	return startup.ResolvePath(dir, value)
 }
 
 func defaultGit() string {
@@ -196,7 +189,7 @@ func defaultGit() string {
 	return "git"
 }
 
-func (config Config) validate() error {
+func (config localConfig) validate() error {
 	host, port, err := net.SplitHostPort(config.Addr)
 	number, portErr := strconv.Atoi(port)
 	if err != nil || portErr != nil || number < 1 || number > 65535 {
@@ -211,7 +204,7 @@ func (config Config) validate() error {
 	return config.Execution.validate()
 }
 
-func (execution Execution) validate() error {
+func (execution executionConfig) validate() error {
 	if execution.MaxConcurrent < 1 {
 		return errors.New("execution.maxConcurrent requires a positive integer")
 	}

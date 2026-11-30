@@ -12,7 +12,6 @@ import (
 	"time"
 
 	p "github.com/Cosss7/amadeus/packages/protocol"
-	"github.com/Cosss7/amadeus/packages/startup"
 	"github.com/Cosss7/amadeus/services/amadeusd/internal/app"
 	"github.com/Cosss7/amadeus/services/amadeusd/internal/app/project"
 	"github.com/Cosss7/amadeus/services/amadeusd/internal/executor"
@@ -22,7 +21,7 @@ import (
 //go:embed web
 var webFS embed.FS
 
-func runLocal(ctx context.Context, config startup.Config, launcherDone <-chan error) (result error) {
+func runLocal(ctx context.Context, config localConfig, launcherDone <-chan error) (result error) {
 	registry, engines, err := localEngines(ctx, config.Engines, config.EngineSource)
 	if err != nil {
 		return err

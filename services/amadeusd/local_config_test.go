@@ -1,12 +1,15 @@
-package startup
+package main
 
 import (
-	"encoding/json"
 	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/Cosss7/amadeus/packages/startup"
+	"github.com/Cosss7/amadeus/services/amadeusd/internal/engine/codex"
+	"github.com/Cosss7/amadeus/services/amadeusd/internal/engine/dsh"
 )
 
 func isolateEnvironment(t *testing.T) {
@@ -41,7 +44,7 @@ execution:
 `)
 	t.Setenv("AMADEUS_ADDR", "127.0.0.1:7803")
 	t.Setenv("AMADEUS_WORK_DIR", "environment repo")
-	config, err := Load(filename)
+	config, err := loadConfig(filename)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -52,52 +55,41 @@ execution:
 	if config.Execution.GitBin != filepath.Join(base, "tools", "my git") || !reflect.DeepEqual(config.Execution.Roots, []string{filepath.Join(cwd, "environment repo")}) {
 		t.Fatalf("workspace configuration: git %q, roots %q", config.Execution.GitBin, config.Execution.Roots)
 	}
-	if config.EngineSource != (EngineSource{WorkingDir: cwd, FileDir: base}) {
+	if config.EngineSource != (startup.EngineSource{WorkingDir: cwd, FileDir: base}) {
 		t.Fatalf("source context: %+v", config.EngineSource)
 	}
 
 	t.Setenv("AMADEUS_ADDR", "")
 	t.Setenv("AMADEUS_WORK_DIR", "")
-	config, err = Load(filename)
+	config, err = loadConfig(filename)
 	if err != nil || config.Addr != "127.0.0.1:7802" || !reflect.DeepEqual(config.Execution.Roots, []string{filepath.Join(base, "stored repo")}) {
 		t.Fatalf("configured address %q and roots %q: %v", config.Addr, config.Execution.Roots, err)
 	}
 }
 
-func TestLoadProvidesRawEngineSettings(t *testing.T) {
+func TestLoadDecodesEngineSettings(t *testing.T) {
 	isolateEnvironment(t)
 	filename := writeConfiguration(t, `engines:
-  sample:
-    command: ['./tools/agent', 'relative argument']
-    presets:
-      tiny: [low, high]
-  another: {}
+  codex:
+    command: ['./tools/codex', app-server, '']
+    home: codex home
+    networkAccess: true
+  dsh:
+    command: [node, './tools/dsh entry.js']
+    profile: ''
+    provider: file-provider
 `)
-	config, err := Load(filename)
+	config, err := loadConfig(filename)
 	if err != nil {
 		t.Fatal(err)
 	}
-	var settings struct {
-		Command []string
-		Presets map[string][]string
+	wantCodex := codex.Options{Command: []string{"./tools/codex", "app-server", ""}, Home: "codex home", NetworkAccess: true}
+	if !reflect.DeepEqual(config.Engines.Codex, wantCodex) {
+		t.Fatalf("Codex configuration: %+v", config.Engines.Codex)
 	}
-	if err := DecodeEngine(config.Engines["sample"], &settings); err != nil {
-		t.Fatal(err)
-	}
-	if !reflect.DeepEqual(settings.Command, []string{"./tools/agent", "relative argument"}) || !reflect.DeepEqual(settings.Presets["tiny"], []string{"low", "high"}) {
-		t.Fatalf("decoded settings: %+v", settings)
-	}
-}
-
-func TestDecodeEngineKeepsDefaultsAndRejectsMalformedSettings(t *testing.T) {
-	options := struct{ Name string }{Name: "default"}
-	if err := DecodeEngine(nil, &options); err != nil || options.Name != "default" {
-		t.Fatalf("absent engine settings changed defaults: %+v, %v", options, err)
-	}
-	for _, raw := range []string{`null`, `[]`, `{"name": ["secret"]}`, `{"secret": true}`, `{} {}`} {
-		if err := DecodeEngine(json.RawMessage(raw), &options); err == nil || strings.Contains(err.Error(), "secret") {
-			t.Fatalf("expected a safe error for %s, got %v", raw, err)
-		}
+	wantDSH := dsh.Config{Command: []string{"node", "./tools/dsh entry.js"}, Profile: new(""), Provider: "file-provider"}
+	if !reflect.DeepEqual(config.Engines.DSH, wantDSH) {
+		t.Fatalf("dsh configuration: %+v", config.Engines.DSH)
 	}
 }
 
@@ -105,17 +97,17 @@ func TestLoadOptionalDefaultAndExplicitPath(t *testing.T) {
 	isolateEnvironment(t)
 	cwd := t.TempDir()
 	t.Chdir(cwd)
-	config, err := Load("")
+	config, err := loadConfig("")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(config.Engines) != 0 || config.Database != filepath.Join(cwd, ".amadeus", "projects.db") || config.Execution.Roots[0] != cwd {
+	if config.Database != filepath.Join(cwd, ".amadeus", "projects.db") || config.Execution.Roots[0] != cwd {
 		t.Fatalf("default configuration: %+v", config)
 	}
-	if _, err := Load(DefaultFile); err == nil {
+	if _, err := loadConfig(defaultConfigFile); err == nil {
 		t.Fatal("explicitly requested missing config loaded successfully")
 	}
-	if _, err := os.Stat(DefaultFile); !os.IsNotExist(err) {
+	if _, err := os.Stat(defaultConfigFile); !os.IsNotExist(err) {
 		t.Fatalf("loading created a deployment configuration: %v", err)
 	}
 }
@@ -124,11 +116,11 @@ func TestLoadRejectsInvalidExecutionSettings(t *testing.T) {
 	isolateEnvironment(t)
 	t.Setenv("AMADEUS_MAX_CONCURRENT", "invalid")
 	filename := writeConfiguration(t, "execution:\n  maxConcurrent: 0\n")
-	if _, err := Load(filename); err == nil || !strings.Contains(err.Error(), "AMADEUS_MAX_CONCURRENT") {
+	if _, err := loadConfig(filename); err == nil || !strings.Contains(err.Error(), "AMADEUS_MAX_CONCURRENT") {
 		t.Fatalf("invalid execution environment: %v", err)
 	}
 	t.Setenv("AMADEUS_MAX_CONCURRENT", "")
-	if _, err := Load(filename); err == nil || !strings.Contains(err.Error(), "execution.maxConcurrent") {
+	if _, err := loadConfig(filename); err == nil || !strings.Contains(err.Error(), "execution.maxConcurrent") {
 		t.Fatalf("zero execution concurrency: %v", err)
 	}
 }
@@ -137,19 +129,19 @@ func TestLocalAddressAndDatabaseValidation(t *testing.T) {
 	isolateEnvironment(t)
 	for _, address := range []string{":7801", "0.0.0.0:7801", "[::]:7801", "example.test:7801"} {
 		t.Setenv("AMADEUS_ADDR", address)
-		if _, err := Load(""); err == nil || !strings.Contains(err.Error(), "loopback") {
+		if _, err := loadConfig(""); err == nil || !strings.Contains(err.Error(), "loopback") {
 			t.Fatalf("non-local address %q: %v", address, err)
 		}
 	}
 	t.Setenv("AMADEUS_ADDR", "")
-	config, err := Load(writeConfiguration(t, "addr: '[::1]:7801'\ndatabase: ':memory:'\n"))
+	config, err := loadConfig(writeConfiguration(t, "addr: '[::1]:7801'\ndatabase: ':memory:'\n"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if config.Database != ":memory:" {
 		t.Fatalf("in-memory database path changed: %q", config.Database)
 	}
-	if _, err := Load(writeConfiguration(t, "database: ''\n")); err == nil || !strings.Contains(err.Error(), "database is required") {
+	if _, err := loadConfig(writeConfiguration(t, "database: ''\n")); err == nil || !strings.Contains(err.Error(), "database is required") {
 		t.Fatalf("empty database: %v", err)
 	}
 }
@@ -167,10 +159,15 @@ func TestConfigErrorsDoNotExposeInputValues(t *testing.T) {
 		{"database: " + secret + "\ndatabase: duplicate\n", "duplicate configuration field"},
 		{"database: " + secret + "\n---\nexecution: {}\n", "one YAML document"},
 		{"engines: [" + secret + "]\n", "wrong type"},
+		{"engines:\n  " + secret + ": {}\n", "line 2: unknown configuration field"},
 		{"engines:\n  " + secret + ": {}\n  " + secret + ": {}\n", "duplicate configuration field"},
-		{"engines:\n  sample:\n    " + secret + ": 1\n    " + secret + ": 2\n", "duplicate configuration field"},
+		{"engines:\n  codex:\n    networkAccess: " + secret + "\n", "wrong type"},
+		{"engines:\n  codex:\n    networkAccess: 'on'\n", "line 3: configuration value has the wrong type"},
+		{"engines:\n  codex:\n    command: [null, " + secret + "]\n", "line 3: configuration value has the wrong type"},
+		{"engines:\n  dsh:\n    command: [node, true, " + secret + "]\n", "line 3: configuration value has the wrong type"},
+		{"engines:\n  dsh:\n    profile: " + secret + "\n    profile: sdk\n", "duplicate configuration field"},
 	} {
-		_, err := Load(writeConfiguration(t, test.yaml))
+		_, err := loadConfig(writeConfiguration(t, test.yaml))
 		if err == nil || !strings.Contains(err.Error(), test.want) || strings.Contains(err.Error(), secret) {
 			t.Fatalf("expected safe %s diagnostic, got %v", test.want, err)
 		}

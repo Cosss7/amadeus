@@ -104,9 +104,13 @@ test('直接启动 amadeusd 时拒绝无效的引擎配置', (t) => {
   for (const id of ['dsh', 'codex']) {
     for (const field of ['model: deployment-model', 'models: {}']) {
       writeFileSync(configPath, `engines:\n  ${id}:\n    ${field}\n`);
-      assert.throws(start, new RegExp(`engines\\.${id}: unknown configuration field`));
+      assert.throws(start, /line 3: unknown configuration field/);
     }
   }
+  writeFileSync(configPath, 'engines:\n  unknown: {}\n');
+  assert.throws(start, /line 2: unknown configuration field/);
+  writeFileSync(configPath, 'engines:\n  dsh:\n    entryScript: hidden-value\n');
+  assert.throws(start, /line 3: unknown configuration field/);
   writeFileSync(configPath, 'engines:\n  dsh:\n    profile: sdk-minimal\n');
   assert.throws(start, /engines\.dsh: dsh profile sdk-minimal is no longer offered/);
 });

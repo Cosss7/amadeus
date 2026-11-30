@@ -1,6 +1,6 @@
 # 本机实例
 
-一个 `amadeusd` 实例在同一进程内提供 Web 页面、本机 HTTP 接口、协作服务与执行器。服务在启动时读取部署配置，处理默认值、环境变量覆盖和路径解析，再把各引擎的配置交给对应适配器。CLI 可将 `--config FILE` 传给服务。[服务入口](../../services/amadeusd/main.go) · [启动配置](../../packages/startup/config.go) · [引擎适配器](engines.md)
+一个 `amadeusd` 实例在同一进程内提供 Web 页面、本机 HTTP 接口、协作服务与执行器。服务在启动时读取部署配置，处理默认值、环境变量覆盖和路径解析，再把各引擎的配置交给对应适配器。CLI 可将 `--config FILE` 传给服务。[服务入口](../../services/amadeusd/main.go) · [启动配置](../../services/amadeusd/local_config.go) · [引擎适配器](engines.md)
 
 托管启动时，服务将配置中的监听地址报告给启动器，收到登记确认后继续初始化。启动器通过关闭 stdin 管道发起正常停机。登记完成前管道关闭时，服务直接退出。[托管入口](../../services/amadeusd/main.go) · [启动器](../../apps/cli/src/main.ts)
 
@@ -20,4 +20,4 @@
 
 ## 目录授权
 
-本机配置决定本实例可使用哪些目录。执行器在启动时核实每个授权根目录，配置修改在重启后生效。准备或使用工作区时，即使项目目录早已登记，仍须按本次启动的授权核实真实路径及项目归属。[启动配置](../../packages/startup/config.go) · [授权生效与执行前核验](../../services/amadeusd/internal/executor/executor.go) · [工作区使用条件](../domain/execution/workspaces.md)
+本机配置决定本实例可使用哪些目录。执行器在启动时核实每个授权根目录，配置修改在重启后生效。准备或使用工作区时，即使项目目录早已登记，仍须按本次启动的授权核实真实路径及项目归属。[启动配置](../../services/amadeusd/local_config.go) · [授权生效与执行前核验](../../services/amadeusd/internal/executor/executor.go) · [工作区使用条件](../domain/execution/workspaces.md)

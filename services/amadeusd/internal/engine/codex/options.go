@@ -12,25 +12,32 @@ import (
 
 	"github.com/Cosss7/amadeus/packages/startup"
 	"github.com/Cosss7/amadeus/services/amadeusd/internal/engine"
+	"gopkg.in/yaml.v3"
 )
 
 const reasoningEffort = "reasoningEffort"
 
 type Options struct {
-	Command       []string `json:"command,omitempty"`
-	Home          string   `json:"home,omitempty"`
-	NetworkAccess bool     `json:"networkAccess,omitempty"`
+	Command       startup.Command `yaml:"command"`
+	Home          string          `yaml:"home"`
+	NetworkAccess networkAccess   `yaml:"networkAccess"`
 }
 
-func New(raw json.RawMessage, source startup.EngineSource) (engine.Driver, error) {
-	var options Options
-	if err := startup.DecodeEngine(raw, &options); err != nil {
-		return nil, err
+type networkAccess bool
+
+func (access *networkAccess) UnmarshalYAML(node *yaml.Node) error {
+	if node.ShortTag() != "!!bool" {
+		return &yaml.TypeError{Errors: []string{fmt.Sprintf("line %d: networkAccess requires a boolean", node.Line)}}
 	}
+	return node.Decode((*bool)(access))
+}
+
+func New(options Options, source startup.EngineSource) (engine.Driver, error) {
 	if len(options.Command) > 0 {
 		if strings.TrimSpace(options.Command[0]) == "" {
 			return nil, errors.New("command requires an executable as its first entry")
 		}
+		options.Command = slices.Clone(options.Command)
 		options.Command[0] = startup.ResolveExecutable(source.FileDir, options.Command[0])
 	} else if !source.DisableDiscovery {
 		if executable, err := exec.LookPath("codex"); err == nil {

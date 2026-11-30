@@ -2,11 +2,8 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"log"
-	"maps"
-	"slices"
 	"sync"
 
 	p "github.com/Cosss7/amadeus/packages/protocol"
@@ -17,32 +14,19 @@ import (
 	"github.com/Cosss7/amadeus/services/amadeusd/internal/engine/fake"
 )
 
-// The daemon is the composition root for external engine adapters.
-var localEngineFactories = map[string]func(json.RawMessage, startup.EngineSource) (engine.Driver, error){
-	"codex": codex.New,
-	"dsh":   dsh.New,
-}
-
-func localEngines(ctx context.Context, configs startup.EngineConfigs, source startup.EngineSource) (*engine.Registry, []p.EngineRegistration, error) {
-	for _, id := range slices.Sorted(maps.Keys(configs)) {
-		if _, ok := localEngineFactories[id]; !ok {
-			return nil, nil, fmt.Errorf("engines.%s: unsupported engine", id)
-		}
+func localEngines(ctx context.Context, configs engineConfigs, source startup.EngineSource) (*engine.Registry, []p.EngineRegistration, error) {
+	codexDriver, err := codex.New(configs.Codex, source)
+	if err != nil {
+		return nil, nil, fmt.Errorf("engines.codex: %w", err)
 	}
+	dshDriver, err := dsh.New(configs.DSH, source)
+	if err != nil {
+		return nil, nil, fmt.Errorf("engines.dsh: %w", err)
+	}
+	drivers := []engine.Driver{fake.NewScripted(), codexDriver, dshDriver}
 	registry := &engine.Registry{}
-	builtin := fake.NewScripted()
-	if err := registry.Register(builtin); err != nil {
-		return nil, nil, err
-	}
-	reports := []p.EngineRegistration{probeEngine(ctx, builtin)}
-	for _, id := range slices.Sorted(maps.Keys(localEngineFactories)) {
-		driver, err := localEngineFactories[id](configs[id], source)
-		if err != nil {
-			return nil, nil, fmt.Errorf("engines.%s: %w", id, err)
-		}
-		if driver.Definition().ID != id {
-			return nil, nil, fmt.Errorf("engines.%s: factory returned driver %q", id, driver.Definition().ID)
-		}
+	reports := make([]p.EngineRegistration, 0, len(drivers))
+	for _, driver := range drivers {
 		if err := registry.Register(driver); err != nil {
 			return nil, nil, err
 		}

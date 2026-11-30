@@ -42,9 +42,9 @@ func TestRunLocalDoesNotAnnounceHTTPWhenRecoveryFails(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
-	err = runLocal(ctx, startup.Config{
+	err = runLocal(ctx, localConfig{
 		Addr: "127.0.0.1:0", Database: filename,
-		Execution:    startup.Execution{MaxConcurrent: 1, Roots: []string{root}},
+		Execution:    executionConfig{MaxConcurrent: 1, Roots: []string{root}},
 		EngineSource: startup.EngineSource{DisableDiscovery: true},
 	}, nil)
 	if err == nil || !strings.Contains(err.Error(), "injected recovery failure") {

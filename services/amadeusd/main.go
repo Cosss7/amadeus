@@ -12,7 +12,6 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/Cosss7/amadeus/packages/startup"
 	"github.com/Cosss7/amadeus/services/amadeusd/internal/posttool"
 	"github.com/Cosss7/amadeus/services/amadeusd/internal/process"
 )
@@ -28,7 +27,7 @@ func main() {
 		defer cancel()
 		os.Exit(posttool.RunReadThread(ctx, os.Args[2:], os.Getenv, os.Stdout, os.Stderr))
 	}
-	filename := flag.String("config", "", "Amadeus configuration (default "+startup.DefaultFile+")")
+	filename := flag.String("config", "", "Amadeus configuration (default "+defaultConfigFile+")")
 	managed := flag.Bool("managed", false, "Coordinate startup and shutdown with the launcher")
 	checkEnvironment := flag.Bool("check-environment", false, "Check operating-system execution identity and exit")
 	flag.Parse()
@@ -47,7 +46,7 @@ func main() {
 
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
-	config, err := startup.Load(*filename)
+	config, err := loadConfig(*filename)
 	if err != nil {
 		log.Fatal(err)
 	}

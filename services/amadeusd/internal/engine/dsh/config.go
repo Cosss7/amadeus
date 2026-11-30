@@ -1,39 +1,43 @@
 package dsh
 
 import (
-	"encoding/json"
 	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 
 	"github.com/Cosss7/amadeus/packages/startup"
 	"github.com/Cosss7/amadeus/services/amadeusd/internal/engine"
 )
 
+type Config struct {
+	Command  startup.Command `yaml:"command"`
+	Profile  *string         `yaml:"profile"`
+	Provider string          `yaml:"provider"`
+	Home     *string         `yaml:"home"`
+}
+
 type Options struct {
-	Command     []string `json:"command"`
-	EntryScript string   `json:"entryScript,omitempty"`
-	Profile     string   `json:"profile"`
-	Provider    string   `json:"provider"`
-	Home        string   `json:"home"`
+	Command     []string
+	EntryScript string
+	Profile     string
+	Provider    string
+	Home        string
 }
 
 // New applies deployment settings and constructs the driver.
-func New(raw json.RawMessage, source startup.EngineSource) (engine.Driver, error) {
+func New(config Config, source startup.EngineSource) (engine.Driver, error) {
 	options := defaultOptions()
-	// EntryScript is derived from the launch command.
-	input := struct {
-		*Options
-		EntryScript json.RawMessage `json:"entryScript"`
-	}{Options: &options}
-	if err := startup.DecodeEngine(raw, &input); err != nil {
-		return nil, err
+	options.Command = slices.Clone(config.Command)
+	options.Provider = config.Provider
+	if config.Profile != nil {
+		options.Profile = *config.Profile
 	}
-	if input.EntryScript != nil {
-		return nil, errors.New("entryScript is derived from command and cannot be set in configuration")
+	if config.Home != nil {
+		options.Home = *config.Home
 	}
 	options.resolveFilePaths(source.FileDir)
 	options.applyEnvironment(source)

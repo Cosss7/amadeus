@@ -6,7 +6,7 @@
 
 同一执行器可以装配多个引擎适配器。服务启动时探测各受支持引擎的本机启动入口和必要配置，结果用于 Agent 注册和协作服务的派发判断。执行器按 Agent 选定的引擎打开或接续会话，并依据本轮配置探测驱动。执行器只在驱动声明、当前环境的探测结果和实例实际支持的范围内调用操作。[驱动装配](../../services/amadeusd/local_engines.go) · [能力校验](../../services/amadeusd/internal/engine/registry.go) · [能力与实际操作不一致的用例](../../services/amadeusd/internal/engine/registry_test.go)
 
-部署文件的 `engines` 按引擎 ID 存放各适配器的启动配置。`execution` 存放执行器共用的 `roots`、`gitBin` 和 `maxConcurrent`。服务按引擎 ID 分发配置，各适配器依据自己的命令和目录约定处理默认值、文件路径、环境变量和合法性校验。例如，dsh 在解析 Node.js 启动命令和 `AMADEUS_DSH_BIN` 时记录要探测的脚本入口。[启动配置](../../packages/startup/config.go) · [dsh 配置解析](../../services/amadeusd/internal/engine/dsh/config.go)
+部署文件在 `engines.codex` 和 `engines.dsh` 下存放各适配器的启动配置。`execution` 存放执行器共用的 `roots`、`gitBin` 和 `maxConcurrent`。服务按固定字段读取 YAML，遇到未知字段时报告行号。各适配器依据自己的命令和目录约定处理默认值、文件路径、环境变量和合法性校验。例如，dsh 在解析 Node.js 启动命令和 `AMADEUS_DSH_BIN` 时记录要探测的脚本入口。[启动配置](../../services/amadeusd/local_config.go) · [dsh 配置解析](../../services/amadeusd/internal/engine/dsh/config.go)
 
 没有显式启动命令时，适配器按 `PATH` 顺序选择第一个匹配的入口。dsh 在 Windows 查找 `dsh.exe`，在 macOS 和 Linux 查找 `dsh`。启动探测只检查本机入口与必要配置，网络、认证和模型访问在实际执行时确认。[dsh 探测](../../services/amadeusd/internal/engine/dsh/dsh.go)
 
@@ -36,7 +36,7 @@ dsh 在提交 prompt 前准备原生会话。准备调用失败时，本轮输�
 
 每次执行打开独立的 App Server 实例。Amadeus 保存 Codex 原生 thread ID，后续通过原 ID 接续。适配器按本轮 turn ID 收取回执和最终回答。Codex 的终态和进程树释放分别核对。[Codex 执行实现](../../services/amadeusd/internal/engine/codex/session.go) · [离线续接回归](../../tests/integration/codex.e2e.test.ts)
 
-Codex Worker 在 Thread 工作区内以非交互方式执行。`engines.codex.networkAccess` 默认关闭命令网络。若要在系统限制命令网络时使用通过回环 HTTP 访问 Amadeus 的协作命令，可在部署配置显式将它设为 `true`，允许 Codex 引擎中的命令访问网络。[Codex App Server](https://learn.chatgpt.com/docs/app-server)
+Codex Worker 在 Thread 工作区内以非交互方式执行。`engines.codex.networkAccess` 是 YAML 布尔值，默认关闭命令网络。若要在系统限制命令网络时使用通过回环 HTTP 访问 Amadeus 的协作命令，可在部署配置显式将它设为 `true`，允许 Codex 引擎中的命令访问网络。[Codex App Server](https://learn.chatgpt.com/docs/app-server)
 
 Christina 选用 Codex 时，适配器在建立原生 thread 时提供项目讨论和 Thread 管理的动态工具。接续时，App Server 从原生会话恢复工具目录，执行器为本次 Run 提供新的调用回调。dsh 的专用 profile 和 Codex 的动态工具使用同一套协作规则。[Codex 原生会话](../../services/amadeusd/internal/engine/codex/session.go) · [协作工具协议](execution-protocol.md#执行期间的协作工具)
 

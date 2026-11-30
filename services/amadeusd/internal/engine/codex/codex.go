@@ -99,7 +99,7 @@ func (d *Driver) open(ctx context.Context, options engine.OpenOptions, resume *p
 	}
 	s := &session{
 		info: info, scope: app.scope, cwd: cwd, model: options.Config.Model, effort: options.Config.Options[reasoningEffort],
-		networkAccess: d.options.NetworkAccess, router: router, updates: make(chan engine.Update, 8),
+		networkAccess: bool(d.options.NetworkAccess), router: router, updates: make(chan engine.Update, 8),
 		interrupted: make(chan struct{}), stopping: make(chan struct{}, 1),
 	}
 	s.rpc = newRPC(app.stdin, app.stdout, app.stderr, s.notify, s.handleToolCall)
