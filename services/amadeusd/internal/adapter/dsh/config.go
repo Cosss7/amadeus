@@ -29,7 +29,7 @@ type Options struct {
 }
 
 // New applies deployment settings and constructs the driver.
-func New(config Config, source startup.EngineSource) (adapter.Driver, error) {
+func New(config Config, launch adapter.LaunchContext) (adapter.Driver, error) {
 	options := defaultOptions()
 	options.Command = slices.Clone(config.Command)
 	options.Provider = config.Provider
@@ -39,9 +39,9 @@ func New(config Config, source startup.EngineSource) (adapter.Driver, error) {
 	if config.Home != nil {
 		options.Home = *config.Home
 	}
-	options.resolveFilePaths(source.FileDir)
-	options.applyEnvironment(source)
-	if len(options.Command) == 0 && !source.DisableDiscovery {
+	options.resolveFilePaths(launch.FileDir)
+	options.applyEnvironment(launch.WorkingDir)
+	if len(options.Command) == 0 && !launch.DisableDiscovery {
 		if executable := discoverExecutable(); executable != "" {
 			options.Command = []string{executable}
 		}
@@ -99,7 +99,7 @@ func (o *Options) resolveFilePaths(dir string) {
 	}
 }
 
-func (o *Options) applyEnvironment(source startup.EngineSource) {
+func (o *Options) applyEnvironment(workingDir string) {
 	for _, entry := range []struct {
 		name   string
 		target *string
@@ -116,15 +116,15 @@ func (o *Options) applyEnvironment(source startup.EngineSource) {
 		if binary, err := exec.LookPath(launcher); err == nil {
 			launcher = binary
 		}
-		o.EntryScript = startup.ResolvePath(source.WorkingDir, value)
-		o.Command = []string{startup.ResolveExecutable(source.WorkingDir, launcher), o.EntryScript}
+		o.EntryScript = startup.ResolvePath(workingDir, value)
+		o.Command = []string{startup.ResolveExecutable(workingDir, launcher), o.EntryScript}
 	}
 	home := os.Getenv("AMADEUS_DSH_HOME")
 	if home == "" {
 		home = os.Getenv("DSH_HOME")
 	}
 	if home != "" {
-		o.Home = startup.ResolvePath(source.WorkingDir, home)
+		o.Home = startup.ResolvePath(workingDir, home)
 	}
 }
 

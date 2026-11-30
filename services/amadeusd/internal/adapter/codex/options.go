@@ -30,22 +30,22 @@ func (access *networkAccess) UnmarshalYAML(node *yaml.Node) error {
 	return node.Decode((*bool)(access))
 }
 
-func New(options Options, source startup.EngineSource) (adapter.Driver, error) {
+func New(options Options, launch adapter.LaunchContext) (adapter.Driver, error) {
 	if len(options.Command) > 0 {
 		if strings.TrimSpace(options.Command[0]) == "" {
 			return nil, errors.New("command requires an executable as its first entry")
 		}
 		options.Command = slices.Clone(options.Command)
-		options.Command[0] = startup.ResolveExecutable(source.FileDir, options.Command[0])
-	} else if !source.DisableDiscovery {
+		options.Command[0] = startup.ResolveExecutable(launch.FileDir, options.Command[0])
+	} else if !launch.DisableDiscovery {
 		if executable, err := exec.LookPath("codex"); err == nil {
 			options.Command = []string{executable, "app-server"}
 		}
 	}
 	if options.Home != "" {
-		options.Home = startup.ResolvePath(source.FileDir, options.Home)
+		options.Home = startup.ResolvePath(launch.FileDir, options.Home)
 	} else if len(options.Command) > 0 {
-		options.Home = startup.ResolvePath(source.WorkingDir, os.Getenv("CODEX_HOME"))
+		options.Home = startup.ResolvePath(launch.WorkingDir, os.Getenv("CODEX_HOME"))
 		if options.Home == "" {
 			home, err := os.UserHomeDir()
 			if err != nil {

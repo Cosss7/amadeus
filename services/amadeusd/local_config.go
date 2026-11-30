@@ -15,24 +15,17 @@ import (
 	"strings"
 
 	"github.com/Cosss7/amadeus/packages/startup"
-	"github.com/Cosss7/amadeus/services/amadeusd/internal/adapter/codex"
-	"github.com/Cosss7/amadeus/services/amadeusd/internal/adapter/dsh"
+	"github.com/Cosss7/amadeus/services/amadeusd/internal/adapter"
 	"gopkg.in/yaml.v3"
 )
 
 const defaultConfigFile = ".amadeus/config.yaml"
 
 type localConfig struct {
-	Addr         string               `yaml:"addr"`
-	Database     string               `yaml:"database"`
-	Execution    executionConfig      `yaml:"execution"`
-	Engines      engineConfigs        `yaml:"engines"`
-	EngineSource startup.EngineSource `yaml:"-"`
-}
-
-type engineConfigs struct {
-	Codex codex.Options `yaml:"codex"`
-	DSH   dsh.Config    `yaml:"dsh"`
+	Addr      string          `yaml:"addr"`
+	Database  string          `yaml:"database"`
+	Execution executionConfig `yaml:"execution"`
+	Adapter   adapterConfig   `yaml:"engines"`
 }
 
 type executionConfig struct {
@@ -54,19 +47,20 @@ func loadConfig(file string) (localConfig, error) {
 		filename = defaultConfigFile
 	}
 	filename = startup.ResolvePath(cwd, filename)
-	config.EngineSource = startup.EngineSource{
-		WorkingDir:       cwd,
-		FileDir:          filepath.Dir(filename),
-		DisableDiscovery: os.Getenv("AMADEUS_DISABLE_ENGINE_DISCOVERY") == "1",
-	}
+	fileDir := filepath.Dir(filename)
 	data, err := os.ReadFile(filename)
 	if err == nil {
 		if err := decodeConfig(data, &config); err != nil {
 			return localConfig{}, fmt.Errorf("deployment configuration %q: %w", filename, err)
 		}
-		config.resolveFilePaths(filepath.Dir(filename))
+		config.resolveFilePaths(fileDir)
 	} else if file != "" || !errors.Is(err, os.ErrNotExist) {
 		return localConfig{}, fmt.Errorf("read deployment configuration: %w", err)
+	}
+	config.Adapter.launch = adapter.LaunchContext{
+		WorkingDir:       cwd,
+		FileDir:          fileDir,
+		DisableDiscovery: os.Getenv("AMADEUS_DISABLE_ENGINE_DISCOVERY") == "1",
 	}
 	if value := os.Getenv("AMADEUS_ADDR"); value != "" {
 		config.Addr = value

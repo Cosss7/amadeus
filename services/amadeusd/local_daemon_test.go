@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Cosss7/amadeus/packages/startup"
+	"github.com/Cosss7/amadeus/services/amadeusd/internal/adapter"
 	"github.com/Cosss7/amadeus/services/amadeusd/internal/app/project"
 	"github.com/Cosss7/amadeus/services/amadeusd/internal/executor"
 	"github.com/Cosss7/amadeus/services/amadeusd/internal/localdb"
@@ -44,8 +44,8 @@ func TestRunLocalDoesNotAnnounceHTTPWhenRecoveryFails(t *testing.T) {
 	defer cancel()
 	err = runLocal(ctx, localConfig{
 		Addr: "127.0.0.1:0", Database: filename,
-		Execution:    executionConfig{MaxConcurrent: 1, Roots: []string{root}},
-		EngineSource: startup.EngineSource{DisableDiscovery: true},
+		Execution: executionConfig{MaxConcurrent: 1, Roots: []string{root}},
+		Adapter:   adapterConfig{launch: adapter.LaunchContext{DisableDiscovery: true}},
 	}, nil)
 	if err == nil || !strings.Contains(err.Error(), "injected recovery failure") {
 		t.Fatalf("expected startup to report recovery failure, got %v", err)

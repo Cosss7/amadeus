@@ -25,6 +25,14 @@ type Definition struct {
 	Capabilities protocol.Capabilities
 }
 
+// LaunchContext supplies the directories for resolving deployment and environment
+// paths and controls automatic discovery of driver commands.
+type LaunchContext struct {
+	WorkingDir       string
+	FileDir          string
+	DisableDiscovery bool
+}
+
 type Probe struct {
 	Available    bool
 	Version      string

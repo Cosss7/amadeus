@@ -6,13 +6,6 @@ import (
 	"strings"
 )
 
-// EngineSource records the bases for resolving file and process overrides.
-type EngineSource struct {
-	WorkingDir       string
-	FileDir          string
-	DisableDiscovery bool
-}
-
 func ResolvePath(dir, value string) string {
 	if value == "" || filepath.IsAbs(value) {
 		return value

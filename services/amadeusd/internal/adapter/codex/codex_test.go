@@ -13,7 +13,6 @@ import (
 	"time"
 
 	p "github.com/Cosss7/amadeus/packages/protocol"
-	"github.com/Cosss7/amadeus/packages/startup"
 	"github.com/Cosss7/amadeus/services/amadeusd/internal/adapter"
 )
 
@@ -31,10 +30,10 @@ func TestNewPrefersFirstCodexEntryUnlessExplicitlyConfigured(t *testing.T) {
 	}
 	t.Setenv("PATH", first+string(os.PathListSeparator)+second)
 	t.Setenv("CODEX_HOME", "")
-	source := startup.EngineSource{FileDir: second}
+	launch := adapter.LaunchContext{FileDir: second}
 	command := func(options Options) []string {
 		t.Helper()
-		driver, err := New(options, source)
+		driver, err := New(options, launch)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -46,7 +45,7 @@ func TestNewPrefersFirstCodexEntryUnlessExplicitlyConfigured(t *testing.T) {
 	if got := command(Options{Command: []string{"./" + name, "custom-argument"}}); !slices.Equal(got, []string{filepath.Join(second, name), "custom-argument"}) {
 		t.Fatalf("explicit command: %q", got)
 	}
-	source.DisableDiscovery = true
+	launch.DisableDiscovery = true
 	if got := command(Options{}); len(got) != 0 {
 		t.Fatalf("offline command: %q", got)
 	}
