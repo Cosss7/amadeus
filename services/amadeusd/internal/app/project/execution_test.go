@@ -404,6 +404,17 @@ func TestHugeInputFailsBeforeDispatchAndDoesNotConsumeCapacity(t *testing.T) {
 	}
 }
 
+func TestClaimMeasuresEngineInputBeforeJSONEncoding(t *testing.T) {
+	s := testStore(t, ":memory:")
+	project, registration := executionProject(t, s)
+	body := strings.Repeat("\\", 3<<20)
+	executionThreadWithBody(t, s, project, "first", body)
+	run := claim(t, s, registration)
+	if !strings.Contains(run.Dispatch.Input, body) {
+		t.Fatal("dispatch lost the trigger text")
+	}
+}
+
 func TestClaimRollbackAndEarliestQueuedWork(t *testing.T) {
 	s := testStore(t, ":memory:")
 	project, registration := executionProject(t, s)

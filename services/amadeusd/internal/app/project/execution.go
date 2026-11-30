@@ -13,6 +13,8 @@ import (
 	p "github.com/Cosss7/amadeus/packages/protocol"
 )
 
+const maxEngineInputBytes = 4 << 20
+
 func (s *Service) Run(ctx context.Context, runID string) (Run, error) {
 	return one[Run](ctx, s.db, "select body from execution_run where id=?", runID)
 }
@@ -188,13 +190,9 @@ func (s *Service) ClaimNextRun(ctx context.Context, maxConcurrent int, engines [
 			if err := run.Dispatch.Validate(); err != nil {
 				return err
 			}
-			encoded, err := p.Encode(run.Dispatch.CommandID, run.Dispatch)
-			if err != nil {
-				return err
-			}
-			if len(encoded) > 4<<20 {
+			if len(run.Dispatch.Input) > maxEngineInputBytes {
 				run.State, run.CapacityHeld, run.ThreadHeld = "failed", false, false
-				run.Failure = &p.Failure{Code: "input_too_large", Message: "Thread 背景超过执行消息大小限制，本次工作未提交"}
+				run.Failure = &p.Failure{Code: "input_too_large", Message: "本次执行输入超过 4 MiB，未提交给引擎"}
 			}
 			if run.FeedbackFor != "" {
 				if err := releaseThreadOwner(ctx, tx, run.ThreadID); err != nil {

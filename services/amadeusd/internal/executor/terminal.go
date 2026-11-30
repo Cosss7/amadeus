@@ -221,10 +221,6 @@ func (r *Executor) collectTerminal(session *liveSession, result *p.Result) error
 				copy.Delivery.Repository = dispatch.Config.Cwd
 			}
 		}
-		if encoded, err := p.Encode("delivery-size-check", copy); err == nil && len(encoded) > 4<<20 {
-			copy.Delivery.Diff, copy.Delivery.Artifacts = "", []p.DeliveryArtifact{}
-			copy.Delivery.Diagnostic += "\n编码后执行消息超过 4 MiB，未附带交付内容；原始文件保留在执行工作区"
-		}
 	}
 	return r.persistTerminal("final execution result", func() error {
 		r.mu.Lock()

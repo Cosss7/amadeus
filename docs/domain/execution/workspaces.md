@@ -10,6 +10,6 @@ Git 工作区使用隔离的 worktree，准备时固定基准提交。普通项�
 
 ## 交付快照
 
-执行器采集为本次 Run 留在交付目录里的文件。对 Git 工作区，还采集相对于创建工作区时基准提交的差异，因此本轮的差异可能包含前几轮累积的改动。取回已经保存的交付时，读到的是采集当时的内容。[文件和差异的采集](../../../services/amadeusd/internal/workspace/workspace.go) · [跨轮改动与快照的用例](../../../services/amadeusd/internal/workspace/workspace_test.go)
+执行器采集为本次 Run 留在交付目录里的文件。对 Git 工作区，还采集相对于创建工作区时基准提交的差异，因此本轮的差异可能包含前几轮累积的改动。交付差异文本和文件内容合计最多 2 MiB。取回已经保存的交付时，读到的是采集当时的内容。[文件和差异的采集](../../../services/amadeusd/internal/workspace/workspace.go) · [跨轮改动与快照的用例](../../../services/amadeusd/internal/workspace/workspace_test.go)
 
 执行器只在原实例和工具负载已经释放、工作区仍由本轮占用时采集文件。若清理尚待确认或工作区已交给后续执行，执行器仍可报告模型终态，并注明本轮缺少可核实的快照。采集部分文件失败时，交付一并说明缺失原因。[采集时机与诊断](../../../services/amadeusd/internal/executor/terminal.go) · [清理未确认时的交付用例](../../../services/amadeusd/internal/executor/delivery_test.go)

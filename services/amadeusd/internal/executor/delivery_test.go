@@ -168,6 +168,33 @@ func TestObserveRunsReturnsBothLargePersistedDeliveries(t *testing.T) {
 	}
 }
 
+func TestDeliveryRetainsDiffWithinContentBudget(t *testing.T) {
+	config := testConfig(t)
+	gitFixture(t, config.Roots[0])
+	r, _ := deliveryRuntime(t, config)
+	d := testDispatch(config)
+	d.Workspace = &p.WorkspaceRequest{ID: "task"}
+	if err := r.Handle(t.Context(), &d); err != nil {
+		t.Fatal(err)
+	}
+	started := waitRecord(t, r, func(rec record) bool { return rec.Started })
+	content := strings.Repeat("<", 768<<10)
+	if err := os.WriteFile(filepath.Join(started.Workspace.Cwd, "main.txt"), []byte(content+"\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	r.mu.Lock()
+	session := r.sessions[d.Execution.SessionID].Session.(*fake.Session)
+	r.mu.Unlock()
+	if err := session.Complete(d.Execution.ActivityID, "result"); err != nil {
+		t.Fatal(err)
+	}
+	ended := waitRecord(t, r, func(rec record) bool { return rec.Result != nil })
+	delivery := ended.Result.Delivery
+	if delivery == nil || !strings.Contains(delivery.Diff, "+"+content) || delivery.Diagnostic != "" {
+		t.Fatal("delivery lost a diff within the content budget")
+	}
+}
+
 type cleanupUnknownDriver struct{ *fake.Driver }
 
 func (d *cleanupUnknownDriver) Create(ctx context.Context, o engine.OpenOptions) (engine.Session, error) {
