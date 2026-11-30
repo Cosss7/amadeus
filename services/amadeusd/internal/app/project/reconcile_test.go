@@ -16,9 +16,9 @@ func TestRequeueUnsentRunPreservesInitialInputAfterRestart(t *testing.T) {
 	ctx := t.Context()
 	filename := filepath.Join(t.TempDir(), "run.db")
 	s := testStore(t, filename)
-	project, registration := executionProject(t, s)
+	project, maxConcurrent := executionProject(t, s)
 	detail := executionThread(t, s, project, "first")
-	old := claim(t, s, registration)
+	old := claim(t, s, maxConcurrent)
 	if err := s.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -33,7 +33,7 @@ func TestRequeueUnsentRunPreservesInitialInputAfterRestart(t *testing.T) {
 	if abandoned.State != "abandoned" || abandoned.CapacityHeld || abandoned.ThreadHeld || abandoned.Sent {
 		t.Fatal(abandoned)
 	}
-	current := claim(t, s, registration)
+	current := claim(t, s, maxConcurrent)
 	if current.ID == old.ID || current.Dispatch.CommandID == old.Dispatch.CommandID || current.WorkID != old.WorkID || current.Dispatch.Input != old.Dispatch.Input {
 		t.Fatal(current)
 	}
@@ -42,9 +42,9 @@ func TestRequeueUnsentRunPreservesInitialInputAfterRestart(t *testing.T) {
 func TestRecoveryPreservesRunWithObservedInstance(t *testing.T) {
 	ctx := t.Context()
 	s := testStore(t, ":memory:")
-	project, registration := executionProject(t, s)
+	project, maxConcurrent := executionProject(t, s)
 	executionThread(t, s, project, "first")
-	run := claim(t, s, registration)
+	run := claim(t, s, maxConcurrent)
 	sent(t, s, run)
 	accept(t, s, "started", event(run, 1, p.ActivityStarted))
 	if err := s.RecoverLocalRuns(ctx); err != nil {
@@ -59,13 +59,13 @@ func TestRecoveryPreservesRunWithObservedInstance(t *testing.T) {
 func TestStartupRecoveryRollsBackUnadmittedRunWhenMarkingUncertaintyFails(t *testing.T) {
 	ctx := t.Context()
 	s := testStore(t, ":memory:")
-	project, registration := executionProject(t, s)
-	registration.MaxConcurrent = 2
+	project, maxConcurrent := executionProject(t, s)
+	maxConcurrent = 2
 	executionThread(t, s, project, "unadmitted")
-	unadmitted := claim(t, s, registration)
+	unadmitted := claim(t, s, maxConcurrent)
 	sent(t, s, unadmitted)
 	executionThread(t, s, project, "admitted")
-	admitted := claim(t, s, registration)
+	admitted := claim(t, s, maxConcurrent)
 	sent(t, s, admitted)
 	accept(t, s, "started", event(admitted, 1, p.ActivityStarted))
 	if _, err := s.db.Exec(`create trigger reject_uncertainty before update on execution_run
@@ -84,9 +84,9 @@ func TestStartupRecoveryRollsBackUnadmittedRunWhenMarkingUncertaintyFails(t *tes
 func TestOnlyCurrentSequenceCanResolveConnectionUncertainty(t *testing.T) {
 	ctx := t.Context()
 	s := testStore(t, ":memory:")
-	project, registration := executionProject(t, s)
+	project, maxConcurrent := executionProject(t, s)
 	detail := executionThread(t, s, project, "first")
-	run := claim(t, s, registration)
+	run := claim(t, s, maxConcurrent)
 	sent(t, s, run)
 	if err := s.MarkExecutionsUncertain(ctx); err != nil {
 		t.Fatal(err)
@@ -119,9 +119,9 @@ func TestOnlyCurrentSequenceCanResolveConnectionUncertainty(t *testing.T) {
 func TestUnknownAndMissingSnapshotNeverProveWorkDidNotRun(t *testing.T) {
 	ctx := t.Context()
 	s := testStore(t, ":memory:")
-	project, registration := executionProject(t, s)
+	project, maxConcurrent := executionProject(t, s)
 	executionThread(t, s, project, "first")
-	run := claim(t, s, registration)
+	run := claim(t, s, maxConcurrent)
 	sent(t, s, run)
 	if err := s.MarkExecutionsUncertain(ctx); err != nil {
 		t.Fatal(err)
@@ -131,7 +131,7 @@ func TestUnknownAndMissingSnapshotNeverProveWorkDidNotRun(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if next, err := s.ClaimNextRun(ctx, registration.MaxConcurrent, registration.Engines); err != nil || next != nil {
+	if next, err := s.ClaimNextRun(ctx, maxConcurrent); err != nil || next != nil {
 		t.Fatal(next, err)
 	}
 	loaded, _ := s.Run(ctx, run.ID)
@@ -143,9 +143,9 @@ func TestUnknownAndMissingSnapshotNeverProveWorkDidNotRun(t *testing.T) {
 func TestOlderObservedResultIsAppliedWithoutLosingNewerStop(t *testing.T) {
 	ctx := t.Context()
 	s := testStore(t, ":memory:")
-	project, registration := executionProject(t, s)
+	project, maxConcurrent := executionProject(t, s)
 	executionThread(t, s, project, "first")
-	run := claim(t, s, registration)
+	run := claim(t, s, maxConcurrent)
 	sent(t, s, run)
 	stop := event(run, 5, p.StopReported)
 	stop.Stop = provenStop()
@@ -170,9 +170,9 @@ func TestOlderObservedResultIsAppliedWithoutLosingNewerStop(t *testing.T) {
 func TestObservedResultAndFactCommitAtomically(t *testing.T) {
 	ctx := t.Context()
 	s := testStore(t, ":memory:")
-	project, registration := executionProject(t, s)
+	project, maxConcurrent := executionProject(t, s)
 	executionThread(t, s, project, "first")
-	run := claim(t, s, registration)
+	run := claim(t, s, maxConcurrent)
 	sent(t, s, run)
 	result := terminal(run, 1, p.Completed)
 	response := observationFor(run, "completed", 1)
@@ -198,13 +198,13 @@ func TestObservedResultAndFactCommitAtomically(t *testing.T) {
 func TestLateFactFromPreviousRunCannotRewriteCurrentWork(t *testing.T) {
 	ctx := t.Context()
 	s := testStore(t, ":memory:")
-	project, registration := executionProject(t, s)
+	project, maxConcurrent := executionProject(t, s)
 	detail := executionThread(t, s, project, "first")
-	old := claim(t, s, registration)
+	old := claim(t, s, maxConcurrent)
 	sent(t, s, old)
 	rejected := refusedBeforeConstruction(old, "capacity", "busy", true)
 	accept(t, s, "rejected", rejected)
-	next := claim(t, s, registration)
+	next := claim(t, s, maxConcurrent)
 	sent(t, s, next)
 	late := p.Receipt{Execution: old.Dispatch.Execution, CommandID: old.Dispatch.CommandID, Admission: p.Admitted}
 	accept(t, s, "old-admitted", late)
@@ -225,9 +225,9 @@ func TestLateFactFromPreviousRunCannotRewriteCurrentWork(t *testing.T) {
 func TestTerminalSnapshotCanSupplyHandleWithoutChangingResult(t *testing.T) {
 	ctx := t.Context()
 	s := testStore(t, ":memory:")
-	project, registration := executionProject(t, s)
+	project, maxConcurrent := executionProject(t, s)
 	executionThread(t, s, project, "first")
-	run := claim(t, s, registration)
+	run := claim(t, s, maxConcurrent)
 	sent(t, s, run)
 	result := terminal(run, 2, p.Completed)
 	result.Stop = provenStop()
@@ -247,9 +247,9 @@ func TestTerminalSnapshotCanSupplyHandleWithoutChangingResult(t *testing.T) {
 func TestSnapshotAndResultHandleConflictDoesNotCommit(t *testing.T) {
 	ctx := t.Context()
 	s := testStore(t, ":memory:")
-	project, registration := executionProject(t, s)
+	project, maxConcurrent := executionProject(t, s)
 	executionThread(t, s, project, "first")
-	run := claim(t, s, registration)
+	run := claim(t, s, maxConcurrent)
 	sent(t, s, run)
 	result := terminal(run, 2, p.Completed)
 	result.Handle = &p.SessionHandle{EngineID: "fake", SessionID: run.Dispatch.Execution.SessionID, NativeID: "result-native"}
@@ -269,9 +269,9 @@ func TestSnapshotAndResultHandleConflictDoesNotCommit(t *testing.T) {
 func TestRejectedRunCanLearnHandleWithoutChangingWork(t *testing.T) {
 	ctx := t.Context()
 	s := testStore(t, ":memory:")
-	project, registration := executionProject(t, s)
+	project, maxConcurrent := executionProject(t, s)
 	executionThread(t, s, project, "first")
-	run := claim(t, s, registration)
+	run := claim(t, s, maxConcurrent)
 	sent(t, s, run)
 	rejected := p.Receipt{Execution: run.Dispatch.Execution, CommandID: run.Dispatch.CommandID, Admission: p.Rejected, Failure: &p.Failure{Code: "engine_open", Message: "open failed"}, Stop: provenStop()}
 	accept(t, s, "rejected", rejected)
@@ -290,12 +290,12 @@ func TestRejectedRunCanLearnHandleWithoutChangingWork(t *testing.T) {
 func TestLateFactOfPriorRunDoesNotOverwriteCurrentWork(t *testing.T) {
 	ctx := t.Context()
 	s := testStore(t, ":memory:")
-	project, registration := executionProject(t, s)
+	project, maxConcurrent := executionProject(t, s)
 	detail := executionThread(t, s, project, "first")
-	old := claim(t, s, registration)
+	old := claim(t, s, maxConcurrent)
 	sent(t, s, old)
 	accept(t, s, "capacity", refusedBeforeConstruction(old, "capacity", "busy", true))
-	current := claim(t, s, registration)
+	current := claim(t, s, maxConcurrent)
 	sent(t, s, current)
 	stop := event(old, 1, p.StopReported)
 	stop.Stop = provenStop()
@@ -309,9 +309,9 @@ func TestLateFactOfPriorRunDoesNotOverwriteCurrentWork(t *testing.T) {
 func TestReceiptAndObservationPersistTheFirstNativeHandle(t *testing.T) {
 	ctx := t.Context()
 	s := testStore(t, ":memory:")
-	project, registration := executionProject(t, s)
+	project, maxConcurrent := executionProject(t, s)
 	executionThread(t, s, project, "first")
-	run := claim(t, s, registration)
+	run := claim(t, s, maxConcurrent)
 	sent(t, s, run)
 	handle := &p.SessionHandle{EngineID: "fake", SessionID: run.Dispatch.Execution.SessionID, NativeID: "native", Binding: p.SessionBinding{Cwd: "original"}}
 	receipt := p.Receipt{CommandID: run.Dispatch.CommandID, Execution: run.Dispatch.Execution, Admission: p.Admitted, InstanceID: "instance-" + run.ID, Handle: handle}

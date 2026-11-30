@@ -18,11 +18,11 @@ var ctx = context.Background()
 
 func open(t *testing.T, d *fake.Driver, sessionID string) *fake.Session {
 	t.Helper()
-	var registry engine.Registry
-	if err := registry.Register(d); err != nil {
+	adapter, err := engine.NewAdapter(t.Context(), d)
+	if err != nil {
 		t.Fatal(err)
 	}
-	s, err := registry.Open(ctx, options(sessionID))
+	s, err := adapter.Open(ctx, options(sessionID))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -239,11 +239,11 @@ func TestClosePreservesHistoryAndResumeRejectsMissingHistory(t *testing.T) {
 	if stop, err := s.Close(ctx); err != nil || !stop.ConfirmsStop() || stop.SessionUsable {
 		t.Fatalf("close: %+v %v", stop, err)
 	}
-	var registry engine.Registry
-	if err := registry.Register(d); err != nil {
+	adapter, err := engine.NewAdapter(t.Context(), d)
+	if err != nil {
 		t.Fatal(err)
 	}
-	resumed, err := registry.Resume(ctx, handle, options("s"))
+	resumed, err := adapter.Resume(ctx, handle, options("s"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -263,11 +263,11 @@ func TestClosePreservesHistoryAndResumeRejectsMissingHistory(t *testing.T) {
 	update(t, resumed.(*fake.Session))
 	missing := handle
 	missing.NativeID = "missing"
-	if _, err := registry.Resume(ctx, missing, options("s")); !errors.Is(err, engine.ErrResumeRejected) {
+	if _, err := adapter.Resume(ctx, missing, options("s")); !errors.Is(err, engine.ErrResumeRejected) {
 		t.Fatal(err)
 	}
-	var restarted engine.Registry
-	if err := restarted.Register(fake.New()); err != nil {
+	restarted, err := engine.NewAdapter(t.Context(), fake.New())
+	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err := restarted.Resume(ctx, handle, options("s")); !errors.Is(err, engine.ErrResumeRejected) {

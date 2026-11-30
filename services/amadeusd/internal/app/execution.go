@@ -14,7 +14,6 @@ import (
 type executionScheduler struct {
 	projects           *project.Service
 	maxConcurrent      int
-	engines            []p.EngineRegistration
 	link               p.Link
 	observe            observeRuns
 	lastReconciliation time.Time
@@ -25,9 +24,9 @@ type observeRuns func(context.Context, []string) ([]p.Observation, error)
 
 // RunExecution dispatches work from the recovered store and accepts durable
 // execution facts. Dispatch can stop while the executor flushes its facts.
-func RunExecution(lifetime, dispatchLifetime context.Context, projects *project.Service, link p.Link, observe observeRuns, maxConcurrent int, engines []p.EngineRegistration) (linkErr error) {
+func RunExecution(lifetime, dispatchLifetime context.Context, projects *project.Service, link p.Link, observe observeRuns, maxConcurrent int) (linkErr error) {
 	scheduler := &executionScheduler{
-		projects: projects, link: link, observe: observe, maxConcurrent: maxConcurrent, engines: engines,
+		projects: projects, link: link, observe: observe, maxConcurrent: maxConcurrent,
 	}
 	ctx, cancel := context.WithCancel(lifetime)
 	defer cancel()

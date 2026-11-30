@@ -21,11 +21,8 @@ import (
 func deliveryRuntime(t *testing.T, config executorFixtureConfig) (*executorFixture, *fake.Driver) {
 	t.Helper()
 	driver := fake.New()
-	registry := &engine.Registry{}
-	if err := registry.Register(driver); err != nil {
-		t.Fatal(err)
-	}
-	r, err := newExecutorFixture(config, registry, []p.EngineRegistration{{ID: "fake", Available: true, Capabilities: driver.Definition().Capabilities}})
+	adapter := testAdapter(t, driver)
+	r, err := newExecutorFixture(config, adapter)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -214,11 +211,8 @@ func TestUnprovenCleanupKeepsTerminalFactAndBlocksWorkspaceReuse(t *testing.T) {
 			config := testConfig(t)
 			gitFixture(t, config.Roots[0])
 			driver := &cleanupUnknownDriver{Driver: fake.New()}
-			registry := &engine.Registry{}
-			if err := registry.Register(driver); err != nil {
-				t.Fatal(err)
-			}
-			r, err := newExecutorFixture(config, registry, []p.EngineRegistration{{ID: "fake", Available: true, Capabilities: driver.Definition().Capabilities}})
+			adapter := testAdapter(t, driver)
+			r, err := newExecutorFixture(config, adapter)
 			if err != nil {
 				t.Fatal(err)
 			}

@@ -7,7 +7,6 @@ import (
 	"testing"
 
 	p "github.com/Cosss7/amadeus/packages/protocol"
-	"github.com/Cosss7/amadeus/services/amadeusd/internal/engine"
 	"github.com/Cosss7/amadeus/services/amadeusd/internal/engine/dsh"
 )
 
@@ -19,15 +18,11 @@ func TestDshLaunchFailureRejectsWithoutHoldingCapacity(t *testing.T) {
 		t.Fatal(err)
 	}
 	driver := &dsh.Driver{Options: dsh.Options{Command: []string{launcher}, Home: config.Roots[0]}}
-	probe, err := driver.Probe(context.Background(), p.SessionConfig{EngineID: "dsh", Cwd: config.Roots[0]})
-	if err != nil || !probe.Available {
-		t.Fatalf("probe=%+v err=%v", probe, err)
+	adapter := testAdapter(t, driver)
+	if status, ok := adapter.Status("dsh"); !ok || !status.Available {
+		t.Fatalf("unexpected startup status: %+v", status)
 	}
-	registry := &engine.Registry{}
-	if err := registry.Register(driver); err != nil {
-		t.Fatal(err)
-	}
-	r, err := newExecutorFixture(config, registry, []p.EngineRegistration{{ID: "dsh", Available: probe.Available, Capabilities: probe.Capabilities}})
+	r, err := newExecutorFixture(config, adapter)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -69,7 +64,7 @@ func TestDshLaunchFailureRejectsWithoutHoldingCapacity(t *testing.T) {
 	if err := r.Close(); err != nil {
 		t.Fatal(err)
 	}
-	recovered, err := newExecutorFixture(config, registry, []p.EngineRegistration{{ID: "dsh", Available: probe.Available, Capabilities: probe.Capabilities}})
+	recovered, err := newExecutorFixture(config, adapter)
 	if err != nil {
 		t.Fatal(err)
 	}

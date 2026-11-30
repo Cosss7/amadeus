@@ -95,9 +95,9 @@ func TestPostRevisionKeepsOriginalForReplayAndRefreshesViews(t *testing.T) {
 func TestPostRevisionPreservesPendingQuestionAndItsReplyTarget(t *testing.T) {
 	ctx := t.Context()
 	s := testStore(t, ":memory:")
-	project, registration := executionProject(t, s)
+	project, maxConcurrent := executionProject(t, s)
 	detail := executionThread(t, s, project, "first")
-	run := claim(t, s, registration)
+	run := claim(t, s, maxConcurrent)
 	sent(t, s, run)
 	question := receivePost(t, s, "first-question", activePost(run, "question", "@你，请确认规格"))
 	if question.PostID == "" || question.Failure != nil {

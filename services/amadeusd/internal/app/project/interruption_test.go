@@ -12,7 +12,7 @@ import (
 func TestQueuedCancellationWorksWithoutReadyWorkspaceOrExecutor(t *testing.T) {
 	ctx := t.Context()
 	s := testStore(t, ":memory:")
-	project, registration := executionProject(t, s)
+	project, maxConcurrent := executionProject(t, s)
 	detail, err := s.CreateThread(ctx, CreateThreadInput{ClientID: "offline", ProjectID: project.ID, Title: "等待环境", Mention: registeredMention(t, s, "helper"), Body: "尚未准备工作区"})
 	if err != nil {
 		t.Fatal(err)
@@ -31,7 +31,7 @@ func TestQueuedCancellationWorksWithoutReadyWorkspaceOrExecutor(t *testing.T) {
 	if len(loaded.Posts) != 1 || loaded.Posts[0].Body != detail.Posts[0].Body || loaded.Posts[0].Work.State != "cancelled" || !reflect.DeepEqual(detail.ThreadAgents, loaded.ThreadAgents) || !reflect.DeepEqual(detail.Workspace, loaded.Workspace) || !reflect.DeepEqual(before, after) {
 		t.Fatal("cancellation changed collaboration or session", loaded, before, after)
 	}
-	if run, err := s.ClaimNextRun(ctx, registration.MaxConcurrent, registration.Engines); err != nil || run != nil {
+	if run, err := s.ClaimNextRun(ctx, maxConcurrent); err != nil || run != nil {
 		t.Fatal(run, err)
 	}
 }
@@ -40,7 +40,7 @@ func TestCancelledQueueSurvivesRestartAndThreadAgentCanStartLater(t *testing.T) 
 	ctx := t.Context()
 	filename := filepath.Join(t.TempDir(), "queued-cancel.db")
 	s := testStore(t, filename)
-	project, registration := executionProject(t, s)
+	project, maxConcurrent := executionProject(t, s)
 	detail := executionThread(t, s, project, "first")
 	b, err := s.CreatePost(ctx, detail.Thread.ID, CreatePostInput{ClientID: "b", Mention: registeredMention(t, s, "helper"), Body: "取消这项工作"})
 	if err != nil {
@@ -50,7 +50,7 @@ func TestCancelledQueueSurvivesRestartAndThreadAgentCanStartLater(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	first := claim(t, s, registration)
+	first := claim(t, s, maxConcurrent)
 	sent(t, s, first)
 	if _, err := s.CancelQueuedWork(ctx, detail.Thread.ID, b.Work.ID); err != nil {
 		t.Fatal(err)
@@ -62,13 +62,13 @@ func TestCancelledQueueSurvivesRestartAndThreadAgentCanStartLater(t *testing.T) 
 	if result, err := s.CancelQueuedWork(ctx, detail.Thread.ID, b.Work.ID); err != nil || result.State != "cancelled" {
 		t.Fatal(result, err)
 	}
-	if next, err := s.ClaimNextRun(ctx, registration.MaxConcurrent, registration.Engines); err != nil || next != nil {
+	if next, err := s.ClaimNextRun(ctx, maxConcurrent); err != nil || next != nil {
 		t.Fatal("cancel released another work's Thread", next, err)
 	}
 	completed := final(first, "第一项完成")
 	completed.Stop = provenStop()
 	accept(t, s, "first-completed", completed)
-	next := claim(t, s, registration)
+	next := claim(t, s, maxConcurrent)
 	if next.WorkID != c.Work.ID {
 		t.Fatal("cancelled work was dispatched or queue order changed", next)
 	}
@@ -90,7 +90,7 @@ func TestCancelledQueueSurvivesRestartAndThreadAgentCanStartLater(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	later := claim(t, s, registration)
+	later := claim(t, s, maxConcurrent)
 	session, _ := s.Session(ctx, threadAgent.SessionID)
 	if later.WorkID != continued.Work.ID || later.Dispatch.Execution.SessionID != threadAgent.SessionID || later.Dispatch.Execution.AgentID != threadAgent.ID || later.Dispatch.Resume != nil || later.BackgroundFrom != 1 || session.MayExist || session.LastPostSequence != 0 {
 		t.Fatal("cancelled Thread Agent did not retain its unused session", later, session)
@@ -105,7 +105,7 @@ func TestQueuedCancellationAndClaimHaveOneTransactionWinner(t *testing.T) {
 	for range 12 {
 		ctx := t.Context()
 		s := testStore(t, ":memory:")
-		project, registration := executionProject(t, s)
+		project, maxConcurrent := executionProject(t, s)
 		detail := executionThread(t, s, project, "race")
 		var run *Run
 		var cancelled Work
@@ -116,7 +116,7 @@ func TestQueuedCancellationAndClaimHaveOneTransactionWinner(t *testing.T) {
 		go func() {
 			defer done.Done()
 			<-start
-			run, claimErr = s.ClaimNextRun(ctx, registration.MaxConcurrent, registration.Engines)
+			run, claimErr = s.ClaimNextRun(ctx, maxConcurrent)
 		}()
 		go func() {
 			defer done.Done()
@@ -143,7 +143,7 @@ func TestQueuedCancellationAndClaimHaveOneTransactionWinner(t *testing.T) {
 func TestQueuedCancellationRejectsWrongScopeAndRollsBackStorageFailure(t *testing.T) {
 	ctx := t.Context()
 	s := testStore(t, ":memory:")
-	project, registration := executionProject(t, s)
+	project, maxConcurrent := executionProject(t, s)
 	detail := executionThread(t, s, project, "first")
 	other := executionThread(t, s, project, "other")
 	_, err := s.CancelQueuedWork(ctx, other.Thread.ID, detail.Posts[0].Work.ID)
@@ -157,7 +157,7 @@ func TestQueuedCancellationRejectsWrongScopeAndRollsBackStorageFailure(t *testin
 	if _, err := s.db.Exec("drop trigger reject_cancel"); err != nil {
 		t.Fatal(err)
 	}
-	run := claim(t, s, registration)
+	run := claim(t, s, maxConcurrent)
 	if run.WorkID != detail.Posts[0].Work.ID {
 		t.Fatal("failed cancellation consumed work", run)
 	}

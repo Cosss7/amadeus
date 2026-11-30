@@ -12,7 +12,7 @@ import (
 func activeRouter(t *testing.T, s *projectFixture) (Project, Run, ThreadDetail) {
 	t.Helper()
 	ctx := t.Context()
-	project, registration := executionProject(t, s)
+	project, maxConcurrent := executionProject(t, s)
 	router, err := s.SetRouterAgent(ctx, RouterExecutionConfig{EngineID: "fake", Model: "router-model"})
 	if err != nil {
 		t.Fatal(err)
@@ -21,7 +21,7 @@ func activeRouter(t *testing.T, s *projectFixture) (Project, Run, ThreadDetail) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	run := claim(t, s, registration)
+	run := claim(t, s, maxConcurrent)
 	sent(t, s, run)
 	return project, run, detail
 }
@@ -252,7 +252,7 @@ func TestRouterPublishesNewWorkerWithPreparedContext(t *testing.T) {
 	result := terminal(router, 1, p.Completed)
 	result.Stop = provenStop()
 	accept(t, s, "source-completed", &result)
-	worker := claim(t, s, testExecutionCapacity{MaxConcurrent: 1, Engines: []p.EngineRegistration{{ID: "fake", Available: true, Capabilities: p.Capabilities{Interrupt: p.InterruptNone}}}})
+	worker := claim(t, s, 1)
 	prompt := inspectWorkerPrompt(t, worker.Dispatch.Input)
 	if worker.WorkID != published.Work.ID || prompt.Trigger.ID != published.ID || len(prompt.Posts) != 1 || prompt.Posts[0].ID != target.Posts[0].ID || prompt.Note != "\n核对交接内容\n" {
 		t.Fatal(worker.WorkID, prompt)
@@ -261,9 +261,9 @@ func TestRouterPublishesNewWorkerWithPreparedContext(t *testing.T) {
 
 func TestWorkerCannotMutateThreadThroughRouterTool(t *testing.T) {
 	s := testStore(t, ":memory:")
-	project, registration := executionProject(t, s)
+	project, maxConcurrent := executionProject(t, s)
 	thread := executionThread(t, s, project, "worker-thread")
-	run := claim(t, s, registration)
+	run := claim(t, s, maxConcurrent)
 	sent(t, s, run)
 	request := routerToolRequest(run, &p.UpdateThread{Title: new("Changed")}, "edit", thread.Thread.ID)
 	_, err := s.HandleThreadTool(t.Context(), request)

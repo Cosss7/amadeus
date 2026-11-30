@@ -29,12 +29,21 @@ type executorFixture struct {
 	databasePath string
 }
 
-func newExecutorFixture(config executorFixtureConfig, registry *engine.Registry, engines []p.EngineRegistration) (*executorFixture, error) {
+func testAdapter(t *testing.T, drivers ...engine.Driver) *engine.Adapter {
+	t.Helper()
+	adapter, err := engine.NewAdapter(t.Context(), drivers...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return adapter
+}
+
+func newExecutorFixture(config executorFixtureConfig, adapter *engine.Adapter) (*executorFixture, error) {
 	database, err := localdb.Open(config.databasePath, InitSchema)
 	if err != nil {
 		return nil, err
 	}
-	instance, err := NewWithDatabase(config.Config, registry, engines, database.DB)
+	instance, err := NewWithDatabase(config.Config, adapter, database.DB)
 	if err != nil {
 		return nil, errors.Join(err, database.Close())
 	}
@@ -58,12 +67,8 @@ func testConfig(t *testing.T) executorFixtureConfig {
 }
 func testExecutor(t *testing.T, config executorFixtureConfig) *executorFixture {
 	t.Helper()
-	registry := &engine.Registry{}
-	driver := fake.NewScripted()
-	if err := registry.Register(driver); err != nil {
-		t.Fatal(err)
-	}
-	r, err := newExecutorFixture(config, registry, []p.EngineRegistration{{ID: "fake", Available: true, Capabilities: driver.Definition().Capabilities}})
+	adapter := testAdapter(t, fake.NewScripted())
+	r, err := newExecutorFixture(config, adapter)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -167,11 +172,8 @@ func (d *blockingDriver) Create(ctx context.Context, o engine.OpenOptions) (engi
 func TestCancellationDuringOpenNeverSubmitsInput(t *testing.T) {
 	config := testConfig(t)
 	driver := &blockingDriver{Driver: fake.New(), opened: make(chan struct{}), release: make(chan struct{}), created: make(chan engine.Session, 1)}
-	registry := &engine.Registry{}
-	if err := registry.Register(driver); err != nil {
-		t.Fatal(err)
-	}
-	r, err := newExecutorFixture(config, registry, []p.EngineRegistration{{ID: "fake", Available: true, Capabilities: driver.Definition().Capabilities}})
+	adapter := testAdapter(t, driver)
+	r, err := newExecutorFixture(config, adapter)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -214,11 +216,8 @@ func (s *uncertainSession) Interrupt(context.Context, string) (p.StopEvidence, e
 func TestUnprovenStopRemainsUnknownInsteadOfSynthesizingCancellation(t *testing.T) {
 	config := testConfig(t)
 	driver := &uncertainDriver{fake.New()}
-	registry := &engine.Registry{}
-	if err := registry.Register(driver); err != nil {
-		t.Fatal(err)
-	}
-	r, err := newExecutorFixture(config, registry, []p.EngineRegistration{{ID: "fake", Available: true, Capabilities: driver.Definition().Capabilities}})
+	adapter := testAdapter(t, driver)
+	r, err := newExecutorFixture(config, adapter)
 	if err != nil {
 		t.Fatal(err)
 	}

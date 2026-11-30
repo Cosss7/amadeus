@@ -42,14 +42,14 @@ func TestWorkspaceStopWaitsForInstanceReleaseBeforeDispatchingNextWork(t *testin
 		t.Run(source, func(t *testing.T) {
 			ctx := t.Context()
 			s := testStore(t, ":memory:")
-			project, registration := executionProject(t, s)
-			registration.MaxConcurrent = 2
+			project, maxConcurrent := executionProject(t, s)
+			maxConcurrent = 2
 			thread := executionThread(t, s, project, "first")
 			queued, err := s.CreatePost(ctx, thread.Thread.ID, CreatePostInput{ClientID: "queued", Body: "下一项", Mention: registeredMention(t, s, "helper")})
 			if err != nil {
 				t.Fatal(err)
 			}
-			run := claim(t, s, registration)
+			run := claim(t, s, maxConcurrent)
 			sent(t, s, run)
 			turn := p.StopEvidence{Mode: p.InterruptTurn, ActivityStopped: true, SessionUsable: true, Root: p.ExitLive, Workload: p.ExitExited}
 			var stop WorkStop
@@ -68,7 +68,7 @@ func TestWorkspaceStopWaitsForInstanceReleaseBeforeDispatchingNextWork(t *testin
 				if err != nil || !current.CapacityHeld || !current.ThreadHeld {
 					t.Fatal("turn stop released the workspace before its instance exited", current, err)
 				}
-				if next, err := s.ClaimNextRun(ctx, registration.MaxConcurrent, registration.Engines); err != nil || next != nil {
+				if next, err := s.ClaimNextRun(ctx, maxConcurrent); err != nil || next != nil {
 					t.Fatal("next work was dispatched before instance release", next, err)
 				}
 			}
@@ -92,7 +92,7 @@ func TestWorkspaceStopWaitsForInstanceReleaseBeforeDispatchingNextWork(t *testin
 			if err != nil || current.State != "cancelled" || current.CapacityHeld || current.ThreadHeld || !current.Cleanup.ConfirmsRelease(true) {
 				t.Fatal("instance release was lost or did not settle work", current, err)
 			}
-			if next := claim(t, s, registration); next.WorkID != queued.Work.ID {
+			if next := claim(t, s, maxConcurrent); next.WorkID != queued.Work.ID {
 				t.Fatal("wrong work claimed after workspace release", next)
 			}
 		})
@@ -102,12 +102,12 @@ func TestWorkspaceStopWaitsForInstanceReleaseBeforeDispatchingNextWork(t *testin
 func TestStopUnsentReservationIsLocalAndCannotBeSentOrRequeued(t *testing.T) {
 	ctx := t.Context()
 	s := testStore(t, ":memory:")
-	project, registration := executionProject(t, s)
+	project, maxConcurrent := executionProject(t, s)
 	detail := executionThread(t, s, project, "first")
 	if detail.Posts[0].Work.CanStop {
 		t.Fatal("queued work showed running stop")
 	}
-	run := claim(t, s, registration)
+	run := claim(t, s, maxConcurrent)
 	view, _ := s.Thread(ctx, detail.Thread.ID)
 	if !view.Posts[0].Work.CanStop {
 		t.Fatal("claimed reservation cannot be stopped", view)
@@ -129,7 +129,7 @@ func TestStopUnsentReservationIsLocalAndCannotBeSentOrRequeued(t *testing.T) {
 	if view.Posts[0].Work.State != "cancelled" || view.Posts[0].Work.StopID != stop.ID || view.Posts[0].Work.CanStop || loaded.Sent || loaded.Result != nil || loaded.CapacityHeld || loaded.ThreadHeld || session.MayExist || session.LastPostSequence != 0 || len(pending) != 0 {
 		t.Fatal(view, loaded, session, pending)
 	}
-	if next, err := s.ClaimNextRun(ctx, registration.MaxConcurrent, registration.Engines); err != nil || next != nil {
+	if next, err := s.ClaimNextRun(ctx, maxConcurrent); err != nil || next != nil {
 		t.Fatal("stopped work was requeued", next, err)
 	}
 }
@@ -145,9 +145,9 @@ func TestRecoverySettlesStopOnlyWhenDispatchWasUnadmitted(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			ctx := t.Context()
 			s := testStore(t, ":memory:")
-			project, registration := executionProject(t, s)
+			project, maxConcurrent := executionProject(t, s)
 			detail := executionThread(t, s, project, "first")
-			run := claim(t, s, registration)
+			run := claim(t, s, maxConcurrent)
 			sent(t, s, run)
 			stop := stopWork(t, s, run)
 			if test.report {
@@ -185,7 +185,7 @@ func TestRecoverySettlesStopOnlyWhenDispatchWasUnadmitted(t *testing.T) {
 				loaded.Sent || loaded.CapacityHeld || loaded.ThreadHeld || loaded.Result != nil || session.MayExist {
 				t.Fatal("unadmitted work did not settle locally", pending, work, loaded, session)
 			}
-			if next, err := s.ClaimNextRun(ctx, registration.MaxConcurrent, registration.Engines); err != nil || next != nil {
+			if next, err := s.ClaimNextRun(ctx, maxConcurrent); err != nil || next != nil {
 				t.Fatal("stopped work was queued again", next, err)
 			}
 		})
@@ -196,13 +196,13 @@ func TestStopDecisionPersistsAndOnlyProofReleasesWithoutInventingResult(t *testi
 	ctx := t.Context()
 	filename := filepath.Join(t.TempDir(), "stop.db")
 	s := testStore(t, filename)
-	project, registration := executionProject(t, s)
+	project, maxConcurrent := executionProject(t, s)
 	detail := executionThread(t, s, project, "first")
 	_, err := s.CreatePost(ctx, detail.Thread.ID, CreatePostInput{ClientID: "next", Mention: registeredMention(t, s, "helper"), Body: "下一项"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	run := claim(t, s, registration)
+	run := claim(t, s, maxConcurrent)
 	sent(t, s, run)
 	stop := stopWork(t, s, run)
 	duplicate := stopWork(t, s, run)
@@ -236,7 +236,7 @@ func TestStopDecisionPersistsAndOnlyProofReleasesWithoutInventingResult(t *testi
 	if view.Posts[0].Work.State != "stopping" || view.Posts[0].Work.CanStop {
 		t.Fatal("snapshot hid stop intent", view)
 	}
-	if next, err := s.ClaimNextRun(ctx, registration.MaxConcurrent, registration.Engines); err != nil || next != nil {
+	if next, err := s.ClaimNextRun(ctx, maxConcurrent); err != nil || next != nil {
 		t.Fatal("unproven stop released work", next, err)
 	}
 	proof := stopReceipt(stop, provenStop())
@@ -248,7 +248,7 @@ func TestStopDecisionPersistsAndOnlyProofReleasesWithoutInventingResult(t *testi
 	if loaded.Result != nil || loaded.CapacityHeld || loaded.ThreadHeld || loaded.InputAccepted || loaded.Cleanup == nil || !loaded.Cleanup.ConfirmsStop() || view.Posts[0].Work.State != "cancelled" {
 		t.Fatal("proof was lost or a terminal was invented", loaded, view)
 	}
-	newRun := claim(t, s, registration)
+	newRun := claim(t, s, maxConcurrent)
 	running := observationFor(run, "running", 5)
 	if err := s.ApplyObservations(ctx, []p.Observation{running}); err != nil {
 		t.Fatal(err)
@@ -265,13 +265,13 @@ func TestStopAndCompletedResultRetainRealPublicationInEitherOrder(t *testing.T) 
 		t.Run(map[bool]string{false: "stop-first", true: "result-first"}[resultFirst], func(t *testing.T) {
 			ctx := t.Context()
 			s := testStore(t, ":memory:")
-			project, registration := executionProject(t, s)
+			project, maxConcurrent := executionProject(t, s)
 			detail := executionThread(t, s, project, "first")
 			_, err := s.CreatePost(ctx, detail.Thread.ID, CreatePostInput{ClientID: "next", Mention: registeredMention(t, s, "helper"), Body: "下一项"})
 			if err != nil {
 				t.Fatal(err)
 			}
-			run := claim(t, s, registration)
+			run := claim(t, s, maxConcurrent)
 			sent(t, s, run)
 			accept(t, s, "started", event(run, 1, p.ActivityStarted))
 			stop := stopWork(t, s, run)
@@ -279,12 +279,12 @@ func TestStopAndCompletedResultRetainRealPublicationInEitherOrder(t *testing.T) 
 			result := final(run, "真正完成的最终回复")
 			if resultFirst {
 				accept(t, s, "result", result)
-				if next, err := s.ClaimNextRun(ctx, registration.MaxConcurrent, registration.Engines); err != nil || next != nil {
+				if next, err := s.ClaimNextRun(ctx, maxConcurrent); err != nil || next != nil {
 					t.Fatal("Completed without cleanup released Thread", next, err)
 				}
 			}
 			accept(t, s, "proof", stopReceipt(stop, provenStop()))
-			next := claim(t, s, registration)
+			next := claim(t, s, maxConcurrent)
 			if !resultFirst {
 				if _, err := s.db.Exec(`
 create temp table stop_writes (stop_id text not null);
@@ -317,16 +317,16 @@ func TestStopSuppressesCorrectionBeforeOrAfterNextRunIsClaimed(t *testing.T) {
 		t.Run(stage, func(t *testing.T) {
 			ctx := t.Context()
 			s := testStore(t, ":memory:")
-			project, registration := executionProject(t, s)
+			project, maxConcurrent := executionProject(t, s)
 			detail := executionThread(t, s, project, "first")
-			source := claim(t, s, registration)
+			source := claim(t, s, maxConcurrent)
 			sent(t, s, source)
 			bad := final(source, "@unknown")
 			bad.Stop = provenStop()
 			accept(t, s, "invalid", bad)
 			target := source
 			if stage != "waiting" {
-				target = claim(t, s, registration)
+				target = claim(t, s, maxConcurrent)
 			}
 			if stage == "sent" {
 				sent(t, s, target)
@@ -347,7 +347,7 @@ func TestStopSuppressesCorrectionBeforeOrAfterNextRunIsClaimed(t *testing.T) {
 			if err := s.RecoverLocalRuns(ctx); err != nil {
 				t.Fatal(err)
 			}
-			if next, err := s.ClaimNextRun(ctx, registration.MaxConcurrent, registration.Engines); err != nil || next != nil {
+			if next, err := s.ClaimNextRun(ctx, maxConcurrent); err != nil || next != nil {
 				t.Fatal("stop created another correction", next, err)
 			}
 			view, _ := s.Thread(ctx, detail.Thread.ID)
@@ -361,9 +361,9 @@ func TestStopSuppressesCorrectionBeforeOrAfterNextRunIsClaimed(t *testing.T) {
 func TestFailedWorkCanStopOnlyWhileResourcesAreHeld(t *testing.T) {
 	ctx := t.Context()
 	s := testStore(t, ":memory:")
-	project, registration := executionProject(t, s)
+	project, maxConcurrent := executionProject(t, s)
 	detail := executionThread(t, s, project, "first")
-	run := claim(t, s, registration)
+	run := claim(t, s, maxConcurrent)
 	sent(t, s, run)
 	accept(t, s, "failed", terminal(run, 2, p.Failed))
 	view, _ := s.Thread(ctx, detail.Thread.ID)
@@ -382,9 +382,9 @@ func TestFailedWorkCanStopOnlyWhileResourcesAreHeld(t *testing.T) {
 func TestExplicitUncreatedSessionProofAllowsOriginalThreadAgentFirstUse(t *testing.T) {
 	ctx := t.Context()
 	s := testStore(t, ":memory:")
-	project, registration := executionProject(t, s)
+	project, maxConcurrent := executionProject(t, s)
 	detail := executionThread(t, s, project, "first")
-	run := claim(t, s, registration)
+	run := claim(t, s, maxConcurrent)
 	sent(t, s, run)
 	stop := stopWork(t, s, run)
 	sendStop(t, s, stop)
@@ -405,7 +405,7 @@ func TestExplicitUncreatedSessionProofAllowsOriginalThreadAgentFirstUse(t *testi
 	if err != nil {
 		t.Fatal(err)
 	}
-	next := claim(t, s, registration)
+	next := claim(t, s, maxConcurrent)
 	if next.Dispatch.Resume != nil || next.Dispatch.Execution.SessionID != run.Dispatch.Execution.SessionID || next.BackgroundFrom != 1 {
 		t.Fatal(next)
 	}
@@ -430,9 +430,9 @@ func TestUncreatedSessionProofRejectsActualNativeEvidence(t *testing.T) {
 		t.Run(evidence, func(t *testing.T) {
 			ctx := t.Context()
 			s := testStore(t, ":memory:")
-			project, registration := executionProject(t, s)
+			project, maxConcurrent := executionProject(t, s)
 			executionThread(t, s, project, "first")
-			run := claim(t, s, registration)
+			run := claim(t, s, maxConcurrent)
 			sent(t, s, run)
 			switch evidence {
 			case "opened-without-handle":
@@ -458,9 +458,9 @@ func TestUncreatedSessionProofRejectsActualNativeEvidence(t *testing.T) {
 func TestStopIntentAndProofAreTransactional(t *testing.T) {
 	ctx := t.Context()
 	s := testStore(t, ":memory:")
-	project, registration := executionProject(t, s)
+	project, maxConcurrent := executionProject(t, s)
 	detail := executionThread(t, s, project, "first")
-	run := claim(t, s, registration)
+	run := claim(t, s, maxConcurrent)
 	sent(t, s, run)
 	if _, err := s.db.Exec("create trigger reject_stop before insert on work_stop begin select raise(abort,'injected'); end"); err != nil {
 		t.Fatal(err)
@@ -503,9 +503,9 @@ func TestStopAndSendReservationHaveOneTransactionOrder(t *testing.T) {
 	for range 12 {
 		ctx := t.Context()
 		s := testStore(t, ":memory:")
-		project, registration := executionProject(t, s)
+		project, maxConcurrent := executionProject(t, s)
 		executionThread(t, s, project, "first")
-		run := claim(t, s, registration)
+		run := claim(t, s, maxConcurrent)
 		start := make(chan struct{})
 		var done sync.WaitGroup
 		var marked bool
@@ -534,9 +534,9 @@ func TestStopAndCorrectionClaimNeverLeaveAnotherInputEligible(t *testing.T) {
 	for range 8 {
 		ctx := t.Context()
 		s := testStore(t, ":memory:")
-		project, registration := executionProject(t, s)
+		project, maxConcurrent := executionProject(t, s)
 		executionThread(t, s, project, "first")
-		source := claim(t, s, registration)
+		source := claim(t, s, maxConcurrent)
 		sent(t, s, source)
 		bad := final(source, "@unknown")
 		bad.Stop = provenStop()
@@ -550,7 +550,7 @@ func TestStopAndCorrectionClaimNeverLeaveAnotherInputEligible(t *testing.T) {
 		go func() {
 			defer done.Done()
 			<-start
-			fix, claimErr = s.ClaimNextRun(ctx, registration.MaxConcurrent, registration.Engines)
+			fix, claimErr = s.ClaimNextRun(ctx, maxConcurrent)
 		}()
 		go func() { defer done.Done(); <-start; stopped, stopErr = s.StopWork(ctx, source.ThreadID, source.WorkID) }()
 		close(start)
@@ -563,7 +563,7 @@ func TestStopAndCorrectionClaimNeverLeaveAnotherInputEligible(t *testing.T) {
 				t.Fatal("concurrent correction escaped stop intent", ready, err)
 			}
 		}
-		if next, err := s.ClaimNextRun(ctx, registration.MaxConcurrent, registration.Engines); err != nil || next != nil {
+		if next, err := s.ClaimNextRun(ctx, maxConcurrent); err != nil || next != nil {
 			t.Fatal("stopped correction was claimable again", next, err)
 		}
 	}

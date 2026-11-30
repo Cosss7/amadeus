@@ -6,18 +6,14 @@ import (
 	"time"
 
 	p "github.com/Cosss7/amadeus/packages/protocol"
-	"github.com/Cosss7/amadeus/services/amadeusd/internal/engine"
 	"github.com/Cosss7/amadeus/services/amadeusd/internal/engine/fake"
 )
 
 func TestObserveRunsPreservesEarlyNativeHandleAcrossRestart(t *testing.T) {
 	config := testConfig(t)
 	driver := &heldSubmitDriver{Driver: fake.New(), submitting: make(chan struct{}), release: make(chan struct{})}
-	registry := &engine.Registry{}
-	if err := registry.Register(driver); err != nil {
-		t.Fatal(err)
-	}
-	r, err := newExecutorFixture(config, registry, []p.EngineRegistration{{ID: "fake", Available: true, Capabilities: driver.Definition().Capabilities}})
+	adapter := testAdapter(t, driver)
+	r, err := newExecutorFixture(config, adapter)
 	if err != nil {
 		t.Fatal(err)
 	}

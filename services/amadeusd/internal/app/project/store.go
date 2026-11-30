@@ -6,7 +6,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"slices"
 	"time"
 
 	p "github.com/Cosss7/amadeus/packages/protocol"
@@ -100,16 +99,15 @@ create table if not exists work_stop (
  state text not null,body text not null);
 `
 
-type registrationLookup interface {
-	Registration(string) (engine.Registration, bool)
-	RouterRegistration(string) (engine.RouterRegistration, bool)
+type engineAdapter interface {
+	ValidateRegistration(string, engine.RegistrationRole, string, p.EngineOptions) error
+	Statuses() []p.EngineRegistration
 }
 
 type Service struct {
-	db            *sql.DB
-	engines       registrationLookup
-	engineReports []p.EngineRegistration
-	viewsChanged  func(ViewChanges)
+	db           *sql.DB
+	engines      engineAdapter
+	viewsChanged func(ViewChanges)
 }
 
 func InitSchema(tx *sql.Tx) error {
@@ -158,8 +156,8 @@ func InitSchema(tx *sql.Tx) error {
 	return err
 }
 
-func New(db *sql.DB, engines registrationLookup, reports []p.EngineRegistration, viewsChanged func(ViewChanges)) *Service {
-	return &Service{db: db, engines: engines, engineReports: slices.Clone(reports), viewsChanged: viewsChanged}
+func New(db *sql.DB, engines engineAdapter, viewsChanged func(ViewChanges)) *Service {
+	return &Service{db: db, engines: engines, viewsChanged: viewsChanged}
 }
 
 func id(prefix string) string { return prefix + "-" + rand.Text() }

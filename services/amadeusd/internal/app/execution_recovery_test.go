@@ -14,6 +14,7 @@ import (
 
 	p "github.com/Cosss7/amadeus/packages/protocol"
 	"github.com/Cosss7/amadeus/services/amadeusd/internal/app/project"
+	"github.com/Cosss7/amadeus/services/amadeusd/internal/engine"
 	"github.com/Cosss7/amadeus/services/amadeusd/internal/executor"
 	"github.com/Cosss7/amadeus/services/amadeusd/internal/localdb"
 )
@@ -41,17 +42,27 @@ func testExecutionAPI(t *testing.T) executionFixture {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { db.Close() })
-	registry := testEngineRegistry(t)
+	adapter := testEngineAdapter(t)
 	events := NewEventStream()
-	projects := project.New(db.DB, registry, testEngineReports(), events.Publish)
+	projects := project.New(db.DB, adapter, events.Publish)
 	static := fstest.MapFS{"index.html": {Data: []byte("test")}}
-	server := httptest.NewServer(NewHandler(static, projects, registry, events))
+	server := httptest.NewServer(NewHandler(static, projects, adapter, events))
 	t.Cleanup(server.Close)
 	configureTestRouter(t, server)
 	return executionFixture{projects: projects, events: events, server: server, db: db.DB}
 }
 
-func (f executionFixture) connect(t *testing.T, ctx context.Context, maxConcurrent int, engines []p.EngineRegistration, observers ...observeRuns) *recoveryWire {
+func (f executionFixture) withoutEngines(t *testing.T) executionFixture {
+	t.Helper()
+	adapter, err := engine.NewAdapter(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.projects = project.New(f.db, adapter, f.events.Publish)
+	return f
+}
+
+func (f executionFixture) connect(t *testing.T, ctx context.Context, maxConcurrent int, observers ...observeRuns) *recoveryWire {
 	t.Helper()
 	if err := f.projects.RecoverLocalRuns(ctx); err != nil {
 		t.Fatal(err)
@@ -65,7 +76,7 @@ func (f executionFixture) connect(t *testing.T, ctx context.Context, maxConcurre
 	go func() {
 		defer close(wire.done)
 		defer link.Close()
-		wire.err = RunExecution(ctx, ctx, f.projects, link, observe, maxConcurrent, engines)
+		wire.err = RunExecution(ctx, ctx, f.projects, link, observe, maxConcurrent)
 	}()
 	t.Cleanup(wire.close)
 	return wire
@@ -261,7 +272,6 @@ func TestConnectionRecoveryAppliesOnlyCurrentObservationsAndReplaysCommittedResu
 		t.Fatal(err)
 	}
 	prepareThreadFixture(t, ctx, store, thread, "/repo/.amadeus/worktree")
-	engines := []p.EngineRegistration{{ID: "fake", Available: true, Capabilities: p.Capabilities{Resume: true, Interrupt: p.InterruptTurn}}}
 	queries := make(chan []string)
 	answers := make(chan []p.Observation)
 	observe := func(ctx context.Context, ids []string) ([]p.Observation, error) {
@@ -277,12 +287,12 @@ func TestConnectionRecoveryAppliesOnlyCurrentObservationsAndReplaysCommittedResu
 			return nil, ctx.Err()
 		}
 	}
-	wire := fixture.connect(t, ctx, 1, engines)
+	wire := fixture.connect(t, ctx, 1)
 	dispatch := wire.readNewWorkerDispatch(store)
 	wire.persistDispatch(dispatch)
 	// A crash can occur after admission and before even its first receipt.
 	wire.close()
-	wire = fixture.connect(t, ctx, 1, engines, observe)
+	wire = fixture.connect(t, ctx, 1, observe)
 	awaitQuery := func() {
 		t.Helper()
 		select {
@@ -336,7 +346,7 @@ func TestConnectionRecoveryAppliesOnlyCurrentObservationsAndReplaysCommittedResu
 	// can consume the original pending result and replay its notification.
 	wire.persistResult("pending-result", result)
 	wire.close()
-	wire = fixture.connect(t, ctx, 1, engines, observe)
+	wire = fixture.connect(t, ctx, 1, observe)
 	awaitQuery()
 	wire.notifyResult("pending-result", result.CommandID)
 	wire.send("pending-result", p.LocalResultReady{CommandID: result.CommandID})

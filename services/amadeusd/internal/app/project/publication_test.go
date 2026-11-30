@@ -19,13 +19,13 @@ func final(run Run, body string) p.Result {
 func TestFinalReplyAndNextWorkAreOneDurablePublication(t *testing.T) {
 	ctx := t.Context()
 	s := testStore(t, ":memory:")
-	project, registration := executionProject(t, s)
+	project, maxConcurrent := executionProject(t, s)
 	detail := executionThread(t, s, project, "first")
 	queued, err := s.CreatePost(ctx, detail.Thread.ID, CreatePostInput{ClientID: "queued", Mention: registeredMention(t, s, "helper"), Body: "用户先排队"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	run := claim(t, s, registration)
+	run := claim(t, s, maxConcurrent)
 	sent(t, s, run)
 	result := final(run, "@helper 为这项工作邀请新的 Thread Agent")
 	accept(t, s, "result", result)
@@ -41,7 +41,7 @@ func TestFinalReplyAndNextWorkAreOneDurablePublication(t *testing.T) {
 	stop := event(run, 4, p.StopReported)
 	stop.Stop = provenStop()
 	accept(t, s, "stop", stop)
-	next := claim(t, s, registration)
+	next := claim(t, s, maxConcurrent)
 	if next.WorkID != queued.Work.ID {
 		t.Fatal("Agent handoff skipped older input", next)
 	}
@@ -50,13 +50,13 @@ func TestFinalReplyAndNextWorkAreOneDurablePublication(t *testing.T) {
 func TestInvalidFinalReplyCreatesSameWorkCorrectionAndNoPost(t *testing.T) {
 	ctx := t.Context()
 	s := testStore(t, ":memory:")
-	project, registration := executionProject(t, s)
+	project, maxConcurrent := executionProject(t, s)
 	detail := executionThread(t, s, project, "first")
 	queued, err := s.CreatePost(ctx, detail.Thread.ID, CreatePostInput{ClientID: "later", Mention: registeredMention(t, s, "helper"), Body: "后面的工作"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	run := claim(t, s, registration)
+	run := claim(t, s, maxConcurrent)
 	sent(t, s, run)
 	bad := final(run, "@helper @helper")
 	accept(t, s, "bad", bad)
@@ -65,14 +65,14 @@ func TestInvalidFinalReplyCreatesSameWorkCorrectionAndNoPost(t *testing.T) {
 	if len(thread.Posts) != 2 || len(thread.ThreadAgents) != 2 || thread.Posts[0].Work.State != "correcting" {
 		t.Fatal("rejection created side effects", thread)
 	}
-	if next, err := s.ClaimNextRun(ctx, registration.MaxConcurrent, registration.Engines); err != nil || next != nil {
+	if next, err := s.ClaimNextRun(ctx, maxConcurrent); err != nil || next != nil {
 		t.Fatal("started correction before cleanup", next, err)
 	}
 	stop := event(run, 4, p.StopReported)
 	stop.Stop = provenStop()
 	accept(t, s, "stop", stop)
 	for attempt := 0; attempt < 3; attempt++ {
-		fix := claim(t, s, registration)
+		fix := claim(t, s, maxConcurrent)
 		if fix.FeedbackFor != run.ID || fix.WorkID != run.WorkID || fix.Dispatch.Execution.AgentID != run.Dispatch.Execution.AgentID || fix.Dispatch.Resume == nil || fix.Dispatch.Resume.NativeID != bad.Handle.NativeID || !strings.Contains(fix.Dispatch.Input, `"publicationError"`) {
 			t.Fatal(fix)
 		}
@@ -82,7 +82,7 @@ func TestInvalidFinalReplyCreatesSameWorkCorrectionAndNoPost(t *testing.T) {
 		accept(t, s, "bad-"+fix.ID, bad)
 		run = fix
 	}
-	fix := claim(t, s, registration)
+	fix := claim(t, s, maxConcurrent)
 	sent(t, s, fix)
 	good := final(fix, "已修正，工作完成。")
 	good.Stop = provenStop()
@@ -91,7 +91,7 @@ func TestInvalidFinalReplyCreatesSameWorkCorrectionAndNoPost(t *testing.T) {
 	if len(thread.Posts) != 3 || thread.Posts[0].Work.State != "completed" || thread.Posts[0].Work.PendingFeedbackFor != "" || thread.Posts[2].Author.ID != detail.ThreadAgents[0].ID {
 		t.Fatal(thread)
 	}
-	next := claim(t, s, registration)
+	next := claim(t, s, maxConcurrent)
 	if next.WorkID != queued.Work.ID {
 		t.Fatal(next)
 	}
@@ -100,9 +100,9 @@ func TestInvalidFinalReplyCreatesSameWorkCorrectionAndNoPost(t *testing.T) {
 func TestFinalPostDatabaseFailureLeavesFactRetryable(t *testing.T) {
 	ctx := t.Context()
 	s := testStore(t, ":memory:")
-	project, registration := executionProject(t, s)
+	project, maxConcurrent := executionProject(t, s)
 	detail := executionThread(t, s, project, "first")
-	run := claim(t, s, registration)
+	run := claim(t, s, maxConcurrent)
 	sent(t, s, run)
 	if _, err := s.db.Exec("create trigger reject_final_post before insert on post begin select raise(abort,'injected'); end"); err != nil {
 		t.Fatal(err)
@@ -129,9 +129,9 @@ func TestFinalPostDatabaseFailureLeavesFactRetryable(t *testing.T) {
 func TestPublicationFeedbackWriteFailureRollsBackResult(t *testing.T) {
 	ctx := t.Context()
 	s := testStore(t, ":memory:")
-	project, registration := executionProject(t, s)
+	project, maxConcurrent := executionProject(t, s)
 	detail := executionThread(t, s, project, "first")
-	run := claim(t, s, registration)
+	run := claim(t, s, maxConcurrent)
 	sent(t, s, run)
 	if _, err := s.db.Exec("create trigger reject_feedback before update on work begin select raise(abort,'injected'); end"); err != nil {
 		t.Fatal(err)
@@ -164,9 +164,9 @@ func TestPublicationFeedbackWriteFailureRollsBackResult(t *testing.T) {
 func TestCorrectionClaimFailureKeepsOriginalThreadOwner(t *testing.T) {
 	ctx := t.Context()
 	s := testStore(t, ":memory:")
-	project, registration := executionProject(t, s)
+	project, maxConcurrent := executionProject(t, s)
 	detail := executionThread(t, s, project, "first")
-	run := claim(t, s, registration)
+	run := claim(t, s, maxConcurrent)
 	sent(t, s, run)
 	result := final(run, "@unknown")
 	result.Stop = provenStop()
@@ -174,7 +174,7 @@ func TestCorrectionClaimFailureKeepsOriginalThreadOwner(t *testing.T) {
 	if _, err := s.db.Exec("create trigger reject_correction before insert on execution_run begin select raise(abort,'injected'); end"); err != nil {
 		t.Fatal(err)
 	}
-	if next, err := s.ClaimNextRun(ctx, registration.MaxConcurrent, registration.Engines); err == nil || next != nil {
+	if next, err := s.ClaimNextRun(ctx, maxConcurrent); err == nil || next != nil {
 		t.Fatal("correction insertion failure accepted", next, err)
 	}
 	loaded, _ := s.Run(ctx, run.ID)
@@ -189,12 +189,12 @@ func TestCorrectionClaimFailureKeepsOriginalThreadOwner(t *testing.T) {
 	if _, err := s.db.Exec("drop trigger reject_correction"); err != nil {
 		t.Fatal(err)
 	}
-	fix := claim(t, s, registration)
+	fix := claim(t, s, maxConcurrent)
 	loaded, _ = s.Run(ctx, run.ID)
 	if loaded.ThreadHeld || !fix.ThreadHeld || fix.FeedbackFor != run.ID {
 		t.Fatal("owner transfer failed", loaded, fix)
 	}
-	if next, err := s.ClaimNextRun(ctx, registration.MaxConcurrent, registration.Engines); err != nil || next != nil {
+	if next, err := s.ClaimNextRun(ctx, maxConcurrent); err != nil || next != nil {
 		t.Fatal("correction claimed twice", next, err)
 	}
 }
@@ -202,14 +202,14 @@ func TestCorrectionClaimFailureKeepsOriginalThreadOwner(t *testing.T) {
 func TestUnadmittedAndCapacityRetryKeepPublicationFeedback(t *testing.T) {
 	ctx := t.Context()
 	s := testStore(t, ":memory:")
-	project, registration := executionProject(t, s)
+	project, maxConcurrent := executionProject(t, s)
 	detail := executionThread(t, s, project, "first")
-	run := claim(t, s, registration)
+	run := claim(t, s, maxConcurrent)
 	sent(t, s, run)
 	result := final(run, "@unknown")
 	result.Stop = provenStop()
 	accept(t, s, "result", result)
-	fix := claim(t, s, registration)
+	fix := claim(t, s, maxConcurrent)
 	sent(t, s, fix)
 	if err := s.RecoverLocalRuns(ctx); err != nil {
 		t.Fatal(err)
@@ -220,7 +220,7 @@ func TestUnadmittedAndCapacityRetryKeepPublicationFeedback(t *testing.T) {
 		thread.Posts[0].Work.State != "correcting" || thread.Posts[0].Work.PendingFeedbackFor != run.ID {
 		t.Fatal(recovered, thread, err)
 	}
-	retry := claim(t, s, registration)
+	retry := claim(t, s, maxConcurrent)
 	if retry.ID == fix.ID || retry.FeedbackFor != run.ID || !strings.Contains(retry.Dispatch.Input, `"publicationError"`) ||
 		!reflect.DeepEqual(retry.Dispatch.Resume, result.Handle) {
 		t.Fatal(retry)
@@ -228,7 +228,7 @@ func TestUnadmittedAndCapacityRetryKeepPublicationFeedback(t *testing.T) {
 	sent(t, s, retry)
 	rejected := refusedBeforeConstruction(retry, "capacity", "no capacity", true)
 	accept(t, s, "capacity", rejected)
-	newRetry := claim(t, s, registration)
+	newRetry := claim(t, s, maxConcurrent)
 	rejected.Failure = &p.Failure{Code: "capacity", Message: "late repeated capacity report"}
 	accept(t, s, "late-capacity", rejected)
 	thread, _ = s.Thread(ctx, detail.Thread.ID)
@@ -252,9 +252,9 @@ func TestRestartAndDuplicateOutputDoNotRepeatFinalPost(t *testing.T) {
 	ctx := t.Context()
 	filename := filepath.Join(t.TempDir(), "publish.db")
 	s := testStore(t, filename)
-	project, registration := executionProject(t, s)
+	project, maxConcurrent := executionProject(t, s)
 	detail := executionThread(t, s, project, "first")
-	run := claim(t, s, registration)
+	run := claim(t, s, maxConcurrent)
 	sent(t, s, run)
 	result := final(run, "完整结果")
 	result.Stop = provenStop()
@@ -277,7 +277,7 @@ func TestRestartAndDuplicateOutputDoNotRepeatFinalPost(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	next := claim(t, s, registration)
+	next := claim(t, s, maxConcurrent)
 	sent(t, s, next)
 	same := final(next, "完整结果")
 	same.Stop = provenStop()
@@ -293,20 +293,20 @@ func TestMissingReplyAndUnrecoverableCorrectionDoNotHangThread(t *testing.T) {
 		t.Run(body, func(t *testing.T) {
 			ctx := t.Context()
 			s := testStore(t, ":memory:")
-			project, registration := executionProject(t, s)
+			project, maxConcurrent := executionProject(t, s)
 			detail := executionThread(t, s, project, "first")
-			run := claim(t, s, registration)
+			run := claim(t, s, maxConcurrent)
 			sent(t, s, run)
 			result := terminal(run, 2, p.Completed)
 			result.Output = body
 			accept(t, s, "result", result)
-			if next, err := s.ClaimNextRun(ctx, registration.MaxConcurrent, registration.Engines); err != nil || next != nil {
+			if next, err := s.ClaimNextRun(ctx, maxConcurrent); err != nil || next != nil {
 				t.Fatal(next, err)
 			}
 			stop := event(run, 3, p.StopReported)
 			stop.Stop = provenStop()
 			accept(t, s, "stop", stop)
-			if next, err := s.ClaimNextRun(ctx, registration.MaxConcurrent, registration.Engines); err != nil || next != nil {
+			if next, err := s.ClaimNextRun(ctx, maxConcurrent); err != nil || next != nil {
 				t.Fatal(next, err)
 			}
 			thread, _ := s.Thread(ctx, detail.Thread.ID)

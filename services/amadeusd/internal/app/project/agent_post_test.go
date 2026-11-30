@@ -30,9 +30,9 @@ func receivePost(t *testing.T, s *projectFixture, messageID string, request p.Ag
 func TestActivePostsKeepOriginalWorkAndPublishEachOperationOnce(t *testing.T) {
 	ctx := t.Context()
 	s := testStore(t, ":memory:")
-	project, registration := executionProject(t, s)
+	project, maxConcurrent := executionProject(t, s)
 	detail := executionThread(t, s, project, "first")
-	run := claim(t, s, registration)
+	run := claim(t, s, maxConcurrent)
 	sent(t, s, run)
 	accept(t, s, "started", event(run, 1, p.ActivityStarted))
 	before, _ := s.Session(ctx, run.Dispatch.Execution.SessionID)
@@ -54,7 +54,7 @@ func TestActivePostsKeepOriginalWorkAndPublishEachOperationOnce(t *testing.T) {
 	if thread.Posts[0].Work.State != "running" || thread.Posts[1].Work.State != "queued" || thread.Posts[1].Work.Sequence != 2 || thread.Posts[2].Work.Sequence != 3 || !loaded.CapacityHeld || !loaded.ThreadHeld || loaded.Result != nil || before.LastPostSequence != after.LastPostSequence {
 		t.Fatal("active publication changed original execution", loaded, thread, before, after)
 	}
-	if next, err := s.ClaimNextRun(ctx, registration.MaxConcurrent, registration.Engines); err != nil || next != nil {
+	if next, err := s.ClaimNextRun(ctx, maxConcurrent); err != nil || next != nil {
 		t.Fatal("published progress released the Thread", next, err)
 	}
 }
@@ -62,9 +62,9 @@ func TestActivePostsKeepOriginalWorkAndPublishEachOperationOnce(t *testing.T) {
 func TestActivePostRejectionIsDurableAndDoesNotCreateCorrectionWork(t *testing.T) {
 	ctx := t.Context()
 	s := testStore(t, ":memory:")
-	project, registration := executionProject(t, s)
+	project, maxConcurrent := executionProject(t, s)
 	detail := executionThread(t, s, project, "first")
-	run := claim(t, s, registration)
+	run := claim(t, s, maxConcurrent)
 	sent(t, s, run)
 	for index, body := range []string{"", "  ", "@unknown", "@helper @helper"} {
 		request := activePost(run, string(rune('a'+index)), body)
@@ -93,9 +93,9 @@ func TestActivePostRejectionIsDurableAndDoesNotCreateCorrectionWork(t *testing.T
 func TestActivePostProvesSessionMayExistWithoutAcceptingBackground(t *testing.T) {
 	ctx := t.Context()
 	s := testStore(t, ":memory:")
-	project, registration := executionProject(t, s)
+	project, maxConcurrent := executionProject(t, s)
 	detail := executionThread(t, s, project, "first")
-	run := claim(t, s, registration)
+	run := claim(t, s, maxConcurrent)
 	sent(t, s, run)
 	// Exercise the tool's independent evidence, without relying on the sender's
 	// conservative MayExist mark or any accepted/started/opened receipt.
@@ -122,7 +122,7 @@ func TestActivePostProvesSessionMayExistWithoutAcceptingBackground(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if next, err := s.ClaimNextRun(ctx, registration.MaxConcurrent, registration.Engines); err != nil || next != nil {
+	if next, err := s.ClaimNextRun(ctx, maxConcurrent); err != nil || next != nil {
 		t.Fatal("old name created a replacement native session", next, err)
 	}
 	thread, _ := s.Thread(ctx, detail.Thread.ID)
@@ -138,9 +138,9 @@ func TestActivePostDatabaseFailureRollsBackPublicationAndDecision(t *testing.T) 
 		t.Run(body, func(t *testing.T) {
 			ctx := t.Context()
 			s := testStore(t, ":memory:")
-			project, registration := executionProject(t, s)
+			project, maxConcurrent := executionProject(t, s)
 			detail := executionThread(t, s, project, "first")
-			run := claim(t, s, registration)
+			run := claim(t, s, maxConcurrent)
 			sent(t, s, run)
 			if _, err := s.db.Exec("create trigger reject_post_operation before insert on agent_post_operation begin select raise(abort,'injected'); end"); err != nil {
 				t.Fatal(err)
@@ -176,18 +176,18 @@ func TestLateActivePostSurvivesTerminalRestartAndNewerWork(t *testing.T) {
 	ctx := t.Context()
 	filename := filepath.Join(t.TempDir(), "active-post.db")
 	s := testStore(t, filename)
-	project, registration := executionProject(t, s)
+	project, maxConcurrent := executionProject(t, s)
 	detail := executionThread(t, s, project, "first")
 	queued, err := s.CreatePost(ctx, detail.Thread.ID, CreatePostInput{ClientID: "queued", Mention: registeredMention(t, s, "helper"), Body: "排队项"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	run := claim(t, s, registration)
+	run := claim(t, s, maxConcurrent)
 	sent(t, s, run)
 	result := final(run, "最终回复")
 	result.Stop = provenStop()
 	accept(t, s, "terminal", result)
-	next := claim(t, s, registration)
+	next := claim(t, s, maxConcurrent)
 	if next.WorkID != queued.Work.ID {
 		t.Fatal(next)
 	}
@@ -212,9 +212,9 @@ func TestLateActivePostSurvivesTerminalRestartAndNewerWork(t *testing.T) {
 func TestActivePostRejectsChangedIdentityAndSharedFrame(t *testing.T) {
 	ctx := t.Context()
 	s := testStore(t, ":memory:")
-	project, registration := executionProject(t, s)
+	project, maxConcurrent := executionProject(t, s)
 	detail := executionThread(t, s, project, "first")
-	run := claim(t, s, registration)
+	run := claim(t, s, maxConcurrent)
 	request := activePost(run, "original", "正文")
 	if _, err := s.AcceptPostRequest(ctx, "unsent", request); err == nil {
 		t.Fatal("unsent Run published")
@@ -256,9 +256,9 @@ func TestActivePostRejectsChangedIdentityAndSharedFrame(t *testing.T) {
 func TestToolInstructionsAndMentionTargetsAreFrozenWithInput(t *testing.T) {
 	ctx := t.Context()
 	s := testStore(t, ":memory:")
-	project, registration := executionProject(t, s)
+	project, maxConcurrent := executionProject(t, s)
 	detail := executionThread(t, s, project, "first")
-	run := claim(t, s, registration)
+	run := claim(t, s, maxConcurrent)
 	var input struct {
 		ThreadAgent    Mention   `json:"threadAgent"`
 		MentionTargets []Mention `json:"mentionTargets"`
@@ -301,7 +301,7 @@ func TestReplayedAgentPublicationsUseOnlyUniqueTargetsFromOriginalRun(t *testing
 			ctx := t.Context()
 			filename := filepath.Join(t.TempDir(), "publication.db")
 			s := testStore(t, filename)
-			project, registration := executionProject(t, s)
+			project, maxConcurrent := executionProject(t, s)
 			detail := executionThread(t, s, project, "invite")
 			if test.target == "helper-anna" {
 				if name := detail.ThreadAgents[0].Name; name != test.target {
@@ -309,7 +309,7 @@ func TestReplayedAgentPublicationsUseOnlyUniqueTargetsFromOriginalRun(t *testing
 				}
 				registerTestAgent(t, s, test.target, "")
 			}
-			run := claim(t, s, registration)
+			run := claim(t, s, maxConcurrent)
 			sent(t, s, run)
 			if test.target == "late-helper" {
 				registerTestAgent(t, s, test.target, "")

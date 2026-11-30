@@ -27,9 +27,8 @@ func TestStopReceiptNeedsProofAndSurvivesReplayWithoutInventingResult(t *testing
 		t.Fatal(err)
 	}
 	prepareThreadFixture(t, ctx, store, thread, "/repo/worktree")
-	engines := []p.EngineRegistration{{ID: "fake", Available: true, Capabilities: p.Capabilities{Resume: true, Interrupt: p.InterruptTurn}}}
 	connect := func() *recoveryWire {
-		return fixture.connect(t, ctx, 1, engines)
+		return fixture.connect(t, ctx, 1)
 	}
 	wire := connect()
 	dispatch := wire.readNewWorkerDispatch(store)

@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	p "github.com/Cosss7/amadeus/packages/protocol"
+	"github.com/Cosss7/amadeus/services/amadeusd/internal/engine"
 )
 
 const (
@@ -64,15 +65,8 @@ func (s *Service) SetRouterAgent(ctx context.Context, config RouterExecutionConf
 		if router.Config != nil && *router.Config == config {
 			return nil
 		}
-		registration, ok := s.engines.RouterRegistration(config.EngineID)
-		if !ok {
-			return problem("invalid_argument", "Christina 不支持此引擎")
-		}
-		if err := s.requireLocalEngine(config.EngineID); err != nil {
-			return err
-		}
-		if err := registration.ValidateRouterRegistration(config.Model, config.Options); err != nil {
-			return problem("invalid_argument", err.Error())
+		if err := s.engines.ValidateRegistration(config.EngineID, engine.RouterRegistrationRole, config.Model, config.Options); err != nil {
+			return agentRegistrationError(err, "Christina 不支持此引擎")
 		}
 		var busy bool
 		if err := tx.QueryRowContext(ctx, `select exists(select 1 from work

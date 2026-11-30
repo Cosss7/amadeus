@@ -7,10 +7,31 @@ import (
 	"strings"
 	"testing"
 
+	p "github.com/Cosss7/amadeus/packages/protocol"
 	"github.com/Cosss7/amadeus/services/amadeusd/internal/engine"
 	"github.com/Cosss7/amadeus/services/amadeusd/internal/engine/dsh"
 	"github.com/Cosss7/amadeus/services/amadeusd/internal/engine/fake"
 )
+
+type startupProbeDriver struct {
+	engine.Driver
+	engine.Resumer
+}
+
+func startupStatus(t *testing.T, ctx context.Context, driver engine.Driver) p.EngineRegistration {
+	t.Helper()
+	// Exercise the startup probe without running the driver's model discovery.
+	resumer, _ := driver.(engine.Resumer)
+	adapter, err := engine.NewAdapter(ctx, startupProbeDriver{driver, resumer})
+	if err != nil {
+		t.Fatal(err)
+	}
+	status, ok := adapter.Status(driver.Definition().ID)
+	if !ok {
+		t.Fatal("startup probe produced no status")
+	}
+	return status
+}
 
 func TestEngineRegistrationReportsProbeAvailability(t *testing.T) {
 	executable, err := os.Executable()
@@ -41,7 +62,7 @@ func TestEngineRegistrationReportsProbeAvailability(t *testing.T) {
 	}
 	for _, test := range cases {
 		t.Run(test.name, func(t *testing.T) {
-			registration := probeEngine(context.Background(), test.driver)
+			registration := startupStatus(t, t.Context(), test.driver)
 			if registration.ID != test.driver.Definition().ID || registration.Available != test.available || !strings.Contains(registration.Diagnostic, test.diagnostic) {
 				t.Fatal(registration)
 			}
@@ -58,7 +79,7 @@ func TestEngineRegistrationReportsProbeAvailability(t *testing.T) {
 func TestEngineRegistrationRetainsProbeError(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	registration := probeEngine(ctx, fake.New())
+	registration := startupStatus(t, ctx, fake.New())
 	if registration.Available || registration.Diagnostic != context.Canceled.Error() || registration.Capabilities != fake.New().Definition().Capabilities {
 		t.Fatal("probe failure was reported as available or lost its reason", registration)
 	}

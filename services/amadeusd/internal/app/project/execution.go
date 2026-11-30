@@ -75,13 +75,14 @@ func saveRunWork(ctx context.Context, tx *sql.Tx, run Run, work Work) error {
 	return saveWork(ctx, tx, work)
 }
 
-func (s *Service) ClaimNextRun(ctx context.Context, maxConcurrent int, engines []p.EngineRegistration) (*Run, error) {
+func (s *Service) ClaimNextRun(ctx context.Context, maxConcurrent int) (*Run, error) {
 	if maxConcurrent < 1 {
 		return nil, fmt.Errorf("execution capacity must be positive")
 	}
+	statuses := s.engines.Statuses()
 	var claimed *Run
 	err := s.change(ctx, func(tx *sql.Tx) error {
-		if err := expireWorkerPreparations(ctx, tx, engines); err != nil {
+		if err := expireWorkerPreparations(ctx, tx, statuses); err != nil {
 			return err
 		}
 		var held int
@@ -131,13 +132,9 @@ func (s *Service) ClaimNextRun(ctx context.Context, maxConcurrent int, engines [
 				}
 				config = p.SessionConfig{EngineID: agent.EngineID, Model: agent.Model, Options: agent.Options}
 			}
-			available := false
-			for _, engine := range engines {
-				if engine.ID == config.EngineID && engine.Available {
-					available = true
-				}
-			}
-			if !available {
+			if !slices.ContainsFunc(statuses, func(status p.EngineRegistration) bool {
+				return status.ID == config.EngineID && status.Available
+			}) {
 				continue
 			}
 			if session.MayExist && session.Handle == nil {

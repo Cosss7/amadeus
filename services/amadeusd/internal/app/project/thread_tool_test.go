@@ -10,7 +10,7 @@ import (
 func TestThreadToolAllowsProjectReadsForEitherRole(t *testing.T) {
 	s := testStore(t, ":memory:")
 	ctx := t.Context()
-	project, registration := executionProject(t, s)
+	project, maxConcurrent := executionProject(t, s)
 	workerThread := executionThread(t, s, project, "worker")
 	other, err := s.CreateProject(ctx, ProjectInput{Name: "Other", Path: "/other"})
 	if err != nil {
@@ -28,9 +28,9 @@ func TestThreadToolAllowsProjectReadsForEitherRole(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	registration.MaxConcurrent = 2
+	maxConcurrent = 2
 	for _, target := range []ThreadDetail{routerThread, workerThread} {
-		run := claim(t, s, registration)
+		run := claim(t, s, maxConcurrent)
 		sent(t, s, run)
 		request := p.ThreadToolRequest{
 			Execution: run.Dispatch.Execution, CommandID: run.Dispatch.CommandID, InstanceID: "instance",

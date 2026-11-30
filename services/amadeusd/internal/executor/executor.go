@@ -11,8 +11,6 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
-	"slices"
-	"strings"
 	"sync"
 	"time"
 
@@ -29,15 +27,15 @@ type Config struct {
 	Roots         []string
 }
 
-type sessionOpener interface {
+type engineAdapter interface {
+	Status(string) (p.EngineRegistration, bool)
 	Open(context.Context, engine.OpenOptions) (engine.Session, error)
 	Resume(context.Context, p.SessionHandle, engine.OpenOptions) (engine.Session, error)
 }
 
 type Executor struct {
 	config             Config
-	opener             sessionOpener
-	engines            []p.EngineRegistration
+	adapter            engineAdapter
 	journal            *journal
 	mu                 sync.Mutex
 	sessions           map[string]*liveSession
@@ -63,22 +61,9 @@ type Executor struct {
 	terminals          map[string]*terminalProgress
 }
 
-func NewWithDatabase(config Config, opener sessionOpener, engines []p.EngineRegistration, db *sql.DB) (*Executor, error) {
+func NewWithDatabase(config Config, adapter engineAdapter, db *sql.DB) (*Executor, error) {
 	if config.MaxConcurrent <= 0 {
 		return nil, fmt.Errorf("maxConcurrent must be positive")
-	}
-	seen := make(map[string]bool, len(engines))
-	for _, status := range engines {
-		if strings.TrimSpace(status.ID) == "" {
-			return nil, fmt.Errorf("engine ID is required")
-		}
-		if seen[status.ID] {
-			return nil, fmt.Errorf("duplicate engine %q", status.ID)
-		}
-		if err := status.Capabilities.Validate(); err != nil {
-			return nil, err
-		}
-		seen[status.ID] = true
 	}
 	canonical, err := canonicalAuthorizationRoots(config.Roots)
 	if err != nil {
@@ -103,8 +88,7 @@ func NewWithDatabase(config Config, opener sessionOpener, engines []p.EngineRegi
 	}
 	r := &Executor{
 		config:         config,
-		opener:         opener,
-		engines:        slices.Clone(engines),
+		adapter:        adapter,
 		journal:        j,
 		sessions:       map[string]*liveSession{},
 		active:         active,
@@ -160,15 +144,14 @@ func (r *Executor) allow(d p.Dispatch) error {
 	} else if err := r.allowRepository(d.Execution.ProjectID, d.Config.Cwd); err != nil {
 		return err
 	}
-	for _, status := range r.engines {
-		if status.ID == d.Config.EngineID {
-			if !status.Available {
-				return fmt.Errorf("engine %q is unavailable: %s", status.ID, status.Diagnostic)
-			}
-			return nil
-		}
+	status, ok := r.adapter.Status(d.Config.EngineID)
+	if !ok {
+		return fmt.Errorf("engine %q is not configured for the executor", d.Config.EngineID)
 	}
-	return fmt.Errorf("engine %q is not configured for the executor", d.Config.EngineID)
+	if !status.Available {
+		return fmt.Errorf("engine %q is unavailable: %s", status.ID, status.Diagnostic)
+	}
+	return nil
 }
 
 func (r *Executor) allowRepository(projectID, repository string) error {
@@ -365,9 +348,9 @@ func (r *Executor) execute(ctx context.Context, d p.Dispatch) {
 		}
 		var opened engine.Session
 		if d.Resume != nil {
-			opened, err = r.opener.Resume(ctx, *d.Resume, options)
+			opened, err = r.adapter.Resume(ctx, *d.Resume, options)
 		} else {
-			opened, err = r.opener.Open(ctx, options)
+			opened, err = r.adapter.Open(ctx, options)
 		}
 		if err == nil {
 			session = &liveSession{Session: opened}

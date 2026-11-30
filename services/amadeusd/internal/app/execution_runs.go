@@ -37,7 +37,7 @@ func (s *executionScheduler) dispatchRuns(ctx context.Context) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		run, err := s.projects.ClaimNextRun(storeCtx, s.maxConcurrent, s.engines)
+		run, err := s.projects.ClaimNextRun(storeCtx, s.maxConcurrent)
 		if err != nil {
 			return err
 		}

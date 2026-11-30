@@ -12,8 +12,8 @@ import (
 func TestInitialWorkerInputUsesOnlyChristinasSelectionAndResumesWithUnseenPosts(t *testing.T) {
 	s := testStore(t, ":memory:")
 	ctx := t.Context()
-	project, registration := executionProject(t, s)
-	registration.MaxConcurrent = 2
+	project, maxConcurrent := executionProject(t, s)
+	maxConcurrent = 2
 	router, err := s.SetRouterAgent(ctx, RouterExecutionConfig{EngineID: "fake"})
 	if err != nil {
 		t.Fatal(err)
@@ -58,7 +58,7 @@ func TestInitialWorkerInputUsesOnlyChristinasSelectionAndResumesWithUnseenPosts(
 		t.Fatal(err)
 	}
 
-	preparation := claim(t, s, registration)
+	preparation := claim(t, s, maxConcurrent)
 	if preparation.WorkID == trigger.Work.ID || preparation.Dispatch.Config.Role != "router" ||
 		!strings.Contains(preparation.Dispatch.Input, "请评审代码") || strings.Contains(preparation.Dispatch.Input, "交接指定版本") {
 		t.Fatal(preparation.Dispatch.Input)
@@ -82,7 +82,7 @@ func TestInitialWorkerInputUsesOnlyChristinasSelectionAndResumesWithUnseenPosts(
 	tooLate.Input.OperationID = "change"
 	_, err = s.HandleThreadTool(ctx, tooLate)
 	requireToolCode(t, err, "conflict")
-	if run, err := s.ClaimNextRun(ctx, registration.MaxConcurrent, registration.Engines); err != nil || run != nil {
+	if run, err := s.ClaimNextRun(ctx, maxConcurrent); err != nil || run != nil {
 		t.Fatal("worker claimed before context preparation released the Thread", run, err)
 	}
 	post("waiting", "排队时的普通发言", nil)
@@ -92,7 +92,7 @@ func TestInitialWorkerInputUsesOnlyChristinasSelectionAndResumesWithUnseenPosts(
 	completion.Stop = provenStop()
 	accept(t, s, "prepared", &completion)
 
-	worker := claim(t, s, registration)
+	worker := claim(t, s, maxConcurrent)
 	if worker.WorkID != trigger.Work.ID || !strings.Contains(worker.Dispatch.Input, "<router_note>\n关注重试\n</router_note>") ||
 		strings.Count(worker.Dispatch.Input, "请评审代码") != 1 || !strings.Contains(worker.Dispatch.Input, "交接指定版本") {
 		t.Fatal(worker.Dispatch.Input)
@@ -105,7 +105,7 @@ func TestInitialWorkerInputUsesOnlyChristinasSelectionAndResumesWithUnseenPosts(
 	sent(t, s, worker)
 	refusal := refusedBeforeConstruction(worker, "engine_not_opened", "retry", true)
 	accept(t, s, "refusal", &refusal)
-	retry := claim(t, s, registration)
+	retry := claim(t, s, maxConcurrent)
 	if retry.WorkID != worker.WorkID || retry.ID == worker.ID || retry.Dispatch.Input != worker.Dispatch.Input {
 		t.Fatal("retry changed frozen context")
 	}
@@ -119,7 +119,7 @@ func TestInitialWorkerInputUsesOnlyChristinasSelectionAndResumesWithUnseenPosts(
 		t.Fatal(session, err)
 	}
 	followup := post("followup", "请继续", threadAgentMention(trigger.Work.ThreadAgentID))
-	next := claim(t, s, registration)
+	next := claim(t, s, maxConcurrent)
 	if next.WorkID != followup.Work.ID || next.Dispatch.Resume == nil || next.Dispatch.Resume.NativeID != "original-history" ||
 		!strings.Contains(next.Dispatch.Input, "未选中的较早发言") || !strings.Contains(next.Dispatch.Input, "排队时的普通发言") ||
 		strings.Contains(next.Dispatch.Input, "交接更新版本") {
@@ -132,13 +132,13 @@ func TestWorkerPreparationFallbackAndCancellation(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			s := testStore(t, ":memory:")
 			ctx := t.Context()
-			project, registration := executionProject(t, s)
+			project, maxConcurrent := executionProject(t, s)
 			if _, err := s.SetRouterAgent(ctx, RouterExecutionConfig{EngineID: "fake"}); err != nil {
 				t.Fatal(err)
 			}
 			detail := executionThread(t, s, project, name)
 			trigger := detail.Posts[0]
-			preparation := claim(t, s, registration)
+			preparation := claim(t, s, maxConcurrent)
 			sent(t, s, preparation)
 			request := routerToolRequest(preparation, &p.PrepareWorkerContext{}, "choose", "")
 			switch name {
@@ -152,7 +152,7 @@ func TestWorkerPreparationFallbackAndCancellation(t *testing.T) {
 				if _, err := s.db.Exec("update worker_initial_context set deadline=0 where work_id=?", trigger.Work.ID); err != nil {
 					t.Fatal(err)
 				}
-				if run, err := s.ClaimNextRun(ctx, registration.MaxConcurrent, registration.Engines); err != nil || run != nil {
+				if run, err := s.ClaimNextRun(ctx, maxConcurrent); err != nil || run != nil {
 					t.Fatal("expired preparation still owns the Thread", run, err)
 				}
 			}
@@ -172,12 +172,12 @@ func TestWorkerPreparationFallbackAndCancellation(t *testing.T) {
 			completion.Stop = provenStop()
 			accept(t, s, "prepared", &completion)
 			if name == "cancelled" {
-				if worker, err := s.ClaimNextRun(ctx, registration.MaxConcurrent, registration.Engines); err != nil || worker != nil {
+				if worker, err := s.ClaimNextRun(ctx, maxConcurrent); err != nil || worker != nil {
 					t.Fatal("cancelled worker was dispatched", worker, err)
 				}
 				return
 			}
-			worker := claim(t, s, registration)
+			worker := claim(t, s, maxConcurrent)
 			if worker.WorkID != trigger.Work.ID || strings.Count(worker.Dispatch.Input, trigger.Body) != 1 ||
 				strings.Contains(worker.Dispatch.Input, "<context_posts>") || strings.Contains(worker.Dispatch.Input, "<router_note>") {
 				t.Fatal(worker.Dispatch.Input)

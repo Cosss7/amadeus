@@ -291,11 +291,8 @@ func (s *noRefreshSession) Close(ctx context.Context) (p.StopEvidence, error) {
 func TestUnrefreshableNonresumableCacheIsPreservedWhenNewToolIdentityCannotBeInstalled(t *testing.T) {
 	config := testConfig(t)
 	driver := &noRefreshDriver{Driver: fake.New()}
-	registry := &engine.Registry{}
-	if err := registry.Register(driver); err != nil {
-		t.Fatal(err)
-	}
-	r, err := newExecutorFixture(config, registry, []p.EngineRegistration{{ID: "fake", Available: true, Capabilities: driver.Definition().Capabilities}})
+	adapter := testAdapter(t, driver)
+	r, err := newExecutorFixture(config, adapter)
 	if err != nil {
 		t.Fatal(err)
 	}

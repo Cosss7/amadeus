@@ -22,7 +22,7 @@ import (
 var webFS embed.FS
 
 func runLocal(ctx context.Context, config localConfig, launcherDone <-chan error) (result error) {
-	registry, engines, err := localEngines(ctx, config.Engines, config.EngineSource)
+	adapter, err := localEngineAdapter(ctx, config.Engines, config.EngineSource)
 	if err != nil {
 		return err
 	}
@@ -36,10 +36,10 @@ func runLocal(ctx context.Context, config localConfig, launcherDone <-chan error
 		return err
 	}
 	events := app.NewEventStream()
-	projects := project.New(database.DB, registry, engines, events.Publish)
+	projects := project.New(database.DB, adapter, events.Publish)
 	execution, err := executor.NewWithDatabase(executor.Config{
 		MaxConcurrent: config.Execution.MaxConcurrent, GitBin: config.Execution.GitBin, Roots: config.Execution.Roots,
-	}, registry, engines, database.DB)
+	}, adapter, database.DB)
 	if err != nil {
 		return err
 	}
@@ -62,11 +62,11 @@ func runLocal(ctx context.Context, config localConfig, launcherDone <-chan error
 	defer left.Close()
 	linkDone := make(chan error, 2)
 	go func() {
-		linkDone <- app.RunExecution(linkCtx, dispatchCtx, projects, left, execution.ObserveRuns, config.Execution.MaxConcurrent, engines)
+		linkDone <- app.RunExecution(linkCtx, dispatchCtx, projects, left, execution.ObserveRuns, config.Execution.MaxConcurrent)
 	}()
 	go func() { linkDone <- execution.Serve(linkCtx, right) }()
 	server := &http.Server{
-		Handler:           app.NewHandler(static, projects, registry, events),
+		Handler:           app.NewHandler(static, projects, adapter, events),
 		ReadHeaderTimeout: 5 * time.Second,
 	}
 	serverDone := make(chan error, 1)

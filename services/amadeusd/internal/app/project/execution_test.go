@@ -10,12 +10,7 @@ import (
 	p "github.com/Cosss7/amadeus/packages/protocol"
 )
 
-type testExecutionCapacity struct {
-	MaxConcurrent int
-	Engines       []p.EngineRegistration
-}
-
-func executionProject(t *testing.T, s *projectFixture) (Project, testExecutionCapacity) {
+func executionProject(t *testing.T, s *projectFixture) (Project, int) {
 	t.Helper()
 	project, err := s.CreateProject(t.Context(), ProjectInput{Name: "A", Path: "/repo"})
 	if err != nil {
@@ -25,7 +20,7 @@ func executionProject(t *testing.T, s *projectFixture) (Project, testExecutionCa
 	if err != nil {
 		t.Fatal(err)
 	}
-	return project, testExecutionCapacity{MaxConcurrent: 1, Engines: []p.EngineRegistration{{ID: "fake", Available: true, Capabilities: p.Capabilities{Resume: true, Interrupt: p.InterruptTurn}}}}
+	return project, 1
 }
 
 func executionThread(t *testing.T, s *projectFixture, project Project, clientID string) ThreadDetail {
@@ -51,9 +46,9 @@ func executionThreadWithBody(t *testing.T, s *projectFixture, project Project, c
 	return detail
 }
 
-func claim(t *testing.T, s *projectFixture, registration testExecutionCapacity) Run {
+func claim(t *testing.T, s *projectFixture, maxConcurrent int) Run {
 	t.Helper()
-	run, err := s.ClaimNextRun(t.Context(), registration.MaxConcurrent, registration.Engines)
+	run, err := s.ClaimNextRun(t.Context(), maxConcurrent)
 	if err != nil || run == nil {
 		t.Fatal("no run", run, err)
 	}
@@ -104,7 +99,7 @@ func accept(t *testing.T, s *projectFixture, id string, message p.Message) {
 
 func TestClaimIsAtomicAcrossProjectsAndRespectsExecutionCapacity(t *testing.T) {
 	s := testStore(t, ":memory:")
-	project, registration := executionProject(t, s)
+	project, maxConcurrent := executionProject(t, s)
 	first := executionThread(t, s, project, "first")
 	other, err := s.CreateProject(t.Context(), ProjectInput{Name: "B", Path: "/repo"})
 	if err != nil {
@@ -119,7 +114,7 @@ func TestClaimIsAtomicAcrossProjectsAndRespectsExecutionCapacity(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			run, err := s.ClaimNextRun(t.Context(), registration.MaxConcurrent, registration.Engines)
+			run, err := s.ClaimNextRun(t.Context(), maxConcurrent)
 			runs <- run
 			errors <- err
 		}()
@@ -144,21 +139,36 @@ func TestClaimIsAtomicAcrossProjectsAndRespectsExecutionCapacity(t *testing.T) {
 	if count != 1 {
 		t.Fatal("capacity overcommitted", count)
 	}
-	registration.MaxConcurrent = 2
-	second := claim(t, s, registration)
+	maxConcurrent = 2
+	second := claim(t, s, maxConcurrent)
 	if second.Dispatch.Execution.ProjectID != other.ID {
 		t.Fatal("new capacity was not used by the other project", second)
 	}
 }
 
+type unavailableEngine struct {
+	engineAdapter
+	id string
+}
+
+func (e unavailableEngine) Statuses() []p.EngineRegistration {
+	statuses := e.engineAdapter.Statuses()
+	for i := range statuses {
+		if statuses[i].ID == e.id {
+			statuses[i].Available = false
+		}
+	}
+	return statuses
+}
+
 func TestClaimRequiresReadyWorkspaceAndRegisteredEngine(t *testing.T) {
 	s := testStore(t, ":memory:")
-	project, registration := executionProject(t, s)
+	project, maxConcurrent := executionProject(t, s)
 	detail, err := s.CreateThread(t.Context(), CreateThreadInput{ClientID: "not-ready", Title: "title", ProjectID: project.ID, Mention: registeredMention(t, s, "helper"), Body: "work"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if run, err := s.ClaimNextRun(t.Context(), registration.MaxConcurrent, registration.Engines); err != nil || run != nil {
+	if run, err := s.ClaimNextRun(t.Context(), maxConcurrent); err != nil || run != nil {
 		t.Fatal("workspace not ready", run, err)
 	}
 	request := pendingTestWorkspace(t, s, detail)
@@ -166,12 +176,13 @@ func TestClaimRequiresReadyWorkspaceAndRegisteredEngine(t *testing.T) {
 	if err := s.AcceptWorkspaceResult(t.Context(), "ready", workspaceResult(request, "ready")); err != nil {
 		t.Fatal(err)
 	}
-	registration.Engines[0].Available = false
-	if run, err := s.ClaimNextRun(t.Context(), registration.MaxConcurrent, registration.Engines); err != nil || run != nil {
+	adapter := s.engines
+	s.engines = unavailableEngine{adapter, "fake"}
+	if run, err := s.ClaimNextRun(t.Context(), maxConcurrent); err != nil || run != nil {
 		t.Fatal("engine unavailable", run, err)
 	}
-	registration.Engines[0].Available = true
-	run := claim(t, s, registration)
+	s.engines = adapter
+	run := claim(t, s, maxConcurrent)
 	if run.Dispatch.Execution.AgentID != detail.ThreadAgents[0].ID || run.Dispatch.Execution.SessionID != detail.ThreadAgents[0].SessionID || run.Dispatch.Workspace.ID != detail.Workspace.ID || run.Dispatch.Config.Model != "model-one" {
 		t.Fatal(run)
 	}
@@ -180,13 +191,13 @@ func TestClaimRequiresReadyWorkspaceAndRegisteredEngine(t *testing.T) {
 func TestFrozenBackgroundAndNativeSessionBindingSurviveRestart(t *testing.T) {
 	filename := filepath.Join(t.TempDir(), "execution.db")
 	s := testStore(t, filename)
-	project, registration := executionProject(t, s)
+	project, maxConcurrent := executionProject(t, s)
 	detail := executionThread(t, s, project, "first")
 	ordinary, err := s.CreatePost(t.Context(), detail.Thread.ID, CreatePostInput{ClientID: "ordinary", Body: "排队期间补充背景"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	run := claim(t, s, registration)
+	run := claim(t, s, maxConcurrent)
 	initial := inspectWorkerPrompt(t, run.Dispatch.Input)
 	if initial.Trigger.ID != detail.Posts[0].ID || len(initial.Posts) != 0 || !strings.Contains(initial.Metadata, `"workingDirectory":"/repo/.amadeus/`) {
 		t.Fatal(initial)
@@ -216,7 +227,7 @@ func TestFrozenBackgroundAndNativeSessionBindingSurviveRestart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	next := claim(t, s, registration)
+	next := claim(t, s, maxConcurrent)
 	if next.Dispatch.Resume == nil || next.Dispatch.Resume.NativeID != "native-one" || next.Dispatch.Execution.SessionID != run.Dispatch.Execution.SessionID {
 		t.Fatal(next)
 	}
@@ -231,13 +242,13 @@ func TestFrozenBackgroundAndNativeSessionBindingSurviveRestart(t *testing.T) {
 
 func TestPublishedResultStillWaitsForCleanupBeforeNextWork(t *testing.T) {
 	s := testStore(t, ":memory:")
-	project, registration := executionProject(t, s)
+	project, maxConcurrent := executionProject(t, s)
 	detail := executionThread(t, s, project, "first")
 	nextPost, err := s.CreatePost(t.Context(), detail.Thread.ID, CreatePostInput{ClientID: "queued", Mention: registeredMention(t, s, "helper"), Body: "next"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	run := claim(t, s, registration)
+	run := claim(t, s, maxConcurrent)
 	sent(t, s, run)
 	result := terminal(run, 4, p.Completed)
 	accept(t, s, "result", result)
@@ -245,7 +256,7 @@ func TestPublishedResultStillWaitsForCleanupBeforeNextWork(t *testing.T) {
 	if loaded.FinalPostID == "" || !loaded.CapacityHeld || !loaded.ThreadHeld {
 		t.Fatal(loaded)
 	}
-	if next, err := s.ClaimNextRun(t.Context(), registration.MaxConcurrent, registration.Engines); err != nil || next != nil {
+	if next, err := s.ClaimNextRun(t.Context(), maxConcurrent); err != nil || next != nil {
 		t.Fatal("unproven cleanup released Thread", next, err)
 	}
 	stop := event(run, 5, p.StopReported)
@@ -255,7 +266,7 @@ func TestPublishedResultStillWaitsForCleanupBeforeNextWork(t *testing.T) {
 	if loaded.CapacityHeld || loaded.ThreadHeld || loaded.State != "completed" {
 		t.Fatal(loaded)
 	}
-	next := claim(t, s, registration)
+	next := claim(t, s, maxConcurrent)
 	if next.WorkID != nextPost.Work.ID {
 		t.Fatal("queue order changed", next)
 	}
@@ -267,9 +278,9 @@ func TestPublishedResultStillWaitsForCleanupBeforeNextWork(t *testing.T) {
 
 func TestExecutionFactsDeduplicateSemanticsAndRejectConflictingIdentity(t *testing.T) {
 	s := testStore(t, ":memory:")
-	project, registration := executionProject(t, s)
+	project, maxConcurrent := executionProject(t, s)
 	executionThread(t, s, project, "first")
-	run := claim(t, s, registration)
+	run := claim(t, s, maxConcurrent)
 	sent(t, s, run)
 	admitted := p.Receipt{Execution: run.Dispatch.Execution, CommandID: run.Dispatch.CommandID, Admission: p.Admitted}
 	accept(t, s, "receipt-one", admitted)
@@ -302,9 +313,9 @@ func TestExecutionFactsDeduplicateSemanticsAndRejectConflictingIdentity(t *testi
 
 func TestResultBeforeOldEventsKeepsCursorAndCleanupEvidence(t *testing.T) {
 	s := testStore(t, ":memory:")
-	project, registration := executionProject(t, s)
+	project, maxConcurrent := executionProject(t, s)
 	detail := executionThread(t, s, project, "first")
-	run := claim(t, s, registration)
+	run := claim(t, s, maxConcurrent)
 	sent(t, s, run)
 	stop := event(run, 5, p.StopReported)
 	stop.Stop = provenStop()
@@ -332,9 +343,9 @@ func TestResultBeforeOldEventsKeepsCursorAndCleanupEvidence(t *testing.T) {
 
 func TestUnsubmittedCancelDoesNotAdvanceBackgroundAndLostHandleCannotBeReplaced(t *testing.T) {
 	s := testStore(t, ":memory:")
-	project, registration := executionProject(t, s)
+	project, maxConcurrent := executionProject(t, s)
 	detail := executionThread(t, s, project, "first")
-	run := claim(t, s, registration)
+	run := claim(t, s, maxConcurrent)
 	sent(t, s, run)
 	cancelled := terminal(run, 1, p.Cancelled)
 	cancelled.Stop = provenStop()
@@ -347,7 +358,7 @@ func TestUnsubmittedCancelDoesNotAdvanceBackgroundAndLostHandleCannotBeReplaced(
 	if err != nil {
 		t.Fatal(err)
 	}
-	if next, err := s.ClaimNextRun(t.Context(), registration.MaxConcurrent, registration.Engines); err != nil || next != nil {
+	if next, err := s.ClaimNextRun(t.Context(), maxConcurrent); err != nil || next != nil {
 		t.Fatal("lost handle silently replaced", next, err)
 	}
 	loaded, _ := s.Thread(t.Context(), detail.Thread.ID)
@@ -358,9 +369,9 @@ func TestUnsubmittedCancelDoesNotAdvanceBackgroundAndLostHandleCannotBeReplaced(
 
 func TestFactTransactionFailureAndExecutorRestartKeepOwnership(t *testing.T) {
 	s := testStore(t, ":memory:")
-	project, registration := executionProject(t, s)
+	project, maxConcurrent := executionProject(t, s)
 	executionThread(t, s, project, "first")
-	run := claim(t, s, registration)
+	run := claim(t, s, maxConcurrent)
 	sent(t, s, run)
 	if _, err := s.db.Exec("create trigger reject_run before update on execution_run begin select raise(abort,'injected'); end"); err != nil {
 		t.Fatal(err)
@@ -381,7 +392,7 @@ func TestFactTransactionFailureAndExecutorRestartKeepOwnership(t *testing.T) {
 	if loaded.State != "unknown" || !loaded.CapacityHeld || !loaded.ThreadHeld {
 		t.Fatal(loaded)
 	}
-	if next, err := s.ClaimNextRun(t.Context(), registration.MaxConcurrent, registration.Engines); err != nil || next != nil {
+	if next, err := s.ClaimNextRun(t.Context(), maxConcurrent); err != nil || next != nil {
 		t.Fatal("unknown work repeated", next, err)
 	}
 	accept(t, s, "result", result)
@@ -389,9 +400,9 @@ func TestFactTransactionFailureAndExecutorRestartKeepOwnership(t *testing.T) {
 
 func TestHugeInputFailsBeforeDispatchAndDoesNotConsumeCapacity(t *testing.T) {
 	s := testStore(t, ":memory:")
-	project, registration := executionProject(t, s)
+	project, maxConcurrent := executionProject(t, s)
 	detail := executionThreadWithBody(t, s, project, "first", strings.Repeat("x", 4<<20))
-	if run, err := s.ClaimNextRun(t.Context(), registration.MaxConcurrent, registration.Engines); err != nil || run != nil {
+	if run, err := s.ClaimNextRun(t.Context(), maxConcurrent); err != nil || run != nil {
 		t.Fatal(run, err)
 	}
 	loaded, _ := s.Thread(t.Context(), detail.Thread.ID)
@@ -406,10 +417,10 @@ func TestHugeInputFailsBeforeDispatchAndDoesNotConsumeCapacity(t *testing.T) {
 
 func TestClaimMeasuresEngineInputBeforeJSONEncoding(t *testing.T) {
 	s := testStore(t, ":memory:")
-	project, registration := executionProject(t, s)
+	project, maxConcurrent := executionProject(t, s)
 	body := strings.Repeat("\\", 3<<20)
 	executionThreadWithBody(t, s, project, "first", body)
-	run := claim(t, s, registration)
+	run := claim(t, s, maxConcurrent)
 	if !strings.Contains(run.Dispatch.Input, body) {
 		t.Fatal("dispatch lost the trigger text")
 	}
@@ -417,7 +428,7 @@ func TestClaimMeasuresEngineInputBeforeJSONEncoding(t *testing.T) {
 
 func TestClaimRollbackAndEarliestQueuedWork(t *testing.T) {
 	s := testStore(t, ":memory:")
-	project, registration := executionProject(t, s)
+	project, maxConcurrent := executionProject(t, s)
 	detail := executionThread(t, s, project, "first")
 	post, err := s.CreatePost(t.Context(), detail.Thread.ID, CreatePostInput{ClientID: "next", Mention: registeredMention(t, s, "helper"), Body: "another Thread Agent"})
 	if err != nil {
@@ -426,7 +437,7 @@ func TestClaimRollbackAndEarliestQueuedWork(t *testing.T) {
 	if _, err := s.db.Exec("create trigger reject_run_insert before insert on execution_run begin select raise(abort,'injected'); end"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.ClaimNextRun(t.Context(), registration.MaxConcurrent, registration.Engines); err == nil {
+	if _, err := s.ClaimNextRun(t.Context(), maxConcurrent); err == nil {
 		t.Fatal("claim persistence failure ignored")
 	}
 	loaded, _ := s.Thread(t.Context(), detail.Thread.ID)
@@ -436,7 +447,7 @@ func TestClaimRollbackAndEarliestQueuedWork(t *testing.T) {
 	if _, err := s.db.Exec("drop trigger reject_run_insert"); err != nil {
 		t.Fatal(err)
 	}
-	first := claim(t, s, registration)
+	first := claim(t, s, maxConcurrent)
 	if first.WorkID != detail.Posts[0].Work.ID {
 		t.Fatal("queue head skipped", first)
 	}
@@ -444,7 +455,7 @@ func TestClaimRollbackAndEarliestQueuedWork(t *testing.T) {
 	failed := terminal(first, 1, p.Failed)
 	failed.Stop = provenStop()
 	accept(t, s, "failed", failed)
-	next := claim(t, s, registration)
+	next := claim(t, s, maxConcurrent)
 	if next.WorkID != post.Work.ID || next.Dispatch.Execution.SessionID == first.Dispatch.Execution.SessionID {
 		t.Fatal(next)
 	}
@@ -452,9 +463,9 @@ func TestClaimRollbackAndEarliestQueuedWork(t *testing.T) {
 
 func TestNativeHandleBindingCannotChangeAndLowSequenceCanAddHandle(t *testing.T) {
 	s := testStore(t, ":memory:")
-	project, registration := executionProject(t, s)
+	project, maxConcurrent := executionProject(t, s)
 	executionThread(t, s, project, "first")
-	run := claim(t, s, registration)
+	run := claim(t, s, maxConcurrent)
 	sent(t, s, run)
 	opened := event(run, 1, p.SessionOpened)
 	opened.Handle = &p.SessionHandle{EngineID: "fake", SessionID: run.Dispatch.Execution.SessionID, NativeID: "native", Binding: p.SessionBinding{Cwd: "recorded"}}
@@ -468,9 +479,9 @@ func TestNativeHandleBindingCannotChangeAndLowSequenceCanAddHandle(t *testing.T)
 func TestRejectedUnstartedInputCanWaitButCannotLaterBecomeAccepted(t *testing.T) {
 	ctx := t.Context()
 	s := testStore(t, ":memory:")
-	project, registration := executionProject(t, s)
+	project, maxConcurrent := executionProject(t, s)
 	detail := executionThread(t, s, project, "first")
-	run := claim(t, s, registration)
+	run := claim(t, s, maxConcurrent)
 	sent(t, s, run)
 	rejected := refusedBeforeConstruction(run, "capacity", "no capacity", true)
 	accept(t, s, "rejected", rejected)
@@ -483,7 +494,7 @@ func TestRejectedUnstartedInputCanWaitButCannotLaterBecomeAccepted(t *testing.T)
 	requireCode(t, s.AcceptExecutionFact(ctx, "late-receipt", late), "conflict")
 	requireCode(t, s.AcceptExecutionFact(ctx, "late-start", event(run, 1, p.ActivityStarted)), "conflict")
 	requireCode(t, s.AcceptExecutionFact(ctx, "late-result", terminal(run, 2, p.Completed)), "conflict")
-	next := claim(t, s, registration)
+	next := claim(t, s, maxConcurrent)
 	if next.WorkID != run.WorkID || next.ID == run.ID {
 		t.Fatal(next)
 	}
@@ -491,9 +502,9 @@ func TestRejectedUnstartedInputCanWaitButCannotLaterBecomeAccepted(t *testing.T)
 
 func TestRejectedOpeningWithUnprovenCleanupDoesNotReleaseResources(t *testing.T) {
 	s := testStore(t, ":memory:")
-	project, registration := executionProject(t, s)
+	project, maxConcurrent := executionProject(t, s)
 	executionThread(t, s, project, "first")
-	run := claim(t, s, registration)
+	run := claim(t, s, maxConcurrent)
 	sent(t, s, run)
 	failed := p.Receipt{Execution: run.Dispatch.Execution, CommandID: run.Dispatch.CommandID, Admission: p.Rejected, Failure: &p.Failure{Code: "engine_open", Message: "open failed"}}
 	accept(t, s, "rejected", failed)
@@ -506,9 +517,9 @@ func TestRejectedOpeningWithUnprovenCleanupDoesNotReleaseResources(t *testing.T)
 
 func TestLateUnknownReceiptCannotRegressStartedInput(t *testing.T) {
 	s := testStore(t, ":memory:")
-	project, registration := executionProject(t, s)
+	project, maxConcurrent := executionProject(t, s)
 	detail := executionThread(t, s, project, "first")
-	run := claim(t, s, registration)
+	run := claim(t, s, maxConcurrent)
 	sent(t, s, run)
 	accept(t, s, "started", event(run, 1, p.ActivityStarted))
 	accept(t, s, "acceptance-unknown", p.Receipt{Execution: run.Dispatch.Execution, CommandID: run.Dispatch.CommandID, Admission: p.Unknown, Failure: &p.Failure{Code: "native_acceptance_unknown", Message: "receipt lost"}})
@@ -522,9 +533,9 @@ func TestLateUnknownReceiptCannotRegressStartedInput(t *testing.T) {
 
 func TestDisconnectCannotBeResolvedByBufferedAcceptanceFacts(t *testing.T) {
 	s := testStore(t, ":memory:")
-	project, registration := executionProject(t, s)
+	project, maxConcurrent := executionProject(t, s)
 	detail := executionThread(t, s, project, "first")
-	run := claim(t, s, registration)
+	run := claim(t, s, maxConcurrent)
 	sent(t, s, run)
 	if err := s.MarkExecutionsUncertain(t.Context()); err != nil {
 		t.Fatal(err)

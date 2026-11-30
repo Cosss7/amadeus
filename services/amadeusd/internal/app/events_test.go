@@ -63,7 +63,7 @@ func TestEventsReportCommittedViewChanges(t *testing.T) {
 	call(t, server, "POST", "/api/threads", input, 201, nil) // An idempotent replay must remain silent.
 
 	ctx := t.Context()
-	if run, err := fixture.projects.ClaimNextRun(ctx, 1, nil); err != nil || run != nil {
+	if run, err := fixture.withoutEngines(t).projects.ClaimNextRun(ctx, 1); err != nil || run != nil {
 		t.Fatalf("expected an empty scheduling pass, got %v, %v", run, err)
 	}
 	requests, err := fixture.projects.PendingProjectLocations(ctx)

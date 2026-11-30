@@ -26,11 +26,8 @@ func (d *countedDriver) Create(ctx context.Context, o engine.OpenOptions) (engin
 func TestLateOriginalDispatchInheritsExactCancellationBeforeAnyFactoryCall(t *testing.T) {
 	config := testConfig(t)
 	driver := &countedDriver{Driver: fake.New()}
-	registry := &engine.Registry{}
-	if err := registry.Register(driver); err != nil {
-		t.Fatal(err)
-	}
-	r, err := newExecutorFixture(config, registry, []p.EngineRegistration{{ID: "fake", Available: true, Capabilities: driver.Definition().Capabilities}})
+	adapter := testAdapter(t, driver)
+	r, err := newExecutorFixture(config, adapter)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -120,11 +117,8 @@ func TestClosedUnknownStreamStopsWithoutResultAndProofSurvivesAtomicFailureAndRe
 	config := testConfig(t)
 	config.MaxConcurrent = 1
 	driver := &lostFactsDriver{Driver: fake.New()}
-	registry := &engine.Registry{}
-	if err := registry.Register(driver); err != nil {
-		t.Fatal(err)
-	}
-	r, err := newExecutorFixture(config, registry, []p.EngineRegistration{{ID: "fake", Available: true, Capabilities: driver.Definition().Capabilities}})
+	adapter := testAdapter(t, driver)
+	r, err := newExecutorFixture(config, adapter)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -223,11 +217,8 @@ func TestClosedUnknownStreamStopsWithoutResultAndProofSurvivesAtomicFailureAndRe
 func TestShutdownReleasesUnobservedActivityWithoutChangingAcceptance(t *testing.T) {
 	config := testConfig(t)
 	driver := &lostFactsDriver{Driver: fake.New()}
-	registry := &engine.Registry{}
-	if err := registry.Register(driver); err != nil {
-		t.Fatal(err)
-	}
-	r, err := newExecutorFixture(config, registry, []p.EngineRegistration{{ID: "fake", Available: true, Capabilities: driver.Definition().Capabilities}})
+	adapter := testAdapter(t, driver)
+	r, err := newExecutorFixture(config, adapter)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -318,11 +309,8 @@ func TestWorkspaceLateCancelledResultCannotCloseNextNativeInstance(t *testing.T)
 	config := testConfig(t)
 	gitFixture(t, config.Roots[0])
 	driver := &delayedCancelDriver{Driver: fake.New(), release: make(chan struct{}), held: make(chan *p.Result, 1)}
-	registry := &engine.Registry{}
-	if err := registry.Register(driver); err != nil {
-		t.Fatal(err)
-	}
-	r, err := newExecutorFixture(config, registry, []p.EngineRegistration{{ID: "fake", Available: true, Capabilities: driver.Definition().Capabilities}})
+	adapter := testAdapter(t, driver)
+	r, err := newExecutorFixture(config, adapter)
 	if err != nil {
 		t.Fatal(err)
 	}

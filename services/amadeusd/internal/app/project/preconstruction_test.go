@@ -11,9 +11,9 @@ func TestBeforeConstructionRefusalsReleaseReservationAndPermitFirstNativeStart(t
 		t.Run(code, func(t *testing.T) {
 			ctx := t.Context()
 			s := testStore(t, ":memory:")
-			project, registration := executionProject(t, s)
+			project, maxConcurrent := executionProject(t, s)
 			detail := executionThread(t, s, project, "first")
-			run := claim(t, s, registration)
+			run := claim(t, s, maxConcurrent)
 			sent(t, s, run)
 			automatic := code == "capacity" || code == "executor_shutdown"
 			accept(t, s, "before-construction", refusedBeforeConstruction(run, code, "native construction was not entered", automatic))
@@ -37,7 +37,7 @@ func TestBeforeConstructionRefusalsReleaseReservationAndPermitFirstNativeStart(t
 					t.Fatal(err)
 				}
 			}
-			next := claim(t, s, registration)
+			next := claim(t, s, maxConcurrent)
 			if next.Dispatch.Execution.SessionID != run.Dispatch.Execution.SessionID || next.Dispatch.Execution.AgentID != run.Dispatch.Execution.AgentID || next.Dispatch.Resume != nil || next.BackgroundFrom != 1 {
 				t.Fatal("first-start retry replaced the original Thread Agent or native binding", next)
 			}
@@ -50,9 +50,9 @@ func TestBeforeConstructionRefusalReleasesOnlyThisAttemptWhenNativeHistoryExists
 		t.Run(code, func(t *testing.T) {
 			ctx := t.Context()
 			s := testStore(t, ":memory:")
-			project, registration := executionProject(t, s)
+			project, maxConcurrent := executionProject(t, s)
 			detail := executionThread(t, s, project, "first")
-			first := claim(t, s, registration)
+			first := claim(t, s, maxConcurrent)
 			sent(t, s, first)
 			result := terminal(first, 1, p.Completed)
 			result.Handle = &p.SessionHandle{EngineID: "fake", SessionID: first.Dispatch.Execution.SessionID, NativeID: "original-native"}
@@ -62,7 +62,7 @@ func TestBeforeConstructionRefusalReleasesOnlyThisAttemptWhenNativeHistoryExists
 			if err != nil {
 				t.Fatal(err)
 			}
-			run := claim(t, s, registration)
+			run := claim(t, s, maxConcurrent)
 			if run.Dispatch.Resume == nil || !run.SessionMayExistBefore {
 				t.Fatal("resume did not retain the native-history evidence")
 			}
@@ -77,7 +77,7 @@ func TestBeforeConstructionRefusalReleasesOnlyThisAttemptWhenNativeHistoryExists
 			if err != nil {
 				t.Fatal(err)
 			}
-			next := claim(t, s, registration)
+			next := claim(t, s, maxConcurrent)
 			if next.Dispatch.Resume == nil || next.Dispatch.Resume.NativeID != "original-native" || next.Dispatch.Execution.SessionID != first.Dispatch.Execution.SessionID {
 				t.Fatal("retry replaced established native history")
 			}
@@ -88,12 +88,12 @@ func TestBeforeConstructionRefusalReleasesOnlyThisAttemptWhenNativeHistoryExists
 func TestBeforeConstructionRefusalRejectsContradictoryNativeFactsThatArriveLate(t *testing.T) {
 	ctx := t.Context()
 	s := testStore(t, ":memory:")
-	project, registration := executionProject(t, s)
+	project, maxConcurrent := executionProject(t, s)
 	detail := executionThread(t, s, project, "first")
-	old := claim(t, s, registration)
+	old := claim(t, s, maxConcurrent)
 	sent(t, s, old)
 	accept(t, s, "old-capacity", refusedBeforeConstruction(old, "capacity", "capacity unavailable", true))
-	current := claim(t, s, registration)
+	current := claim(t, s, maxConcurrent)
 	if current.SessionMayExistBefore {
 		t.Fatal("test must start before older native evidence is known")
 	}
@@ -109,7 +109,7 @@ func TestBeforeConstructionRefusalRejectsContradictoryNativeFactsThatArriveLate(
 	if err != nil {
 		t.Fatal(err)
 	}
-	next := claim(t, s, registration)
+	next := claim(t, s, maxConcurrent)
 	if next.Dispatch.Execution.SessionID != old.Dispatch.Execution.SessionID || next.Dispatch.Resume != nil {
 		t.Fatal("the first native start replaced the original logical session", next)
 	}
@@ -124,9 +124,9 @@ func TestBeforeConstructionFailureCodesDoNotOverrideUncertaintyOrNativeEvidence(
 		t.Run(name, func(t *testing.T) {
 			ctx := t.Context()
 			s := testStore(t, ":memory:")
-			project, registration := executionProject(t, s)
+			project, maxConcurrent := executionProject(t, s)
 			executionThread(t, s, project, "first")
-			run := claim(t, s, registration)
+			run := claim(t, s, maxConcurrent)
 			sent(t, s, run)
 			admission := p.Unknown
 			if native {
@@ -146,9 +146,9 @@ func TestBeforeConstructionFailureCodesDoNotOverrideUncertaintyOrNativeEvidence(
 func TestRejectedFactoryWithStopProofStillRequiresNativeAbsenceEvidence(t *testing.T) {
 	ctx := t.Context()
 	s := testStore(t, ":memory:")
-	project, registration := executionProject(t, s)
+	project, maxConcurrent := executionProject(t, s)
 	detail := executionThread(t, s, project, "first")
-	run := claim(t, s, registration)
+	run := claim(t, s, maxConcurrent)
 	sent(t, s, run)
 	accept(t, s, "factory-failure-without-identity", p.Receipt{
 		Execution: run.Dispatch.Execution, CommandID: run.Dispatch.CommandID, Admission: p.Rejected,
@@ -164,7 +164,7 @@ func TestRejectedFactoryWithStopProofStillRequiresNativeAbsenceEvidence(t *testi
 	if err != nil {
 		t.Fatal(err)
 	}
-	next, err := s.ClaimNextRun(ctx, registration.MaxConcurrent, registration.Engines)
+	next, err := s.ClaimNextRun(ctx, maxConcurrent)
 	if err != nil || next != nil {
 		t.Fatal("generic rejected factory history was replaced by a fresh session", next, err)
 	}

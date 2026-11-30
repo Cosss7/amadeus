@@ -34,11 +34,8 @@ func identityRuntime(t *testing.T, driver engine.Driver) *executorFixture {
 	t.Helper()
 	config := testConfig(t)
 	config.MaxConcurrent = 1
-	registry := &engine.Registry{}
-	if err := registry.Register(driver); err != nil {
-		t.Fatal(err)
-	}
-	r, err := newExecutorFixture(config, registry, []p.EngineRegistration{{ID: driver.Definition().ID, Available: true, Capabilities: driver.Definition().Capabilities}})
+	adapter := testAdapter(t, driver)
+	r, err := newExecutorFixture(config, adapter)
 	if err != nil {
 		t.Fatal(err)
 	}

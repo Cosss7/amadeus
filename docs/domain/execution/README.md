@@ -8,7 +8,7 @@ Agent 执行在用户授权的执行环境里接纳一次尝试，运行 Agent�
 
 ## 原生会话与活动
 
-逻辑 Session 由协作模型维护。Agent 执行通过原生会话句柄识别可接续的引擎历史，并跟踪本轮实际活动及其所用实例。接续同一历史可以打开新的实例，实例和活动身份仍须核对。只有能确认原生会话尚未创建时，才可为原逻辑 Session 再尝试首次创建。历史是否支持跨重启接续取决于引擎和原历史仍否可用。[历史身份校验](../../../services/amadeusd/internal/engine/registry.go) · [首次创建失败的重试](../../../services/amadeusd/internal/executor/preconstruction_test.go) · [引擎实现](../../reference/engines.md)
+逻辑 Session 由协作模型维护。Agent 执行通过原生会话句柄识别可接续的引擎历史，并跟踪本轮实际活动及其所用实例。接续同一历史可以打开新的实例，实例和活动身份仍须核对。只有能确认原生会话尚未创建时，才可为原逻辑 Session 再尝试首次创建。历史是否支持跨重启接续取决于引擎和原历史仍否可用。[历史身份校验](../../../services/amadeusd/internal/engine/adapter.go) · [首次创建失败的重试](../../../services/amadeusd/internal/executor/preconstruction_test.go) · [引擎实现](../../reference/engines.md)
 
 ## 停止与释放
 

@@ -174,5 +174,3 @@ func launch(cmd *exec.Cmd, info engine.SessionInfo) (appProcess, error) {
 
 var _ engine.Driver = (*Driver)(nil)
 var _ engine.Resumer = (*Driver)(nil)
-var _ engine.Registration = (*Driver)(nil)
-var _ engine.RouterRegistration = (*Driver)(nil)

@@ -3,35 +3,25 @@ package project
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"regexp"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/Cosss7/amadeus/services/amadeusd/internal/engine"
 )
 
 var agentName = regexp.MustCompile(`^[\p{L}\p{N}_-]+$`)
 
-func (s *Service) EngineAvailability(id string) (available bool, reason string) {
-	for _, report := range s.engineReports {
-		if report.ID != id {
-			continue
-		}
-		if report.Available {
-			return true, ""
-		}
-		if report.Diagnostic != "" {
-			return false, report.Diagnostic
-		}
-		return false, "引擎当前不可用"
+func agentRegistrationError(err error, unsupported string) error {
+	switch {
+	case errors.Is(err, engine.ErrUnsupported):
+		return problem("invalid_argument", unsupported)
+	case errors.Is(err, engine.ErrUnavailable):
+		return problem("engine_unavailable", err.Error())
+	default:
+		return problem("invalid_argument", err.Error())
 	}
-	return false, "执行器未提供该引擎"
-}
-
-func (s *Service) requireLocalEngine(id string) error {
-	available, reason := s.EngineAvailability(id)
-	if !available {
-		return problem("engine_unavailable", reason)
-	}
-	return nil
 }
 
 func (s *Service) CreateAgent(ctx context.Context, input AgentInput) (RegisteredAgent, error) {
@@ -39,15 +29,8 @@ func (s *Service) CreateAgent(ctx context.Context, input AgentInput) (Registered
 	if a.Name == "" || !agentName.MatchString(a.Name) || utf8.RuneCountInString(a.Name) > 64 {
 		return a, problem("invalid_argument", "注册名须为 1～64 个字母、数字、下划线或连字符")
 	}
-	registration, ok := s.engines.Registration(a.EngineID)
-	if !ok {
-		return a, problem("invalid_argument", "不支持的引擎")
-	}
-	if err := s.requireLocalEngine(a.EngineID); err != nil {
-		return a, err
-	}
-	if err := registration.ValidateRegistration(a.Model, a.Options); err != nil {
-		return a, problem("invalid_argument", err.Error())
+	if err := s.engines.ValidateRegistration(a.EngineID, engine.WorkerRegistration, a.Model, a.Options); err != nil {
+		return a, agentRegistrationError(err, "不支持的引擎")
 	}
 	err := s.change(ctx, func(tx *sql.Tx) error {
 		var count int

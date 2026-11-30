@@ -25,14 +25,13 @@ const jsonBodyReadTimeout = 5 * time.Second
 const maxJSONBodyBytes = 1 << 20
 
 type registrationCatalog interface {
-	Registrations() []engine.Registration
-	RouterRegistrations() []engine.RouterRegistration
+	RegistrationOptions(engine.RegistrationRole) []engine.RegistrationOption
 }
 
 func NewHandler(static fs.FS, projects *project.Service, catalog registrationCatalog, events *EventStream) http.Handler {
 	mux := http.NewServeMux()
-	engines := engineViews(catalog, projects)
-	routerEngines := routerEngineViews(catalog, projects)
+	engines := engineViews(catalog.RegistrationOptions(engine.WorkerRegistration))
+	routerEngines := engineViews(catalog.RegistrationOptions(engine.RouterRegistrationRole))
 	mux.HandleFunc("GET /health", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, map[string]any{"ok": true, "version": version, "pid": os.Getpid()})
 	})
@@ -220,34 +219,16 @@ func writeState(w http.ResponseWriter, r *http.Request, projects *project.Servic
 }
 
 type engineView struct {
-	ID          string `json:"id"`
 	DefaultName string `json:"defaultName"`
-	Available   bool   `json:"available"`
-	Reason      string `json:"reason"`
-	engine.RegistrationChoices
+	engine.RegistrationOption
 }
 
-func engineViews(catalog registrationCatalog, projects *project.Service) []engineView {
-	registrations := catalog.Registrations()
-	views := make([]engineView, 0, len(registrations))
-	for _, registration := range registrations {
-		views = append(views, engineViewFor(projects, registration.Definition().ID, registration.RegistrationChoices()))
+func engineViews(options []engine.RegistrationOption) []engineView {
+	views := make([]engineView, 0, len(options))
+	for _, option := range options {
+		views = append(views, engineView{DefaultName: option.ID, RegistrationOption: option})
 	}
 	return views
-}
-
-func routerEngineViews(catalog registrationCatalog, projects *project.Service) []engineView {
-	registrations := catalog.RouterRegistrations()
-	views := make([]engineView, 0, len(registrations))
-	for _, registration := range registrations {
-		views = append(views, engineViewFor(projects, registration.Definition().ID, registration.RouterRegistrationChoices()))
-	}
-	return views
-}
-
-func engineViewFor(projects *project.Service, id string, choices engine.RegistrationChoices) engineView {
-	available, reason := projects.EngineAvailability(id)
-	return engineView{ID: id, DefaultName: id, Available: available, Reason: reason, RegistrationChoices: choices}
 }
 
 func reply(w http.ResponseWriter, value any, err error, status int) {

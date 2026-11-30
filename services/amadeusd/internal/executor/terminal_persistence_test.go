@@ -97,11 +97,8 @@ func terminalRuntime(t *testing.T, withWorkspace bool) (*executorFixture, *termi
 		gitFixture(t, config.Roots[0])
 	}
 	driver := &terminalFactDriver{Scripted: fake.NewScripted()}
-	registry := &engine.Registry{}
-	if err := registry.Register(driver); err != nil {
-		t.Fatal(err)
-	}
-	r, err := newExecutorFixture(config, registry, []p.EngineRegistration{{ID: "fake", Available: true, Capabilities: driver.Definition().Capabilities}})
+	adapter := testAdapter(t, driver)
+	r, err := newExecutorFixture(config, adapter)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -365,11 +362,8 @@ func TestTerminalCheckpointRetryPreservesStopAndLeavesLaterWorkspaceInstanceAlon
 	config := testConfig(t)
 	gitFixture(t, config.Roots[0])
 	driver := &delayedCancelDriver{Driver: fake.New(), release: make(chan struct{}), held: make(chan *p.Result, 1)}
-	registry := &engine.Registry{}
-	if err := registry.Register(driver); err != nil {
-		t.Fatal(err)
-	}
-	r, err := newExecutorFixture(config, registry, []p.EngineRegistration{{ID: "fake", Available: true, Capabilities: driver.Definition().Capabilities}})
+	adapter := testAdapter(t, driver)
+	r, err := newExecutorFixture(config, adapter)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -480,11 +474,8 @@ func (s *pressuredTerminalSession) Close(ctx context.Context) (p.StopEvidence, e
 func TestTerminalDrainTimeoutConsumesNotificationsNeededByEngineClose(t *testing.T) {
 	config := testConfig(t)
 	driver := &pressuredTerminalDriver{Driver: fake.New()}
-	registry := &engine.Registry{}
-	if err := registry.Register(driver); err != nil {
-		t.Fatal(err)
-	}
-	r, err := newExecutorFixture(config, registry, []p.EngineRegistration{{ID: "fake", Available: true, Capabilities: driver.Definition().Capabilities}})
+	adapter := testAdapter(t, driver)
+	r, err := newExecutorFixture(config, adapter)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -542,11 +533,8 @@ func (s *shutdownProofSession) Close(ctx context.Context) (p.StopEvidence, error
 func TestShutdownNewCleanupEvidenceMustPersistBeforeReportingSuccess(t *testing.T) {
 	config := testConfig(t)
 	driver := &shutdownProofDriver{Driver: fake.New()}
-	registry := &engine.Registry{}
-	if err := registry.Register(driver); err != nil {
-		t.Fatal(err)
-	}
-	r, err := newExecutorFixture(config, registry, []p.EngineRegistration{{ID: "fake", Available: true, Capabilities: driver.Definition().Capabilities}})
+	adapter := testAdapter(t, driver)
+	r, err := newExecutorFixture(config, adapter)
 	if err != nil {
 		t.Fatal(err)
 	}

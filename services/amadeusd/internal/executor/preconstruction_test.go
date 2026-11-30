@@ -24,6 +24,9 @@ type preconstructionDriver struct {
 }
 
 func (d *preconstructionDriver) Probe(ctx context.Context, config p.SessionConfig) (engine.Probe, error) {
+	if config.Cwd == "." {
+		return d.Scripted.Probe(ctx, config)
+	}
 	if d.probeEntered != nil {
 		select {
 		case d.probeEntered <- struct{}{}:
@@ -66,11 +69,8 @@ func (d *preconstructionDriver) Create(ctx context.Context, options engine.OpenO
 
 func preconstructionRuntime(t *testing.T, config executorFixtureConfig, driver *preconstructionDriver) *executorFixture {
 	t.Helper()
-	registry := &engine.Registry{}
-	if err := registry.Register(driver); err != nil {
-		t.Fatal(err)
-	}
-	r, err := newExecutorFixture(config, registry, []p.EngineRegistration{{ID: "fake", Available: true, Capabilities: driver.Definition().Capabilities}})
+	adapter := testAdapter(t, driver)
+	r, err := newExecutorFixture(config, adapter)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -329,7 +329,7 @@ func TestPreconstructionProbeErrorCanRetryWithoutLosingItsCause(t *testing.T) {
 				driver.probeFailure.Store(&cause)
 				close(driver.probeRelease)
 			}
-			unexpected, openErr := r.opener.Open(context.Background(), engine.OpenOptions{SessionID: original.Execution.SessionID, Config: original.Config})
+			unexpected, openErr := r.adapter.Open(context.Background(), engine.OpenOptions{SessionID: original.Execution.SessionID, Config: original.Config})
 			if unexpected != nil || !errors.Is(openErr, cause) || driver.creates.Load() != 0 {
 				t.Fatal("wrapping the probe error lost its cause or invoked Create", unexpected, openErr, driver.creates.Load())
 			}

@@ -13,10 +13,10 @@ func TestAgentQuestionsStayPendingUntilExplicitReply(t *testing.T) {
 	ctx := t.Context()
 	filename := filepath.Join(t.TempDir(), "questions.db")
 	s := testStore(t, filename)
-	project, registration := executionProject(t, s)
+	project, maxConcurrent := executionProject(t, s)
 	detail := executionThread(t, s, project, "first")
 	threadID := detail.Thread.ID
-	run := claim(t, s, registration)
+	run := claim(t, s, maxConcurrent)
 	sent(t, s, run)
 	request := activePost(run, "question", "@你，请选择颜色")
 	question := receivePost(t, s, "first-question", request)
@@ -91,7 +91,7 @@ func TestAgentQuestionsStayPendingUntilExplicitReply(t *testing.T) {
 	if err != nil || len(loaded.Posts) != 4 || loaded.Posts[1].NeedsReply || !loaded.Posts[2].NeedsReply || len(loaded.ThreadAgents) != 1 {
 		t.Fatal(loaded, err)
 	}
-	resumed := claim(t, s, registration)
+	resumed := claim(t, s, maxConcurrent)
 	if resumed.WorkID != answer.Work.ID || !reflect.DeepEqual(resumed.Dispatch.Resume, result.Handle) {
 		t.Fatal(resumed)
 	}
@@ -110,10 +110,10 @@ func TestAgentQuestionsStayPendingUntilExplicitReply(t *testing.T) {
 func TestAgentQuestionAliasDoesNotOverrideExistingRegistration(t *testing.T) {
 	ctx := t.Context()
 	s := testStore(t, ":memory:")
-	project, registration := executionProject(t, s)
+	project, maxConcurrent := executionProject(t, s)
 	registerTestAgent(t, s, localHumanName, "")
 	detail := executionThread(t, s, project, "first")
-	run := claim(t, s, registration)
+	run := claim(t, s, maxConcurrent)
 	sent(t, s, run)
 
 	receivePost(t, s, "call-agent", activePost(run, "call-agent", "@你 请评审"))

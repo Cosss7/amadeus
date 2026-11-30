@@ -8,21 +8,16 @@ import (
 	p "github.com/Cosss7/amadeus/packages/protocol"
 )
 
-// RegistrationDiscovery is an optional startup lookup for native registration choices.
-type RegistrationDiscovery interface {
+type registrationDiscovery interface {
 	DiscoverRegistration(context.Context) error
 }
 
-// Registration describes configuration that can be selected before a driver is available.
-type Registration interface {
-	Definition() Definition
+type workerRegistration interface {
 	RegistrationChoices() RegistrationChoices
 	ValidateRegistration(model string, options p.EngineOptions) error
 }
 
-// RouterRegistration describes the configuration supported for Router execution.
-type RouterRegistration interface {
-	Definition() Definition
+type routerRegistration interface {
 	RouterRegistrationChoices() RegistrationChoices
 	ValidateRouterRegistration(model string, options p.EngineOptions) error
 }
@@ -42,40 +37,93 @@ type Model struct {
 	ReasoningEfforts []string `json:"reasoningEfforts"`
 }
 
-func (r *Registry) Registration(id string) (Registration, bool) {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	registration, ok := r.drivers[id].(Registration)
-	return registration, ok
+type RegistrationRole uint8
+
+const (
+	WorkerRegistration RegistrationRole = iota
+	RouterRegistrationRole
+)
+
+type RegistrationOption struct {
+	ID        string `json:"id"`
+	Available bool   `json:"available"`
+	Reason    string `json:"reason"`
+	RegistrationChoices
 }
 
-func (r *Registry) Registrations() []Registration {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	registrations := make([]Registration, 0, len(r.drivers))
-	for _, id := range slices.Sorted(maps.Keys(r.drivers)) {
-		if registration, ok := r.drivers[id].(Registration); ok {
-			registrations = append(registrations, registration)
+func (a *Adapter) RegistrationOptions(role RegistrationRole) []RegistrationOption {
+	options := make([]RegistrationOption, 0, len(a.ids))
+	for _, id := range a.ids {
+		driver := a.drivers[id]
+		choices, _ := registrationFor(driver.Driver, role)
+		if choices != nil {
+			options = append(options, RegistrationOption{
+				ID:                  id,
+				Available:           driver.status.Available,
+				Reason:              registrationUnavailableReason(driver.status),
+				RegistrationChoices: cloneRegistrationChoices(choices()),
+			})
 		}
 	}
-	return registrations
+	return options
 }
 
-func (r *Registry) RouterRegistration(id string) (RouterRegistration, bool) {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	registration, ok := r.drivers[id].(RouterRegistration)
-	return registration, ok
+func (a *Adapter) ValidateRegistration(id string, role RegistrationRole, model string, options p.EngineOptions) error {
+	driver := a.drivers[id]
+	_, validate := registrationFor(driver.Driver, role)
+	if validate == nil {
+		return ErrUnsupported
+	}
+	if reason := registrationUnavailableReason(driver.status); reason != "" {
+		return unavailableRegistration(reason)
+	}
+	return validate(model, options)
 }
 
-func (r *Registry) RouterRegistrations() []RouterRegistration {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	registrations := make([]RouterRegistration, 0, len(r.drivers))
-	for _, id := range slices.Sorted(maps.Keys(r.drivers)) {
-		if registration, ok := r.drivers[id].(RouterRegistration); ok {
-			registrations = append(registrations, registration)
+func registrationFor(driver Driver, role RegistrationRole) (func() RegistrationChoices, func(string, p.EngineOptions) error) {
+	switch role {
+	case WorkerRegistration:
+		if registration, ok := driver.(workerRegistration); ok {
+			return registration.RegistrationChoices, registration.ValidateRegistration
+		}
+	case RouterRegistrationRole:
+		if registration, ok := driver.(routerRegistration); ok {
+			return registration.RouterRegistrationChoices, registration.ValidateRouterRegistration
 		}
 	}
-	return registrations
+	return nil, nil
+}
+
+func registrationUnavailableReason(status p.EngineRegistration) string {
+	if status.Available {
+		return ""
+	}
+	if status.Diagnostic != "" {
+		return status.Diagnostic
+	}
+	return "引擎当前不可用"
+}
+
+type unavailableRegistration string
+
+func (err unavailableRegistration) Error() string { return string(err) }
+func (err unavailableRegistration) Unwrap() error { return ErrUnavailable }
+
+func cloneRegistrationChoices(choices RegistrationChoices) RegistrationChoices {
+	choices.Profiles = slices.Clone(choices.Profiles)
+	choices.DefaultModelsByProfile = maps.Clone(choices.DefaultModelsByProfile)
+	choices.Models = cloneModels(choices.Models)
+	choices.ModelsByProfile = maps.Clone(choices.ModelsByProfile)
+	for profile, models := range choices.ModelsByProfile {
+		choices.ModelsByProfile[profile] = cloneModels(models)
+	}
+	return choices
+}
+
+func cloneModels(models []Model) []Model {
+	models = slices.Clone(models)
+	for i := range models {
+		models[i].ReasoningEfforts = slices.Clone(models[i].ReasoningEfforts)
+	}
+	return models
 }

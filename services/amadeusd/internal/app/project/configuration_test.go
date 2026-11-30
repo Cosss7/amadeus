@@ -1,6 +1,7 @@
 package project
 
 import (
+	"context"
 	"database/sql"
 	"path/filepath"
 	"reflect"
@@ -28,15 +29,20 @@ func testStore(t *testing.T, filename string) *projectFixture {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { database.Close() })
-	registry := &engine.Registry{}
-	for _, driver := range []engine.Driver{fake.New(), &dsh.Driver{}} {
-		if err := registry.Register(driver); err != nil {
-			t.Fatal(err)
-		}
+	adapter, err := engine.NewAdapter(t.Context(), fake.New(), availableDSH{&dsh.Driver{}})
+	if err != nil {
+		t.Fatal(err)
 	}
-	reports := []p.EngineRegistration{{ID: "fake", Available: true}, {ID: "dsh", Available: true}}
-	return &projectFixture{Service: New(database.DB, registry, reports, nil), database: database}
+	return &projectFixture{Service: New(database.DB, adapter, nil), database: database}
 }
+
+type availableDSH struct{ *dsh.Driver }
+
+func (d availableDSH) Probe(context.Context, p.SessionConfig) (engine.Probe, error) {
+	return engine.Probe{Available: true, Capabilities: d.Definition().Capabilities}, nil
+}
+
+func (availableDSH) DiscoverRegistration(context.Context) error { return nil }
 
 func TestRegistrationsAndProjectDirectoryAreIndependentAcrossRestart(t *testing.T) {
 	ctx := t.Context()

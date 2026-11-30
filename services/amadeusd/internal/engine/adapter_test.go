@@ -29,6 +29,27 @@ func (d resumeDriver) Resume(context.Context, p.SessionHandle, engine.OpenOption
 	return d.session, nil
 }
 
+type registrationDriver struct {
+	*stubDriver
+	models []engine.Model
+}
+
+func (d *registrationDriver) DiscoverRegistration(context.Context) error {
+	d.models = []engine.Model{{ID: "native-model", ReasoningEfforts: []string{"high"}}}
+	return nil
+}
+
+func (d *registrationDriver) RegistrationChoices() engine.RegistrationChoices {
+	return engine.RegistrationChoices{Models: d.models}
+}
+
+func (d *registrationDriver) ValidateRegistration(model string, _ p.EngineOptions) error {
+	if len(d.models) == 0 || d.models[0].ID != model {
+		return errors.New("model was not discovered")
+	}
+	return nil
+}
+
 type stubSession struct {
 	info    engine.SessionInfo
 	updates chan engine.Update
@@ -57,22 +78,49 @@ func stub() (*stubDriver, *stubSession, engine.OpenOptions) {
 }
 
 func TestRegistrationRejectsUnsupportedDeclarations(t *testing.T) {
-	var registry engine.Registry
 	var typedNil *stubDriver
-	if registry.Register(typedNil) == nil {
+	if _, err := engine.NewAdapter(t.Context(), typedNil); err == nil {
 		t.Fatal("registered typed nil")
 	}
 	d, _, _ := stub()
 	d.definition.Capabilities.Resume = true
-	if registry.Register(d) == nil {
+	if _, err := engine.NewAdapter(t.Context(), d); err == nil {
 		t.Fatal("registered resume without a resumer")
 	}
 	d.definition.Capabilities.Resume = false
-	if err := registry.Register(d); err != nil {
+	if _, err := engine.NewAdapter(t.Context(), d); err != nil {
 		t.Fatal(err)
 	}
-	if registry.Register(d) == nil {
+	if _, err := engine.NewAdapter(t.Context(), d, d); err == nil {
 		t.Fatal("registered duplicate engine")
+	}
+}
+
+func TestRegistrationUsesTheStartupProbeAndDiscoveredChoices(t *testing.T) {
+	available, _, _ := stub()
+	missing, _, _ := stub()
+	missing.definition.ID = "missing"
+	missing.probe.Available, missing.probe.Diagnostic = false, "launcher was removed"
+	adapter, err := engine.NewAdapter(t.Context(), &registrationDriver{stubDriver: available}, &registrationDriver{stubDriver: missing})
+	if err != nil {
+		t.Fatal(err)
+	}
+	options := adapter.RegistrationOptions(engine.WorkerRegistration)
+	if len(options) != 2 || options[0].ID != "missing" || options[0].Available ||
+		options[0].Reason != "launcher was removed" || len(options[0].Models) != 0 ||
+		options[1].ID != "stub" || !options[1].Available || len(options[1].Models) != 1 ||
+		options[1].Models[0].ID != "native-model" {
+		t.Fatalf("unexpected registration options: %+v", options)
+	}
+	options[1].Models[0].ID = "caller-edited"
+	if err := adapter.ValidateRegistration("stub", engine.WorkerRegistration, "native-model", p.EngineOptions{}); err != nil {
+		t.Fatal("validation lost the discovered model", err)
+	}
+	if err := adapter.ValidateRegistration("missing", engine.WorkerRegistration, "native-model", p.EngineOptions{}); !errors.Is(err, engine.ErrUnavailable) || err.Error() != options[0].Reason {
+		t.Fatal("validation lost startup unavailability", err)
+	}
+	if err := adapter.ValidateRegistration("stub", engine.RouterRegistrationRole, "native-model", p.EngineOptions{}); !errors.Is(err, engine.ErrUnsupported) {
+		t.Fatal("engine accepted an unsupported role", err)
 	}
 }
 
@@ -104,11 +152,11 @@ func TestLiveCapabilitiesCannotWidenOrInventImplementations(t *testing.T) {
 			case "wrong session":
 				s.info.SessionID = "another"
 			}
-			var registry engine.Registry
-			if err := registry.Register(driver); err != nil {
+			adapter, err := engine.NewAdapter(t.Context(), driver)
+			if err != nil {
 				t.Fatal(err)
 			}
-			if _, err := registry.Open(context.Background(), options); err == nil {
+			if _, err := adapter.Open(context.Background(), options); err == nil {
 				t.Fatal("opened invalid session")
 			}
 			if scenario != "probe widens" && !s.closed {
@@ -124,11 +172,11 @@ func TestResumeNeverFallsBackToAnotherNativeSession(t *testing.T) {
 	d.probe.Capabilities.Resume = true
 	s.info.Capabilities.Resume = true
 	s.info.Handle = &p.SessionHandle{EngineID: "stub", SessionID: "s", NativeID: "new-history"}
-	var registry engine.Registry
-	if err := registry.Register(resumeDriver{d}); err != nil {
+	adapter, err := engine.NewAdapter(t.Context(), resumeDriver{d})
+	if err != nil {
 		t.Fatal(err)
 	}
-	_, err := registry.Resume(context.Background(), p.SessionHandle{EngineID: "stub", SessionID: "s", NativeID: "original-history"}, options)
+	_, err = adapter.Resume(context.Background(), p.SessionHandle{EngineID: "stub", SessionID: "s", NativeID: "original-history"}, options)
 	if !errors.Is(err, engine.ErrResumeRejected) || !s.closed {
 		t.Fatalf("resume=%v, cleaned=%v", err, s.closed)
 	}
@@ -136,20 +184,27 @@ func TestResumeNeverFallsBackToAnotherNativeSession(t *testing.T) {
 
 func TestUnavailableAndUnsupportedAreExplicit(t *testing.T) {
 	d, _, options := stub()
-	var registry engine.Registry
-	if _, err := registry.Open(context.Background(), options); !errors.Is(err, engine.ErrUnavailable) {
+	empty, err := engine.NewAdapter(t.Context())
+	if err != nil {
 		t.Fatal(err)
 	}
-	if err := registry.Register(d); err != nil {
+	if _, err := empty.Open(context.Background(), options); !errors.Is(err, engine.ErrUnavailable) {
+		t.Fatal(err)
+	}
+	adapter, err := engine.NewAdapter(t.Context(), d)
+	if err != nil {
 		t.Fatal(err)
 	}
 	handle := p.SessionHandle{EngineID: "stub", SessionID: "s", NativeID: "native"}
-	if _, err := registry.Resume(context.Background(), handle, options); !errors.Is(err, engine.ErrUnsupported) {
+	if _, err := adapter.Resume(context.Background(), handle, options); !errors.Is(err, engine.ErrUnsupported) {
 		t.Fatal(err)
 	}
 	d.probe.Available = false
-	if _, err := registry.Open(context.Background(), options); !errors.Is(err, engine.ErrUnavailable) {
+	if _, err := adapter.Open(context.Background(), options); !errors.Is(err, engine.ErrUnavailable) {
 		t.Fatal(err)
+	}
+	if status, ok := adapter.Status(options.Config.EngineID); !ok || !status.Available {
+		t.Fatal("a per-run probe must not replace startup availability", status)
 	}
 }
 
@@ -158,11 +213,11 @@ func TestRejectedConstructorKeepsUnprovenCleanupEvenWithoutCloseError(t *testing
 	s.info.SessionID = "unrelated-session"
 	s.info.InstanceID = "opened-instance"
 	s.stop = &p.StopEvidence{Mode: p.InterruptProcess, Root: p.ExitLive, Workload: p.ExitUnproven}
-	var registry engine.Registry
-	if err := registry.Register(d); err != nil {
+	adapter, err := engine.NewAdapter(t.Context(), d)
+	if err != nil {
 		t.Fatal(err)
 	}
-	_, err := registry.Open(context.Background(), options)
+	_, err = adapter.Open(context.Background(), options)
 	var opened *engine.OpenError
 	if !errors.Is(err, engine.ErrUncertain) || !errors.As(err, &opened) || opened.Stop == nil || opened.Stop.ConfirmsStop() || opened.InstanceID != "opened-instance" || !s.closed {
 		t.Fatal("constructor discarded missing stop evidence", opened, err)

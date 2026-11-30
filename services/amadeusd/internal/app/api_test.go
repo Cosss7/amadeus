@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -33,33 +34,31 @@ func testAPIUnconfigured(t *testing.T, drivers ...engine.Driver) (*project.Servi
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { database.Close() })
-	registry := testEngineRegistry(t, drivers...)
+	adapter := testEngineAdapter(t, drivers...)
 	events := NewEventStream()
-	projects := project.New(database.DB, registry, testEngineReports(drivers...), events.Publish)
+	projects := project.New(database.DB, adapter, events.Publish)
 	static := fstest.MapFS{"index.html": {Data: []byte("test")}}
-	server := httptest.NewServer(NewHandler(static, projects, registry, events))
+	server := httptest.NewServer(NewHandler(static, projects, adapter, events))
 	t.Cleanup(server.Close)
 	return projects, server
 }
 
-func testEngineRegistry(t *testing.T, drivers ...engine.Driver) *engine.Registry {
+func testEngineAdapter(t *testing.T, drivers ...engine.Driver) *engine.Adapter {
 	t.Helper()
-	registry := &engine.Registry{}
-	for _, driver := range append([]engine.Driver{fake.New(), &dsh.Driver{}}, drivers...) {
-		if err := registry.Register(driver); err != nil {
-			t.Fatal(err)
-		}
+	adapter, err := engine.NewAdapter(t.Context(), append([]engine.Driver{fake.New(), availableDSH{&dsh.Driver{}}}, drivers...)...)
+	if err != nil {
+		t.Fatal(err)
 	}
-	return registry
+	return adapter
 }
 
-func testEngineReports(drivers ...engine.Driver) []p.EngineRegistration {
-	reports := []p.EngineRegistration{{ID: "fake", Available: true}, {ID: "dsh", Available: true}}
-	for _, driver := range drivers {
-		reports = append(reports, p.EngineRegistration{ID: driver.Definition().ID, Available: true})
-	}
-	return reports
+type availableDSH struct{ *dsh.Driver }
+
+func (d availableDSH) Probe(context.Context, p.SessionConfig) (engine.Probe, error) {
+	return engine.Probe{Available: true, Capabilities: d.Definition().Capabilities}, nil
 }
+
+func (availableDSH) DiscoverRegistration(context.Context) error { return nil }
 
 type reviewEngine struct{ *fake.Driver }
 

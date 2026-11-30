@@ -20,7 +20,7 @@ import (
 
 func noEngineExecutor(t *testing.T, config executorFixtureConfig) *executorFixture {
 	t.Helper()
-	r, err := newExecutorFixture(config, &engine.Registry{}, []p.EngineRegistration{})
+	r, err := newExecutorFixture(config, testAdapter(t))
 	if err != nil {
 		t.Fatal(err)
 	}

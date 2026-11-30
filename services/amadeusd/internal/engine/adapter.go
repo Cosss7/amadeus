@@ -4,48 +4,102 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
+	"maps"
 	"reflect"
+	"slices"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/Cosss7/amadeus/packages/protocol"
 )
 
-type Registry struct {
-	mu      sync.RWMutex
-	drivers map[string]Driver
+// Adapter discovers and opens the engines configured at startup.
+type Adapter struct {
+	drivers map[string]configuredDriver
+	ids     []string
 }
 
-func (r *Registry) Register(driver Driver) error {
-	if nilValue(driver) {
-		return fmt.Errorf("driver is required")
+type configuredDriver struct {
+	Driver
+	definition Definition
+	status     protocol.EngineRegistration
+}
+
+func NewAdapter(ctx context.Context, drivers ...Driver) (*Adapter, error) {
+	adapter := &Adapter{drivers: make(map[string]configuredDriver, len(drivers))}
+	for _, driver := range drivers {
+		if nilValue(driver) {
+			return nil, fmt.Errorf("driver is required")
+		}
+		definition := driver.Definition()
+		if strings.TrimSpace(definition.ID) == "" {
+			return nil, fmt.Errorf("engine id is required")
+		}
+		if _, exists := adapter.drivers[definition.ID]; exists {
+			return nil, fmt.Errorf("engine %q is already registered", definition.ID)
+		}
+		if err := definition.Capabilities.Validate(); err != nil {
+			return nil, err
+		}
+		if definition.Capabilities.Resume {
+			if _, ok := driver.(Resumer); !ok {
+				return nil, fmt.Errorf("engine %q declares resume without an implementation", definition.ID)
+			}
+		}
+		adapter.drivers[definition.ID] = configuredDriver{Driver: driver, definition: definition}
 	}
-	definition := driver.Definition()
-	if definition.ID == "" {
-		return fmt.Errorf("engine id is required")
+
+	adapter.ids = slices.Sorted(maps.Keys(adapter.drivers))
+	for _, id := range adapter.ids {
+		driver := adapter.drivers[id]
+		probe, err := driver.Probe(ctx, protocol.SessionConfig{EngineID: id, Cwd: "."})
+		if err != nil {
+			probe.Available = false
+			probe.Diagnostic = err.Error()
+			probe.Capabilities = driver.definition.Capabilities
+		}
+		if err := probe.Capabilities.Validate(); err != nil {
+			return nil, fmt.Errorf("engine %q startup probe: %w", id, err)
+		}
+		driver.status = protocol.EngineRegistration{
+			ID: id, Version: probe.Version, Capabilities: probe.Capabilities,
+			Available: probe.Available, Diagnostic: probe.Diagnostic,
+		}
+		adapter.drivers[id] = driver
 	}
-	if err := definition.Capabilities.Validate(); err != nil {
-		return err
-	}
-	if definition.Capabilities.Resume {
-		if _, ok := driver.(Resumer); !ok {
-			return fmt.Errorf("engine %q declares resume without an implementation", definition.ID)
+
+	var discoveries sync.WaitGroup
+	for _, id := range adapter.ids {
+		driver := adapter.drivers[id]
+		if discovery, ok := driver.Driver.(registrationDiscovery); ok && driver.status.Available {
+			discoveries.Go(func() {
+				if err := discovery.DiscoverRegistration(ctx); err != nil {
+					log.Printf("read %s registration choices: %v", id, err)
+				}
+			})
 		}
 	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if r.drivers == nil {
-		r.drivers = make(map[string]Driver)
-	}
-	if _, exists := r.drivers[definition.ID]; exists {
-		return fmt.Errorf("engine %q is already registered", definition.ID)
-	}
-	r.drivers[definition.ID] = driver
-	return nil
+	discoveries.Wait()
+	return adapter, nil
 }
 
-func (r *Registry) Open(ctx context.Context, options OpenOptions) (Session, error) {
-	driver, caps, err := r.resolve(ctx, options)
+func (a *Adapter) Status(id string) (protocol.EngineRegistration, bool) {
+	driver, ok := a.drivers[id]
+	return driver.status, ok
+}
+
+func (a *Adapter) Statuses() []protocol.EngineRegistration {
+	statuses := make([]protocol.EngineRegistration, 0, len(a.ids))
+	for _, id := range a.ids {
+		statuses = append(statuses, a.drivers[id].status)
+	}
+	return statuses
+}
+
+func (a *Adapter) Open(ctx context.Context, options OpenOptions) (Session, error) {
+	driver, caps, err := a.resolve(ctx, options)
 	if err != nil {
 		return nil, err
 	}
@@ -56,14 +110,14 @@ func (r *Registry) Open(ctx context.Context, options OpenOptions) (Session, erro
 	return checkedSession(session, options, caps, nil)
 }
 
-func (r *Registry) Resume(ctx context.Context, handle protocol.SessionHandle, options OpenOptions) (Session, error) {
+func (a *Adapter) Resume(ctx context.Context, handle protocol.SessionHandle, options OpenOptions) (Session, error) {
 	if err := handle.Validate(); err != nil {
 		return nil, BeforeOpen(err)
 	}
 	if handle.EngineID != options.Config.EngineID || handle.SessionID != options.SessionID {
 		return nil, BeforeOpen(fmt.Errorf("%w: handle does not match requested session", ErrResumeRejected))
 	}
-	driver, caps, err := r.resolve(ctx, options)
+	driver, caps, err := a.resolve(ctx, options)
 	if err != nil {
 		return nil, err
 	}
@@ -78,17 +132,15 @@ func (r *Registry) Resume(ctx context.Context, handle protocol.SessionHandle, op
 	return checkedSession(session, options, caps, &handle)
 }
 
-func (r *Registry) resolve(ctx context.Context, options OpenOptions) (Driver, protocol.Capabilities, error) {
+func (a *Adapter) resolve(ctx context.Context, options OpenOptions) (Driver, protocol.Capabilities, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, protocol.Capabilities{}, BeforeOpen(err)
 	}
 	if err := options.Validate(); err != nil {
 		return nil, protocol.Capabilities{}, BeforeOpen(err)
 	}
-	r.mu.RLock()
-	driver := r.drivers[options.Config.EngineID]
-	r.mu.RUnlock()
-	if driver == nil {
+	driver, ok := a.drivers[options.Config.EngineID]
+	if !ok {
 		return nil, protocol.Capabilities{}, BeforeOpen(fmt.Errorf("%w: %s", ErrUnavailable, options.Config.EngineID))
 	}
 	probe, err := driver.Probe(ctx, options.Config)
@@ -101,10 +153,10 @@ func (r *Registry) resolve(ctx context.Context, options OpenOptions) (Driver, pr
 	if err := probe.Capabilities.Validate(); err != nil {
 		return nil, protocol.Capabilities{}, BeforeOpen(err)
 	}
-	if !probe.Capabilities.Narrows(driver.Definition().Capabilities) {
+	if !probe.Capabilities.Narrows(driver.definition.Capabilities) {
 		return nil, protocol.Capabilities{}, BeforeOpen(fmt.Errorf("probe widened declared capabilities"))
 	}
-	return driver, probe.Capabilities, nil
+	return driver.Driver, probe.Capabilities, nil
 }
 
 func checkedSession(session Session, options OpenOptions, caps protocol.Capabilities, resumed *protocol.SessionHandle) (Session, error) {

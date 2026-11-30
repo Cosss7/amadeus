@@ -9,9 +9,9 @@ import (
 func TestRejectedInputReportsFailureAndWaitsForRelease(t *testing.T) {
 	ctx := t.Context()
 	s := testStore(t, ":memory:")
-	project, registration := executionProject(t, s)
+	project, maxConcurrent := executionProject(t, s)
 	detail := executionThread(t, s, project, "first")
-	run := claim(t, s, registration)
+	run := claim(t, s, maxConcurrent)
 	sent(t, s, run)
 	instance := "instance-" + run.ID
 	accept(t, s, "refused-input", p.Receipt{
@@ -44,7 +44,7 @@ func TestRejectedInputReportsFailureAndWaitsForRelease(t *testing.T) {
 	if _, err := s.CreatePost(ctx, detail.Thread.ID, CreatePostInput{ClientID: "retry", Mention: threadAgentMention(detail.ThreadAgents[0].ID), Body: "Continue"}); err != nil {
 		t.Fatal(err)
 	}
-	next := claim(t, s, registration)
+	next := claim(t, s, maxConcurrent)
 	if next.Dispatch.Execution.SessionID != run.Dispatch.Execution.SessionID || next.Dispatch.Resume != nil {
 		t.Fatal(next)
 	}
@@ -53,9 +53,9 @@ func TestRejectedInputReportsFailureAndWaitsForRelease(t *testing.T) {
 func TestObservationIssuePreservesAcceptedInputAndCanRecover(t *testing.T) {
 	ctx := t.Context()
 	s := testStore(t, ":memory:")
-	project, registration := executionProject(t, s)
+	project, maxConcurrent := executionProject(t, s)
 	detail := executionThread(t, s, project, "first")
-	run := claim(t, s, registration)
+	run := claim(t, s, maxConcurrent)
 	sent(t, s, run)
 	instance := "instance-" + run.ID
 	accept(t, s, "submit-timeout", p.Receipt{
@@ -103,9 +103,9 @@ func TestObservationIssuePreservesAcceptedInputAndCanRecover(t *testing.T) {
 func TestConfirmedReleaseWithoutTerminalSettlesAttemptWithoutInventingResult(t *testing.T) {
 	ctx := t.Context()
 	s := testStore(t, ":memory:")
-	project, registration := executionProject(t, s)
+	project, maxConcurrent := executionProject(t, s)
 	detail := executionThread(t, s, project, "first")
-	run := claim(t, s, registration)
+	run := claim(t, s, maxConcurrent)
 	sent(t, s, run)
 	issue := p.ExecutionIssue{
 		CommandID: run.Dispatch.CommandID, Execution: run.Dispatch.Execution, InstanceID: "instance-" + run.ID, Phase: p.PhaseCleanup,
@@ -120,7 +120,7 @@ func TestConfirmedReleaseWithoutTerminalSettlesAttemptWithoutInventingResult(t *
 		work.State != "interrupted" || work.CanStop || work.CleanupPending || len(view.Posts) != 1 {
 		t.Fatal(stored, work)
 	}
-	next, err := s.ClaimNextRun(ctx, registration.MaxConcurrent, registration.Engines)
+	next, err := s.ClaimNextRun(ctx, maxConcurrent)
 	if err != nil || next != nil {
 		t.Fatal("interrupted input was retried", next, err)
 	}
