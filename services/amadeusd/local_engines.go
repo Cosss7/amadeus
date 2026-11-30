@@ -7,6 +7,7 @@ import (
 	"log"
 	"maps"
 	"slices"
+	"sync"
 
 	p "github.com/Cosss7/amadeus/packages/protocol"
 	"github.com/Cosss7/amadeus/packages/startup"
@@ -83,17 +84,21 @@ func localEngines(ctx context.Context, configs startup.EngineConfigs) (*engine.R
 		if err := process.CheckExecutionIdentity(); err != nil {
 			return nil, nil, err
 		}
+		var discoveries sync.WaitGroup
 		for _, report := range reports {
 			if !report.Available {
 				continue
 			}
 			registration, _ := registry.Registration(report.ID)
 			if discovery, ok := registration.(engine.RegistrationDiscovery); ok {
-				if err := discovery.DiscoverRegistration(ctx); err != nil {
-					log.Printf("read %s registration choices: %v", report.ID, err)
-				}
+				discoveries.Go(func() {
+					if err := discovery.DiscoverRegistration(ctx); err != nil {
+						log.Printf("read %s registration choices: %v", report.ID, err)
+					}
+				})
 			}
 		}
+		discoveries.Wait()
 	}
 	return registry, reports, nil
 }

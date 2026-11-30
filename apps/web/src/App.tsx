@@ -61,11 +61,13 @@ function AgentForm({
   const profile = values.profile ?? defaultProfile;
   const profileAvailable = profiles.includes(profile);
   const models = engine?.modelsByProfile?.[profile] ?? engine?.models ?? [];
+  const defaultModel =
+    engine?.defaultModelsByProfile?.[profile] ?? (profile === defaultProfile ? engine?.defaultModel : undefined);
   const showModelList = models.length > 0;
   const model = modelName.trim();
   const customModel = values.customModel ?? Boolean(model && !models.some((item) => item.id === model));
   const useModelName = !showModelList || customModel;
-  const modelInfo = models.find((item) => item.id === (model || engine?.defaultModel));
+  const modelInfo = models.find((item) => item.id === (model || defaultModel));
   const supportsReasoningEffort = engine?.supportsReasoningEffort;
   const effort = reasoningEffort.trim();
   const selectedEffort =
@@ -214,7 +216,7 @@ function AgentForm({
                 });
               }}
             >
-              <option value="">{engine?.defaultModel ? `默认（${engine.defaultModel}）` : '引擎默认'}</option>
+              <option value="">{defaultModel ? `默认（${defaultModel}）` : '引擎默认'}</option>
               {models.map((item) => (
                 <option key={item.id} value={`model:${item.id}`}>
                   {item.id}
@@ -231,7 +233,7 @@ function AgentForm({
               id={`${fieldId}-model-name`}
               name="model"
               value={modelName}
-              placeholder={showModelList ? undefined : engine?.defaultModel || '引擎默认'}
+              placeholder={showModelList ? undefined : defaultModel || '引擎默认'}
               required={showModelList}
               disabled={!canConfigure}
               autoComplete="off"

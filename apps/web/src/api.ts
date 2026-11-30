@@ -29,6 +29,7 @@ export interface EngineView {
   profiles?: string[];
   defaultProfile?: string;
   defaultModel?: string;
+  defaultModelsByProfile?: Record<string, string>;
   models?: ModelView[];
   modelsByProfile?: Record<string, ModelView[]>;
   supportsReasoningEffort?: boolean;

@@ -52,13 +52,6 @@ export async function runBrowserRegression(check) {
 engines:
   dsh:
     home: dsh-home
-    models:
-      sdk:
-        deepseek-flash: [off, high]
-        review-model: [low]
-        plain-model: []
-      amadeus-router:
-        router-model: [high]
 `;
   writeFileSync(config, configContents);
   const address = '127.0.0.1:' + (await freePort());
@@ -327,7 +320,22 @@ engines:
     assert.deepEqual(await engineOptions('#agent-engine'), ['fake']);
     record('only-discovered-engines-are-selectable');
 
-    writeFileSync(dshEntry, "throw new Error('dsh must never execute in the offline browser regression');\n");
+    writeFileSync(
+      dshEntry,
+      `import { renameSync, writeFileSync } from 'node:fs';
+const file = process.env.AMADEUS_DSH_CATALOG_FILE;
+if (!file) throw new Error('dsh must never execute model work in the offline browser regression');
+const profile = process.argv[process.argv.indexOf('--profile') + 1];
+const entries = {
+  'sdk-minimal': { 'deepseek-flash': ['off', 'low', 'high', 'max'] },
+  sdk: { 'sdk-native-default': ['off', 'high'], 'deepseek-flash': ['low'], 'review-model': ['low'], 'plain-model': undefined },
+  'amadeus-router': { 'router-model': ['high'] },
+}[profile];
+const models = Object.entries(entries).map(([id, reasoningEfforts]) => ({ id, reasoningEfforts }));
+writeFileSync(file + '.tmp', JSON.stringify({ defaultModel: models[0].id, models }));
+renameSync(file + '.tmp', file);
+`,
+    );
     await restart();
     await wait(
       () =>
@@ -377,11 +385,15 @@ engines:
     await primary.select('#agent-reasoning', 'max');
     await primary.select('#agent-profile', 'sdk');
     assert.equal(await evaluate(`document.querySelector('#agent-reasoning').value`), '');
+    assert.equal(
+      await evaluate(`document.querySelector('#agent-model option[value=""]').textContent`),
+      '默认（sdk-native-default）',
+    );
     assert.deepEqual(await effortOptions(), ['', 'off', 'high']);
     await primary.select('#agent-model', 'model:plain-model');
     assert.equal(await evaluate(`Boolean(document.querySelector('#agent-reasoning'))`), false);
     await primary.select('#agent-model', 'model:deepseek-flash');
-    await primary.select('#agent-reasoning', 'high');
+    await primary.select('#agent-reasoning', 'low');
     await primary.select('#agent-model', 'model:review-model');
     assert.equal(await evaluate(`document.querySelector('#agent-reasoning').value`), '');
     assert.deepEqual(await effortOptions(), ['', 'low']);

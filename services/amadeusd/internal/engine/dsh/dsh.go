@@ -19,7 +19,11 @@ import (
 	"github.com/Cosss7/amadeus/services/amadeusd/internal/process"
 )
 
-type Driver struct{ Options Options }
+type Driver struct {
+	Options       Options
+	catalogs      map[string]modelCatalog
+	routerCatalog modelCatalog
+}
 
 var caps = p.Capabilities{Resume: true, Interrupt: p.InterruptProcess}
 
@@ -95,6 +99,12 @@ func (d *Driver) open(ctx context.Context, o engine.OpenOptions, resume *p.Sessi
 			os.RemoveAll(router.home)
 		}
 	}()
+	catalog := d.catalogFor(profile, o.Config.Role == "router")
+	provider := catalog.executionProvider(d.Options.Provider)
+	model, err := catalog.executionModel(o.Config.Model, provider)
+	if err != nil {
+		return nil, engine.BeforeOpen(err)
+	}
 	args := append([]string(nil), d.Options.Command[1:]...)
 	if profile != "" {
 		args = append(args, "--profile", profile)
@@ -165,11 +175,7 @@ func (d *Driver) open(ctx context.Context, o engine.OpenOptions, resume *p.Sessi
 		proof, closeErr := s.Close(cleanupCtx)
 		return nil, engine.FailedOpenSession(errors.Join(cause, closeErr), s, proof)
 	}
-	model := o.Config.Model
-	if model == "" {
-		model = d.Options.Model
-	}
-	init := map[string]any{"cwd": o.Config.Cwd, "provider": d.Options.Provider, "model": model}
+	init := map[string]any{"cwd": o.Config.Cwd, "provider": provider, "model": model}
 	if raw, ok := o.Config.Options[ReasoningEffortOption]; ok {
 		init[ReasoningEffortOption] = raw
 	}

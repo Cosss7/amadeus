@@ -19,14 +19,13 @@ import (
 )
 
 func TestRouterRegistrationUsesDedicatedProfile(t *testing.T) {
-	driver := &Driver{Options: Options{
-		Profile: "sdk",
-		Model:   "shared-model",
-		Models: map[string]map[string][]string{
-			"sdk":             {"shared-model": {"high"}},
-			routerProfileName: {"shared-model": {"low"}},
+	driver := &Driver{
+		Options: Options{Profile: "sdk"},
+		catalogs: map[string]modelCatalog{
+			"sdk": {DefaultModel: "shared-model", Models: []engine.Model{{ID: "shared-model", ReasoningEfforts: []string{"high"}}}},
 		},
-	}}
+		routerCatalog: modelCatalog{DefaultModel: "shared-model", Models: []engine.Model{{ID: "shared-model", ReasoningEfforts: []string{"low"}}}},
+	}
 	choices := driver.RouterRegistrationChoices()
 	if len(choices.Profiles) != 0 || choices.DefaultProfile != "" || len(choices.ModelsByProfile) != 0 ||
 		choices.DefaultModel != "shared-model" || !choices.SupportsReasoningEffort || len(choices.Models) != 1 ||

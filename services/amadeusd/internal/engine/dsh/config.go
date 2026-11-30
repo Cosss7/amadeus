@@ -14,13 +14,11 @@ import (
 )
 
 type Options struct {
-	Command     []string                       `json:"command"`
-	EntryScript string                         `json:"entryScript,omitempty"`
-	Profile     string                         `json:"profile"`
-	Provider    string                         `json:"provider"`
-	Model       string                         `json:"model"`
-	Home        string                         `json:"home"`
-	Models      map[string]map[string][]string `json:"models,omitempty"`
+	Command     []string `json:"command"`
+	EntryScript string   `json:"entryScript,omitempty"`
+	Profile     string   `json:"profile"`
+	Provider    string   `json:"provider"`
+	Home        string   `json:"home"`
 }
 
 // ResolveOptions applies defaults, file-relative paths and environment overrides.
@@ -84,8 +82,10 @@ func New(raw json.RawMessage) (engine.Driver, error) {
 	return &Driver{Options: options}, nil
 }
 
+const officialProvider = "deepseek-official"
+
 func defaultOptions() Options {
-	options := Options{Profile: "sdk-minimal", Provider: "deepseek-official", Model: "deepseek-flash"}
+	options := Options{Profile: "sdk-minimal"}
 	if home, _ := os.UserHomeDir(); home != "" {
 		options.Home = filepath.Join(home, ".dsh")
 	}
@@ -114,7 +114,6 @@ func (o *Options) applyEnvironment(source startup.EngineSource) {
 	}{
 		{"AMADEUS_DSH_PROFILE", &o.Profile},
 		{"AMADEUS_DSH_PROVIDER", &o.Provider},
-		{"AMADEUS_DSH_MODEL", &o.Model},
 	} {
 		if value := os.Getenv(entry.name); value != "" {
 			*entry.target = value
@@ -152,26 +151,5 @@ func (o Options) validate() error {
 	if o.EntryScript != "" && (len(o.Command) < 2 || o.Command[1] != o.EntryScript) {
 		return errors.New("entryScript must match the launch command")
 	}
-	for profile, models := range o.Models {
-		if invalidCatalogValue(profile) {
-			return errors.New("models requires a profile name")
-		}
-		for model, efforts := range models {
-			if invalidCatalogValue(model) {
-				return errors.New("models requires a model ID")
-			}
-			seen := make(map[string]bool, len(efforts))
-			for _, effort := range efforts {
-				if invalidCatalogValue(effort) || seen[effort] {
-					return errors.New("models requires distinct, nonempty reasoning efforts per model")
-				}
-				seen[effort] = true
-			}
-		}
-	}
 	return nil
-}
-
-func invalidCatalogValue(value string) bool {
-	return value == "" || value != strings.TrimSpace(value)
 }

@@ -30,9 +30,17 @@ func prepareRouterLaunch(home string, environment map[string]string) (_ routerLa
 	if err := os.MkdirAll(historyRoot, 0700); err != nil {
 		return routerLaunch{}, err
 	}
-	launchHome, err := os.MkdirTemp("", "amadeus-router-dsh-")
+	launchHome, err := createRouterHome("", home)
 	if err != nil {
 		return routerLaunch{}, err
+	}
+	return routerLaunch{home: launchHome, historyRoot: historyRoot, readyFile: filepath.Join(launchHome, "ready")}, nil
+}
+
+func createRouterHome(parent, home string) (_ string, err error) {
+	launchHome, err := os.MkdirTemp(parent, "amadeus-router-dsh-")
+	if err != nil {
+		return "", err
 	}
 	defer func() {
 		if err != nil {
@@ -42,14 +50,14 @@ func prepareRouterLaunch(home string, environment map[string]string) (_ routerLa
 	// Retain dsh's authentication environment without loading the user's tool plugins.
 	if data, err := os.ReadFile(filepath.Join(home, ".env")); err == nil {
 		if err := os.WriteFile(filepath.Join(launchHome, ".env"), data, 0600); err != nil {
-			return routerLaunch{}, err
+			return "", err
 		}
 	} else if !errors.Is(err, os.ErrNotExist) {
-		return routerLaunch{}, err
+		return "", err
 	}
 	profileDir := filepath.Join(launchHome, "profiles", routerProfileName)
 	if err := os.MkdirAll(profileDir, 0700); err != nil {
-		return routerLaunch{}, err
+		return "", err
 	}
 	files := []struct {
 		name string
@@ -61,8 +69,8 @@ func prepareRouterLaunch(home string, environment map[string]string) (_ routerLa
 	}
 	for _, file := range files {
 		if err := os.WriteFile(filepath.Join(profileDir, file.name), file.data, 0600); err != nil {
-			return routerLaunch{}, err
+			return "", err
 		}
 	}
-	return routerLaunch{home: launchHome, historyRoot: historyRoot, readyFile: filepath.Join(launchHome, "ready")}, nil
+	return launchHome, nil
 }

@@ -34,6 +34,7 @@ interface State {
     profiles?: string[];
     defaultProfile?: string;
     defaultModel?: string;
+    defaultModelsByProfile?: Record<string, string>;
     modelsByProfile?: Record<string, Array<{ id: string; reasoningEfforts: string[] }>>;
   }>;
   projects: Array<{ id: string; directory?: ProjectDirectory }>;
@@ -114,6 +115,13 @@ test('从 PATH 发现引擎，显式命令优先，离线启动关闭发现', as
   const configured = resolve(candidates);
   assert.deepEqual(configured.dsh?.command, explicit.dsh.command);
   assert.deepEqual(configured.codex?.command, explicit.codex.command);
+
+  for (const id of ['dsh', 'codex']) {
+    for (const field of ['model: deployment-model', 'models: {}']) {
+      writeFileSync(configPath, `engines:\n  ${id}:\n    ${field}\n`);
+      assert.throws(() => resolve(candidates), new RegExp(`engines\\.${id}: unknown configuration field`));
+    }
+  }
 });
 
 test('目录授权在启动时生效，重启后恢复项目和 Agent 注册', async (t) => {
@@ -300,8 +308,33 @@ test('同一实例可使用 fake 和已配置的 dsh，dsh 子进程收到逐项
     path.join(customSDK, 'cordis.patch.yml'),
     '- insert:\n    - id: sdk-jsonrpc-server\n      name: "@deepseek-ai/dsh-sdk-jsonrpc-server"\n',
   );
+  const catalogs = {
+    'file-profile': {
+      defaultModel: 'file-native-default',
+      models: [{ id: 'file-native-default', reasoningEfforts: [] }],
+    },
+    sdk: { defaultModel: 'sdk-native-default', models: [{ id: 'sdk-native-default', reasoningEfforts: [] }] },
+    'review-sdk': {
+      defaultModel: 'node-model',
+      models: [
+        { id: 'node-model', reasoningEfforts: ['high'] },
+        { id: 'review-model', reasoningEfforts: ['low', 'high'] },
+      ],
+    },
+  };
   const stub = `import { createInterface } from 'node:readline';
-import { writeFileSync } from 'node:fs';
+import { renameSync, writeFileSync } from 'node:fs';
+const catalogFile = process.env.AMADEUS_DSH_CATALOG_FILE;
+if (catalogFile) {
+  if (process.env.AMADEUS_DSH_CATALOG_PROVIDER !== 'file-provider') process.exit(1);
+  const profile = process.argv[process.argv.indexOf('--profile') + 1];
+  const catalog = ${JSON.stringify(catalogs)}[profile];
+  if (catalog) {
+    writeFileSync(catalogFile + '.tmp', JSON.stringify(catalog));
+    renameSync(catalogFile + '.tmp', catalogFile);
+  }
+  process.exit(0);
+}
 const send = (message) => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...message }) + '\\n');
 for await (const line of createInterface({ input: process.stdin })) {
   const { id, method, params } = JSON.parse(line);
@@ -339,12 +372,7 @@ engines:
     command: [${JSON.stringify(process.execPath)}, ${JSON.stringify(firstBin)}, "file argument"]
     profile: file-profile
     provider: file-provider
-    model: node-model
     home: sdk data
-    models:
-      review-sdk:
-        node-model: [high]
-        review-model: [low, high]
 `;
   writeFileSync(configPath, configuration, { mode: 0o600 });
   const start = async (overlay: NodeJS.ProcessEnv) => {
@@ -368,14 +396,15 @@ engines:
   const dsh = engines.find((engine) => engine.id === 'dsh');
   assert.ok(dsh?.available);
   assert.equal(dsh.defaultProfile, 'env-profile');
-  assert.equal(dsh.defaultModel, 'node-model');
+  assert.equal(dsh.defaultModel, undefined);
   assert.deepEqual([...(dsh.profiles ?? [])].sort(), ['custom-sdk', 'env-profile', 'review-sdk', 'sdk', 'sdk-minimal']);
   assert.deepEqual(dsh.modelsByProfile, {
-    'review-sdk': [
-      { id: 'node-model', reasoningEfforts: ['high'] },
-      { id: 'review-model', reasoningEfforts: ['low', 'high'] },
-    ],
+    'review-sdk': catalogs['review-sdk'].models,
+    sdk: catalogs.sdk.models,
   });
+  assert.equal(dsh.defaultModelsByProfile?.['env-profile'], undefined);
+  assert.equal(dsh.defaultModelsByProfile?.['review-sdk'], 'node-model');
+  assert.equal(dsh.defaultModelsByProfile?.sdk, 'sdk-native-default');
   assert.equal(existsSync(path.join(home, 'profiles', 'sdk')), false);
   assert.equal(existsSync(path.join(home, 'profiles', 'sdk-minimal')), false);
   const unsupported = await response(base, '/api/agents', {
@@ -439,17 +468,19 @@ engines:
     ...defaults,
     bin: firstBin,
     args: ['file argument', '--profile', 'sdk'],
-    model: 'node-model',
+    model: 'sdk-native-default',
   });
   await stopLauncher(env, first, port);
   assert.equal(readFileSync(configPath, 'utf8'), configuration);
   const override = await start({ AMADEUS_DSH_BIN: overrideBin });
+  const restarted = await json<State>(base, '/api/state');
+  assert.equal(restarted.engines.find((engine) => engine.id === 'dsh')?.defaultModel, 'file-native-default');
   await run('default-model', 'dsh', dshReply);
   assert.deepEqual(JSON.parse(readFileSync(observation, 'utf8')), {
     ...defaults,
     bin: overrideBin,
     args: ['--profile', 'file-profile'],
-    model: 'node-model',
+    model: 'file-native-default',
   });
   await stopLauncher(env, override, port);
   assert.equal(readFileSync(configPath, 'utf8'), configuration);

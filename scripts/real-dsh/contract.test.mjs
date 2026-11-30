@@ -30,7 +30,10 @@ function fixture(t) {
   mkdirSync(home);
   const program = path.join(directory, 'must-not-start.mjs');
   const marker = path.join(directory, 'engine-started');
-  writeFileSync(program, `import{writeFileSync}from'node:fs';writeFileSync(${JSON.stringify(marker)},'started');`);
+  writeFileSync(
+    program,
+    `import{writeFileSync}from'node:fs';if(!process.env.AMADEUS_DSH_CATALOG_FILE)writeFileSync(${JSON.stringify(marker)},'started');`,
+  );
   const config = {
     dsh: { command: [process.execPath, program], home, profile: 'offline-fixture', provider: 'offline-fixture' },
     agents: [

@@ -20,16 +20,9 @@ dsh 自行决定最大输出 Token 数。Agent 注册和执行初始化均无此
 
 Christina 的 dsh 派发使用专用 `amadeus-router` profile。注册目录和校验使用该 profile 的模型与推理强度，profile 由适配器指定。驱动为此次启动准备专用 home 和可用于接续的原生历史目录，复用实例的认证以及为 Christina 注册的模型配置。专用 profile 只向模型提供 Amadeus 项目讨论与 Thread 管理工具。启动过程核对工具目录就绪后才允许本轮输入。Worker 在所选 profile 下通过本地 Amadeus 命令请求本项目的讨论快照。[Router 注册目录](../../services/amadeusd/internal/engine/dsh/models.go) · [Christina 的 dsh 配置](../../services/amadeusd/internal/engine/dsh/router.go) · [工具目录检查](../../services/amadeusd/internal/engine/dsh/router-tool.mjs) · [Worker 读取命令](../../services/amadeusd/internal/posttool/cli.go)
 
-目录快照按 profile 提供模型和对应的推理强度。SDK stdio 接口在初始化时校验实际模型及强度，目录使用内置 `deepseek-official` 路由的预置选项。实例可用 `engines.dsh.models` 覆盖指定 profile 的整份选项。修改了已有模型的能力时，可在这里声明实际支持的强度。空列表表示该模型只使用引擎默认强度。dsh 适配器在注册时校验目录中的模型和推理强度组合，自定义模型在实际执行时由 dsh 校验。选择默认强度时，初始化请求省略该字段，由 dsh 解析默认值。[目录及校验](../../services/amadeusd/internal/engine/dsh/models.go) · [组合校验与初始化用例](../../tests/integration/startup.e2e.test.ts)
+注册目录使用 dsh 按实际 profile 提供的模型和推理强度。适配器用查询到的目录校验已知组合。查询失败或选择目录外的模型时，可以手动填写模型和推理强度，实际可用性由 dsh 在执行时确认。[目录及校验](../../services/amadeusd/internal/engine/dsh/models.go) · [组合校验与初始化用例](../../tests/integration/startup.e2e.test.ts)
 
-```yaml
-engines:
-  dsh:
-    models:
-      custom-sdk:
-        review-model: [low, high]
-        plain-model: []
-```
+dsh SDK 初始化需要 `provider` 和 `model`。注册未指定模型时，适配器优先使用 dsh 为该 profile 提供的默认模型，其次使用 dsh 返回目录的首项。两者都未取得时，只有 `deepseek-official` 使用内置的 SDK 启动缺省 `deepseek-flash`。其他 provider 需要在注册时显式指定模型才能执行。选择默认推理强度时，初始化请求省略该字段，由 dsh 决定实际强度。[默认模型解析](../../services/amadeusd/internal/engine/dsh/catalog.go) · [dsh 初始化](../../services/amadeusd/internal/engine/dsh/dsh.go)
 
 dsh 在提交 prompt 前准备原生会话。准备调用失败时，本轮输入可以确认为未提交。prompt 发送后的通用 JSON-RPC 错误保留为提交待核实，带有原生消息身份的回执可补充接收证据。等待执行结果出错时，驱动单独报告观测错误，并继续处理原会话能提供的事实。[提交和观测](../../services/amadeusd/internal/engine/dsh/dsh.go) · [RPC 传输](../../services/amadeusd/internal/engine/dsh/rpc.go)
 

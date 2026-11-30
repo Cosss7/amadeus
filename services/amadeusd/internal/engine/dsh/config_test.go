@@ -12,7 +12,7 @@ import (
 
 func isolateLaunchEnvironment(t *testing.T) {
 	t.Helper()
-	for _, name := range []string{"AMADEUS_DSH_BIN", "AMADEUS_DSH_PROFILE", "AMADEUS_DSH_PROVIDER", "AMADEUS_DSH_MODEL", "AMADEUS_DSH_HOME", "DSH_HOME"} {
+	for _, name := range []string{"AMADEUS_DSH_BIN", "AMADEUS_DSH_PROFILE", "AMADEUS_DSH_PROVIDER", "AMADEUS_DSH_HOME", "DSH_HOME"} {
 		t.Setenv(name, "")
 	}
 }
@@ -37,7 +37,7 @@ func TestResolveOptionsHonorsFileAndEnvironmentSources(t *testing.T) {
 	options := readOptions(t, raw, source)
 	wantCommand := []string{filepath.Join(source.FileDir, "tools", "direct dsh"), "--flag", "relative argument"}
 	if !reflect.DeepEqual(options.Command, wantCommand) || options.EntryScript != "" || options.Home != filepath.Join(source.FileDir, "stored home") ||
-		options.Profile != "file-profile" || options.Provider != "file-provider" || options.Model != "deepseek-flash" {
+		options.Profile != "file-profile" || options.Provider != "file-provider" {
 		t.Fatalf("file options: %+v", options)
 	}
 
@@ -93,7 +93,8 @@ func TestResolveOptionsRejectsMalformedDeploymentSettings(t *testing.T) {
 	for _, test := range []struct{ raw, want string }{
 		{`{"command":[""]}`, "command requires a launch program"},
 		{`{"entryScript":"secret"}`, "entryScript is derived"},
-		{`{"models":{"sdk":{"model":["high","high"]}}}`, "distinct, nonempty reasoning efforts"},
+		{`{"model":"old-default"}`, "unknown configuration field"},
+		{`{"models":{"sdk":{"model":["high"]}}}`, "unknown configuration field"},
 		{`{"secret":true}`, "unknown configuration field"},
 	} {
 		_, err := ResolveOptions(json.RawMessage(test.raw), startup.EngineSource{})

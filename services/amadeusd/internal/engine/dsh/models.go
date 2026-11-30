@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"maps"
 	"slices"
 	"strings"
 
@@ -15,13 +14,19 @@ const ReasoningEffortOption = "reasoningEffort"
 
 func (d *Driver) RegistrationChoices() engine.RegistrationChoices {
 	choices := engine.RegistrationChoices{
-		Profiles: d.Options.Profiles(), DefaultProfile: d.Options.Profile, DefaultModel: d.Options.Model,
+		Profiles: d.Options.Profiles(), DefaultProfile: d.Options.Profile,
+		DefaultModel:            d.catalogFor(d.Options.Profile, false).DefaultModel,
 		SupportsReasoningEffort: true,
 		ModelsByProfile:         make(map[string][]engine.Model),
+		DefaultModelsByProfile:  make(map[string]string),
 	}
 	for _, profile := range choices.Profiles {
-		if models := d.Options.catalog(profile); len(models) != 0 {
-			choices.ModelsByProfile[profile] = models
+		catalog := d.catalogFor(profile, false)
+		if len(catalog.Models) != 0 {
+			choices.ModelsByProfile[profile] = catalog.Models
+		}
+		if catalog.DefaultModel != "" {
+			choices.DefaultModelsByProfile[profile] = catalog.DefaultModel
 		}
 	}
 	return choices
@@ -29,32 +34,10 @@ func (d *Driver) RegistrationChoices() engine.RegistrationChoices {
 
 func (d *Driver) RouterRegistrationChoices() engine.RegistrationChoices {
 	return engine.RegistrationChoices{
-		DefaultModel:            d.Options.Model,
-		Models:                  d.Options.catalog(routerProfileName),
+		DefaultModel:            d.routerCatalog.DefaultModel,
+		Models:                  d.routerCatalog.Models,
 		SupportsReasoningEffort: true,
 	}
-}
-
-// catalog supplies registration choices for the selected SDK profile. The SDK
-// stdio protocol has no discovery method and resolves the actual model at initialize.
-func (o Options) catalog(profile string) []engine.Model {
-	if profile == "" {
-		profile = o.Profile
-	}
-	if models, configured := o.Models[profile]; configured {
-		catalog := make([]engine.Model, 0, len(models))
-		for _, id := range slices.Sorted(maps.Keys(models)) {
-			catalog = append(catalog, engine.Model{ID: id, ReasoningEfforts: append([]string{}, models[id]...)})
-		}
-		return catalog
-	}
-	if o.Provider == "deepseek-official" && (profile == "sdk" || profile == "sdk-minimal" || profile == routerProfileName) {
-		return []engine.Model{
-			{ID: "deepseek-flash", ReasoningEfforts: []string{"off", "low", "high", "max"}},
-			{ID: "deepseek-v4-pro", ReasoningEfforts: []string{"off", "low", "high", "max"}},
-		}
-	}
-	return nil
 }
 
 func ParseReasoningEffort(raw json.RawMessage) (string, error) {
@@ -80,7 +63,7 @@ func (d *Driver) ValidateRegistration(model string, options map[string]json.RawM
 		}
 		profile = name
 	}
-	return o.validateReasoningEffort(profile, model, options)
+	return d.catalogFor(profile, false).validateReasoningEffort(model, options)
 }
 
 func (d *Driver) ValidateRouterRegistration(model string, options map[string]json.RawMessage) error {
@@ -89,10 +72,10 @@ func (d *Driver) ValidateRouterRegistration(model string, options map[string]jso
 			return fmt.Errorf("不支持的 Christina dsh 选项：%s", key)
 		}
 	}
-	return d.Options.validateReasoningEffort(routerProfileName, model, options)
+	return d.routerCatalog.validateReasoningEffort(model, options)
 }
 
-func (o Options) validateReasoningEffort(profile, model string, options map[string]json.RawMessage) error {
+func (catalog modelCatalog) validateReasoningEffort(model string, options map[string]json.RawMessage) error {
 	raw, selected := options[ReasoningEffortOption]
 	if !selected {
 		return nil
@@ -102,9 +85,9 @@ func (o Options) validateReasoningEffort(profile, model string, options map[stri
 		return err
 	}
 	if model == "" {
-		model = o.Model
+		model = catalog.DefaultModel
 	}
-	for _, entry := range o.catalog(profile) {
+	for _, entry := range catalog.Models {
 		if entry.ID == model && !slices.Contains(entry.ReasoningEfforts, effort) {
 			return errors.New("所选模型不支持此推理强度")
 		}

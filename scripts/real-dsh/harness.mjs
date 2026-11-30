@@ -258,7 +258,6 @@ export class Harness {
       engines: {
         dsh: {
           ...this.config.dsh,
-          model: 'deepseek-flash',
           command: [resolveExecutable(this.config.dsh.command[0]), ...this.config.dsh.command.slice(1)],
         },
       },
