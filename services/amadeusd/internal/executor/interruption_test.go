@@ -309,11 +309,7 @@ func TestWorkspaceLateCancelledResultCannotCloseNextNativeInstance(t *testing.T)
 	config := testConfig(t)
 	gitFixture(t, config.Roots[0])
 	driver := &delayedCancelDriver{Driver: fake.New(), release: make(chan struct{}), held: make(chan *p.Result, 1)}
-	adapter := testAdapter(t, driver)
-	r, err := newExecutorFixture(config, adapter)
-	if err != nil {
-		t.Fatal(err)
-	}
+	r := testExecutorWithTrackedDriver(t, config, driver)
 	var release sync.Once
 	defer func() { release.Do(func() { close(driver.release) }); r.Close() }()
 	d := testDispatch(config)
@@ -360,8 +356,6 @@ func TestWorkspaceLateCancelledResultCannotCloseNextNativeInstance(t *testing.T)
 	if active.Result != nil || session == nil || session.Info().InstanceID != current.Receipt.InstanceID {
 		t.Fatal("late cleanup closed the next instance", active)
 	}
-	if err := session.Session.(interface{ Complete(string, string) error }).Complete(next.Execution.ActivityID, "next completed"); err != nil {
-		t.Fatal(err)
-	}
+	completeDriverSession(t, r, next.Execution, "next completed")
 	waitCommand(t, r, next.CommandID, func(rec record) bool { return rec.Result != nil })
 }

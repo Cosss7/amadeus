@@ -145,7 +145,7 @@ func TestPostGatewayPersistsRequestAndDecisionBeforeCompletingCLI(t *testing.T) 
 }
 
 func TestEndedScopeOnlyReplaysItsExistingOperations(t *testing.T) {
-	r, _, file := postingRuntime(t, testConfig(t))
+	r, dispatch, file := postingRuntime(t, testConfig(t))
 	defer r.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
 	defer cancel()
@@ -161,12 +161,7 @@ func TestEndedScopeOnlyReplaysItsExistingOperations(t *testing.T) {
 	if reply := <-replies; reply.code != 1 || reply.result.Failure.Code != "invalid_argument" {
 		t.Fatal(reply)
 	}
-	r.mu.Lock()
-	session := r.sessions["session"]
-	r.mu.Unlock()
-	if err := session.Session.(interface{ Complete(string, string) error }).Complete("activity", "final"); err != nil {
-		t.Fatal(err)
-	}
+	completeDriverSession(t, r, dispatch.Execution, "final")
 	waitRecord(t, r, func(rec record) bool { return rec.Result != nil })
 	if reply := toolCall(ctx, file, "rejected", ""); reply.code != 1 || reply.result.Failure.Code != "invalid_argument" {
 		t.Fatal("old rejection not replayed", reply)

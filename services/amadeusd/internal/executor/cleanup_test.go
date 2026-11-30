@@ -56,20 +56,14 @@ func runtimeWithUnprovenTerminal(t *testing.T) (*executorFixture, record, *retry
 	t.Helper()
 	config := testConfig(t)
 	driver := &retryCloseDriver{Driver: fake.New()}
-	adapter := testAdapter(t, driver)
-	r, err := newExecutorFixture(config, adapter)
-	if err != nil {
-		t.Fatal(err)
-	}
+	r := testExecutorWithTrackedDriver(t, config, driver)
 	t.Cleanup(func() { r.Close() })
 	dispatch := testDispatch(config)
 	if err := r.Handle(t.Context(), &dispatch); err != nil {
 		t.Fatal(err)
 	}
 	waitRecord(t, r, func(rec record) bool { return rec.Started })
-	r.mu.Lock()
-	session := r.sessions[dispatch.Execution.SessionID].Session.(*retryCloseSession)
-	r.mu.Unlock()
+	session := driverSession[*retryCloseSession](t, r, dispatch.Execution.SessionID)
 	if err := session.Complete(dispatch.Execution.ActivityID, "original result"); err != nil {
 		t.Fatal(err)
 	}

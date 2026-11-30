@@ -98,7 +98,7 @@ func (a *Adapter) Statuses() []protocol.EngineRegistration {
 	return statuses
 }
 
-func (a *Adapter) Open(ctx context.Context, options OpenOptions) (Session, error) {
+func (a *Adapter) Open(ctx context.Context, options OpenOptions) (*AgentSession, error) {
 	driver, caps, err := a.resolve(ctx, options)
 	if err != nil {
 		return nil, err
@@ -110,7 +110,7 @@ func (a *Adapter) Open(ctx context.Context, options OpenOptions) (Session, error
 	return checkedSession(session, options, caps, nil)
 }
 
-func (a *Adapter) Resume(ctx context.Context, handle protocol.SessionHandle, options OpenOptions) (Session, error) {
+func (a *Adapter) Resume(ctx context.Context, handle protocol.SessionHandle, options OpenOptions) (*AgentSession, error) {
 	if err := handle.Validate(); err != nil {
 		return nil, BeforeOpen(err)
 	}
@@ -159,7 +159,7 @@ func (a *Adapter) resolve(ctx context.Context, options OpenOptions) (Driver, pro
 	return driver.Driver, probe.Capabilities, nil
 }
 
-func checkedSession(session Session, options OpenOptions, caps protocol.Capabilities, resumed *protocol.SessionHandle) (Session, error) {
+func checkedSession(session Session, options OpenOptions, caps protocol.Capabilities, resumed *protocol.SessionHandle) (*AgentSession, error) {
 	if nilValue(session) {
 		return nil, errors.Join(ErrUncertain, fmt.Errorf("driver returned no session"))
 	}
@@ -182,7 +182,7 @@ func checkedSession(session Session, options OpenOptions, caps protocol.Capabili
 		}
 		return nil, FailedOpen(errors.Join(err, closeErr), info, stop)
 	}
-	return session, nil
+	return &AgentSession{native: session}, nil
 }
 
 func validateSession(session Session, options OpenOptions, caps protocol.Capabilities) error {

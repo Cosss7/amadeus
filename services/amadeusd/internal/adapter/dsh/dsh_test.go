@@ -276,7 +276,7 @@ func TestNativeSessionIdentityResumeAndProcessCancel(t *testing.T) {
 	case <-ctx.Done():
 		t.Fatal(ctx.Err())
 	}
-	proof, err := resumed.(adapter.Interrupter).Interrupt(ctx, "second")
+	proof, err := resumed.StopActivity(ctx, "second")
 	if err != nil || !proof.ConfirmsStop() || proof.SessionUsable {
 		t.Fatal(proof, err)
 	}

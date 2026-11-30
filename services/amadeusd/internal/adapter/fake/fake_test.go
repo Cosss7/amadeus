@@ -18,11 +18,7 @@ var ctx = context.Background()
 
 func open(t *testing.T, d *fake.Driver, sessionID string) *fake.Session {
 	t.Helper()
-	engines, err := adapter.New(t.Context(), d)
-	if err != nil {
-		t.Fatal(err)
-	}
-	s, err := engines.Open(ctx, options(sessionID))
+	s, err := d.Create(ctx, options(sessionID))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -37,12 +33,12 @@ func open(t *testing.T, d *fake.Driver, sessionID string) *fake.Session {
 func options(id string) adapter.OpenOptions {
 	return adapter.OpenOptions{SessionID: id, Config: p.SessionConfig{EngineID: "fake", Cwd: "/work"}}
 }
-func input(s *fake.Session, id string) p.Input {
+func input(s adapter.Session, id string) p.Input {
 	return p.Input{CommandID: "command-" + id, InstanceID: s.Info().InstanceID, Text: "prompt-" + id,
 		Execution: p.Execution{ProjectID: "project-1", RunID: "run-" + id, AgentID: "agent-" + s.Info().SessionID,
 			SessionID: s.Info().SessionID, ActivityID: "activity-" + id}}
 }
-func submit(t *testing.T, s *fake.Session, in p.Input) p.Receipt {
+func submit(t *testing.T, s adapter.Session, in p.Input) p.Receipt {
 	t.Helper()
 	r, err := s.Submit(ctx, in)
 	if err != nil {
@@ -53,7 +49,7 @@ func submit(t *testing.T, s *fake.Session, in p.Input) p.Receipt {
 	}
 	return r
 }
-func update(t *testing.T, s *fake.Session) adapter.Update {
+func update(t *testing.T, s adapter.Session) adapter.Update {
 	t.Helper()
 	for {
 		select {
@@ -254,13 +250,13 @@ func TestClosePreservesHistoryAndResumeRejectsMissingHistory(t *testing.T) {
 	if got := d.History(handle.NativeID); !reflect.DeepEqual(got, []string{in.Text, "remember me"}) {
 		t.Fatal(got)
 	}
-	next := input(resumed.(*fake.Session), "2")
-	submit(t, resumed.(*fake.Session), next)
-	update(t, resumed.(*fake.Session))
-	if _, err := resumed.(adapter.Interrupter).Interrupt(ctx, next.Execution.ActivityID); err != nil {
+	next := input(resumed, "2")
+	submit(t, resumed, next)
+	update(t, resumed)
+	if _, err := resumed.StopActivity(ctx, next.Execution.ActivityID); err != nil {
 		t.Fatal(err)
 	}
-	update(t, resumed.(*fake.Session))
+	update(t, resumed)
 	missing := handle
 	missing.NativeID = "missing"
 	if _, err := engines.Resume(ctx, missing, options("s")); !errors.Is(err, adapter.ErrResumeRejected) {

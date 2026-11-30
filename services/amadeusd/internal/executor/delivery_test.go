@@ -21,11 +21,7 @@ import (
 func deliveryRuntime(t *testing.T, config executorFixtureConfig) (*executorFixture, *fake.Driver) {
 	t.Helper()
 	driver := fake.New()
-	adapter := testAdapter(t, driver)
-	r, err := newExecutorFixture(config, adapter)
-	if err != nil {
-		t.Fatal(err)
-	}
+	r := testExecutorWithTrackedDriver(t, config, driver)
 	t.Cleanup(func() { r.Close() })
 	return r, driver
 }
@@ -175,12 +171,7 @@ func TestDeliveryRetainsDiffWithinContentBudget(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(started.Workspace.Cwd, "main.txt"), []byte(content+"\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	r.mu.Lock()
-	session := r.sessions[d.Execution.SessionID].Session.(*fake.Session)
-	r.mu.Unlock()
-	if err := session.Complete(d.Execution.ActivityID, "result"); err != nil {
-		t.Fatal(err)
-	}
+	completeDriverSession(t, r, d.Execution, "result")
 	ended := waitRecord(t, r, func(rec record) bool { return rec.Result != nil })
 	delivery := ended.Result.Delivery
 	if delivery == nil || !strings.Contains(delivery.Diff, "+"+content) || delivery.Diagnostic != "" {
@@ -211,11 +202,7 @@ func TestUnprovenCleanupKeepsTerminalFactAndBlocksWorkspaceReuse(t *testing.T) {
 			config := testConfig(t)
 			gitFixture(t, config.Roots[0])
 			driver := &cleanupUnknownDriver{Driver: fake.New()}
-			adapter := testAdapter(t, driver)
-			r, err := newExecutorFixture(config, adapter)
-			if err != nil {
-				t.Fatal(err)
-			}
+			r := testExecutorWithTrackedDriver(t, config, driver)
 			defer r.Close()
 			d := testDispatch(config)
 			d.Workspace = &p.WorkspaceRequest{ID: "task"}
@@ -226,9 +213,8 @@ func TestUnprovenCleanupKeepsTerminalFactAndBlocksWorkspaceReuse(t *testing.T) {
 			if err := os.WriteFile(filepath.Join(started.Workspace.Cwd, "main.txt"), []byte("do not sample while close is uncertain"), 0600); err != nil {
 				t.Fatal(err)
 			}
-			r.mu.Lock()
-			session := r.sessions[d.Execution.SessionID].Session.(*cleanupUnknownSession)
-			r.mu.Unlock()
+			session := driverSession[*cleanupUnknownSession](t, r, d.Execution.SessionID)
+			var err error
 			if cancelled {
 				_, err = session.Interrupt(context.Background(), d.Execution.ActivityID)
 			} else {
@@ -315,12 +301,7 @@ func TestDeliveryWorktreeAndSnapshotsSurviveRestartAndRework(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(output, "validation.txt"), []byte("verified first attempt"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	r.mu.Lock()
-	session := r.sessions[d.Execution.SessionID].Session.(*fake.Session)
-	r.mu.Unlock()
-	if err := session.Complete(d.Execution.ActivityID, `{"state":"done","summary":"first attempt"}`); err != nil {
-		t.Fatal(err)
-	}
+	completeDriverSession(t, r, d.Execution, `{"state":"done","summary":"first attempt"}`)
 	first := waitRecord(t, r, func(rec record) bool { return rec.Result != nil && rec.Cleanup != nil })
 	if first.Result.Delivery == nil || first.Result.Delivery.Diagnostic != "" || !strings.Contains(first.Result.Delivery.Diff, "+first attempt") || first.Result.Output != `{"state":"done","summary":"first attempt"}` {
 		t.Fatalf("bad delivery: %+v", first.Result)
@@ -358,12 +339,7 @@ func TestDeliveryWorktreeAndSnapshotsSurviveRestartAndRework(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(resource.Cwd, "main.txt"), []byte("second attempt\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	r.mu.Lock()
-	session = r.sessions[next.Execution.SessionID].Session.(*fake.Session)
-	r.mu.Unlock()
-	if err := session.Complete(next.Execution.ActivityID, "second result"); err != nil {
-		t.Fatal(err)
-	}
+	completeDriverSession(t, r, next.Execution, "second result")
 	second := waitCommand(t, r, next.CommandID, func(rec record) bool { return rec.Result != nil && rec.Cleanup != nil })
 	if !strings.Contains(second.Result.Delivery.Diff, "+second attempt") {
 		t.Fatal("rework missing diff")

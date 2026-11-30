@@ -7,14 +7,13 @@ import (
 	"time"
 
 	p "github.com/Cosss7/amadeus/packages/protocol"
-	"github.com/Cosss7/amadeus/services/amadeusd/internal/adapter"
 )
 
 // retryIdentity keeps the opened session and retries the submission checkpoint
 // until storage recovers or a stop/shutdown settles the attempt. The input is
 // still unsubmitted, so a cancel can close the session without inventing a
 // native activity; successful retry continues with the normal submission path.
-func (r *Executor) retryIdentity(session adapter.Session, d p.Dispatch, cause error) bool {
+func (r *Executor) retryIdentity(session *liveSession, d p.Dispatch, cause error) bool {
 	info := session.Info()
 	delay := 20 * time.Millisecond
 	reported := ""
@@ -75,7 +74,7 @@ func (r *Executor) retryIdentity(session adapter.Session, d p.Dispatch, cause er
 }
 
 // The new instance is visible to cancellation only after its identity is durable.
-func (r *Executor) cancelConstructedSession(session adapter.Session, dispatch p.Dispatch) {
+func (r *Executor) cancelConstructedSession(session *liveSession, dispatch p.Dispatch) {
 	info := session.Info()
 	if err := r.persistTerminal("constructed cancellation identity", func() error {
 		r.mu.Lock()
@@ -119,7 +118,7 @@ func (r *Executor) cancelConstructedSession(session adapter.Session, dispatch p.
 // checkpoint cannot be saved and no retry remains. No input was submitted, so
 // closing and recording a terminal fact is safe; retrying that fact keeps the
 // stop proof durable even if storage recovers later.
-func (r *Executor) abandonUnpersistedIdentity(session adapter.Session, d p.Dispatch, cause error) {
+func (r *Executor) abandonUnpersistedIdentity(session *liveSession, d p.Dispatch, cause error) {
 	info := session.Info()
 	cleanup, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	proof, closeErr := session.Close(cleanup)

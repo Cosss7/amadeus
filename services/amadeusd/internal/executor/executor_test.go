@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"sync"
 	"testing"
 	"time"
 
@@ -27,6 +28,58 @@ type executorFixture struct {
 	*Executor
 	database     *localdb.Database
 	databasePath string
+	driver       *trackedSessionDriver
+}
+
+type resumableFixtureDriver interface {
+	adapter.Driver
+	adapter.Resumer
+	RegistrationChoices() adapter.RegistrationChoices
+	ValidateRegistration(string, p.EngineOptions) error
+	RouterRegistrationChoices() adapter.RegistrationChoices
+	ValidateRouterRegistration(string, p.EngineOptions) error
+}
+
+type trackedSessionDriver struct {
+	resumableFixtureDriver
+	sessions sync.Map
+}
+
+func (d *trackedSessionDriver) Create(ctx context.Context, options adapter.OpenOptions) (adapter.Session, error) {
+	session, err := d.resumableFixtureDriver.Create(ctx, options)
+	if err == nil {
+		d.sessions.Store(options.SessionID, session)
+	}
+	return session, err
+}
+
+func (d *trackedSessionDriver) Resume(ctx context.Context, handle p.SessionHandle, options adapter.OpenOptions) (adapter.Session, error) {
+	session, err := d.resumableFixtureDriver.Resume(ctx, handle, options)
+	if err == nil {
+		d.sessions.Store(options.SessionID, session)
+	}
+	return session, err
+}
+
+func driverSession[T any](t *testing.T, fixture *executorFixture, sessionID string) T {
+	t.Helper()
+	if fixture.driver == nil {
+		t.Fatal("executor fixture did not track driver sessions")
+	}
+	value, _ := fixture.driver.sessions.Load(sessionID)
+	session, ok := value.(T)
+	if !ok {
+		t.Fatalf("unexpected driver session %q: %T", sessionID, value)
+	}
+	return session
+}
+
+func completeDriverSession(t *testing.T, fixture *executorFixture, execution p.Execution, output string) {
+	t.Helper()
+	session := driverSession[interface{ Complete(string, string) error }](t, fixture, execution.SessionID)
+	if err := session.Complete(execution.ActivityID, output); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func testAdapter(t *testing.T, drivers ...adapter.Driver) *adapter.Adapter {
@@ -67,11 +120,17 @@ func testConfig(t *testing.T) executorFixtureConfig {
 }
 func testExecutor(t *testing.T, config executorFixtureConfig) *executorFixture {
 	t.Helper()
-	adapter := testAdapter(t, fake.NewScripted())
-	r, err := newExecutorFixture(config, adapter)
+	return testExecutorWithTrackedDriver(t, config, fake.NewScripted())
+}
+
+func testExecutorWithTrackedDriver(t *testing.T, config executorFixtureConfig, driver resumableFixtureDriver) *executorFixture {
+	t.Helper()
+	tracked := &trackedSessionDriver{resumableFixtureDriver: driver}
+	r, err := newExecutorFixture(config, testAdapter(t, tracked))
 	if err != nil {
 		t.Fatal(err)
 	}
+	r.driver = tracked
 	return r
 }
 func testDispatch(config executorFixtureConfig) p.Dispatch {
@@ -140,9 +199,7 @@ func TestTurnCancellationKeepsSessionAndLateCancelCannotStopNextActivity(t *test
 	if session.Info().InstanceID != started.Receipt.InstanceID {
 		t.Fatal("turn cancellation replaced the runtime")
 	}
-	if err := session.Session.(interface{ Complete(string, string) error }).Complete(next.Execution.ActivityID, "next result"); err != nil {
-		t.Fatal(err)
-	}
+	completeDriverSession(t, r, next.Execution, "next result")
 	completed := waitCommand(t, r, "next", func(rec record) bool { return rec.Result != nil })
 	if completed.Result.State != p.Completed || completed.Result.Seq <= ended.Result.Seq {
 		t.Fatal(completed)

@@ -86,12 +86,7 @@ func TestThreadToolUsesCurrentActivityIdentity(t *testing.T) {
 	assertRejection(invocation.Credential, `{"action":"read_thread","threadId":"another-thread"} {}`, http.StatusBadRequest, "invalid_argument")
 	assertRejection(invocation.Credential, `{"action":"read_thread","threadId":"another-thread","params":{"title":"unexpected"}}`, http.StatusBadRequest, "invalid_argument")
 	assertRejection(invocation.Credential, `{"action":"read_thread","threadId":"another-thread","params":null}`, http.StatusBadRequest, "invalid_argument")
-	r.mu.Lock()
-	session := r.sessions[dispatch.Execution.SessionID]
-	r.mu.Unlock()
-	if err := session.Session.(interface{ Complete(string, string) error }).Complete(dispatch.Execution.ActivityID, "final"); err != nil {
-		t.Fatal(err)
-	}
+	completeDriverSession(t, r, dispatch.Execution, "final")
 	waitRecord(t, r, func(rec record) bool { return rec.Result != nil })
 	assertRejection(invocation.Credential, `{"action":"read_thread","threadId":"another-thread"}`, http.StatusConflict, "activity_inactive")
 	assertRejection(invocation.Credential, `{"action":"read_thread","threadId":"another-thread","params":null}`, http.StatusConflict, "activity_inactive")

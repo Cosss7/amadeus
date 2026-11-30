@@ -97,11 +97,7 @@ func terminalRuntime(t *testing.T, withWorkspace bool) (*executorFixture, *termi
 		gitFixture(t, config.Roots[0])
 	}
 	driver := &terminalFactDriver{Scripted: fake.NewScripted()}
-	adapter := testAdapter(t, driver)
-	r, err := newExecutorFixture(config, adapter)
-	if err != nil {
-		t.Fatal(err)
-	}
+	r := testExecutorWithTrackedDriver(t, config, driver)
 	t.Cleanup(func() { r.Close() })
 	dispatch := testDispatch(config)
 	dispatch.Config.Model = "test/wait"
@@ -113,9 +109,7 @@ func terminalRuntime(t *testing.T, withWorkspace bool) (*executorFixture, *termi
 		t.Fatal(err)
 	}
 	waitRecord(t, r, func(rec record) bool { return rec.Started })
-	r.mu.Lock()
-	session := r.sessions[dispatch.Execution.SessionID].Session.(*terminalFactSession)
-	r.mu.Unlock()
+	session := driverSession[*terminalFactSession](t, r, dispatch.Execution.SessionID)
 	return r, driver, dispatch, session
 }
 
@@ -362,11 +356,7 @@ func TestTerminalCheckpointRetryPreservesStopAndLeavesLaterWorkspaceInstanceAlon
 	config := testConfig(t)
 	gitFixture(t, config.Roots[0])
 	driver := &delayedCancelDriver{Driver: fake.New(), release: make(chan struct{}), held: make(chan *p.Result, 1)}
-	adapter := testAdapter(t, driver)
-	r, err := newExecutorFixture(config, adapter)
-	if err != nil {
-		t.Fatal(err)
-	}
+	r := testExecutorWithTrackedDriver(t, config, driver)
 	var release sync.Once
 	t.Cleanup(func() { release.Do(func() { close(driver.release) }); r.Close() })
 	dispatch := testDispatch(config)
@@ -424,9 +414,7 @@ begin select raise(abort,'terminal storage unavailable'); end`); err != nil {
 	if err != nil || newRecord.Result != nil || newSession == nil || newSession.Info().InstanceID != current.Receipt.InstanceID {
 		t.Fatal("the old terminal closed or settled the later instance", newRecord, err)
 	}
-	if err := newSession.Session.(interface{ Complete(string, string) error }).Complete(next.Execution.ActivityID, "later complete"); err != nil {
-		t.Fatal(err)
-	}
+	completeDriverSession(t, r, next.Execution, "later complete")
 	waitCommand(t, r, next.CommandID, func(rec record) bool { return rec.Result != nil })
 }
 

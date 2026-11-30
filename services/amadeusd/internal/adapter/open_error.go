@@ -15,7 +15,7 @@ type OpenError struct {
 	InstanceID         string
 	BeforeConstruction bool
 	// When cleanup remains unproven, the executor can stop this exact instance again.
-	Session Session
+	Session *AgentSession
 }
 
 func (e *OpenError) Error() string { return e.Cause.Error() }
@@ -35,7 +35,11 @@ func FailedOpen(cause error, info SessionInfo, stop p.StopEvidence) *OpenError {
 }
 
 func FailedOpenSession(cause error, session Session, stop p.StopEvidence) error {
-	failure := FailedOpen(cause, session.Info(), stop)
-	failure.Session = session
+	return (&AgentSession{native: session}).FailedOpen(cause, stop)
+}
+
+func (s *AgentSession) FailedOpen(cause error, stop p.StopEvidence) error {
+	failure := FailedOpen(cause, s.Info(), stop)
+	failure.Session = s
 	return failure
 }

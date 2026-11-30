@@ -220,7 +220,7 @@ func (r *Executor) performCancel(command p.Cancel) {
 			} else if workspace {
 				result, interruptErr = session.Close(ctx)
 			} else {
-				result, interruptErr = session.stopActivity(ctx, command.Execution.ActivityID)
+				result, interruptErr = session.StopActivity(ctx, command.Execution.ActivityID)
 			}
 			stopErr = interruptErr
 			if interruptErr == nil || result.ConfirmsStop() {

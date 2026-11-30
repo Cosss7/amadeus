@@ -45,11 +45,7 @@ func TestFrozenInputAndNativeIdentitySurviveAReleasedInstance(t *testing.T) {
 	config := testConfig(t)
 	gitFixture(t, config.Roots[0])
 	driver := &heldSubmitDriver{Driver: fake.New(), submitting: make(chan struct{}), release: make(chan struct{})}
-	adapter := testAdapter(t, driver)
-	r, err := newExecutorFixture(config, adapter)
-	if err != nil {
-		t.Fatal(err)
-	}
+	r := testExecutorWithTrackedDriver(t, config, driver)
 	defer r.Close()
 	d := testDispatch(config)
 	d.Input = "冻结的 Thread 输入\n\n```text\n原样保留代码和空白。\n```\n"
@@ -71,10 +67,8 @@ func TestFrozenInputAndNativeIdentitySurviveAReleasedInstance(t *testing.T) {
 	if history := driver.History(started.Handle.NativeID); len(history) != 1 || history[0] != d.Input {
 		t.Fatal("workspace setup changed frozen input", history)
 	}
-	r.mu.Lock()
-	session := r.sessions[d.Execution.SessionID]
-	r.mu.Unlock()
-	if err := session.Session.(interface{ Fail(string, p.Failure) error }).Fail(d.Execution.ActivityID, p.Failure{Code: "controlled_failure", Message: "controlled failure"}); err != nil {
+	session := driverSession[*heldSubmitSession](t, r, d.Execution.SessionID)
+	if err := session.Fail(d.Execution.ActivityID, p.Failure{Code: "controlled_failure", Message: "controlled failure"}); err != nil {
 		t.Fatal(err)
 	}
 	ended := waitRecord(t, r, func(rec record) bool { return rec.Result != nil && rec.Cleanup != nil && rec.Cleanup.ConfirmsStop() })
@@ -158,12 +152,7 @@ func TestCleanupPersistenceFailureKeepsCapacityUntilStorageRecovers(t *testing.T
  when instr(new.body,'"cleanup":')>0 begin select raise(abort,'injected cleanup write failure'); end`); err != nil {
 		t.Fatal(err)
 	}
-	r.mu.Lock()
-	session := r.sessions[d.Execution.SessionID]
-	r.mu.Unlock()
-	if err := session.Session.(interface{ Complete(string, string) error }).Complete(d.Execution.ActivityID, "known terminal output"); err != nil {
-		t.Fatal(err)
-	}
+	completeDriverSession(t, r, d.Execution, "known terminal output")
 	rec := waitRecord(t, r, func(rec record) bool { return rec.ObservedResult != nil })
 	r.mu.Lock()
 	held := r.active[d.CommandID]
