@@ -216,10 +216,8 @@ func (r *Executor) collectTerminal(session *liveSession, result *p.Result) error
 		default:
 			copy.Delivery = &p.Delivery{WorkspaceID: resource.ID, Repository: resource.Repository, Cwd: resource.Cwd, BaseRevision: resource.BaseRevision, NonGit: resource.NonGit, Artifacts: []p.DeliveryArtifact{}, Diagnostic: "执行或工具清理尚未确认，未采集交付快照"}
 		}
-		if frame, err := p.Decode([]byte(rec.Fingerprint)); err == nil {
-			if dispatch, ok := frame.Message.(*p.Dispatch); ok {
-				copy.Delivery.Repository = dispatch.Config.Cwd
-			}
+		if rec.Dispatch != nil {
+			copy.Delivery.Repository = rec.Dispatch.Config.Cwd
 		}
 	}
 	return r.persistTerminal("final execution result", func() error {

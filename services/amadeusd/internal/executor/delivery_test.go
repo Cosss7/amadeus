@@ -38,14 +38,10 @@ func TestObservedTerminalSurvivesRestartDuringDeliveryCollection(t *testing.T) {
 	r := testExecutor(t, config)
 	d := testDispatch(config)
 	d.Workspace = &p.WorkspaceRequest{ID: "task"}
-	fingerprint, err := p.Encode("command", d)
-	if err != nil {
-		t.Fatal(err)
-	}
 	result := &p.Result{Execution: d.Execution, InstanceID: "observed-instance", CommandID: d.CommandID, Seq: 2, OccurredAt: time.Now().UTC(), State: p.Completed, Output: "actual engine result before snapshot"}
 	resource := &workspace.Resource{ID: "task", ProjectID: d.Execution.ProjectID, Key: workspace.Key(d.Execution.ProjectID, "task"), Repository: config.Roots[0], Cwd: filepath.Join(config.Roots[0], "task-worktree"), BaseRevision: "recorded-initial-head", Ready: true}
 	receipt := p.Receipt{CommandID: d.CommandID, Execution: d.Execution, InstanceID: result.InstanceID, Admission: p.Accepted}
-	rec := record{Kind: "dispatch", Stage: "collecting_delivery", CommandID: d.CommandID, Execution: d.Execution, Fingerprint: string(fingerprint), Receipt: receipt, Started: true, LastSeq: 1, ObservedResult: result, Workspace: resource}
+	rec := record{Kind: "dispatch", Stage: "collecting_delivery", CommandID: d.CommandID, Execution: d.Execution, Dispatch: &d, Receipt: receipt, Started: true, LastSeq: 1, ObservedResult: result, Workspace: resource}
 	if err := r.journal.put(rec, receipt); err != nil {
 		t.Fatal(err)
 	}
@@ -100,7 +96,7 @@ func TestRestartKeepsWorkspaceHeldWithOnlyNativeTurnStop(t *testing.T) {
 				stop := &p.StopEvidence{Mode: p.InterruptTurn, ActivityStopped: true, SessionUsable: true, Root: p.ExitLive, Workload: p.ExitNotApplicable}
 				result := &p.Result{Execution: d.Execution, CommandID: d.CommandID, InstanceID: instance, Seq: 2, OccurredAt: time.Now().UTC(), State: p.Cancelled, Stop: stop}
 				receipt := p.Receipt{Execution: d.Execution, CommandID: d.CommandID, InstanceID: instance, Admission: p.Accepted}
-				rec := record{Kind: "dispatch", CommandID: d.CommandID, Execution: d.Execution, Receipt: receipt, CancelRequested: true, LastSeq: 2}
+				rec := record{Kind: "dispatch", CommandID: d.CommandID, Execution: d.Execution, Dispatch: &d, Receipt: receipt, CancelRequested: true, LastSeq: 2}
 				if workdir {
 					rec.Workspace = &workspace.Resource{ID: "thread", ProjectID: d.Execution.ProjectID}
 				}
@@ -145,7 +141,7 @@ func TestObserveRunsReturnsBothLargePersistedDeliveries(t *testing.T) {
 		d.Execution.RunID = fmt.Sprintf("large-run-%d", i)
 		d.Execution.SessionID = fmt.Sprintf("large-session-%d", i)
 		result := &p.Result{Execution: d.Execution, InstanceID: fmt.Sprintf("instance-%d", i), CommandID: d.CommandID, Seq: 2, OccurredAt: time.Now().UTC(), State: p.Completed, Stop: &p.StopEvidence{Mode: p.InterruptNone, ActivityStopped: true, Root: p.ExitNotApplicable, Workload: p.ExitNotApplicable}, Delivery: &p.Delivery{WorkspaceID: fmt.Sprint(i), Repository: config.Roots[0], Cwd: config.Roots[0], BaseRevision: "base", Artifacts: []p.DeliveryArtifact{{Name: "validation.txt", MediaType: "text/plain", Data: bytes.Repeat([]byte("x"), p.MaxDeliveryBytes-512)}}}}
-		rec := record{Kind: "dispatch", CommandID: d.CommandID, Execution: d.Execution, Receipt: p.Receipt{CommandID: d.CommandID, Execution: d.Execution, InstanceID: result.InstanceID, Admission: p.Accepted}, Result: result, LastSeq: 2}
+		rec := record{Kind: "dispatch", CommandID: d.CommandID, Execution: d.Execution, Dispatch: &d, Receipt: p.Receipt{CommandID: d.CommandID, Execution: d.Execution, InstanceID: result.InstanceID, Admission: p.Accepted}, Result: result, LastSeq: 2}
 		if err := r.journal.put(rec, result); err != nil {
 			t.Fatal(err)
 		}

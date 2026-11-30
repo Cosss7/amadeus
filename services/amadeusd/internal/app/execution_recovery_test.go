@@ -106,13 +106,9 @@ func (wire *recoveryWire) send(id string, message p.Message) {
 
 func (wire *recoveryWire) persistDispatch(dispatch *p.Dispatch) {
 	wire.t.Helper()
-	fingerprint, err := p.Encode("command", dispatch)
-	if err != nil {
-		wire.t.Fatal(err)
-	}
 	body, err := json.Marshal(map[string]any{
 		"kind": "dispatch", "stage": "admitted", "commandId": dispatch.CommandID,
-		"execution": dispatch.Execution, "fingerprint": string(fingerprint),
+		"execution": dispatch.Execution, "dispatch": dispatch,
 		"receipt": p.Receipt{CommandID: dispatch.CommandID, Execution: dispatch.Execution, Admission: p.Admitted},
 	})
 	if err != nil {

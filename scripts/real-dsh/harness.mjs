@@ -320,7 +320,7 @@ export class Harness {
     assert.equal(post?.body, run.result.output);
     assert.equal(post.author.id, run.dispatch.execution.agentId);
     const command = this.commands().find((item) => item.commandId === run.dispatch.commandId);
-    assert.equal(JSON.parse(command.fingerprint).payload.input, run.dispatch.input);
+    assert.equal(command.dispatch.input, run.dispatch.input);
     const { workspace } = detail;
     assert.equal(workspace?.id, run.dispatch.workspace.id);
     assert.equal(command.workspace.cwd, workspace.cwd);

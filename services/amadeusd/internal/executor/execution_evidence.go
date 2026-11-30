@@ -17,12 +17,7 @@ func noProcess() *p.StopEvidence {
 }
 
 func (rec record) requestedFirstSession() bool {
-	frame, err := p.Decode([]byte(rec.Fingerprint))
-	if err != nil {
-		return false
-	}
-	dispatch, ok := frame.Message.(*p.Dispatch)
-	return ok && dispatch.Resume == nil
+	return rec.Dispatch != nil && rec.Dispatch.Resume == nil
 }
 
 func executionIssue(rec record, phase p.ExecutionPhase, code, message, userMessage string, stop *p.StopEvidence) p.ExecutionIssue {

@@ -266,13 +266,9 @@ func TestPreconstructionCancellationWithResumeDoesNotDenyExistingNativeSession(t
 	defer r.Close()
 	d := testDispatch(config)
 	d.Resume = &p.SessionHandle{EngineID: "fake", SessionID: d.Execution.SessionID, NativeID: "existing-native"}
-	fingerprint, err := p.Encode("command", d)
-	if err != nil {
-		t.Fatal(err)
-	}
-	rec := record{Kind: "dispatch", Stage: "admitted", CommandID: d.CommandID, Execution: d.Execution, Fingerprint: string(fingerprint), Receipt: p.Receipt{CommandID: d.CommandID, Execution: d.Execution, Admission: p.Admitted}}
+	rec := record{Kind: "dispatch", Stage: "admitted", CommandID: d.CommandID, Execution: d.Execution, Dispatch: &d, Receipt: p.Receipt{CommandID: d.CommandID, Execution: d.Execution, Admission: p.Admitted}}
 	r.mu.Lock()
-	err = r.journal.put(rec, rec.Receipt)
+	err := r.journal.put(rec, rec.Receipt)
 	r.active[d.CommandID] = true
 	r.mu.Unlock()
 	if err != nil {

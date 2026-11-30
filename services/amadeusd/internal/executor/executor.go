@@ -2,12 +2,15 @@
 package executor
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
+	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -186,11 +189,25 @@ func (r *Executor) allowRepository(projectID, repository string) error {
 	_, err = r.journal.boundProjectDirectory(projectID, absolute)
 	return err
 }
-func (r *Executor) dispatch(ctx context.Context, d p.Dispatch) error {
-	fingerprint, err := p.Encode("command", d)
-	if err != nil {
-		return err
+func sameDispatch(saved *p.Dispatch, incoming p.Dispatch) bool {
+	if saved == nil || !maps.EqualFunc(saved.Config.Options, incoming.Config.Options, func(recorded, submitted json.RawMessage) bool {
+		// Stored JSON option values already have their disk representation.
+		normalized, err := json.Marshal(submitted)
+		return err == nil && bytes.Equal(recorded, normalized)
+	}) {
+		return false
 	}
+	original := *saved
+	original.Config.Options, incoming.Config.Options = nil, nil
+	if incoming.Resume != nil && len(incoming.Resume.Metadata) == 0 {
+		handle := *incoming.Resume
+		handle.Metadata = nil
+		incoming.Resume = &handle
+	}
+	return reflect.DeepEqual(original, incoming)
+}
+
+func (r *Executor) dispatch(ctx context.Context, d p.Dispatch) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if _, exists, err := r.journal.getWorkspaceCommand(d.CommandID); err != nil {
@@ -208,7 +225,7 @@ func (r *Executor) dispatch(ctx context.Context, d p.Dispatch) error {
 		return err
 	}
 	if exists {
-		if prior.Fingerprint != string(fingerprint) {
+		if !sameDispatch(prior.Dispatch, d) {
 			return fmt.Errorf("command identity conflict")
 		}
 		err := r.journal.enqueue(prior.Receipt)
@@ -258,25 +275,18 @@ func (r *Executor) dispatch(ctx context.Context, d p.Dispatch) error {
 	if receipt.Admission == p.Rejected {
 		receipt.Phase, receipt.Stop, receipt.SessionNotCreated = p.PhasePrepare, noProcess(), d.Resume == nil
 	}
-	rec := record{Kind: "dispatch", Stage: "admitted", CommandID: d.CommandID, Execution: d.Execution, Fingerprint: string(fingerprint), Receipt: receipt}
+	rec := record{Kind: "dispatch", Stage: "admitted", CommandID: d.CommandID, Execution: d.Execution, Dispatch: &d, Receipt: receipt}
 	known, err := r.journal.all()
 	if err != nil {
 		return err
 	}
 	for _, command := range known {
-		if command.Kind == "cancel" && command.Execution == d.Execution {
-			frame, decodeErr := p.Decode([]byte(command.Fingerprint))
-			if decodeErr != nil {
-				return decodeErr
-			}
-			cancel, ok := frame.Message.(*p.Cancel)
-			if ok {
-				rec.CancelRequested = true
-				if cancel.InstanceID != "" && receipt.Admission == p.Admitted {
-					rec.Receipt.Admission = p.Unknown
-					rec.Receipt.Phase = p.PhaseSubmit
-					rec.Receipt.Failure = &p.Failure{Code: "cancel_target_unknown", Message: "an earlier stop targets an unobserved native instance; original input was not replayed"}
-				}
+		if command.Cancel != nil && command.Execution == d.Execution {
+			rec.CancelRequested = true
+			if command.Cancel.InstanceID != "" && receipt.Admission == p.Admitted {
+				rec.Receipt.Admission = p.Unknown
+				rec.Receipt.Phase = p.PhaseSubmit
+				rec.Receipt.Failure = &p.Failure{Code: "cancel_target_unknown", Message: "an earlier stop targets an unobserved native instance; original input was not replayed"}
 			}
 		}
 	}

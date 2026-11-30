@@ -4,7 +4,7 @@
 
 ## 持久记录与外部执行
 
-执行器先持久登记派发，再打开引擎，并在提交输入前保存原生实例的身份。记录写入失败时可以重试保存，重复派发也能认出同一命令。若服务在接纳后中断，恢复时仍无法确认输入是否已提交，执行器保留原有占用并报告待核实。[派发与提交](../../services/amadeusd/internal/executor/executor.go) · [实例身份持久化的用例](../../services/amadeusd/internal/executor/identity_persistence_test.go) · [命令重放的用例](../../services/amadeusd/internal/executor/executor_test.go)
+执行器先保存原派发命令，再打开引擎，并在提交输入前保存原生实例的身份。执行账本直接记录派发或停止的原命令，重试时据此核对身份和内容。若服务在接纳后中断，恢复时仍无法确认输入是否已提交，执行器保留原有占用并报告待核实。[派发与提交](../../services/amadeusd/internal/executor/executor.go) · [实例身份持久化的用例](../../services/amadeusd/internal/executor/identity_persistence_test.go) · [命令重放的用例](../../services/amadeusd/internal/executor/executor_test.go)
 
 重启恢复按最后一个持久阶段判断输入。当账本尚未进入引擎准备阶段，执行器可以证明原命令没有启动实例或提交输入，并归还预留名额。准备阶段已开始时，释放仍取决于已有证明。已经收到的提交回执和原始诊断保存在账本里，重启产生自己的诊断。[账本恢复](../../services/amadeusd/internal/executor/journal.go) · [重启前未开始构造的用例](../../services/amadeusd/internal/executor/executor_test.go)
 

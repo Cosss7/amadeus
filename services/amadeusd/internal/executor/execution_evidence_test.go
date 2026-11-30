@@ -26,7 +26,7 @@ func TestAcceptanceAndOriginalSubmissionFailureSurviveEitherDeliveryOrder(t *tes
 			if acceptanceFirst {
 				receipts[0], receipts[1] = receipts[1], receipts[0]
 			}
-			rec := record{Kind: "dispatch", Stage: "submitting", CommandID: dispatch.CommandID, Execution: dispatch.Execution, Receipt: base}
+			rec := record{Kind: "dispatch", Stage: "submitting", CommandID: dispatch.CommandID, Execution: dispatch.Execution, Dispatch: &dispatch, Receipt: base}
 			for _, receipt := range receipts {
 				r.mu.Lock()
 				err := r.saveSubmissionLocked(rec, receipt)

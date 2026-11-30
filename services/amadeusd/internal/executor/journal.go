@@ -18,7 +18,8 @@ type record struct {
 	CancelRequested   bool                `json:"cancelRequested"`
 	CommandID         string              `json:"commandId"`
 	Execution         p.Execution         `json:"execution"`
-	Fingerprint       string              `json:"fingerprint"`
+	Dispatch          *p.Dispatch         `json:"dispatch,omitempty"`
+	Cancel            *p.Cancel           `json:"cancel,omitempty"`
 	Receipt           p.Receipt           `json:"receipt"`
 	Handle            *p.SessionHandle    `json:"handle,omitempty"`
 	LastSeq           uint64              `json:"lastSeq"`
@@ -51,7 +52,26 @@ create table if not exists agent_post (id text primary key,frame_id text not nul
 delete from outbox where case when json_valid(cast(frame as text))
  then json_extract(cast(frame as text),'$.type')='reconcile.response' else 0 end;
 `)
-	return err
+	if err != nil {
+		return err
+	}
+	return migrateCommandRecords(tx)
+}
+
+func (r record) validateCommand(id string) error {
+	if r.CommandID == id {
+		switch r.Kind {
+		case "dispatch":
+			if r.Dispatch != nil && r.Cancel == nil && r.Dispatch.CommandID == id && r.Dispatch.Execution == r.Execution {
+				return nil
+			}
+		case "cancel":
+			if r.Cancel != nil && r.Dispatch == nil && r.Cancel.CommandID == id && r.Cancel.Execution == r.Execution {
+				return nil
+			}
+		}
+	}
+	return fmt.Errorf("stored command %q does not match its execution record", id)
 }
 
 func (j *journal) getWorkspace(key string) (workspace.Resource, bool, error) {
@@ -86,23 +106,29 @@ func (j *journal) get(commandID string) (record, bool, error) {
 	if err != nil {
 		return r, false, err
 	}
-	err = json.Unmarshal(body, &r)
-	return r, true, err
+	if err := json.Unmarshal(body, &r); err != nil {
+		return record{}, false, err
+	}
+	return r, true, r.validateCommand(commandID)
 }
 func (j *journal) all() ([]record, error) {
-	rows, err := j.db.Query("select body from command order by rowid")
+	rows, err := j.db.Query("select id,body from command order by rowid")
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	result := []record{}
 	for rows.Next() {
+		var id string
 		var body []byte
 		var r record
-		if err := rows.Scan(&body); err != nil {
+		if err := rows.Scan(&id, &body); err != nil {
 			return nil, err
 		}
 		if err := json.Unmarshal(body, &r); err != nil {
+			return nil, err
+		}
+		if err := r.validateCommand(id); err != nil {
 			return nil, err
 		}
 		result = append(result, r)
@@ -139,6 +165,9 @@ func prepareDelivery(message p.Message) (delivery, error) {
 func (j *journal) putRecords(records []record, messages ...p.Message) error {
 	bodies := make([][]byte, len(records))
 	for i, record := range records {
+		if err := record.validateCommand(record.CommandID); err != nil {
+			return err
+		}
 		body, err := json.Marshal(record)
 		if err != nil {
 			return err
@@ -244,10 +273,8 @@ func (j *journal) recover() error {
 			if r.Workspace != nil && r.Workspace.Ready {
 				resource := r.Workspace
 				result.Delivery = &p.Delivery{WorkspaceID: resource.ID, Repository: resource.Repository, Cwd: resource.Cwd, BaseRevision: resource.BaseRevision, NonGit: resource.NonGit, Artifacts: []p.DeliveryArtifact{}, Diagnostic: "交付快照采集期间执行服务重启；原始执行终态已保存，交付内容未确认"}
-				if frame, err := p.Decode([]byte(r.Fingerprint)); err == nil {
-					if dispatch, ok := frame.Message.(*p.Dispatch); ok {
-						result.Delivery.Repository = dispatch.Config.Cwd
-					}
+				if r.Dispatch != nil {
+					result.Delivery.Repository = r.Dispatch.Config.Cwd
 				}
 			}
 			r.Result = &result

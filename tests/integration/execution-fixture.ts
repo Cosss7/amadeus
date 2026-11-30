@@ -191,7 +191,7 @@ export interface NodeCommand {
   kind?: 'dispatch' | 'cancel';
   commandId: string;
   execution: Execution;
-  fingerprint: string;
+  dispatch?: Dispatch;
   receipt: { instanceId?: string; admission: string };
   handle?: NativeHandle;
   result?: Result;

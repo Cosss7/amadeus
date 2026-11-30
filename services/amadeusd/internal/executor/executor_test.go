@@ -299,9 +299,8 @@ func TestRestartBeforeEngineOpenConfirmsNoInputAndReleasesReservation(t *testing
 	config := testConfig(t)
 	r := testExecutor(t, config)
 	d := testDispatch(config)
-	encoded, _ := p.Encode("command", d)
 	receipt := p.Receipt{CommandID: d.CommandID, Execution: d.Execution, Admission: p.Admitted}
-	if err := r.journal.put(record{Kind: "dispatch", Stage: "admitted", CommandID: d.CommandID, Execution: d.Execution, Fingerprint: string(encoded), Receipt: receipt}, receipt); err != nil {
+	if err := r.journal.put(record{Kind: "dispatch", Stage: "admitted", CommandID: d.CommandID, Execution: d.Execution, Dispatch: &d, Receipt: receipt}, receipt); err != nil {
 		t.Fatal(err)
 	}
 	r.Close()

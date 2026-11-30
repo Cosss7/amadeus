@@ -61,9 +61,12 @@ test('Christina 先准备首轮交办，Worker 凭触发帖开始并在原生会
   assert.equal(completed.result?.state, 'completed');
   const submitted = env.commands();
   const firstCommand = submitted.find((command) => command.commandId === completed.dispatch.commandId)!;
-  const actual = JSON.parse(firstCommand.fingerprint) as { payload: { input: string } };
-  assert.equal(actual.payload.input, completed.dispatch.input);
-  assert.doesNotMatch(actual.payload.input, /validation\.txt|desktop\.png|mobile\.png|最后仍按要求返回结构化报告/);
+  assert.ok(firstCommand.dispatch);
+  assert.equal(firstCommand.dispatch.input, completed.dispatch.input);
+  assert.doesNotMatch(
+    firstCommand.dispatch.input,
+    /validation\.txt|desktop\.png|mobile\.png|最后仍按要求返回结构化报告/,
+  );
   assert.equal(firstCommand.workspace?.cwd, atStart.workingDirectory);
   assert.equal(firstCommand.handle?.nativeId, completed.result?.handle?.nativeId);
   const second = await env.waitRun(

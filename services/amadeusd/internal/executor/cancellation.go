@@ -42,10 +42,6 @@ func (r *Executor) cancelUnsubmittedLocked(rec *record, proof *p.StopEvidence) e
 	return nil
 }
 func (r *Executor) cancelCommand(command p.Cancel) error {
-	fingerprint, err := p.Encode("command", command)
-	if err != nil {
-		return err
-	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.closed {
@@ -65,7 +61,7 @@ func (r *Executor) cancelCommand(command p.Cancel) error {
 	if err != nil {
 		return err
 	}
-	if exists && (prior.Kind != "cancel" || prior.Fingerprint != string(fingerprint)) {
+	if exists && (prior.Cancel == nil || *prior.Cancel != command) {
 		return engine.ErrConflict
 	}
 	if exists && (prior.Receipt.Admission == p.Accepted && prior.Receipt.Stop.ConfirmsRelease(false) || prior.Receipt.Admission == p.Rejected) {
@@ -74,7 +70,7 @@ func (r *Executor) cancelCommand(command p.Cancel) error {
 		return err
 	}
 	if !exists {
-		prior = record{Kind: "cancel", CommandID: command.CommandID, Execution: command.Execution, Fingerprint: string(fingerprint), Receipt: p.Receipt{CommandID: command.CommandID, Execution: command.Execution, InstanceID: command.InstanceID, Admission: p.Admitted}}
+		prior = record{Kind: "cancel", CommandID: command.CommandID, Execution: command.Execution, Cancel: &command, Receipt: p.Receipt{CommandID: command.CommandID, Execution: command.Execution, InstanceID: command.InstanceID, Admission: p.Admitted}}
 		if err := r.journal.put(prior, prior.Receipt); err != nil {
 			return err
 		}

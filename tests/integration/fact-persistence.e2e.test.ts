@@ -5,8 +5,7 @@ import { assertRunning, executionFixture, work } from './execution-fixture.ts';
 import { closeManagedInput, waitFor } from './helpers.ts';
 
 // Router context preparation must settle before these tests inject Worker execution faults.
-const workerDispatch = (row: string) =>
-  `json_extract(json_extract(${row}.body, '$.fingerprint'), '$.payload.config.role') is not 'router'`;
+const workerDispatch = (row: string) => `json_extract(${row}.body, '$.dispatch.config.role') is not 'router'`;
 
 test('派发已标记发送但接纳入账失败，重启后重新领取并完成工作', async (t) => {
   const env = await executionFixture(t, 'dispatch-admission-restart');
@@ -170,8 +169,8 @@ for (const fault of ['checkpoint-and-result', 'result-outbox'] as const) {
       const originalCommand = commands.find((command) => command.commandId === started.dispatch.commandId)!;
       assert.equal(originalCommand.receipt.admission, 'accepted');
       assert.equal(originalCommand.result?.output, completed.result.output);
-      const actualInput = JSON.parse(originalCommand.fingerprint) as { payload: { input: string } };
-      assert.equal(actualInput.payload.input, started.dispatch.input);
+      assert.ok(originalCommand.dispatch);
+      assert.equal(originalCommand.dispatch.input, started.dispatch.input);
       const final = await env.detail(created.thread.id);
       const replies = final.posts.filter((post) => post.author.kind === 'agent');
       assert.equal(replies.length, 2);
