@@ -177,7 +177,7 @@ func TestLatePromptReceiptConfirmsTheOriginalInput(t *testing.T) {
 	defer clientInput.Close()
 	defer nativeOutput.Close()
 	info := engine.SessionInfo{SessionID: "logical", InstanceID: "instance"}
-	session := &Session{nativeID: "native", info: info, updates: make(chan engine.Update, 8), commands: map[string]p.Receipt{}, fingerprints: map[string]string{}}
+	session := &Session{nativeID: "native", info: info, updates: make(chan engine.Update, 8), commands: map[string]p.Receipt{}, inputs: map[string]p.Input{}}
 	session.setHandle("history")
 	session.rpc = newRPC(clientInput, clientOutput, strings.NewReader(""), session.onEvent)
 	input := p.Input{CommandID: "command", Execution: p.Execution{ProjectID: "p", RunID: "r", AgentID: "a", SessionID: "logical", ActivityID: "turn"}, InstanceID: info.InstanceID, Text: "prompt"}

@@ -161,8 +161,8 @@ func (d *Driver) inputCount(nativeID string) int {
 }
 
 type command struct {
-	fingerprint string
-	receipt     protocol.Receipt
+	input   protocol.Input
+	receipt protocol.Receipt
 }
 
 type Session struct {
@@ -199,17 +199,13 @@ func (s *Session) Submit(ctx context.Context, input protocol.Input) (protocol.Re
 	if input.Execution.SessionID != s.info.SessionID || input.InstanceID != s.info.InstanceID {
 		return protocol.Receipt{}, engine.BeforeSubmit(engine.ErrConflict)
 	}
-	fingerprint, err := json.Marshal(input)
-	if err != nil {
-		return protocol.Receipt{}, engine.BeforeSubmit(err)
-	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.closed {
 		return protocol.Receipt{}, engine.BeforeSubmit(engine.ErrClosed)
 	}
 	if prior, exists := s.commands[input.CommandID]; exists {
-		if prior.fingerprint != string(fingerprint) {
+		if prior.input != input {
 			return protocol.Receipt{}, engine.BeforeSubmit(engine.ErrConflict)
 		}
 		return prior.receipt, nil
@@ -245,7 +241,7 @@ func (s *Session) Submit(ctx context.Context, input protocol.Input) (protocol.Re
 			Seq: s.seq, OccurredAt: time.Now().UTC(), Kind: protocol.ActivityStarted,
 		}}
 	}
-	s.commands[input.CommandID] = command{fingerprint: string(fingerprint), receipt: receipt}
+	s.commands[input.CommandID] = command{input: input, receipt: receipt}
 	return receipt, nil
 }
 

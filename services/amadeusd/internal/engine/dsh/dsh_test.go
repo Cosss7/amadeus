@@ -234,6 +234,14 @@ func TestNativeSessionIdentityResumeAndProcessCancel(t *testing.T) {
 	if terminal.State != p.Completed || terminal.Output != "native answer" || terminal.Handle == nil {
 		t.Fatal(terminal)
 	}
+	if replay, err := session.Submit(ctx, in); err != nil || replay != receipt {
+		t.Fatalf("repeated input returned %+v, %v", replay, err)
+	}
+	changed := in
+	changed.Text = "different input"
+	if _, err := session.Submit(ctx, changed); !errors.Is(err, engine.ErrConflict) {
+		t.Fatalf("reused command with different input: %v", err)
+	}
 	handle := *terminal.Handle
 	if _, err := session.Close(ctx); err != nil {
 		t.Fatal(err)

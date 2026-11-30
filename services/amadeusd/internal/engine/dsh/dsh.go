@@ -165,7 +165,7 @@ func (d *Driver) open(ctx context.Context, o engine.OpenOptions, resume *p.Sessi
 			os.RemoveAll(router.home)
 		}()
 	}
-	s := &Session{scope: scope, stdin: stdin, updates: make(chan engine.Update, 256), nativeID: "amadeus-" + rand.Text(), info: engine.SessionInfo{SessionID: o.SessionID, InstanceID: rand.Text(), Capabilities: p.Capabilities{Interrupt: p.InterruptProcess}}, commands: map[string]p.Receipt{}, fingerprints: map[string]string{}}
+	s := &Session{scope: scope, stdin: stdin, updates: make(chan engine.Update, 256), nativeID: "amadeus-" + rand.Text(), info: engine.SessionInfo{SessionID: o.SessionID, InstanceID: rand.Text(), Capabilities: p.Capabilities{Interrupt: p.InterruptProcess}}, commands: map[string]p.Receipt{}, inputs: map[string]p.Input{}}
 	s.cwd = o.Config.Cwd
 	s.home = home
 	s.rpc = newRPC(stdin, stdout, stderr, s.onEvent)
@@ -238,7 +238,7 @@ type Session struct {
 	streamClosed    bool
 	stdin           *os.File
 	commands        map[string]p.Receipt
-	fingerprints    map[string]string
+	inputs          map[string]p.Input
 }
 
 type nativeTerminal struct {
@@ -280,10 +280,6 @@ func (s *Session) Submit(ctx context.Context, in p.Input) (p.Receipt, error) {
 	if err := in.Validate(); err != nil {
 		return p.Receipt{}, engine.BeforeSubmit(err)
 	}
-	fingerprint, err := json.Marshal(in)
-	if err != nil {
-		return p.Receipt{}, engine.BeforeSubmit(err)
-	}
 	s.mu.Lock()
 	if s.closed || s.stopping {
 		s.mu.Unlock()
@@ -294,7 +290,7 @@ func (s *Session) Submit(ctx context.Context, in p.Input) (p.Receipt, error) {
 		return p.Receipt{}, engine.BeforeSubmit(engine.ErrConflict)
 	}
 	if prior, ok := s.commands[in.CommandID]; ok {
-		if s.fingerprints[in.CommandID] != string(fingerprint) {
+		if s.inputs[in.CommandID] != in {
 			s.mu.Unlock()
 			return p.Receipt{}, engine.BeforeSubmit(engine.ErrConflict)
 		}
@@ -314,7 +310,7 @@ func (s *Session) Submit(ctx context.Context, in p.Input) (p.Receipt, error) {
 	s.output = ""
 	s.terminal = nil
 	s.usage = p.Usage{}
-	s.fingerprints[in.CommandID] = string(fingerprint)
+	s.inputs[in.CommandID] = in
 	s.commands[in.CommandID] = p.Receipt{CommandID: in.CommandID, Execution: in.Execution, InstanceID: in.InstanceID, Admission: p.Admitted}
 	if s.info.Handle != nil && !s.opened {
 		s.publishOpened()
@@ -332,7 +328,7 @@ func (s *Session) Submit(ctx context.Context, in p.Input) (p.Receipt, error) {
 		return s.reject(&in, p.PhaseSubmit, "native_prompt_not_sent", "dsh 会话已停止，本轮输入未发送。", engine.ErrClosed), nil
 	}
 	params := map[string]any{"sessionId": s.nativeID, "contentBlocks": []map[string]string{{"type": "text", "text": in.Text}}}
-	err = s.rpc.callObserved(callCtx, "session/prompt", params, nil, func(reply rpcReply) { s.acceptPrompt(&in, reply) }, true)
+	err := s.rpc.callObserved(callCtx, "session/prompt", params, nil, func(reply rpcReply) { s.acceptPrompt(&in, reply) }, true)
 	if rpcNotSent(err) {
 		return s.reject(&in, p.PhaseSubmit, "native_prompt_not_sent", "本轮输入未发送给 dsh。", err), nil
 	}
