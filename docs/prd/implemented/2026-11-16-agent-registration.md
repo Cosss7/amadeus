@@ -25,7 +25,7 @@
 
 提供 Agent 设置页面，支持新增注册和查看已注册 Agent。必填字段为注册名和引擎；模型及引擎支持的选项按需填写，未填写时使用引擎默认配置。启动方式和认证使用执行环境中已配置的引擎设置。
 
-选择 dsh 时，显示必选的 Profile 字段。用户可以选择内置 SDK profile 或已有的 SDK profile。Profile 独立保存到该注册，并用于这个 Agent 的首次执行和继续执行。
+选择 dsh 时，显示必选的 Profile 字段。默认项是内置的 `sdk`，也可以选择检测到的自定义 SDK profile。Profile 独立保存到该注册，并用于这个 Agent 的首次执行和继续执行。已有注册明确选择 `sdk-minimal` 时，执行仍按保存的 profile 派发。
 
 选择模型及其推理强度的交互见 [注册时选择模型和推理强度](2026-11-25-agent-model-and-reasoning.md)。
 
@@ -62,4 +62,4 @@
 7. 后续提及任一临时名字时，接续它原来绑定的工作会话。邀请 `helper` 产生 `helper-` 前缀的参与者，使用 helper 的配置，不误用注册名为 dsh 的 Agent 设置。
 8. 同一用户在不同项目 Thread 中邀请已注册的 dsh，可以复用同一注册记录，并各自使用相应 Thread 的工作区和独立会话。
 9. 本机已探测到 Worker 引擎时，网络或模型服务不可达仍可保存合法配置。非法配置或选用未探测通过的引擎时，服务指出具体原因并拒绝保存。移除启动入口并重启后，已有注册仍可查看，并显示引擎不可用原因。
-10. 两个 dsh Agent 可以选择不同的 profile。注册列表分别显示选中的名称，工作执行分别把对应的 profile 传给 dsh。选择其他引擎时，表单不显示 Profile 字段。
+10. 新注册的 dsh Agent 可分别选择内置 `sdk` 和已发现的自定义 SDK profile。注册列表显示选中的名称，执行时使用对应的 profile。已注册的 `sdk-minimal` Worker 仍用原 profile 执行。Profile 字段只在选择 dsh 时显示。

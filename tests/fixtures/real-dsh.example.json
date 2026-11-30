@@ -2,7 +2,7 @@
   "dsh": {
     "command": ["node", "/absolute/path/to/@deepseek-ai/dsh/lib/bin.js"],
     "home": "/absolute/path/to/preconfigured-dsh-home",
-    "profile": "sdk-minimal",
+    "profile": "sdk",
     "provider": "deepseek-official"
   },
   "agents": [

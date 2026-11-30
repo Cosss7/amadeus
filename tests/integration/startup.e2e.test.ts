@@ -122,6 +122,8 @@ test('从 PATH 发现引擎，显式命令优先，离线启动关闭发现', as
       assert.throws(() => resolve(candidates), new RegExp(`engines\\.${id}: unknown configuration field`));
     }
   }
+  writeFileSync(configPath, 'engines:\n  dsh:\n    profile: sdk-minimal\n');
+  assert.throws(() => resolve(candidates), /engines\.dsh: dsh profile sdk-minimal is no longer offered/);
 });
 
 test('目录授权在启动时生效，重启后恢复项目和 Agent 注册', async (t) => {
@@ -287,6 +289,7 @@ test('同一实例可使用 fake 和已配置的 dsh，dsh 子进程收到逐项
   const observation = path.join(env.directory, 'observed dsh.json');
   for (const [name, bundle] of [
     ['review-sdk', '@deepseek-ai/dsh-sdk-app'],
+    ['sdk-minimal', '@deepseek-ai/dsh-sdk-minimal'],
     ['web', '@deepseek-ai/dsh-web-app'],
     ['desktop', '@deepseek-ai/dsh-web-app'],
     ['custom-web', '@deepseek-ai/dsh-web-app'],
@@ -397,7 +400,7 @@ engines:
   assert.ok(dsh?.available);
   assert.equal(dsh.defaultProfile, 'env-profile');
   assert.equal(dsh.defaultModel, undefined);
-  assert.deepEqual([...(dsh.profiles ?? [])].sort(), ['custom-sdk', 'env-profile', 'review-sdk', 'sdk', 'sdk-minimal']);
+  assert.deepEqual([...(dsh.profiles ?? [])].sort(), ['custom-sdk', 'env-profile', 'review-sdk', 'sdk']);
   assert.deepEqual(dsh.modelsByProfile, {
     'review-sdk': catalogs['review-sdk'].models,
     sdk: catalogs.sdk.models,
@@ -406,7 +409,6 @@ engines:
   assert.equal(dsh.defaultModelsByProfile?.['review-sdk'], 'node-model');
   assert.equal(dsh.defaultModelsByProfile?.sdk, 'sdk-native-default');
   assert.equal(existsSync(path.join(home, 'profiles', 'sdk')), false);
-  assert.equal(existsSync(path.join(home, 'profiles', 'sdk-minimal')), false);
   const unsupported = await response(base, '/api/agents', {
     name: 'unsupported-effort',
     engineId: 'dsh',

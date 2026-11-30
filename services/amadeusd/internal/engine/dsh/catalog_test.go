@@ -51,17 +51,25 @@ func TestModelCatalogFixture(t *testing.T) {
 
 func TestDiscoverRegistrationUsesNativeCatalogPerRoleAndProfile(t *testing.T) {
 	home := t.TempDir()
+	const failedProfile = "broken-sdk"
+	profileDir := filepath.Join(home, "profiles", failedProfile)
+	if err := os.MkdirAll(profileDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(profileDir, "package.json"), []byte(`{"dsh":{"profile":{"bundles":["@deepseek-ai/dsh-sdk-app"]}}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
 	driver := &Driver{Options: Options{
 		Command: []string{os.Args[0], "-test.run=^TestModelCatalogFixture$", "--", home},
 		Profile: "sdk",
 		Home:    home,
 	}}
-	if err := driver.DiscoverRegistration(t.Context()); err == nil || !strings.Contains(err.Error(), "sdk-minimal") {
+	if err := driver.DiscoverRegistration(t.Context()); err == nil || !strings.Contains(err.Error(), failedProfile) {
 		t.Fatalf("missing failed profile diagnostic: %v", err)
 	}
 	worker := driver.RegistrationChoices()
 	if worker.DefaultModel != "native-default" || worker.DefaultModelsByProfile["sdk"] != "native-default" ||
-		worker.DefaultModelsByProfile["sdk-minimal"] != "" || len(worker.ModelsByProfile["sdk-minimal"]) != 0 {
+		worker.DefaultModelsByProfile[failedProfile] != "" || len(worker.ModelsByProfile[failedProfile]) != 0 {
 		t.Fatalf("wrong Worker defaults: %+v", worker)
 	}
 	catalog := driver.catalogFor("sdk", false)
@@ -77,7 +85,7 @@ func TestDiscoverRegistrationUsesNativeCatalogPerRoleAndProfile(t *testing.T) {
 		!slices.Equal(router.Models[0].ReasoningEfforts, []string{"low"}) {
 		t.Fatalf("wrong Router catalog: %+v", router)
 	}
-	for _, profile := range []string{"sdk", "sdk-minimal", routerProfileName} {
+	for _, profile := range []string{"sdk", failedProfile, routerProfileName} {
 		data, err := os.ReadFile(filepath.Join(home, "witness-"+profile+".json"))
 		if err != nil {
 			t.Fatal(err)

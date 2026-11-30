@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import { renameSync } from 'node:fs';
+import { mkdirSync, renameSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
 import { test } from 'node:test';
 import {
   configureRouterAgent,
@@ -22,8 +23,15 @@ interface RegisteredAgent {
 
 test('同引擎多份注册配置独立保存，不能修改或删除', async (t) => {
   const env = fixture(t, 'agent-registration');
+  const dshFixture = dshRegistrationFixture(env.directory);
+  const reviewProfile = path.join(dshFixture.home, 'profiles', 'review-sdk');
+  mkdirSync(reviewProfile, { recursive: true });
+  writeFileSync(
+    path.join(reviewProfile, 'package.json'),
+    JSON.stringify({ dsh: { profile: { bundles: ['@deepseek-ai/dsh-sdk-app'] } } }),
+  );
   const control = await env.startApp(await freePort(), undefined, {
-    engines: { dsh: dshRegistrationFixture(env.directory) },
+    engines: { dsh: dshFixture },
   });
   const { engines } = await json<{
     engines: Array<{
@@ -40,8 +48,8 @@ test('同引擎多份注册配置独立保存，不能修改或删除', async (t
   assert.equal(dsh.defaultName, 'dsh');
   assert.equal(dsh.available, true);
   assert.equal(dsh.reason, '');
-  assert.ok(dsh.profiles?.includes('sdk'));
-  assert.ok(dsh.profiles?.includes('sdk-minimal'));
+  assert.equal(dsh.defaultProfile, 'sdk');
+  assert.deepEqual(dsh.profiles, ['sdk', 'review-sdk']);
   const primary = await json<RegisteredAgent>(control.base, '/api/agents', {
     name: 'dsh',
     engineId: 'dsh',
@@ -52,11 +60,11 @@ test('同引擎多份注册配置独立保存，不能修改或删除', async (t
     name: 'helper',
     engineId: 'dsh',
     model: 'review-model',
-    options: { profile: 'sdk-minimal', reasoningEffort: 'high' },
+    options: { profile: 'review-sdk', reasoningEffort: 'high' },
   });
   assert.notEqual(primary.id, helper.id);
   assert.deepEqual(primary.options, { profile: 'sdk', reasoningEffort: 'off' });
-  assert.deepEqual(helper.options, { profile: 'sdk-minimal', reasoningEffort: 'high' });
+  assert.deepEqual(helper.options, { profile: 'review-sdk', reasoningEffort: 'high' });
   const listed = await json<RegisteredAgent[]>(control.base, '/api/agents');
   const directory = await json<{ agents: RegisteredAgent[]; engines: typeof engines }>(control.base, '/api/state');
   assert.deepEqual(directory.agents, listed);
@@ -111,6 +119,7 @@ test('注册重名和非法配置被拒绝，不覆盖已有注册或留下失�
     { name: 'helper', engineId: 'dsh', options: { unsupported: true } },
     { name: 'helper', engineId: 'dsh', options: { maxTokens: 4096 } },
     { name: 'helper', engineId: 'dsh', options: { reasoningEffort: '' } },
+    { name: 'helper', engineId: 'dsh', options: { profile: 'sdk-minimal' } },
     { name: 'helper', engineId: 'dsh', options: { profile: 'web' } },
     { name: 'helper', engineId: 'dsh', options: { profile: '../sdk' } },
     { name: 'helper', engineId: 'dsh', options: { profile: '..\\sdk' } },

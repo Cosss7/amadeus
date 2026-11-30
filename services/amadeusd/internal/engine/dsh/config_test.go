@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	p "github.com/Cosss7/amadeus/packages/protocol"
 	"github.com/Cosss7/amadeus/packages/startup"
 )
 
@@ -93,6 +94,7 @@ func TestResolveOptionsRejectsMalformedDeploymentSettings(t *testing.T) {
 	for _, test := range []struct{ raw, want string }{
 		{`{"command":[""]}`, "command requires a launch program"},
 		{`{"entryScript":"secret"}`, "entryScript is derived"},
+		{`{"profile":"sdk-minimal"}`, "no longer offered"},
 		{`{"model":"old-default"}`, "unknown configuration field"},
 		{`{"models":{"sdk":{"model":["high"]}}}`, "unknown configuration field"},
 		{`{"secret":true}`, "unknown configuration field"},
@@ -101,5 +103,33 @@ func TestResolveOptionsRejectsMalformedDeploymentSettings(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), test.want) || strings.Contains(err.Error(), "secret") {
 			t.Fatalf("expected a safe %q error, got %v", test.want, err)
 		}
+	}
+}
+
+func TestRetiredProfileRemainsValidForExistingDispatch(t *testing.T) {
+	isolateLaunchEnvironment(t)
+	source := startup.EngineSource{DisableDiscovery: true}
+	resolved, err := ResolveOptions(nil, source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	engineDriver, err := New(resolved)
+	if err != nil {
+		t.Fatal(err)
+	}
+	driver := engineDriver.(*Driver)
+	if driver.Options.Profile != "sdk" {
+		t.Fatalf("unexpected default profile %q", driver.Options.Profile)
+	}
+	options := map[string]json.RawMessage{ProfileOption: json.RawMessage(`"sdk-minimal"`)}
+	if err := driver.ValidateRegistration("", options); err == nil {
+		t.Fatal("accepted sdk-minimal as a new Worker profile")
+	}
+	if profile, err := driver.validateConfig(p.SessionConfig{Options: options}); err != nil || profile != "sdk-minimal" {
+		t.Fatalf("existing dispatch profile = %q, %v", profile, err)
+	}
+	t.Setenv("AMADEUS_DSH_PROFILE", "sdk-minimal")
+	if _, err := ResolveOptions(nil, source); err == nil || !strings.Contains(err.Error(), "no longer offered") {
+		t.Fatalf("retired deployment default was not rejected: %v", err)
 	}
 }

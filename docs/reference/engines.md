@@ -16,7 +16,9 @@
 
 dsh 自行决定最大输出 Token 数。Agent 注册和执行初始化均无此设置。[注册校验](../../services/amadeusd/internal/engine/dsh/models.go) · [dsh 初始化](../../services/amadeusd/internal/engine/dsh/dsh.go)
 
-本机目录快照列出可用于注册的 dsh profile。内置 `sdk` 和 `sdk-minimal` 首次使用时由 dsh 初始化。Amadeus 只读检查有效 home 下的 profile 清单与补丁，识别直接声明 SDK 组合包或 JSON-RPC 服务的 profile。通过其他组合包间接提供 SDK 服务的 profile 可以通过实例配置指定。注册选中的 `options.profile` 在启动子进程时优先于实例默认值，子进程仍使用实例配置的 home。[发现 profile](../../services/amadeusd/internal/engine/dsh/profiles.go) · [目录快照](../../services/amadeusd/internal/app/api.go) · [dsh 启动](../../services/amadeusd/internal/engine/dsh/dsh.go)
+dsh Web 和桌面端提供交互界面。Amadeus 通过 stdio JSON-RPC 连接 dsh 的 SDK profile。[dsh CLI 帮助](https://github.com/deepseek-ai/deepseek-harness/blob/master/docs/cli-help.zh.md#dsh-sdk)
+
+新注册 Worker 的内置 profile 默认是 `sdk`，首次使用时由 dsh 初始化。Amadeus 只读检查有效 home 下的 profile 清单与补丁，发现直接声明 SDK 组合包或 JSON-RPC 服务的自定义 profile。通过其他组合包间接提供 SDK 服务的 profile 可以通过实例配置指定。注册选中的 `options.profile` 优先于实例默认值，子进程仍使用实例配置的 home。`sdk-minimal` 退出新注册和部署选项，已有明确使用它的 Worker 继续按原 profile 执行。[发现 profile](../../services/amadeusd/internal/engine/dsh/profiles.go) · [目录快照](../../services/amadeusd/internal/app/api.go) · [dsh 启动](../../services/amadeusd/internal/engine/dsh/dsh.go)
 
 Christina 的 dsh 派发使用专用 `amadeus-router` profile。注册目录和校验使用该 profile 的模型与推理强度，profile 由适配器指定。目录探测和执行都启动隔离的 dsh home。启动时将原生 `.credentials.yaml` 和 `.env` 复制到临时 home，由 dsh 读取凭据，进程结束后清理。执行历史保存到可接续的原生历史目录。专用 profile 只向模型提供 Amadeus 项目讨论与 Thread 管理工具。启动过程核对工具目录就绪后才允许本轮输入。Worker 在所选 profile 下通过本地 Amadeus 命令请求本项目的讨论快照。[Router 注册目录](../../services/amadeusd/internal/engine/dsh/models.go) · [Christina 的 dsh 配置](../../services/amadeusd/internal/engine/dsh/router.go) · [工具目录检查](../../services/amadeusd/internal/engine/dsh/router-tool.mjs) · [Worker 读取命令](../../services/amadeusd/internal/posttool/cli.go)
 

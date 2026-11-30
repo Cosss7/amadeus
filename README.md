@@ -53,7 +53,7 @@ Windows 启动器将构建产物复制到 `%LOCALAPPDATA%/Amadeus/runtime/`，�
 
 ## 使用真实 dsh
 
-`pnpm start` 默认使用 `PATH` 中第一个匹配的 dsh 启动入口，Windows 查找 `dsh.exe`，macOS 和 Linux 查找 `dsh`。启动探测通过后，可在 Agent 设置中选择 dsh。注册界面按实际使用的 dsh profile 提供模型和推理强度。实际执行需要可用的 profile 和认证。 [dsh 引擎配置](docs/reference/engines.md)
+`pnpm start` 默认使用 `PATH` 中第一个匹配的 dsh 启动入口，Windows 查找 `dsh.exe`，macOS 和 Linux 查找 `dsh`。启动探测通过后，可在 Agent 设置中选择 dsh。Worker 默认使用 `sdk`，也可在注册时选择已发现的自定义 SDK profile。注册界面按实际使用的 dsh profile 提供模型和推理强度。实际执行需要可用的 profile 和认证。 [dsh 引擎配置](docs/reference/engines.md)
 
 需要指定启动入口、profile 或原生历史目录时，在 `.amadeus/config.yaml` 中配置 `engines.dsh`。
 
@@ -64,10 +64,12 @@ engines:
       - 'C:/Program Files/nodejs/node.exe'
       - 'C:/path/to/node_modules/@deepseek-ai/dsh/lib/bin.js'
     home: 'C:/path/to/dsh-sdk-home'
-    profile: sdk-minimal
+    profile: sdk
 ```
 
 `command` 使用 `node` 加脚本路径时，脚本的相对路径以配置文件所在目录为基准。启动探测检查 Node 和脚本文件。
+
+部署配置中原先指定的 `sdk-minimal` 可改为 `sdk`。已有 Worker 继续使用注册时保存的 profile。
 
 `AMADEUS_DSH_BIN` 可临时指定 JavaScript 入口并覆盖 `command`，CLI 用当前 Node.js 执行该入口。`AMADEUS_DSH_PROFILE`、`AMADEUS_DSH_PROVIDER` 和 `AMADEUS_DSH_HOME` 分别覆盖对应字段。`home` 还可从 `DSH_HOME` 读取，默认使用 `~/.dsh`。
 

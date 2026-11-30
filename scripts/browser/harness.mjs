@@ -46,6 +46,12 @@ export async function runBrowserRegression(check) {
   initializeRepository(repository);
   const database = path.join(directory, 'projects.db');
   const dshEntry = path.join(directory, 'offline dsh.mjs');
+  const reviewProfile = path.join(directory, 'dsh-home', 'profiles', 'review-sdk');
+  mkdirSync(reviewProfile, { recursive: true });
+  writeFileSync(
+    path.join(reviewProfile, 'package.json'),
+    JSON.stringify({ dsh: { profile: { bundles: ['@deepseek-ai/dsh-sdk-app'] } } }),
+  );
   const config = path.join(directory, 'config.yaml');
   const configContents = `execution:
   maxConcurrent: 1
@@ -327,8 +333,8 @@ const file = process.env.AMADEUS_DSH_CATALOG_FILE;
 if (!file) throw new Error('dsh must never execute model work in the offline browser regression');
 const profile = process.argv[process.argv.indexOf('--profile') + 1];
 const entries = {
-  'sdk-minimal': { 'deepseek-flash': ['off', 'low', 'high', 'max'] },
-  sdk: { 'sdk-native-default': ['off', 'high'], 'deepseek-flash': ['low'], 'review-model': ['low'], 'plain-model': undefined },
+  sdk: { 'deepseek-flash': ['off', 'low', 'high', 'max'] },
+  'review-sdk': { 'review-native-default': ['off', 'high'], 'deepseek-flash': ['low'], 'review-model': ['low'], 'plain-model': undefined },
   'amadeus-router': { 'router-model': ['high'] },
 }[profile];
 const models = Object.entries(entries).map(([id, reasoningEfforts]) => ({ id, reasoningEfforts }));
@@ -379,15 +385,17 @@ renameSync(file + '.tmp', file);
     assert.equal(await evaluate(`Boolean(document.querySelector('#agent-profile'))`), false);
     await primary.select('#agent-engine', 'dsh');
     await wait(() => evaluate(`Boolean(document.querySelector('#agent-profile option[value="sdk"]'))`), 'dsh profiles');
+    assert.deepEqual(await engineOptions('#agent-profile'), ['review-sdk', 'sdk']);
+    assert.equal(await evaluate(`document.querySelector('#agent-profile').value`), 'sdk');
     const effortOptions = () =>
       evaluate(`[...document.querySelector('#agent-reasoning').options].map(option => option.value)`);
     assert.deepEqual(await effortOptions(), ['', 'off', 'low', 'high', 'max']);
     await primary.select('#agent-reasoning', 'max');
-    await primary.select('#agent-profile', 'sdk');
+    await primary.select('#agent-profile', 'review-sdk');
     assert.equal(await evaluate(`document.querySelector('#agent-reasoning').value`), '');
     assert.equal(
       await evaluate(`document.querySelector('#agent-model option[value=""]').textContent`),
-      '默认（sdk-native-default）',
+      '默认（review-native-default）',
     );
     assert.deepEqual(await effortOptions(), ['', 'off', 'high']);
     await primary.select('#agent-model', 'model:plain-model');
@@ -410,7 +418,7 @@ renameSync(file + '.tmp', file);
     );
     const dshAgent = (await request('/api/agents')).find((agent) => agent.name === 'sdk-agent');
     assert.equal(dshAgent?.model, 'review-model');
-    assert.deepEqual(dshAgent.options, { profile: 'sdk', reasoningEffort: 'low' });
+    assert.deepEqual(dshAgent.options, { profile: 'review-sdk', reasoningEffort: 'low' });
     await primary.select('#agent-engine', 'fake');
     assert.equal(await evaluate(`Boolean(document.querySelector('#agent-profile'))`), false);
     record('dsh-model-registration');

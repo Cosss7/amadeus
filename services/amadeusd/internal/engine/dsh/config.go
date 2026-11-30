@@ -85,7 +85,7 @@ func New(raw json.RawMessage) (engine.Driver, error) {
 const officialProvider = "deepseek-official"
 
 func defaultOptions() Options {
-	options := Options{Profile: "sdk-minimal"}
+	options := Options{Profile: defaultWorkerProfile}
 	if home, _ := os.UserHomeDir(); home != "" {
 		options.Home = filepath.Join(home, ".dsh")
 	}
@@ -140,6 +140,9 @@ func (o *Options) applyEnvironment(source startup.EngineSource) {
 }
 
 func (o Options) validate() error {
+	if strings.EqualFold(strings.TrimSpace(o.Profile), retiredWorkerProfile) {
+		return errors.New("dsh profile sdk-minimal is no longer offered for new Workers; use sdk or a custom SDK profile")
+	}
 	if len(o.Command) > 0 {
 		if strings.TrimSpace(o.Command[0]) == "" {
 			return errors.New("command requires a launch program as its first entry")

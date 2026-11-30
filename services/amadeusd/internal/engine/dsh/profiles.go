@@ -12,17 +12,22 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-const ProfileOption = "profile"
+const (
+	ProfileOption        = "profile"
+	defaultWorkerProfile = "sdk"
+	retiredWorkerProfile = "sdk-minimal"
+)
 
 func ParseProfile(raw json.RawMessage) (string, error) {
 	var name string
-	if json.Unmarshal(raw, &name) != nil || !selectableProfile(name) {
+	if json.Unmarshal(raw, &name) != nil || !validProfile(name) {
 		return "", errors.New("profile 必须是有效的 dsh SDK profile 名称")
 	}
 	return name, nil
 }
 
-func selectableProfile(name string) bool {
+// validProfile accepts profile names already stored with a Worker dispatch.
+func validProfile(name string) bool {
 	if name == "" || name != strings.TrimSpace(name) || strings.ContainsAny(name, `/\`) || strings.IndexFunc(name, unicode.IsControl) >= 0 {
 		return false
 	}
@@ -33,9 +38,13 @@ func selectableProfile(name string) bool {
 	return true
 }
 
+func selectableProfile(name string) bool {
+	return validProfile(name) && !strings.EqualFold(name, retiredWorkerProfile)
+}
+
 // Profiles discovers SDK profile declarations without booting or initializing dsh.
 func (o Options) Profiles() []string {
-	profiles := []string{"sdk", "sdk-minimal"}
+	profiles := []string{defaultWorkerProfile}
 	if selectableProfile(o.Profile) && !slices.Contains(profiles, o.Profile) {
 		profiles = append(profiles, o.Profile)
 	}
