@@ -47,13 +47,18 @@ func createRouterHome(parent, home string) (_ string, err error) {
 			os.RemoveAll(launchHome)
 		}
 	}()
-	// Retain dsh's authentication environment without loading the user's tool plugins.
-	if data, err := os.ReadFile(filepath.Join(home, ".env")); err == nil {
-		if err := os.WriteFile(filepath.Join(launchHome, ".env"), data, 0600); err != nil {
+	// The native credential store may migrate its file on startup.
+	for _, name := range []string{".env", ".credentials.yaml"} {
+		data, err := os.ReadFile(filepath.Join(home, name))
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
 			return "", err
 		}
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return "", err
+		if err := os.WriteFile(filepath.Join(launchHome, name), data, 0600); err != nil {
+			return "", err
+		}
 	}
 	profileDir := filepath.Join(launchHome, "profiles", routerProfileName)
 	if err := os.MkdirAll(profileDir, 0700); err != nil {

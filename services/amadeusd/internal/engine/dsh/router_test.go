@@ -59,7 +59,7 @@ func TestRouterRequiresThreadToolEndpoint(t *testing.T) {
 }
 
 // A real installed dsh runtime can exercise this composition against an offline
-// model endpoint. The optional binary is the JavaScript entry point of dsh.
+// model endpoint. The optional path may be an executable or JavaScript entry point.
 func TestRouterDSHOffline(t *testing.T) {
 	bin := os.Getenv("AMADEUS_DSH_OFFLINE_BIN")
 	if bin == "" {
@@ -101,6 +101,9 @@ func TestRouterDSHOffline(t *testing.T) {
 				http.NotFound(w, r)
 			}
 		case strings.HasSuffix(r.URL.Path, "/messages"):
+			if r.Header.Get("x-api-key") != "offline-model-fixture" {
+				t.Error("dsh did not authenticate with its managed credential store")
+			}
 			var input map[string]json.RawMessage
 			if err := json.NewDecoder(r.Body).Decode(&input); err != nil {
 				http.Error(w, err.Error(), http.StatusBadRequest)
@@ -136,12 +139,30 @@ func TestRouterDSHOffline(t *testing.T) {
 	}
 	dir := t.TempDir()
 	cwd := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, ".env"), []byte("DEEPSEEK_API_KEY=offline-model-fixture\n"), 0600); err != nil {
+	credentialFile := filepath.Join(dir, ".credentials.yaml")
+	storedCredential := "version: 1\nrefs:\n  DEEPSEEK_API_KEY: offline-model-fixture\n"
+	if err := os.WriteFile(credentialFile, []byte(storedCredential), 0600); err != nil {
 		t.Fatal(err)
 	}
-	driver := &Driver{Options: Options{Command: []string{"node", bin}, Home: dir, Provider: "deepseek-official", Profile: "ignored-worker-profile"}}
+	command := []string{bin}
+	switch filepath.Ext(bin) {
+	case ".js", ".mjs", ".cjs":
+		command = []string{"node", bin}
+	}
+	driver := &Driver{Options: Options{Command: command, Home: dir, Provider: "deepseek-official", Profile: "ignored-worker-profile"}}
 	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 	defer cancel()
+	catalog, err := driver.discoverProfile(ctx, routerProfileName, true)
+	if err != nil || !slices.ContainsFunc(catalog.Models, func(entry engine.Model) bool {
+		return entry.ID == "deepseek-flash" && len(entry.ReasoningEfforts) > 0
+	}) {
+		t.Fatalf("managed credential did not make the native model catalog available: %+v, %v", catalog, err)
+	}
+	t.Cleanup(func() {
+		if data, err := os.ReadFile(credentialFile); err != nil || string(data) != storedCredential {
+			t.Errorf("Router changed the original dsh credential store: %v", err)
+		}
+	})
 	var handle *p.SessionHandle
 	for _, turn := range []string{"first", "second"} {
 		invocation := filepath.Join(dir, turn+".json")

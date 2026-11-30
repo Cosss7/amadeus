@@ -20,5 +20,9 @@
     root: !!js process.env.AMADEUS_ROUTER_HISTORY_ROOT
     compression: none
 - insert:
+    - id: credentials
+      name: '@deepseek-ai/dsh-credentials-local'
+      config:
+        watch: false
     - id: amadeus-thread-tools
       name: './router-tool.mjs'
