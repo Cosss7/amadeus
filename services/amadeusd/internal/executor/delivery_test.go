@@ -13,8 +13,8 @@ import (
 	"time"
 
 	p "github.com/Cosss7/amadeus/packages/protocol"
-	"github.com/Cosss7/amadeus/services/amadeusd/internal/engine"
-	"github.com/Cosss7/amadeus/services/amadeusd/internal/engine/fake"
+	"github.com/Cosss7/amadeus/services/amadeusd/internal/adapter"
+	"github.com/Cosss7/amadeus/services/amadeusd/internal/adapter/fake"
 	"github.com/Cosss7/amadeus/services/amadeusd/internal/workspace"
 )
 
@@ -190,7 +190,7 @@ func TestDeliveryRetainsDiffWithinContentBudget(t *testing.T) {
 
 type cleanupUnknownDriver struct{ *fake.Driver }
 
-func (d *cleanupUnknownDriver) Create(ctx context.Context, o engine.OpenOptions) (engine.Session, error) {
+func (d *cleanupUnknownDriver) Create(ctx context.Context, o adapter.OpenOptions) (adapter.Session, error) {
 	s, err := d.Driver.Create(ctx, o)
 	if err != nil {
 		return nil, err

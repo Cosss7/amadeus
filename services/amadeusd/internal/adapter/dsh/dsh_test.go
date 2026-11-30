@@ -12,7 +12,7 @@ import (
 	"time"
 
 	p "github.com/Cosss7/amadeus/packages/protocol"
-	"github.com/Cosss7/amadeus/services/amadeusd/internal/engine"
+	"github.com/Cosss7/amadeus/services/amadeusd/internal/adapter"
 )
 
 // A real subprocess implementing the documented native transport. Persistence
@@ -161,28 +161,28 @@ func stringsContain(values []string, value string) bool {
 	return false
 }
 
-func sdkExecutionAdapter(t *testing.T, driver *Driver) *engine.Adapter {
+func sdkExecutionAdapter(t *testing.T, driver *Driver) *adapter.Adapter {
 	t.Helper()
 	// TestSDKFixture implements the execution RPCs and expects input on stdin.
 	executionDriver := struct {
-		engine.Driver
-		engine.Resumer
+		adapter.Driver
+		adapter.Resumer
 	}{Driver: driver, Resumer: driver}
-	adapter, err := engine.NewAdapter(t.Context(), executionDriver)
+	engines, err := adapter.New(t.Context(), executionDriver)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return adapter
+	return engines
 }
 
 func TestLegacySDKResumeIsNarrowedWithoutCreatingReplacement(t *testing.T) {
 	directory := t.TempDir()
 	driver := &Driver{Options: Options{Command: []string{os.Args[0], "-test.run=TestSDKFixture", "--", "--sdk-fixture", directory, "--old-sdk"}, Home: directory}}
-	adapter := sdkExecutionAdapter(t, driver)
+	engines := sdkExecutionAdapter(t, driver)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	options := engine.OpenOptions{SessionID: "old", Config: p.SessionConfig{EngineID: "dsh", Cwd: directory}}
-	session, err := adapter.Open(ctx, options)
+	options := adapter.OpenOptions{SessionID: "old", Config: p.SessionConfig{EngineID: "dsh", Cwd: directory}}
+	session, err := engines.Open(ctx, options)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -207,18 +207,18 @@ func TestLegacySDKResumeIsNarrowedWithoutCreatingReplacement(t *testing.T) {
 		t.Fatalf("native history has incorrect binding: %+v", result.Handle)
 	}
 	session.Close(ctx)
-	if _, err := adapter.Resume(ctx, *result.Handle, options); !errors.Is(err, engine.ErrUnsupported) {
+	if _, err := engines.Resume(ctx, *result.Handle, options); !errors.Is(err, adapter.ErrUnsupported) {
 		t.Fatal(err)
 	}
 }
 func TestNativeSessionIdentityResumeAndProcessCancel(t *testing.T) {
 	directory := t.TempDir()
 	driver := &Driver{Options: Options{Command: []string{os.Args[0], "-test.run=TestSDKFixture", "--", "--sdk-fixture", directory}, Home: directory}}
-	adapter := sdkExecutionAdapter(t, driver)
-	options := engine.OpenOptions{SessionID: "logical-session", Config: p.SessionConfig{EngineID: "dsh", Cwd: directory}}
+	engines := sdkExecutionAdapter(t, driver)
+	options := adapter.OpenOptions{SessionID: "logical-session", Config: p.SessionConfig{EngineID: "dsh", Cwd: directory}}
 	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 	defer cancel()
-	session, err := adapter.Open(ctx, options)
+	session, err := engines.Open(ctx, options)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -247,14 +247,14 @@ func TestNativeSessionIdentityResumeAndProcessCancel(t *testing.T) {
 	}
 	changed := in
 	changed.Text = "different input"
-	if _, err := session.Submit(ctx, changed); !errors.Is(err, engine.ErrConflict) {
+	if _, err := session.Submit(ctx, changed); !errors.Is(err, adapter.ErrConflict) {
 		t.Fatalf("reused command with different input: %v", err)
 	}
 	handle := *terminal.Handle
 	if _, err := session.Close(ctx); err != nil {
 		t.Fatal(err)
 	}
-	resumed, err := adapter.Resume(ctx, handle, options)
+	resumed, err := engines.Resume(ctx, handle, options)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -276,7 +276,7 @@ func TestNativeSessionIdentityResumeAndProcessCancel(t *testing.T) {
 	case <-ctx.Done():
 		t.Fatal(ctx.Err())
 	}
-	proof, err := resumed.(engine.Interrupter).Interrupt(ctx, "second")
+	proof, err := resumed.(adapter.Interrupter).Interrupt(ctx, "second")
 	if err != nil || !proof.ConfirmsStop() || proof.SessionUsable {
 		t.Fatal(proof, err)
 	}
@@ -287,7 +287,7 @@ func TestNativeSessionIdentityResumeAndProcessCancel(t *testing.T) {
 	}
 	missing := handle
 	missing.NativeID = "missing-history"
-	if _, err := adapter.Resume(ctx, missing, options); err == nil {
+	if _, err := engines.Resume(ctx, missing, options); err == nil {
 		t.Fatal("missing history silently became a new session")
 	}
 }
@@ -295,11 +295,11 @@ func TestNativeSessionIdentityResumeAndProcessCancel(t *testing.T) {
 func TestConstructorFailureRetainsActualProcessStopEvidence(t *testing.T) {
 	directory := t.TempDir()
 	driver := &Driver{Options: Options{Command: []string{os.Args[0], "-test.run=TestSDKFixture", "--", "--sdk-fixture", directory, "--initialize-fails"}, Home: directory}}
-	adapter := sdkExecutionAdapter(t, driver)
+	engines := sdkExecutionAdapter(t, driver)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	_, err := adapter.Open(ctx, engine.OpenOptions{SessionID: "failed-open", Config: p.SessionConfig{EngineID: "dsh", Cwd: directory}})
-	var opened *engine.OpenError
+	_, err := engines.Open(ctx, adapter.OpenOptions{SessionID: "failed-open", Config: p.SessionConfig{EngineID: "dsh", Cwd: directory}})
+	var opened *adapter.OpenError
 	if !errors.As(err, &opened) || opened.Stop == nil || !opened.Stop.ConfirmsStop() || opened.InstanceID == "" || opened.Handle != nil || opened.Stop.Root != p.ExitExited || opened.Stop.Workload != p.ExitExited {
 		t.Fatal("initialization failure discarded observed subprocess cleanup", opened, err)
 	}
@@ -314,8 +314,8 @@ func TestFailedProcessLaunchIsExplicitlyUnconstructed(t *testing.T) {
 	driver := &Driver{Options: Options{Command: []string{launcher}, Home: directory}}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	_, err := driver.Create(ctx, engine.OpenOptions{SessionID: "launch-failed", Config: p.SessionConfig{EngineID: "dsh", Cwd: directory}})
-	var opened *engine.OpenError
+	_, err := driver.Create(ctx, adapter.OpenOptions{SessionID: "launch-failed", Config: p.SessionConfig{EngineID: "dsh", Cwd: directory}})
+	var opened *adapter.OpenError
 	if !errors.As(err, &opened) || !opened.BeforeConstruction || opened.Stop == nil || !opened.Stop.ConfirmsStop() || opened.InstanceID != "" || opened.Handle != nil {
 		t.Fatalf("failed process launch lost its not-created evidence: %T %v", err, err)
 	}
@@ -326,7 +326,7 @@ func TestPreparationFailureNeverSendsPrompt(t *testing.T) {
 	driver := &Driver{Options: Options{Command: []string{os.Args[0], "-test.run=TestSDKFixture", "--", "--sdk-fixture", directory, "--prepare-fails"}, Home: directory}}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	opened, err := driver.Create(ctx, engine.OpenOptions{SessionID: "prepare-failed", Config: p.SessionConfig{EngineID: "dsh", Cwd: directory}})
+	opened, err := driver.Create(ctx, adapter.OpenOptions{SessionID: "prepare-failed", Config: p.SessionConfig{EngineID: "dsh", Cwd: directory}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -347,7 +347,7 @@ func TestGenericRemotePromptErrorCannotProveRejection(t *testing.T) {
 	driver := &Driver{Options: Options{Command: []string{os.Args[0], "-test.run=TestSDKFixture", "--", "--sdk-fixture", directory}, Home: directory}}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	session, err := driver.Create(ctx, engine.OpenOptions{SessionID: "logical", Config: p.SessionConfig{EngineID: "dsh", Cwd: directory}})
+	session, err := driver.Create(ctx, adapter.OpenOptions{SessionID: "logical", Config: p.SessionConfig{EngineID: "dsh", Cwd: directory}})
 	if err != nil {
 		t.Fatal(err)
 	}

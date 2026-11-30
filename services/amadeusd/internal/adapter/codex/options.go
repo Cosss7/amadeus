@@ -11,7 +11,7 @@ import (
 
 	p "github.com/Cosss7/amadeus/packages/protocol"
 	"github.com/Cosss7/amadeus/packages/startup"
-	"github.com/Cosss7/amadeus/services/amadeusd/internal/engine"
+	"github.com/Cosss7/amadeus/services/amadeusd/internal/adapter"
 	"gopkg.in/yaml.v3"
 )
 
@@ -30,7 +30,7 @@ func (access *networkAccess) UnmarshalYAML(node *yaml.Node) error {
 	return node.Decode((*bool)(access))
 }
 
-func New(options Options, source startup.EngineSource) (engine.Driver, error) {
+func New(options Options, source startup.EngineSource) (adapter.Driver, error) {
 	if len(options.Command) > 0 {
 		if strings.TrimSpace(options.Command[0]) == "" {
 			return nil, errors.New("command requires an executable as its first entry")
@@ -60,7 +60,7 @@ func New(options Options, source startup.EngineSource) (engine.Driver, error) {
 	return &Driver{options: options}, nil
 }
 
-func (d *Driver) RegistrationChoices() engine.RegistrationChoices {
+func (d *Driver) RegistrationChoices() adapter.RegistrationChoices {
 	choices := d.registration
 	choices.SupportsReasoningEffort = true
 	return choices
@@ -89,7 +89,7 @@ func validateSessionOptions(options p.EngineOptions) error {
 	return options.Validate()
 }
 
-func (d *Driver) RouterRegistrationChoices() engine.RegistrationChoices {
+func (d *Driver) RouterRegistrationChoices() adapter.RegistrationChoices {
 	return d.RegistrationChoices()
 }
 

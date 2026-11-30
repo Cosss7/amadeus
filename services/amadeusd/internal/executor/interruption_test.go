@@ -9,8 +9,8 @@ import (
 	"time"
 
 	p "github.com/Cosss7/amadeus/packages/protocol"
-	"github.com/Cosss7/amadeus/services/amadeusd/internal/engine"
-	"github.com/Cosss7/amadeus/services/amadeusd/internal/engine/fake"
+	"github.com/Cosss7/amadeus/services/amadeusd/internal/adapter"
+	"github.com/Cosss7/amadeus/services/amadeusd/internal/adapter/fake"
 )
 
 type countedDriver struct {
@@ -18,7 +18,7 @@ type countedDriver struct {
 	creates atomic.Int32
 }
 
-func (d *countedDriver) Create(ctx context.Context, o engine.OpenOptions) (engine.Session, error) {
+func (d *countedDriver) Create(ctx context.Context, o adapter.OpenOptions) (adapter.Session, error) {
 	d.creates.Add(1)
 	return d.Driver.Create(ctx, o)
 }
@@ -90,20 +90,20 @@ type lostFactsDriver struct {
 }
 type lostFactsSession struct {
 	*fake.Session
-	updates   chan engine.Update
+	updates   chan adapter.Update
 	uncertain atomic.Bool
 }
 
-func (d *lostFactsDriver) Create(ctx context.Context, o engine.OpenOptions) (engine.Session, error) {
+func (d *lostFactsDriver) Create(ctx context.Context, o adapter.OpenOptions) (adapter.Session, error) {
 	base, err := d.Driver.Create(ctx, o)
 	if err != nil {
 		return nil, err
 	}
-	d.session = &lostFactsSession{Session: base.(*fake.Session), updates: make(chan engine.Update)}
+	d.session = &lostFactsSession{Session: base.(*fake.Session), updates: make(chan adapter.Update)}
 	return d.session, nil
 }
-func (s *lostFactsSession) Updates() <-chan engine.Update { return s.updates }
-func (s *lostFactsSession) Info() engine.SessionInfo {
+func (s *lostFactsSession) Updates() <-chan adapter.Update { return s.updates }
+func (s *lostFactsSession) Info() adapter.SessionInfo {
 	info := s.Session.Info()
 	info.Uncertain = s.uncertain.Load()
 	return info
@@ -282,15 +282,15 @@ type delayedCancelDriver struct {
 }
 type delayedCancelSession struct {
 	*fake.Session
-	updates chan engine.Update
+	updates chan adapter.Update
 }
 
-func (d *delayedCancelDriver) Create(ctx context.Context, o engine.OpenOptions) (engine.Session, error) {
+func (d *delayedCancelDriver) Create(ctx context.Context, o adapter.OpenOptions) (adapter.Session, error) {
 	base, err := d.Driver.Create(ctx, o)
 	if err != nil {
 		return nil, err
 	}
-	session := &delayedCancelSession{Session: base.(*fake.Session), updates: make(chan engine.Update, 16)}
+	session := &delayedCancelSession{Session: base.(*fake.Session), updates: make(chan adapter.Update, 16)}
 	go func() {
 		defer close(session.updates)
 		for update := range base.Updates() {
@@ -303,7 +303,7 @@ func (d *delayedCancelDriver) Create(ctx context.Context, o engine.OpenOptions) 
 	}()
 	return session, nil
 }
-func (s *delayedCancelSession) Updates() <-chan engine.Update { return s.updates }
+func (s *delayedCancelSession) Updates() <-chan adapter.Update { return s.updates }
 
 func TestWorkspaceLateCancelledResultCannotCloseNextNativeInstance(t *testing.T) {
 	config := testConfig(t)

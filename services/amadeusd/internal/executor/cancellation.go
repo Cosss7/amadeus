@@ -8,7 +8,7 @@ import (
 	"time"
 
 	p "github.com/Cosss7/amadeus/packages/protocol"
-	"github.com/Cosss7/amadeus/services/amadeusd/internal/engine"
+	"github.com/Cosss7/amadeus/services/amadeusd/internal/adapter"
 )
 
 func (r *Executor) sessionNotCreatedLocked(rec record) bool {
@@ -45,24 +45,24 @@ func (r *Executor) cancelCommand(command p.Cancel) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.closed {
-		return engine.ErrClosed
+		return adapter.ErrClosed
 	}
 	if _, exists, err := r.journal.getWorkspaceCommand(command.CommandID); err != nil {
 		return err
 	} else if exists {
-		return engine.ErrConflict
+		return adapter.ErrConflict
 	}
 	if _, exists, err := r.journal.getProjectCommand(command.CommandID); err != nil {
 		return err
 	} else if exists {
-		return engine.ErrConflict
+		return adapter.ErrConflict
 	}
 	prior, exists, err := r.journal.get(command.CommandID)
 	if err != nil {
 		return err
 	}
 	if exists && (prior.Cancel == nil || *prior.Cancel != command) {
-		return engine.ErrConflict
+		return adapter.ErrConflict
 	}
 	if exists && (prior.Receipt.Admission == p.Accepted && prior.Receipt.Stop.ConfirmsRelease(false) || prior.Receipt.Admission == p.Rejected) {
 		err := r.journal.enqueue(prior.Receipt)
@@ -84,7 +84,7 @@ func (r *Executor) cancelCommand(command p.Cancel) error {
 			continue
 		}
 		if command.InstanceID != "" && target.Receipt.InstanceID != "" && command.InstanceID != target.Receipt.InstanceID {
-			return engine.ErrStaleActivity
+			return adapter.ErrStaleActivity
 		}
 		target.CancelRequested = true
 		if err := r.journal.put(target); err != nil {
@@ -152,7 +152,7 @@ func (r *Executor) performCancel(command p.Cancel) {
 	ticker := time.NewTicker(20 * time.Millisecond)
 	defer ticker.Stop()
 	var proof *p.StopEvidence
-	var stoppedInfo *engine.SessionInfo
+	var stoppedInfo *adapter.SessionInfo
 	var stopErr error
 	for {
 		r.mu.Lock()
@@ -229,7 +229,7 @@ func (r *Executor) performCancel(command p.Cancel) {
 					info := session.Info()
 					stoppedInfo = &info
 				}
-			} else if !errors.Is(interruptErr, engine.ErrStaleActivity) {
+			} else if !errors.Is(interruptErr, adapter.ErrStaleActivity) {
 				proof = &result
 			}
 		}

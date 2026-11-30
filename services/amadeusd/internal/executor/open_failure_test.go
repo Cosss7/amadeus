@@ -7,7 +7,7 @@ import (
 	"testing"
 
 	p "github.com/Cosss7/amadeus/packages/protocol"
-	"github.com/Cosss7/amadeus/services/amadeusd/internal/engine/dsh"
+	"github.com/Cosss7/amadeus/services/amadeusd/internal/adapter/dsh"
 )
 
 func TestDshLaunchFailureRejectsWithoutHoldingCapacity(t *testing.T) {

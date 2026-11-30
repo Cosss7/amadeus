@@ -6,13 +6,13 @@ import (
 	"time"
 
 	p "github.com/Cosss7/amadeus/packages/protocol"
-	"github.com/Cosss7/amadeus/services/amadeusd/internal/engine"
+	"github.com/Cosss7/amadeus/services/amadeusd/internal/adapter"
 )
 
 // A native instance can have several owners trying to stop it, even after it
 // has been removed from Executor.sessions. Keep the operation with the instance.
 type liveSession struct {
-	engine.Session
+	adapter.Session
 	updatesClosed bool // guarded by Executor.mu
 	stopMu        sync.Mutex
 	stop          *sessionStop
@@ -32,7 +32,7 @@ func (s *liveSession) Close(ctx context.Context) (p.StopEvidence, error) {
 }
 
 func (s *liveSession) stopActivity(ctx context.Context, activity string) (p.StopEvidence, error) {
-	if _, ok := s.Session.(engine.Interrupter); !ok || s.Info().Capabilities.Interrupt == p.InterruptNone {
+	if _, ok := s.Session.(adapter.Interrupter); !ok || s.Info().Capabilities.Interrupt == p.InterruptNone {
 		return s.Close(ctx)
 	}
 	return s.stopNative(ctx, activity)
@@ -65,7 +65,7 @@ func (s *liveSession) stopNative(ctx context.Context, activity string) (p.StopEv
 		if activity == "" {
 			attempt.proof, attempt.err = s.Session.Close(ctx)
 		} else {
-			attempt.proof, attempt.err = s.Session.(engine.Interrupter).Interrupt(ctx, activity)
+			attempt.proof, attempt.err = s.Session.(adapter.Interrupter).Interrupt(ctx, activity)
 		}
 		attempt.closed = attempt.proof.ConfirmsRelease(true) && (activity == "" || attempt.proof.Mode == p.InterruptProcess)
 		attempt.cancelled = ctx.Err() != nil && !attempt.proof.ConfirmsRelease(activity == "")

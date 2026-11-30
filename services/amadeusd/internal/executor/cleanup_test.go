@@ -8,13 +8,13 @@ import (
 	"time"
 
 	p "github.com/Cosss7/amadeus/packages/protocol"
-	"github.com/Cosss7/amadeus/services/amadeusd/internal/engine"
-	"github.com/Cosss7/amadeus/services/amadeusd/internal/engine/fake"
+	"github.com/Cosss7/amadeus/services/amadeusd/internal/adapter"
+	"github.com/Cosss7/amadeus/services/amadeusd/internal/adapter/fake"
 )
 
 type retryCloseDriver struct{ *fake.Driver }
 
-func (d *retryCloseDriver) Create(ctx context.Context, options engine.OpenOptions) (engine.Session, error) {
+func (d *retryCloseDriver) Create(ctx context.Context, options adapter.OpenOptions) (adapter.Session, error) {
 	session, err := d.Driver.Create(ctx, options)
 	if err != nil {
 		return nil, err
@@ -203,7 +203,7 @@ type workspaceStopDriver struct {
 	allowClose atomic.Bool
 }
 
-func (d *workspaceStopDriver) Create(ctx context.Context, options engine.OpenOptions) (engine.Session, error) {
+func (d *workspaceStopDriver) Create(ctx context.Context, options adapter.OpenOptions) (adapter.Session, error) {
 	session, err := d.Driver.Create(ctx, options)
 	if err != nil {
 		return nil, err

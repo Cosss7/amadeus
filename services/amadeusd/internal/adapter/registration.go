@@ -1,4 +1,4 @@
-package engine
+package adapter
 
 import (
 	"context"

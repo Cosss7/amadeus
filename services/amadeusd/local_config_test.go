@@ -8,8 +8,8 @@ import (
 	"testing"
 
 	"github.com/Cosss7/amadeus/packages/startup"
-	"github.com/Cosss7/amadeus/services/amadeusd/internal/engine/codex"
-	"github.com/Cosss7/amadeus/services/amadeusd/internal/engine/dsh"
+	"github.com/Cosss7/amadeus/services/amadeusd/internal/adapter/codex"
+	"github.com/Cosss7/amadeus/services/amadeusd/internal/adapter/dsh"
 )
 
 func isolateEnvironment(t *testing.T) {

@@ -14,7 +14,7 @@ import (
 
 	p "github.com/Cosss7/amadeus/packages/protocol"
 	"github.com/Cosss7/amadeus/packages/startup"
-	"github.com/Cosss7/amadeus/services/amadeusd/internal/engine"
+	"github.com/Cosss7/amadeus/services/amadeusd/internal/adapter"
 )
 
 func TestNewPrefersFirstCodexEntryUnlessExplicitlyConfigured(t *testing.T) {
@@ -118,7 +118,7 @@ func TestInterruptWaitsForOwnedWorkloadRelease(t *testing.T) {
 	if err != nil || receipt.Admission != p.Accepted {
 		t.Fatalf("submission = %+v, %v", receipt, err)
 	}
-	proof, err := s.(engine.Interrupter).Interrupt(ctx, input.Execution.ActivityID)
+	proof, err := s.(adapter.Interrupter).Interrupt(ctx, input.Execution.ActivityID)
 	if err != nil || !proof.ConfirmsRelease(true) {
 		t.Fatalf("interrupt proof = %+v, %v", proof, err)
 	}
@@ -131,7 +131,7 @@ func TestInterruptWaitsForOwnedWorkloadRelease(t *testing.T) {
 	}
 }
 
-func openTestSession(t *testing.T, mode string, env map[string]string) (engine.Session, context.Context) {
+func openTestSession(t *testing.T, mode string, env map[string]string) (adapter.Session, context.Context) {
 	t.Helper()
 	program, err := os.Executable()
 	if err != nil {
@@ -145,7 +145,7 @@ func openTestSession(t *testing.T, mode string, env map[string]string) (engine.S
 	env["AMADEUS_CODEX_TEST_MODE"] = mode
 	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 	t.Cleanup(cancel)
-	s, err := d.Create(ctx, engine.OpenOptions{
+	s, err := d.Create(ctx, adapter.OpenOptions{
 		SessionID: "logical", Config: p.SessionConfig{EngineID: "codex", Cwd: dir}, ToolEnvironment: env,
 	})
 	if err != nil {
@@ -159,16 +159,16 @@ func openTestSession(t *testing.T, mode string, env map[string]string) (engine.S
 	return s, ctx
 }
 
-func testInput(s engine.Session) p.Input {
+func testInput(s adapter.Session) p.Input {
 	return p.Input{
 		CommandID: "input", InstanceID: s.Info().InstanceID, Text: "Work on the test fixture.",
 		Execution: p.Execution{ProjectID: "project", RunID: "run", AgentID: "agent", SessionID: "logical", ActivityID: "activity"},
 	}
 }
 
-func readUpdates(t *testing.T, s engine.Session, ctx context.Context) []engine.Update {
+func readUpdates(t *testing.T, s adapter.Session, ctx context.Context) []adapter.Update {
 	t.Helper()
-	var updates []engine.Update
+	var updates []adapter.Update
 	for {
 		select {
 		case update, open := <-s.Updates():

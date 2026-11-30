@@ -11,7 +11,7 @@ import (
 	"time"
 
 	p "github.com/Cosss7/amadeus/packages/protocol"
-	"github.com/Cosss7/amadeus/services/amadeusd/internal/engine"
+	"github.com/Cosss7/amadeus/services/amadeusd/internal/adapter"
 )
 
 func TestSDKWaitOwnsFinalRootOutput(t *testing.T) {
@@ -88,7 +88,7 @@ func TestUnprovenSDKWaitRetainsUnknownWithoutInventingTerminal(t *testing.T) {
 			}
 			next := input
 			next.CommandID = "next"
-			if _, err := session.Submit(ctx, next); !errors.Is(err, engine.ErrUncertain) {
+			if _, err := session.Submit(ctx, next); !errors.Is(err, adapter.ErrUncertain) {
 				t.Fatal("uncertain session accepted more input", err)
 			}
 			proof, err := session.Interrupt(ctx, input.Execution.ActivityID)
@@ -138,7 +138,7 @@ func TestLateSDKWaitCannotCompleteAnotherActivity(t *testing.T) {
 	defer nativeOutput.Close()
 	old := &p.Input{CommandID: "old"}
 	current := &p.Input{CommandID: "current"}
-	session := &Session{nativeID: "native", active: old, terminal: &nativeTerminal{reason: "completed"}, updates: make(chan engine.Update, 1)}
+	session := &Session{nativeID: "native", active: old, terminal: &nativeTerminal{reason: "completed"}, updates: make(chan adapter.Update, 1)}
 	session.rpc = newRPC(clientInput, clientOutput, strings.NewReader(""), session.onEvent)
 	done := make(chan struct{})
 	go func() {
@@ -176,8 +176,8 @@ func TestLatePromptReceiptConfirmsTheOriginalInput(t *testing.T) {
 	defer nativeInput.Close()
 	defer clientInput.Close()
 	defer nativeOutput.Close()
-	info := engine.SessionInfo{SessionID: "logical", InstanceID: "instance"}
-	session := &Session{nativeID: "native", info: info, updates: make(chan engine.Update, 8), commands: map[string]p.Receipt{}, inputs: map[string]p.Input{}}
+	info := adapter.SessionInfo{SessionID: "logical", InstanceID: "instance"}
+	session := &Session{nativeID: "native", info: info, updates: make(chan adapter.Update, 8), commands: map[string]p.Receipt{}, inputs: map[string]p.Input{}}
 	session.setHandle("history")
 	session.rpc = newRPC(clientInput, clientOutput, strings.NewReader(""), session.onEvent)
 	input := p.Input{CommandID: "command", Execution: p.Execution{ProjectID: "p", RunID: "r", AgentID: "a", SessionID: "logical", ActivityID: "turn"}, InstanceID: info.InstanceID, Text: "prompt"}
@@ -227,7 +227,7 @@ func outputFixture(t *testing.T, ctx context.Context, text string) (*Session, p.
 	t.Helper()
 	directory := t.TempDir()
 	driver := &Driver{Options: Options{Command: []string{os.Args[0], "-test.run=TestSDKFixture", "--", "--sdk-fixture", directory}, Home: directory}}
-	opened, err := driver.Create(ctx, engine.OpenOptions{SessionID: "output", Config: p.SessionConfig{EngineID: "dsh", Cwd: directory}})
+	opened, err := driver.Create(ctx, adapter.OpenOptions{SessionID: "output", Config: p.SessionConfig{EngineID: "dsh", Cwd: directory}})
 	if err != nil {
 		t.Fatal(err)
 	}

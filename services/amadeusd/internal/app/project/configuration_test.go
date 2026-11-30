@@ -8,9 +8,9 @@ import (
 	"testing"
 
 	p "github.com/Cosss7/amadeus/packages/protocol"
-	"github.com/Cosss7/amadeus/services/amadeusd/internal/engine"
-	"github.com/Cosss7/amadeus/services/amadeusd/internal/engine/dsh"
-	"github.com/Cosss7/amadeus/services/amadeusd/internal/engine/fake"
+	"github.com/Cosss7/amadeus/services/amadeusd/internal/adapter"
+	"github.com/Cosss7/amadeus/services/amadeusd/internal/adapter/dsh"
+	"github.com/Cosss7/amadeus/services/amadeusd/internal/adapter/fake"
 	"github.com/Cosss7/amadeus/services/amadeusd/internal/executor"
 	"github.com/Cosss7/amadeus/services/amadeusd/internal/localdb"
 )
@@ -29,7 +29,7 @@ func testStore(t *testing.T, filename string) *projectFixture {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { database.Close() })
-	adapter, err := engine.NewAdapter(t.Context(), fake.New(), availableDSH{&dsh.Driver{}})
+	adapter, err := adapter.New(t.Context(), fake.New(), availableDSH{&dsh.Driver{}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -38,8 +38,8 @@ func testStore(t *testing.T, filename string) *projectFixture {
 
 type availableDSH struct{ *dsh.Driver }
 
-func (d availableDSH) Probe(context.Context, p.SessionConfig) (engine.Probe, error) {
-	return engine.Probe{Available: true, Capabilities: d.Definition().Capabilities}, nil
+func (d availableDSH) Probe(context.Context, p.SessionConfig) (adapter.Probe, error) {
+	return adapter.Probe{Available: true, Capabilities: d.Definition().Capabilities}, nil
 }
 
 func (availableDSH) DiscoverRegistration(context.Context) error { return nil }

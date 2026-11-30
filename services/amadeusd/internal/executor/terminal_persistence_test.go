@@ -13,8 +13,8 @@ import (
 	"time"
 
 	p "github.com/Cosss7/amadeus/packages/protocol"
-	"github.com/Cosss7/amadeus/services/amadeusd/internal/engine"
-	"github.com/Cosss7/amadeus/services/amadeusd/internal/engine/fake"
+	"github.com/Cosss7/amadeus/services/amadeusd/internal/adapter"
+	"github.com/Cosss7/amadeus/services/amadeusd/internal/adapter/fake"
 	"github.com/Cosss7/amadeus/services/amadeusd/internal/localdb"
 	"github.com/Cosss7/amadeus/services/amadeusd/internal/workspace"
 )
@@ -45,12 +45,12 @@ type terminalFactDriver struct {
 }
 
 type terminalFactSession struct {
-	engine.Session
+	adapter.Session
 	closes  *atomic.Int32
 	submits *atomic.Int32
 }
 
-func (d *terminalFactDriver) Create(ctx context.Context, options engine.OpenOptions) (engine.Session, error) {
+func (d *terminalFactDriver) Create(ctx context.Context, options adapter.OpenOptions) (adapter.Session, error) {
 	d.creates.Add(1)
 	session, err := d.Scripted.Create(ctx, options)
 	if err != nil {
@@ -59,7 +59,7 @@ func (d *terminalFactDriver) Create(ctx context.Context, options engine.OpenOpti
 	return &terminalFactSession{Session: session, closes: &d.closes, submits: &d.submits}, nil
 }
 
-func (d *terminalFactDriver) Resume(ctx context.Context, handle p.SessionHandle, options engine.OpenOptions) (engine.Session, error) {
+func (d *terminalFactDriver) Resume(ctx context.Context, handle p.SessionHandle, options adapter.OpenOptions) (adapter.Session, error) {
 	d.resumes.Add(1)
 	session, err := d.Scripted.Resume(ctx, handle, options)
 	if err != nil {
@@ -73,11 +73,11 @@ func (s *terminalFactSession) Complete(activity, output string) error {
 }
 
 func (s *terminalFactSession) SetToolEnvironment(environment map[string]string) error {
-	return s.Session.(engine.ToolEnvironmentUpdater).SetToolEnvironment(environment)
+	return s.Session.(adapter.ToolEnvironmentUpdater).SetToolEnvironment(environment)
 }
 
 func (s *terminalFactSession) Interrupt(ctx context.Context, activity string) (p.StopEvidence, error) {
-	return s.Session.(engine.Interrupter).Interrupt(ctx, activity)
+	return s.Session.(adapter.Interrupter).Interrupt(ctx, activity)
 }
 
 func (s *terminalFactSession) Submit(ctx context.Context, input p.Input) (p.Receipt, error) {
@@ -437,16 +437,16 @@ type pressuredTerminalDriver struct {
 
 type pressuredTerminalSession struct {
 	*fake.Session
-	updates chan engine.Update
+	updates chan adapter.Update
 	flood   sync.Mutex
 }
 
-func (d *pressuredTerminalDriver) Create(ctx context.Context, options engine.OpenOptions) (engine.Session, error) {
+func (d *pressuredTerminalDriver) Create(ctx context.Context, options adapter.OpenOptions) (adapter.Session, error) {
 	base, err := d.Driver.Create(ctx, options)
 	if err != nil {
 		return nil, err
 	}
-	session := &pressuredTerminalSession{Session: base.(*fake.Session), updates: make(chan engine.Update, 1)}
+	session := &pressuredTerminalSession{Session: base.(*fake.Session), updates: make(chan adapter.Update, 1)}
 	d.session = session
 	go func() {
 		defer close(session.updates)
@@ -455,7 +455,7 @@ func (d *pressuredTerminalDriver) Create(ctx context.Context, options engine.Ope
 			if update.Result != nil {
 				session.flood.Lock()
 				for i := 0; i < 1024; i++ {
-					session.updates <- engine.Update{Event: &p.Event{Execution: update.Result.Execution, InstanceID: update.Result.InstanceID, CommandID: update.Result.CommandID, Seq: update.Result.Seq + uint64(i) + 1, OccurredAt: time.Now().UTC(), Kind: p.MessageText, Text: "late notification"}}
+					session.updates <- adapter.Update{Event: &p.Event{Execution: update.Result.Execution, InstanceID: update.Result.InstanceID, CommandID: update.Result.CommandID, Seq: update.Result.Seq + uint64(i) + 1, OccurredAt: time.Now().UTC(), Kind: p.MessageText, Text: "late notification"}}
 				}
 				session.flood.Unlock()
 			}
@@ -464,7 +464,7 @@ func (d *pressuredTerminalDriver) Create(ctx context.Context, options engine.Ope
 	return session, nil
 }
 
-func (s *pressuredTerminalSession) Updates() <-chan engine.Update { return s.updates }
+func (s *pressuredTerminalSession) Updates() <-chan adapter.Update { return s.updates }
 func (s *pressuredTerminalSession) Close(ctx context.Context) (p.StopEvidence, error) {
 	s.flood.Lock()
 	defer s.flood.Unlock()
@@ -513,7 +513,7 @@ type shutdownProofSession struct {
 	closes atomic.Int32
 }
 
-func (d *shutdownProofDriver) Create(ctx context.Context, options engine.OpenOptions) (engine.Session, error) {
+func (d *shutdownProofDriver) Create(ctx context.Context, options adapter.OpenOptions) (adapter.Session, error) {
 	session, err := d.Driver.Create(ctx, options)
 	if err != nil {
 		return nil, err

@@ -13,10 +13,10 @@ import (
 	"testing/fstest"
 
 	p "github.com/Cosss7/amadeus/packages/protocol"
+	"github.com/Cosss7/amadeus/services/amadeusd/internal/adapter"
+	"github.com/Cosss7/amadeus/services/amadeusd/internal/adapter/dsh"
+	"github.com/Cosss7/amadeus/services/amadeusd/internal/adapter/fake"
 	"github.com/Cosss7/amadeus/services/amadeusd/internal/app/project"
-	"github.com/Cosss7/amadeus/services/amadeusd/internal/engine"
-	"github.com/Cosss7/amadeus/services/amadeusd/internal/engine/dsh"
-	"github.com/Cosss7/amadeus/services/amadeusd/internal/engine/fake"
 	"github.com/Cosss7/amadeus/services/amadeusd/internal/localdb"
 )
 
@@ -27,7 +27,7 @@ func testAPI(t *testing.T) (*project.Service, *httptest.Server) {
 	return store, server
 }
 
-func testAPIUnconfigured(t *testing.T, drivers ...engine.Driver) (*project.Service, *httptest.Server) {
+func testAPIUnconfigured(t *testing.T, drivers ...adapter.Driver) (*project.Service, *httptest.Server) {
 	t.Helper()
 	database, err := localdb.Open(":memory:", project.InitSchema)
 	if err != nil {
@@ -43,9 +43,9 @@ func testAPIUnconfigured(t *testing.T, drivers ...engine.Driver) (*project.Servi
 	return projects, server
 }
 
-func testEngineAdapter(t *testing.T, drivers ...engine.Driver) *engine.Adapter {
+func testEngineAdapter(t *testing.T, drivers ...adapter.Driver) *adapter.Adapter {
 	t.Helper()
-	adapter, err := engine.NewAdapter(t.Context(), append([]engine.Driver{fake.New(), availableDSH{&dsh.Driver{}}}, drivers...)...)
+	adapter, err := adapter.New(t.Context(), append([]adapter.Driver{fake.New(), availableDSH{&dsh.Driver{}}}, drivers...)...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -54,23 +54,23 @@ func testEngineAdapter(t *testing.T, drivers ...engine.Driver) *engine.Adapter {
 
 type availableDSH struct{ *dsh.Driver }
 
-func (d availableDSH) Probe(context.Context, p.SessionConfig) (engine.Probe, error) {
-	return engine.Probe{Available: true, Capabilities: d.Definition().Capabilities}, nil
+func (d availableDSH) Probe(context.Context, p.SessionConfig) (adapter.Probe, error) {
+	return adapter.Probe{Available: true, Capabilities: d.Definition().Capabilities}, nil
 }
 
 func (availableDSH) DiscoverRegistration(context.Context) error { return nil }
 
 type reviewEngine struct{ *fake.Driver }
 
-func (d reviewEngine) Definition() engine.Definition {
+func (d reviewEngine) Definition() adapter.Definition {
 	definition := d.Driver.Definition()
 	definition.ID = "review"
 	return definition
 }
 
-func (reviewEngine) RegistrationChoices() engine.RegistrationChoices {
-	return engine.RegistrationChoices{
-		Models:                  []engine.Model{{ID: "review-model", ReasoningEfforts: []string{"high"}}},
+func (reviewEngine) RegistrationChoices() adapter.RegistrationChoices {
+	return adapter.RegistrationChoices{
+		Models:                  []adapter.Model{{ID: "review-model", ReasoningEfforts: []string{"high"}}},
 		SupportsReasoningEffort: true,
 	}
 }

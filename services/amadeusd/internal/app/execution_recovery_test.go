@@ -13,8 +13,8 @@ import (
 	"time"
 
 	p "github.com/Cosss7/amadeus/packages/protocol"
+	"github.com/Cosss7/amadeus/services/amadeusd/internal/adapter"
 	"github.com/Cosss7/amadeus/services/amadeusd/internal/app/project"
-	"github.com/Cosss7/amadeus/services/amadeusd/internal/engine"
 	"github.com/Cosss7/amadeus/services/amadeusd/internal/executor"
 	"github.com/Cosss7/amadeus/services/amadeusd/internal/localdb"
 )
@@ -54,7 +54,7 @@ func testExecutionAPI(t *testing.T) executionFixture {
 
 func (f executionFixture) withoutEngines(t *testing.T) executionFixture {
 	t.Helper()
-	adapter, err := engine.NewAdapter(t.Context())
+	adapter, err := adapter.New(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}

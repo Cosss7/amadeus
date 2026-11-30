@@ -1,5 +1,5 @@
-// Package engine defines amadeusd's in-process adapter boundary.
-package engine
+// Package adapter provides access to the agent backends configured for amadeusd.
+package adapter
 
 import (
 	"context"

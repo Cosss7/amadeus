@@ -15,7 +15,7 @@ import (
 	"time"
 
 	p "github.com/Cosss7/amadeus/packages/protocol"
-	"github.com/Cosss7/amadeus/services/amadeusd/internal/engine"
+	"github.com/Cosss7/amadeus/services/amadeusd/internal/adapter"
 	"github.com/Cosss7/amadeus/services/amadeusd/internal/workspace"
 )
 
@@ -29,8 +29,8 @@ type Config struct {
 
 type engineAdapter interface {
 	Status(string) (p.EngineRegistration, bool)
-	Open(context.Context, engine.OpenOptions) (engine.Session, error)
-	Resume(context.Context, p.SessionHandle, engine.OpenOptions) (engine.Session, error)
+	Open(context.Context, adapter.OpenOptions) (adapter.Session, error)
+	Resume(context.Context, p.SessionHandle, adapter.OpenOptions) (adapter.Session, error)
 }
 
 type Executor struct {
@@ -175,12 +175,12 @@ func (r *Executor) dispatch(ctx context.Context, d p.Dispatch) error {
 	if _, exists, err := r.journal.getWorkspaceCommand(d.CommandID); err != nil {
 		return err
 	} else if exists {
-		return engine.ErrConflict
+		return adapter.ErrConflict
 	}
 	if _, exists, err := r.journal.getProjectCommand(d.CommandID); err != nil {
 		return err
 	} else if exists {
-		return engine.ErrConflict
+		return adapter.ErrConflict
 	}
 	prior, exists, err := r.journal.get(d.CommandID)
 	if err != nil {
@@ -297,15 +297,15 @@ func (r *Executor) execute(ctx context.Context, d p.Dispatch) {
 	if d.Workspace != nil {
 		prepared, err := r.prepareWorkspace(ctx, d)
 		if err != nil {
-			r.refuse(d.CommandID, "workspace_unavailable", engine.BeforeOpen(err))
+			r.refuse(d.CommandID, "workspace_unavailable", adapter.BeforeOpen(err))
 			return
 		}
 		d = prepared
 	}
-	options := engine.OpenOptions{SessionID: d.Execution.SessionID, Config: d.Config}
+	options := adapter.OpenOptions{SessionID: d.Execution.SessionID, Config: d.Config}
 	environment, err := r.postEnvironment(d)
 	if err != nil {
-		r.refuse(d.CommandID, "tool_environment", engine.BeforeOpen(err))
+		r.refuse(d.CommandID, "tool_environment", adapter.BeforeOpen(err))
 		return
 	}
 	options.ToolEnvironment = environment
@@ -318,14 +318,14 @@ func (r *Executor) execute(ctx context.Context, d p.Dispatch) {
 	var session *liveSession
 	reused := false
 	if d.Workspace == nil && d.Resume != nil && canReuse && cached.Info().Handle != nil && cached.Info().Handle.NativeID == d.Resume.NativeID && cachedConfig == d.Config {
-		if updater, ok := cached.Session.(engine.ToolEnvironmentUpdater); ok {
+		if updater, ok := cached.Session.(adapter.ToolEnvironmentUpdater); ok {
 			if err := updater.SetToolEnvironment(environment); err != nil {
-				r.refuse(d.CommandID, "tool_environment", engine.BeforeOpen(err))
+				r.refuse(d.CommandID, "tool_environment", adapter.BeforeOpen(err))
 				return
 			}
 			session, reused = cached, true
 		} else if !cached.Info().Capabilities.Resume {
-			r.refuse(d.CommandID, "tool_environment", engine.BeforeOpen(fmt.Errorf("%w: cached instance cannot replace its tool identity or resume safely", engine.ErrUnsupported)))
+			r.refuse(d.CommandID, "tool_environment", adapter.BeforeOpen(fmt.Errorf("%w: cached instance cannot replace its tool identity or resume safely", adapter.ErrUnsupported)))
 			return
 		}
 	}
@@ -335,7 +335,7 @@ func (r *Executor) execute(ctx context.Context, d p.Dispatch) {
 			proof, closeErr := cached.Close(cleanup)
 			cancel()
 			if closeErr != nil || !proof.ConfirmsRelease(true) {
-				r.refuse(d.CommandID, "cleanup_unproven", engine.FailedOpenSession(errors.Join(engine.ErrUncertain, closeErr), cached.Session, proof))
+				r.refuse(d.CommandID, "cleanup_unproven", adapter.FailedOpenSession(errors.Join(adapter.ErrUncertain, closeErr), cached.Session, proof))
 				return
 			}
 			r.mu.Lock()
@@ -346,7 +346,7 @@ func (r *Executor) execute(ctx context.Context, d p.Dispatch) {
 			delete(r.sessionConfigs, d.Execution.SessionID)
 			r.mu.Unlock()
 		}
-		var opened engine.Session
+		var opened adapter.Session
 		if d.Resume != nil {
 			opened, err = r.adapter.Resume(ctx, *d.Resume, options)
 		} else {
@@ -366,7 +366,7 @@ func (r *Executor) execute(ctx context.Context, d p.Dispatch) {
 		cleanup, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 		proof, closeErr := session.Close(cleanup)
 		cancel()
-		r.refuse(d.CommandID, "engine_open_interrupted", engine.FailedOpenSession(errors.Join(errors.New("engine became unavailable before input submission"), closeErr), session.Session, proof))
+		r.refuse(d.CommandID, "engine_open_interrupted", adapter.FailedOpenSession(errors.Join(errors.New("engine became unavailable before input submission"), closeErr), session.Session, proof))
 		return
 	}
 	r.sessions[d.Execution.SessionID] = session
@@ -400,7 +400,7 @@ func (r *Executor) execute(ctx context.Context, d p.Dispatch) {
 	receipt, submitErr := session.Submit(ctx, p.Input{CommandID: d.CommandID, Execution: d.Execution, InstanceID: session.Info().InstanceID, Text: d.Input})
 	if submitErr != nil {
 		receipt = p.Receipt{CommandID: d.CommandID, Execution: d.Execution, InstanceID: session.Info().InstanceID, Admission: p.Unknown, Phase: p.PhaseSubmit, Failure: &p.Failure{Code: "submission_unknown", Message: submitErr.Error(), UserMessage: "无法确认引擎是否收到本轮输入"}}
-		var unsubmitted *engine.UnsubmittedError
+		var unsubmitted *adapter.UnsubmittedError
 		if errors.As(submitErr, &unsubmitted) {
 			receipt.Admission = p.Rejected
 			receipt.Failure.Code = "input_not_submitted"
@@ -416,7 +416,7 @@ func (r *Executor) execute(ctx context.Context, d p.Dispatch) {
 			return err
 		}
 		err = r.saveSubmissionLocked(current, receipt)
-		if errors.Is(err, engine.ErrConflict) {
+		if errors.Is(err, adapter.ErrConflict) {
 			log.Printf("ignore conflicting input receipt: %v", err)
 			return nil
 		}
@@ -460,7 +460,7 @@ func (r *Executor) refuse(commandID, code string, cause error) {
 		return
 	}
 	rec.Receipt.Admission, rec.Receipt.Phase = p.Rejected, p.PhasePrepare
-	var opened *engine.OpenError
+	var opened *adapter.OpenError
 	if errors.As(cause, &opened) {
 		if opened.BeforeConstruction {
 			rec.Receipt.SessionNotCreated = rec.requestedFirstSession()
@@ -568,7 +568,7 @@ func (r *Executor) quiesce() error {
 	defer drain.Stop()
 	r.closed = true
 	r.cancel()
-	sessions := []engine.Session{}
+	sessions := []adapter.Session{}
 	terminals := map[string]*terminalProgress{}
 	for _, progress := range r.terminals {
 		terminals[progress.result.InstanceID] = progress
@@ -579,7 +579,7 @@ func (r *Executor) quiesce() error {
 	r.mu.Unlock()
 	var problems []error
 	type released struct {
-		session engine.Session
+		session adapter.Session
 		proof   p.StopEvidence
 	}
 	proofs := []released{}
@@ -669,7 +669,7 @@ func canonicalAuthorizationRoots(roots []string) ([]string, error) {
 
 // Caller holds mu. Releasing an idle native instance gets its own fact and cannot
 // rewrite the original result or steal a sequence from a later active turn.
-func (r *Executor) publishReleaseLocked(session engine.Session, proof p.StopEvidence) error {
+func (r *Executor) publishReleaseLocked(session adapter.Session, proof p.StopEvidence) error {
 	records, err := r.journal.all()
 	if err != nil {
 		return err

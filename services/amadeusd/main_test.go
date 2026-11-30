@@ -8,21 +8,21 @@ import (
 	"testing"
 
 	p "github.com/Cosss7/amadeus/packages/protocol"
-	"github.com/Cosss7/amadeus/services/amadeusd/internal/engine"
-	"github.com/Cosss7/amadeus/services/amadeusd/internal/engine/dsh"
-	"github.com/Cosss7/amadeus/services/amadeusd/internal/engine/fake"
+	"github.com/Cosss7/amadeus/services/amadeusd/internal/adapter"
+	"github.com/Cosss7/amadeus/services/amadeusd/internal/adapter/dsh"
+	"github.com/Cosss7/amadeus/services/amadeusd/internal/adapter/fake"
 )
 
 type startupProbeDriver struct {
-	engine.Driver
-	engine.Resumer
+	adapter.Driver
+	adapter.Resumer
 }
 
-func startupStatus(t *testing.T, ctx context.Context, driver engine.Driver) p.EngineRegistration {
+func startupStatus(t *testing.T, ctx context.Context, driver adapter.Driver) p.EngineRegistration {
 	t.Helper()
 	// Exercise the startup probe without running the driver's model discovery.
-	resumer, _ := driver.(engine.Resumer)
-	adapter, err := engine.NewAdapter(ctx, startupProbeDriver{driver, resumer})
+	resumer, _ := driver.(adapter.Resumer)
+	adapter, err := adapter.New(ctx, startupProbeDriver{driver, resumer})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -43,12 +43,12 @@ func TestEngineRegistrationReportsProbeAvailability(t *testing.T) {
 	if err := os.WriteFile(script, nil, 0600); err != nil {
 		t.Fatal(err)
 	}
-	scriptDriver := func(path string) engine.Driver {
+	scriptDriver := func(path string) adapter.Driver {
 		return &dsh.Driver{Options: dsh.Options{Command: []string{executable, path}, EntryScript: path}}
 	}
 	cases := []struct {
 		name       string
-		driver     engine.Driver
+		driver     adapter.Driver
 		available  bool
 		diagnostic string
 	}{

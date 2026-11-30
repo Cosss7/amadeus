@@ -7,8 +7,8 @@ import (
 	"time"
 
 	p "github.com/Cosss7/amadeus/packages/protocol"
-	"github.com/Cosss7/amadeus/services/amadeusd/internal/engine"
-	"github.com/Cosss7/amadeus/services/amadeusd/internal/engine/fake"
+	"github.com/Cosss7/amadeus/services/amadeusd/internal/adapter"
+	"github.com/Cosss7/amadeus/services/amadeusd/internal/adapter/fake"
 )
 
 type heldSubmitDriver struct {
@@ -17,7 +17,7 @@ type heldSubmitDriver struct {
 	release    chan struct{}
 }
 
-func (d *heldSubmitDriver) Create(ctx context.Context, options engine.OpenOptions) (engine.Session, error) {
+func (d *heldSubmitDriver) Create(ctx context.Context, options adapter.OpenOptions) (adapter.Session, error) {
 	session, err := d.Driver.Create(ctx, options)
 	if err != nil {
 		return nil, err
@@ -101,7 +101,7 @@ type failedConstructionDriver struct {
 	unproven bool
 }
 
-func (d *failedConstructionDriver) Create(ctx context.Context, options engine.OpenOptions) (engine.Session, error) {
+func (d *failedConstructionDriver) Create(ctx context.Context, options adapter.OpenOptions) (adapter.Session, error) {
 	session, err := d.Driver.Create(ctx, options)
 	if err != nil {
 		return nil, err
@@ -110,7 +110,7 @@ func (d *failedConstructionDriver) Create(ctx context.Context, options engine.Op
 	if d.unproven {
 		proof.Root, proof.Workload = p.ExitUnproven, p.ExitUnproven
 	}
-	return nil, engine.FailedOpen(errors.Join(errors.New("construction rejected"), closeErr), session.Info(), proof)
+	return nil, adapter.FailedOpen(errors.Join(errors.New("construction rejected"), closeErr), session.Info(), proof)
 }
 
 func TestConstructorFailureProvesInputWasNotSubmittedBeforeResourceRelease(t *testing.T) {

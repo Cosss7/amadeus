@@ -10,7 +10,7 @@ import (
 	"time"
 
 	p "github.com/Cosss7/amadeus/packages/protocol"
-	"github.com/Cosss7/amadeus/services/amadeusd/internal/engine"
+	"github.com/Cosss7/amadeus/services/amadeusd/internal/adapter"
 )
 
 // Scripted is a deterministic offline engine. Its model outputs are fixtures;
@@ -18,14 +18,14 @@ import (
 type Scripted struct{ *Driver }
 
 func NewScripted() *Scripted { return &Scripted{New()} }
-func (d *Scripted) Create(ctx context.Context, o engine.OpenOptions) (engine.Session, error) {
+func (d *Scripted) Create(ctx context.Context, o adapter.OpenOptions) (adapter.Session, error) {
 	s, err := d.Driver.Create(ctx, o)
 	if err != nil {
 		return nil, err
 	}
 	return newScriptedSession(s.(*Session), o), nil
 }
-func (d *Scripted) Resume(ctx context.Context, h p.SessionHandle, o engine.OpenOptions) (engine.Session, error) {
+func (d *Scripted) Resume(ctx context.Context, h p.SessionHandle, o adapter.OpenOptions) (adapter.Session, error) {
 	s, err := d.Driver.Resume(ctx, h, o)
 	if err != nil {
 		return nil, err
@@ -33,7 +33,7 @@ func (d *Scripted) Resume(ctx context.Context, h p.SessionHandle, o engine.OpenO
 	return newScriptedSession(s.(*Session), o), nil
 }
 
-func newScriptedSession(session *Session, o engine.OpenOptions) *scriptedSession {
+func newScriptedSession(session *Session, o adapter.OpenOptions) *scriptedSession {
 	return &scriptedSession{Session: session, model: o.Config.Model, toolEnvironment: o.ToolEnvironment, scheduled: map[string]bool{}}
 }
 
@@ -141,10 +141,10 @@ func (s *scriptedSession) SetToolEnvironment(environment map[string]string) erro
 	s.Session.mu.Lock()
 	defer s.Session.mu.Unlock()
 	if s.Session.closed {
-		return engine.ErrClosed
+		return adapter.ErrClosed
 	}
 	if s.Session.active != nil {
-		return engine.ErrConflict
+		return adapter.ErrConflict
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -177,7 +177,7 @@ func (s *scriptedSession) stopTasks(ctx context.Context, activity string) error 
 		select {
 		case <-task.done:
 		case <-ctx.Done():
-			return errors.Join(engine.ErrUncertain, ctx.Err())
+			return errors.Join(adapter.ErrUncertain, ctx.Err())
 		}
 	}
 	return nil

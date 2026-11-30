@@ -10,19 +10,19 @@ import (
 	"time"
 
 	p "github.com/Cosss7/amadeus/packages/protocol"
-	"github.com/Cosss7/amadeus/services/amadeusd/internal/engine"
-	"github.com/Cosss7/amadeus/services/amadeusd/internal/engine/fake"
+	"github.com/Cosss7/amadeus/services/amadeusd/internal/adapter"
+	"github.com/Cosss7/amadeus/services/amadeusd/internal/adapter/fake"
 )
 
 var ctx = context.Background()
 
 func open(t *testing.T, d *fake.Driver, sessionID string) *fake.Session {
 	t.Helper()
-	adapter, err := engine.NewAdapter(t.Context(), d)
+	engines, err := adapter.New(t.Context(), d)
 	if err != nil {
 		t.Fatal(err)
 	}
-	s, err := adapter.Open(ctx, options(sessionID))
+	s, err := engines.Open(ctx, options(sessionID))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -34,8 +34,8 @@ func open(t *testing.T, d *fake.Driver, sessionID string) *fake.Session {
 	return s.(*fake.Session)
 }
 
-func options(id string) engine.OpenOptions {
-	return engine.OpenOptions{SessionID: id, Config: p.SessionConfig{EngineID: "fake", Cwd: "/work"}}
+func options(id string) adapter.OpenOptions {
+	return adapter.OpenOptions{SessionID: id, Config: p.SessionConfig{EngineID: "fake", Cwd: "/work"}}
 }
 func input(s *fake.Session, id string) p.Input {
 	return p.Input{CommandID: "command-" + id, InstanceID: s.Info().InstanceID, Text: "prompt-" + id,
@@ -53,7 +53,7 @@ func submit(t *testing.T, s *fake.Session, in p.Input) p.Receipt {
 	}
 	return r
 }
-func update(t *testing.T, s *fake.Session) engine.Update {
+func update(t *testing.T, s *fake.Session) adapter.Update {
 	t.Helper()
 	for {
 		select {
@@ -70,7 +70,7 @@ func update(t *testing.T, s *fake.Session) engine.Update {
 			return u
 		case <-time.After(time.Second):
 			t.Fatal("missing execution update")
-			return engine.Update{}
+			return adapter.Update{}
 		}
 	}
 }
@@ -107,7 +107,7 @@ func TestLostReceiptReplayDoesNotExecuteAgain(t *testing.T) {
 		t.Fatal(got)
 	}
 	in.Text = "different work with same command ID"
-	if _, err := s.Submit(ctx, in); !errors.Is(err, engine.ErrConflict) {
+	if _, err := s.Submit(ctx, in); !errors.Is(err, adapter.ErrConflict) {
 		t.Fatal(err)
 	}
 }
@@ -167,7 +167,7 @@ func TestBusyRejectionAndStaleInstance(t *testing.T) {
 	}
 	stale := input(s, "3")
 	stale.InstanceID = "old-process"
-	if _, err := s.Submit(ctx, stale); !errors.Is(err, engine.ErrConflict) {
+	if _, err := s.Submit(ctx, stale); !errors.Is(err, adapter.ErrConflict) {
 		t.Fatal(err)
 	}
 	empty(t, s)
@@ -192,7 +192,7 @@ func TestCloseEndsOnlyItsRuntimeAndDoesNotDeleteHistory(t *testing.T) {
 	if _, open := <-a.Updates(); open {
 		t.Fatal("closed runtime kept its update stream open")
 	}
-	if _, err := a.Submit(ctx, input(a, "3")); !errors.Is(err, engine.ErrClosed) {
+	if _, err := a.Submit(ctx, input(a, "3")); !errors.Is(err, adapter.ErrClosed) {
 		t.Fatal(err)
 	}
 	if got := d.History(a.Info().Handle.NativeID); !reflect.DeepEqual(got, []string{x.Text}) {
@@ -239,11 +239,11 @@ func TestClosePreservesHistoryAndResumeRejectsMissingHistory(t *testing.T) {
 	if stop, err := s.Close(ctx); err != nil || !stop.ConfirmsStop() || stop.SessionUsable {
 		t.Fatalf("close: %+v %v", stop, err)
 	}
-	adapter, err := engine.NewAdapter(t.Context(), d)
+	engines, err := adapter.New(t.Context(), d)
 	if err != nil {
 		t.Fatal(err)
 	}
-	resumed, err := adapter.Resume(ctx, handle, options("s"))
+	resumed, err := engines.Resume(ctx, handle, options("s"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -257,20 +257,20 @@ func TestClosePreservesHistoryAndResumeRejectsMissingHistory(t *testing.T) {
 	next := input(resumed.(*fake.Session), "2")
 	submit(t, resumed.(*fake.Session), next)
 	update(t, resumed.(*fake.Session))
-	if _, err := resumed.(engine.Interrupter).Interrupt(ctx, next.Execution.ActivityID); err != nil {
+	if _, err := resumed.(adapter.Interrupter).Interrupt(ctx, next.Execution.ActivityID); err != nil {
 		t.Fatal(err)
 	}
 	update(t, resumed.(*fake.Session))
 	missing := handle
 	missing.NativeID = "missing"
-	if _, err := adapter.Resume(ctx, missing, options("s")); !errors.Is(err, engine.ErrResumeRejected) {
+	if _, err := engines.Resume(ctx, missing, options("s")); !errors.Is(err, adapter.ErrResumeRejected) {
 		t.Fatal(err)
 	}
-	restarted, err := engine.NewAdapter(t.Context(), fake.New())
+	restarted, err := adapter.New(t.Context(), fake.New())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := restarted.Resume(ctx, handle, options("s")); !errors.Is(err, engine.ErrResumeRejected) {
+	if _, err := restarted.Resume(ctx, handle, options("s")); !errors.Is(err, adapter.ErrResumeRejected) {
 		t.Fatal("new fake driver invented history", err)
 	}
 }
@@ -285,7 +285,7 @@ func TestCompletionCancelRaceHasOneTerminalResult(t *testing.T) {
 		wg.Add(2)
 		go func() {
 			defer wg.Done()
-			if err := s.Complete(in.Execution.ActivityID, "completed"); err != nil && !errors.Is(err, engine.ErrStaleActivity) {
+			if err := s.Complete(in.Execution.ActivityID, "completed"); err != nil && !errors.Is(err, adapter.ErrStaleActivity) {
 				t.Error(err)
 			}
 		}()

@@ -8,16 +8,16 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/Cosss7/amadeus/services/amadeusd/internal/engine"
+	"github.com/Cosss7/amadeus/services/amadeusd/internal/adapter"
 )
 
 var agentName = regexp.MustCompile(`^[\p{L}\p{N}_-]+$`)
 
 func agentRegistrationError(err error, unsupported string) error {
 	switch {
-	case errors.Is(err, engine.ErrUnsupported):
+	case errors.Is(err, adapter.ErrUnsupported):
 		return problem("invalid_argument", unsupported)
-	case errors.Is(err, engine.ErrUnavailable):
+	case errors.Is(err, adapter.ErrUnavailable):
 		return problem("engine_unavailable", err.Error())
 	default:
 		return problem("invalid_argument", err.Error())
@@ -29,7 +29,7 @@ func (s *Service) CreateAgent(ctx context.Context, input AgentInput) (Registered
 	if a.Name == "" || !agentName.MatchString(a.Name) || utf8.RuneCountInString(a.Name) > 64 {
 		return a, problem("invalid_argument", "注册名须为 1～64 个字母、数字、下划线或连字符")
 	}
-	if err := s.engines.ValidateRegistration(a.EngineID, engine.WorkerRegistration, a.Model, a.Options); err != nil {
+	if err := s.engines.ValidateRegistration(a.EngineID, adapter.WorkerRegistration, a.Model, a.Options); err != nil {
 		return a, agentRegistrationError(err, "不支持的引擎")
 	}
 	err := s.change(ctx, func(tx *sql.Tx) error {

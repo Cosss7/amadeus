@@ -12,8 +12,8 @@ import (
 	"time"
 
 	p "github.com/Cosss7/amadeus/packages/protocol"
-	"github.com/Cosss7/amadeus/services/amadeusd/internal/engine"
-	"github.com/Cosss7/amadeus/services/amadeusd/internal/engine/fake"
+	"github.com/Cosss7/amadeus/services/amadeusd/internal/adapter"
+	"github.com/Cosss7/amadeus/services/amadeusd/internal/adapter/fake"
 	"github.com/Cosss7/amadeus/services/amadeusd/internal/localdb"
 )
 
@@ -29,16 +29,16 @@ type executorFixture struct {
 	databasePath string
 }
 
-func testAdapter(t *testing.T, drivers ...engine.Driver) *engine.Adapter {
+func testAdapter(t *testing.T, drivers ...adapter.Driver) *adapter.Adapter {
 	t.Helper()
-	adapter, err := engine.NewAdapter(t.Context(), drivers...)
+	adapter, err := adapter.New(t.Context(), drivers...)
 	if err != nil {
 		t.Fatal(err)
 	}
 	return adapter
 }
 
-func newExecutorFixture(config executorFixtureConfig, adapter *engine.Adapter) (*executorFixture, error) {
+func newExecutorFixture(config executorFixtureConfig, adapter *adapter.Adapter) (*executorFixture, error) {
 	database, err := localdb.Open(config.databasePath, InitSchema)
 	if err != nil {
 		return nil, err
@@ -153,10 +153,10 @@ type blockingDriver struct {
 	*fake.Driver
 	opened  chan struct{}
 	release chan struct{}
-	created chan engine.Session
+	created chan adapter.Session
 }
 
-func (d *blockingDriver) Create(ctx context.Context, o engine.OpenOptions) (engine.Session, error) {
+func (d *blockingDriver) Create(ctx context.Context, o adapter.OpenOptions) (adapter.Session, error) {
 	close(d.opened)
 	select {
 	case <-ctx.Done():
@@ -171,7 +171,7 @@ func (d *blockingDriver) Create(ctx context.Context, o engine.OpenOptions) (engi
 }
 func TestCancellationDuringOpenNeverSubmitsInput(t *testing.T) {
 	config := testConfig(t)
-	driver := &blockingDriver{Driver: fake.New(), opened: make(chan struct{}), release: make(chan struct{}), created: make(chan engine.Session, 1)}
+	driver := &blockingDriver{Driver: fake.New(), opened: make(chan struct{}), release: make(chan struct{}), created: make(chan adapter.Session, 1)}
 	adapter := testAdapter(t, driver)
 	r, err := newExecutorFixture(config, adapter)
 	if err != nil {
@@ -200,7 +200,7 @@ func TestCancellationDuringOpenNeverSubmitsInput(t *testing.T) {
 
 type uncertainDriver struct{ *fake.Driver }
 
-func (d *uncertainDriver) Create(ctx context.Context, o engine.OpenOptions) (engine.Session, error) {
+func (d *uncertainDriver) Create(ctx context.Context, o adapter.OpenOptions) (adapter.Session, error) {
 	s, err := d.Driver.Create(ctx, o)
 	if err != nil {
 		return nil, err

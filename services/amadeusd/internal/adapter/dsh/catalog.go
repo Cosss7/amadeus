@@ -11,7 +11,7 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/Cosss7/amadeus/services/amadeusd/internal/engine"
+	"github.com/Cosss7/amadeus/services/amadeusd/internal/adapter"
 	"github.com/Cosss7/amadeus/services/amadeusd/internal/process"
 )
 
@@ -19,9 +19,9 @@ import (
 var catalogPlugin []byte
 
 type modelCatalog struct {
-	Provider     string         `json:"provider"`
-	DefaultModel string         `json:"defaultModel"`
-	Models       []engine.Model `json:"models"`
+	Provider     string          `json:"provider"`
+	DefaultModel string          `json:"defaultModel"`
+	Models       []adapter.Model `json:"models"`
 }
 
 const sdkFallbackModel = "deepseek-flash"

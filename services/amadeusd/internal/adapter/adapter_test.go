@@ -1,4 +1,4 @@
-package engine_test
+package adapter_test
 
 import (
 	"context"
@@ -6,41 +6,41 @@ import (
 	"testing"
 
 	p "github.com/Cosss7/amadeus/packages/protocol"
-	"github.com/Cosss7/amadeus/services/amadeusd/internal/engine"
+	"github.com/Cosss7/amadeus/services/amadeusd/internal/adapter"
 )
 
 type stubDriver struct {
-	definition engine.Definition
-	probe      engine.Probe
-	session    engine.Session
+	definition adapter.Definition
+	probe      adapter.Probe
+	session    adapter.Session
 }
 
-func (d *stubDriver) Definition() engine.Definition { return d.definition }
-func (d *stubDriver) Probe(context.Context, p.SessionConfig) (engine.Probe, error) {
+func (d *stubDriver) Definition() adapter.Definition { return d.definition }
+func (d *stubDriver) Probe(context.Context, p.SessionConfig) (adapter.Probe, error) {
 	return d.probe, nil
 }
-func (d *stubDriver) Create(context.Context, engine.OpenOptions) (engine.Session, error) {
+func (d *stubDriver) Create(context.Context, adapter.OpenOptions) (adapter.Session, error) {
 	return d.session, nil
 }
 
 type resumeDriver struct{ *stubDriver }
 
-func (d resumeDriver) Resume(context.Context, p.SessionHandle, engine.OpenOptions) (engine.Session, error) {
+func (d resumeDriver) Resume(context.Context, p.SessionHandle, adapter.OpenOptions) (adapter.Session, error) {
 	return d.session, nil
 }
 
 type registrationDriver struct {
 	*stubDriver
-	models []engine.Model
+	models []adapter.Model
 }
 
 func (d *registrationDriver) DiscoverRegistration(context.Context) error {
-	d.models = []engine.Model{{ID: "native-model", ReasoningEfforts: []string{"high"}}}
+	d.models = []adapter.Model{{ID: "native-model", ReasoningEfforts: []string{"high"}}}
 	return nil
 }
 
-func (d *registrationDriver) RegistrationChoices() engine.RegistrationChoices {
-	return engine.RegistrationChoices{Models: d.models}
+func (d *registrationDriver) RegistrationChoices() adapter.RegistrationChoices {
+	return adapter.RegistrationChoices{Models: d.models}
 }
 
 func (d *registrationDriver) ValidateRegistration(model string, _ p.EngineOptions) error {
@@ -51,17 +51,17 @@ func (d *registrationDriver) ValidateRegistration(model string, _ p.EngineOption
 }
 
 type stubSession struct {
-	info    engine.SessionInfo
-	updates chan engine.Update
+	info    adapter.SessionInfo
+	updates chan adapter.Update
 	closed  bool
 	stop    *p.StopEvidence
 }
 
-func (s *stubSession) Info() engine.SessionInfo { return s.info }
+func (s *stubSession) Info() adapter.SessionInfo { return s.info }
 func (*stubSession) Submit(context.Context, p.Input) (p.Receipt, error) {
-	return p.Receipt{}, engine.ErrUnsupported
+	return p.Receipt{}, adapter.ErrUnsupported
 }
-func (s *stubSession) Updates() <-chan engine.Update { return s.updates }
+func (s *stubSession) Updates() <-chan adapter.Update { return s.updates }
 func (s *stubSession) Close(context.Context) (p.StopEvidence, error) {
 	s.closed = true
 	if s.stop != nil {
@@ -70,28 +70,28 @@ func (s *stubSession) Close(context.Context) (p.StopEvidence, error) {
 	return p.StopEvidence{Mode: p.InterruptProcess, ActivityStopped: true, Root: p.ExitNotApplicable, Workload: p.ExitNotApplicable}, nil
 }
 
-func stub() (*stubDriver, *stubSession, engine.OpenOptions) {
+func stub() (*stubDriver, *stubSession, adapter.OpenOptions) {
 	caps := p.Capabilities{Interrupt: p.InterruptNone}
-	s := &stubSession{info: engine.SessionInfo{SessionID: "s", InstanceID: "i", Capabilities: caps}, updates: make(chan engine.Update)}
-	d := &stubDriver{definition: engine.Definition{ID: "stub", Capabilities: caps}, probe: engine.Probe{Available: true, Capabilities: caps}, session: s}
-	return d, s, engine.OpenOptions{SessionID: "s", Config: p.SessionConfig{EngineID: "stub", Cwd: "/work"}}
+	s := &stubSession{info: adapter.SessionInfo{SessionID: "s", InstanceID: "i", Capabilities: caps}, updates: make(chan adapter.Update)}
+	d := &stubDriver{definition: adapter.Definition{ID: "stub", Capabilities: caps}, probe: adapter.Probe{Available: true, Capabilities: caps}, session: s}
+	return d, s, adapter.OpenOptions{SessionID: "s", Config: p.SessionConfig{EngineID: "stub", Cwd: "/work"}}
 }
 
 func TestRegistrationRejectsUnsupportedDeclarations(t *testing.T) {
 	var typedNil *stubDriver
-	if _, err := engine.NewAdapter(t.Context(), typedNil); err == nil {
+	if _, err := adapter.New(t.Context(), typedNil); err == nil {
 		t.Fatal("registered typed nil")
 	}
 	d, _, _ := stub()
 	d.definition.Capabilities.Resume = true
-	if _, err := engine.NewAdapter(t.Context(), d); err == nil {
+	if _, err := adapter.New(t.Context(), d); err == nil {
 		t.Fatal("registered resume without a resumer")
 	}
 	d.definition.Capabilities.Resume = false
-	if _, err := engine.NewAdapter(t.Context(), d); err != nil {
+	if _, err := adapter.New(t.Context(), d); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := engine.NewAdapter(t.Context(), d, d); err == nil {
+	if _, err := adapter.New(t.Context(), d, d); err == nil {
 		t.Fatal("registered duplicate engine")
 	}
 }
@@ -101,11 +101,11 @@ func TestRegistrationUsesTheStartupProbeAndDiscoveredChoices(t *testing.T) {
 	missing, _, _ := stub()
 	missing.definition.ID = "missing"
 	missing.probe.Available, missing.probe.Diagnostic = false, "launcher was removed"
-	adapter, err := engine.NewAdapter(t.Context(), &registrationDriver{stubDriver: available}, &registrationDriver{stubDriver: missing})
+	engines, err := adapter.New(t.Context(), &registrationDriver{stubDriver: available}, &registrationDriver{stubDriver: missing})
 	if err != nil {
 		t.Fatal(err)
 	}
-	options := adapter.RegistrationOptions(engine.WorkerRegistration)
+	options := engines.RegistrationOptions(adapter.WorkerRegistration)
 	if len(options) != 2 || options[0].ID != "missing" || options[0].Available ||
 		options[0].Reason != "launcher was removed" || len(options[0].Models) != 0 ||
 		options[1].ID != "stub" || !options[1].Available || len(options[1].Models) != 1 ||
@@ -113,13 +113,13 @@ func TestRegistrationUsesTheStartupProbeAndDiscoveredChoices(t *testing.T) {
 		t.Fatalf("unexpected registration options: %+v", options)
 	}
 	options[1].Models[0].ID = "caller-edited"
-	if err := adapter.ValidateRegistration("stub", engine.WorkerRegistration, "native-model", p.EngineOptions{}); err != nil {
+	if err := engines.ValidateRegistration("stub", adapter.WorkerRegistration, "native-model", p.EngineOptions{}); err != nil {
 		t.Fatal("validation lost the discovered model", err)
 	}
-	if err := adapter.ValidateRegistration("missing", engine.WorkerRegistration, "native-model", p.EngineOptions{}); !errors.Is(err, engine.ErrUnavailable) || err.Error() != options[0].Reason {
+	if err := engines.ValidateRegistration("missing", adapter.WorkerRegistration, "native-model", p.EngineOptions{}); !errors.Is(err, adapter.ErrUnavailable) || err.Error() != options[0].Reason {
 		t.Fatal("validation lost startup unavailability", err)
 	}
-	if err := adapter.ValidateRegistration("stub", engine.RouterRegistrationRole, "native-model", p.EngineOptions{}); !errors.Is(err, engine.ErrUnsupported) {
+	if err := engines.ValidateRegistration("stub", adapter.RouterRegistrationRole, "native-model", p.EngineOptions{}); !errors.Is(err, adapter.ErrUnsupported) {
 		t.Fatal("engine accepted an unsupported role", err)
 	}
 }
@@ -128,7 +128,7 @@ func TestLiveCapabilitiesCannotWidenOrInventImplementations(t *testing.T) {
 	for _, scenario := range []string{"probe widens", "session widens", "missing interrupt", "missing responder", "missing handle", "missing stream", "wrong session"} {
 		t.Run(scenario, func(t *testing.T) {
 			d, s, options := stub()
-			var driver engine.Driver = d
+			var driver adapter.Driver = d
 			switch scenario {
 			case "probe widens":
 				d.probe.Capabilities.Respond = true
@@ -152,11 +152,11 @@ func TestLiveCapabilitiesCannotWidenOrInventImplementations(t *testing.T) {
 			case "wrong session":
 				s.info.SessionID = "another"
 			}
-			adapter, err := engine.NewAdapter(t.Context(), driver)
+			engines, err := adapter.New(t.Context(), driver)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if _, err := adapter.Open(context.Background(), options); err == nil {
+			if _, err := engines.Open(context.Background(), options); err == nil {
 				t.Fatal("opened invalid session")
 			}
 			if scenario != "probe widens" && !s.closed {
@@ -172,38 +172,38 @@ func TestResumeNeverFallsBackToAnotherNativeSession(t *testing.T) {
 	d.probe.Capabilities.Resume = true
 	s.info.Capabilities.Resume = true
 	s.info.Handle = &p.SessionHandle{EngineID: "stub", SessionID: "s", NativeID: "new-history"}
-	adapter, err := engine.NewAdapter(t.Context(), resumeDriver{d})
+	engines, err := adapter.New(t.Context(), resumeDriver{d})
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = adapter.Resume(context.Background(), p.SessionHandle{EngineID: "stub", SessionID: "s", NativeID: "original-history"}, options)
-	if !errors.Is(err, engine.ErrResumeRejected) || !s.closed {
+	_, err = engines.Resume(context.Background(), p.SessionHandle{EngineID: "stub", SessionID: "s", NativeID: "original-history"}, options)
+	if !errors.Is(err, adapter.ErrResumeRejected) || !s.closed {
 		t.Fatalf("resume=%v, cleaned=%v", err, s.closed)
 	}
 }
 
 func TestUnavailableAndUnsupportedAreExplicit(t *testing.T) {
 	d, _, options := stub()
-	empty, err := engine.NewAdapter(t.Context())
+	empty, err := adapter.New(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := empty.Open(context.Background(), options); !errors.Is(err, engine.ErrUnavailable) {
+	if _, err := empty.Open(context.Background(), options); !errors.Is(err, adapter.ErrUnavailable) {
 		t.Fatal(err)
 	}
-	adapter, err := engine.NewAdapter(t.Context(), d)
+	engines, err := adapter.New(t.Context(), d)
 	if err != nil {
 		t.Fatal(err)
 	}
 	handle := p.SessionHandle{EngineID: "stub", SessionID: "s", NativeID: "native"}
-	if _, err := adapter.Resume(context.Background(), handle, options); !errors.Is(err, engine.ErrUnsupported) {
+	if _, err := engines.Resume(context.Background(), handle, options); !errors.Is(err, adapter.ErrUnsupported) {
 		t.Fatal(err)
 	}
 	d.probe.Available = false
-	if _, err := adapter.Open(context.Background(), options); !errors.Is(err, engine.ErrUnavailable) {
+	if _, err := engines.Open(context.Background(), options); !errors.Is(err, adapter.ErrUnavailable) {
 		t.Fatal(err)
 	}
-	if status, ok := adapter.Status(options.Config.EngineID); !ok || !status.Available {
+	if status, ok := engines.Status(options.Config.EngineID); !ok || !status.Available {
 		t.Fatal("a per-run probe must not replace startup availability", status)
 	}
 }
@@ -213,13 +213,13 @@ func TestRejectedConstructorKeepsUnprovenCleanupEvenWithoutCloseError(t *testing
 	s.info.SessionID = "unrelated-session"
 	s.info.InstanceID = "opened-instance"
 	s.stop = &p.StopEvidence{Mode: p.InterruptProcess, Root: p.ExitLive, Workload: p.ExitUnproven}
-	adapter, err := engine.NewAdapter(t.Context(), d)
+	engines, err := adapter.New(t.Context(), d)
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = adapter.Open(context.Background(), options)
-	var opened *engine.OpenError
-	if !errors.Is(err, engine.ErrUncertain) || !errors.As(err, &opened) || opened.Stop == nil || opened.Stop.ConfirmsStop() || opened.InstanceID != "opened-instance" || !s.closed {
+	_, err = engines.Open(context.Background(), options)
+	var opened *adapter.OpenError
+	if !errors.Is(err, adapter.ErrUncertain) || !errors.As(err, &opened) || opened.Stop == nil || opened.Stop.ConfirmsStop() || opened.InstanceID != "opened-instance" || !s.closed {
 		t.Fatal("constructor discarded missing stop evidence", opened, err)
 	}
 }

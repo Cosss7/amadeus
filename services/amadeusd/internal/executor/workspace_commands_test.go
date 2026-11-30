@@ -14,7 +14,7 @@ import (
 	"time"
 
 	p "github.com/Cosss7/amadeus/packages/protocol"
-	"github.com/Cosss7/amadeus/services/amadeusd/internal/engine"
+	"github.com/Cosss7/amadeus/services/amadeusd/internal/adapter"
 	"github.com/Cosss7/amadeus/services/amadeusd/internal/workspace"
 )
 
@@ -103,7 +103,7 @@ func TestWorkspacePreparationReplayUsesStableResultWithoutEngine(t *testing.T) {
 	}
 	conflict := request
 	conflict.WorkspaceID = "other"
-	if err := r.Handle(context.Background(), &conflict); !errors.Is(err, engine.ErrConflict) {
+	if err := r.Handle(context.Background(), &conflict); !errors.Is(err, adapter.ErrConflict) {
 		t.Fatal("command identity conflict was accepted", err)
 	}
 	if err := r.Close(); err != nil {
@@ -323,7 +323,7 @@ func TestIndependentWorkspacesAndShutdownDoNotLeakPreparationTasks(t *testing.T)
 	case <-time.After(time.Second):
 		t.Fatal("shutdown did not cancel pending preparation")
 	}
-	if err := r.Handle(context.Background(), &other); !errors.Is(err, engine.ErrClosed) {
+	if err := r.Handle(context.Background(), &other); !errors.Is(err, adapter.ErrClosed) {
 		t.Fatal("shutdown admitted a new workspace preparation", err)
 	}
 	lock.Unlock()

@@ -9,7 +9,7 @@ import (
 	"time"
 
 	p "github.com/Cosss7/amadeus/packages/protocol"
-	"github.com/Cosss7/amadeus/services/amadeusd/internal/engine"
+	"github.com/Cosss7/amadeus/services/amadeusd/internal/adapter"
 )
 
 const schema = `
@@ -100,7 +100,7 @@ create table if not exists work_stop (
 `
 
 type engineAdapter interface {
-	ValidateRegistration(string, engine.RegistrationRole, string, p.EngineOptions) error
+	ValidateRegistration(string, adapter.RegistrationRole, string, p.EngineOptions) error
 	Statuses() []p.EngineRegistration
 }
 

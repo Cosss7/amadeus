@@ -11,7 +11,7 @@ import (
 	"time"
 
 	p "github.com/Cosss7/amadeus/packages/protocol"
-	"github.com/Cosss7/amadeus/services/amadeusd/internal/engine"
+	"github.com/Cosss7/amadeus/services/amadeusd/internal/adapter"
 )
 
 func waitProjectDirectory(t *testing.T, r *executorFixture, request p.PrepareProject) projectCommand {
@@ -179,7 +179,7 @@ func TestLocalDirectoryPreparationReplaysPendingCommandAndRejectsChanges(t *test
 	}
 	conflict := request
 	conflict.Directory = config.Roots[0]
-	if err := r.Handle(context.Background(), &conflict); !errors.Is(err, engine.ErrConflict) {
+	if err := r.Handle(context.Background(), &conflict); !errors.Is(err, adapter.ErrConflict) {
 		t.Fatal("accepted changes to a known command", err)
 	}
 	bindings, err := r.journal.projectDirectories(request.ProjectID)

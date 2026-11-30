@@ -8,13 +8,13 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Cosss7/amadeus/services/amadeusd/internal/engine"
+	"github.com/Cosss7/amadeus/services/amadeusd/internal/adapter"
 )
 
 // DiscoverRegistration reads a directory snapshot before the registry is served.
 // A lookup failure leaves the executable available and the fields editable.
 func (d *Driver) DiscoverRegistration(ctx context.Context) (err error) {
-	app, err := launch(d.command("", nil), engine.SessionInfo{})
+	app, err := launch(d.command("", nil), adapter.SessionInfo{})
 	if err != nil {
 		return err
 	}
@@ -40,10 +40,10 @@ func (d *Driver) DiscoverRegistration(ctx context.Context) (err error) {
 	return err
 }
 
-func readModels(ctx context.Context, rpc *rpc) (engine.RegistrationChoices, error) {
+func readModels(ctx context.Context, rpc *rpc) (adapter.RegistrationChoices, error) {
 	seenModels := make(map[string]bool)
 	seenCursors := make(map[string]bool)
-	choices := engine.RegistrationChoices{}
+	choices := adapter.RegistrationChoices{}
 	var catalogDefault string
 	params := map[string]any{"limit": 100, "includeHidden": false}
 	for {
@@ -59,7 +59,7 @@ func readModels(ctx context.Context, rpc *rpc) (engine.RegistrationChoices, erro
 			NextCursor string `json:"nextCursor"`
 		}
 		if _, err := rpc.call(ctx, "model/list", params, &page, nil); err != nil {
-			return engine.RegistrationChoices{}, err
+			return adapter.RegistrationChoices{}, err
 		}
 		for _, model := range page.Data {
 			if model.Hidden || model.Model == "" || seenModels[model.Model] {
@@ -69,7 +69,7 @@ func readModels(ctx context.Context, rpc *rpc) (engine.RegistrationChoices, erro
 			if model.IsDefault && catalogDefault == "" {
 				catalogDefault = model.Model
 			}
-			entry := engine.Model{ID: model.Model, ReasoningEfforts: []string{}}
+			entry := adapter.Model{ID: model.Model, ReasoningEfforts: []string{}}
 			for _, effort := range model.Efforts {
 				if effort.Value != "" && !slices.Contains(entry.ReasoningEfforts, effort.Value) {
 					entry.ReasoningEfforts = append(entry.ReasoningEfforts, effort.Value)
@@ -81,7 +81,7 @@ func readModels(ctx context.Context, rpc *rpc) (engine.RegistrationChoices, erro
 			break
 		}
 		if seenCursors[page.NextCursor] {
-			return engine.RegistrationChoices{}, errors.New("Codex model/list repeated a pagination cursor")
+			return adapter.RegistrationChoices{}, errors.New("Codex model/list repeated a pagination cursor")
 		}
 		seenCursors[page.NextCursor] = true
 		params["cursor"] = page.NextCursor

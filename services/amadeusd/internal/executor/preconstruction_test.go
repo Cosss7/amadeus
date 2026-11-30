@@ -9,8 +9,8 @@ import (
 	"time"
 
 	p "github.com/Cosss7/amadeus/packages/protocol"
-	"github.com/Cosss7/amadeus/services/amadeusd/internal/engine"
-	"github.com/Cosss7/amadeus/services/amadeusd/internal/engine/fake"
+	"github.com/Cosss7/amadeus/services/amadeusd/internal/adapter"
+	"github.com/Cosss7/amadeus/services/amadeusd/internal/adapter/fake"
 )
 
 type preconstructionDriver struct {
@@ -23,7 +23,7 @@ type preconstructionDriver struct {
 	probeRelease chan struct{}
 }
 
-func (d *preconstructionDriver) Probe(ctx context.Context, config p.SessionConfig) (engine.Probe, error) {
+func (d *preconstructionDriver) Probe(ctx context.Context, config p.SessionConfig) (adapter.Probe, error) {
 	if config.Cwd == "." {
 		return d.Scripted.Probe(ctx, config)
 	}
@@ -34,12 +34,12 @@ func (d *preconstructionDriver) Probe(ctx context.Context, config p.SessionConfi
 		}
 		select {
 		case <-ctx.Done():
-			return engine.Probe{}, ctx.Err()
+			return adapter.Probe{}, ctx.Err()
 		case <-d.probeRelease:
 		}
 	}
 	if failure := d.probeFailure.Load(); failure != nil {
-		return engine.Probe{}, *failure
+		return adapter.Probe{}, *failure
 	}
 	probe, err := d.Scripted.Probe(ctx, config)
 	if d.unavailable.Load() {
@@ -48,10 +48,10 @@ func (d *preconstructionDriver) Probe(ctx context.Context, config p.SessionConfi
 	return probe, err
 }
 
-func (d *preconstructionDriver) Create(ctx context.Context, options engine.OpenOptions) (engine.Session, error) {
+func (d *preconstructionDriver) Create(ctx context.Context, options adapter.OpenOptions) (adapter.Session, error) {
 	d.creates.Add(1)
 	if d.failure == "unknown_without_identity" {
-		return nil, engine.ErrUncertain
+		return nil, adapter.ErrUncertain
 	}
 	session, err := d.Scripted.Create(ctx, options)
 	if err != nil || d.failure == "" {
@@ -59,12 +59,12 @@ func (d *preconstructionDriver) Create(ctx context.Context, options engine.OpenO
 	}
 	proof, closeErr := session.Close(ctx)
 	if d.failure == "failed_without_identity" {
-		return nil, engine.FailedOpen(errors.Join(errors.New("factory lost native identity after creation"), closeErr), engine.SessionInfo{}, p.StopEvidence{Mode: p.InterruptNone, ActivityStopped: true, Root: p.ExitNotApplicable, Workload: p.ExitNotApplicable})
+		return nil, adapter.FailedOpen(errors.Join(errors.New("factory lost native identity after creation"), closeErr), adapter.SessionInfo{}, p.StopEvidence{Mode: p.InterruptNone, ActivityStopped: true, Root: p.ExitNotApplicable, Workload: p.ExitNotApplicable})
 	}
 	if d.failure == "unknown_with_history" {
 		proof.Root, proof.Workload = p.ExitUnproven, p.ExitUnproven
 	}
-	return nil, engine.FailedOpen(errors.Join(errors.New("factory failed after native creation"), closeErr), session.Info(), proof)
+	return nil, adapter.FailedOpen(errors.Join(errors.New("factory failed after native creation"), closeErr), session.Info(), proof)
 }
 
 func preconstructionRuntime(t *testing.T, config executorFixtureConfig, driver *preconstructionDriver) *executorFixture {
@@ -329,11 +329,11 @@ func TestPreconstructionProbeErrorCanRetryWithoutLosingItsCause(t *testing.T) {
 				driver.probeFailure.Store(&cause)
 				close(driver.probeRelease)
 			}
-			unexpected, openErr := r.adapter.Open(context.Background(), engine.OpenOptions{SessionID: original.Execution.SessionID, Config: original.Config})
+			unexpected, openErr := r.adapter.Open(context.Background(), adapter.OpenOptions{SessionID: original.Execution.SessionID, Config: original.Config})
 			if unexpected != nil || !errors.Is(openErr, cause) || driver.creates.Load() != 0 {
 				t.Fatal("wrapping the probe error lost its cause or invoked Create", unexpected, openErr, driver.creates.Load())
 			}
-			var evidence *engine.OpenError
+			var evidence *adapter.OpenError
 			beforeConstruction := errors.As(openErr, &evidence) && evidence.BeforeConstruction
 			driver.probeFailure.Store(nil)
 			if cancelDuringProbe {
@@ -383,7 +383,7 @@ func TestPreconstructionToolEnvironmentRefusalCannotDiscardAResumeHandle(t *test
 	config := testConfig(t)
 	driver := &preconstructionDriver{Scripted: fake.NewScripted()}
 	original := testDispatch(config)
-	prior, err := driver.Scripted.Create(context.Background(), engine.OpenOptions{SessionID: original.Execution.SessionID, Config: original.Config})
+	prior, err := driver.Scripted.Create(context.Background(), adapter.OpenOptions{SessionID: original.Execution.SessionID, Config: original.Config})
 	if err != nil {
 		t.Fatal(err)
 	}

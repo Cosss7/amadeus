@@ -15,8 +15,8 @@ import (
 	"os"
 	"time"
 
+	"github.com/Cosss7/amadeus/services/amadeusd/internal/adapter"
 	"github.com/Cosss7/amadeus/services/amadeusd/internal/app/project"
-	"github.com/Cosss7/amadeus/services/amadeusd/internal/engine"
 )
 
 const version = "0.1.0"
@@ -25,13 +25,13 @@ const jsonBodyReadTimeout = 5 * time.Second
 const maxJSONBodyBytes = 1 << 20
 
 type registrationCatalog interface {
-	RegistrationOptions(engine.RegistrationRole) []engine.RegistrationOption
+	RegistrationOptions(adapter.RegistrationRole) []adapter.RegistrationOption
 }
 
 func NewHandler(static fs.FS, projects *project.Service, catalog registrationCatalog, events *EventStream) http.Handler {
 	mux := http.NewServeMux()
-	engines := engineViews(catalog.RegistrationOptions(engine.WorkerRegistration))
-	routerEngines := engineViews(catalog.RegistrationOptions(engine.RouterRegistrationRole))
+	engines := engineViews(catalog.RegistrationOptions(adapter.WorkerRegistration))
+	routerEngines := engineViews(catalog.RegistrationOptions(adapter.RouterRegistrationRole))
 	mux.HandleFunc("GET /health", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, map[string]any{"ok": true, "version": version, "pid": os.Getpid()})
 	})
@@ -220,10 +220,10 @@ func writeState(w http.ResponseWriter, r *http.Request, projects *project.Servic
 
 type engineView struct {
 	DefaultName string `json:"defaultName"`
-	engine.RegistrationOption
+	adapter.RegistrationOption
 }
 
-func engineViews(options []engine.RegistrationOption) []engineView {
+func engineViews(options []adapter.RegistrationOption) []engineView {
 	views := make([]engineView, 0, len(options))
 	for _, option := range options {
 		views = append(views, engineView{DefaultName: option.ID, RegistrationOption: option})

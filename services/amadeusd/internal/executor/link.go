@@ -7,7 +7,7 @@ import (
 	"time"
 
 	p "github.com/Cosss7/amadeus/packages/protocol"
-	"github.com/Cosss7/amadeus/services/amadeusd/internal/engine"
+	"github.com/Cosss7/amadeus/services/amadeusd/internal/adapter"
 )
 
 // Serve transfers commands and facts until the service closes the link.
@@ -62,7 +62,7 @@ func (r *Executor) readExecutionLink(ctx context.Context, link p.Link) error {
 		}
 		// A command racing with quiesce stays pending for the next startup.
 		// Continue accepting Agent post decisions while draining.
-		if err := r.Handle(ctx, frame.Message); err != nil && !errors.Is(err, engine.ErrClosed) {
+		if err := r.Handle(ctx, frame.Message); err != nil && !errors.Is(err, adapter.ErrClosed) {
 			return fmt.Errorf("command rejected: %w", err)
 		}
 	}

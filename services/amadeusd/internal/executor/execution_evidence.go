@@ -9,7 +9,7 @@ import (
 	"time"
 
 	p "github.com/Cosss7/amadeus/packages/protocol"
-	"github.com/Cosss7/amadeus/services/amadeusd/internal/engine"
+	"github.com/Cosss7/amadeus/services/amadeusd/internal/adapter"
 )
 
 func noProcess() *p.StopEvidence {
@@ -50,7 +50,7 @@ func (j *journal) saveIssue(rec record, issue p.ExecutionIssue) error {
 	return j.put(rec, issue)
 }
 
-func (r *Executor) collectEvidence(session *liveSession, update engine.Update) {
+func (r *Executor) collectEvidence(session *liveSession, update adapter.Update) {
 	commandID := ""
 	if update.Issue != nil {
 		commandID = update.Issue.CommandID
@@ -73,7 +73,7 @@ func (r *Executor) collectEvidence(session *liveSession, update engine.Update) {
 				return nil
 			}
 			err := r.saveSubmissionLocked(rec, receipt)
-			if errors.Is(err, engine.ErrConflict) {
+			if errors.Is(err, adapter.ErrConflict) {
 				log.Printf("ignore conflicting late input receipt: %v", err)
 				return nil
 			}
@@ -98,14 +98,14 @@ func (r *Executor) collectEvidence(session *liveSession, update engine.Update) {
 // observation of submission cannot revoke the prior evidence.
 func (r *Executor) saveSubmissionLocked(rec record, receipt p.Receipt) error {
 	if receipt.CommandID != rec.CommandID || receipt.Execution != rec.Execution || receipt.InstanceID != rec.Receipt.InstanceID {
-		return fmt.Errorf("%w: submission receipt does not match its command and instance", engine.ErrConflict)
+		return fmt.Errorf("%w: submission receipt does not match its command and instance", adapter.ErrConflict)
 	}
 	if receipt.Handle == nil {
 		receipt.Handle = rec.Handle
 	}
 	if receipt.Handle != nil {
 		if rec.Handle != nil && *rec.Handle != *receipt.Handle {
-			return fmt.Errorf("%w: submission receipt changes native session", engine.ErrConflict)
+			return fmt.Errorf("%w: submission receipt changes native session", adapter.ErrConflict)
 		}
 		rec.Handle = receipt.Handle
 	}
@@ -114,12 +114,12 @@ func (r *Executor) saveSubmissionLocked(rec record, receipt p.Receipt) error {
 	}
 	switch {
 	case receipt.Admission == p.Rejected && (rec.Receipt.Admission == p.Accepted || rec.Started || rec.Result != nil || rec.ObservedResult != nil):
-		return fmt.Errorf("%w: submission rejection conflicts with native execution", engine.ErrConflict)
+		return fmt.Errorf("%w: submission rejection conflicts with native execution", adapter.ErrConflict)
 	case receipt.Admission == p.Accepted && rec.Receipt.Admission == p.Rejected:
-		return fmt.Errorf("%w: submission acceptance conflicts with rejected input", engine.ErrConflict)
+		return fmt.Errorf("%w: submission acceptance conflicts with rejected input", adapter.ErrConflict)
 	case receipt.Admission == p.Accepted && rec.Receipt.NativeMessageID != "":
 		if receipt.NativeMessageID != "" && receipt.NativeMessageID != rec.Receipt.NativeMessageID {
-			return fmt.Errorf("%w: submission receipt changes native message", engine.ErrConflict)
+			return fmt.Errorf("%w: submission receipt changes native message", adapter.ErrConflict)
 		}
 		receipt.NativeMessageID = rec.Receipt.NativeMessageID
 		rec.Receipt = receipt
@@ -129,7 +129,7 @@ func (r *Executor) saveSubmissionLocked(rec record, receipt p.Receipt) error {
 		rec.Receipt = receipt
 	}
 	if err := receipt.Validate(); err != nil {
-		return fmt.Errorf("%w: invalid submission receipt: %v", engine.ErrConflict, err)
+		return fmt.Errorf("%w: invalid submission receipt: %v", adapter.ErrConflict, err)
 	}
 	if err := r.journal.put(rec, receipt); err != nil {
 		return err

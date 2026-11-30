@@ -8,7 +8,7 @@ import (
 	"strings"
 
 	p "github.com/Cosss7/amadeus/packages/protocol"
-	"github.com/Cosss7/amadeus/services/amadeusd/internal/engine"
+	"github.com/Cosss7/amadeus/services/amadeusd/internal/adapter"
 )
 
 const (
@@ -65,7 +65,7 @@ func (s *Service) SetRouterAgent(ctx context.Context, config RouterExecutionConf
 		if router.Config != nil && *router.Config == config {
 			return nil
 		}
-		if err := s.engines.ValidateRegistration(config.EngineID, engine.RouterRegistrationRole, config.Model, config.Options); err != nil {
+		if err := s.engines.ValidateRegistration(config.EngineID, adapter.RouterRegistrationRole, config.Model, config.Options); err != nil {
 			return agentRegistrationError(err, "Christina 不支持此引擎")
 		}
 		var busy bool

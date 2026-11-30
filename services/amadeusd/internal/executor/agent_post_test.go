@@ -10,8 +10,8 @@ import (
 	"time"
 
 	p "github.com/Cosss7/amadeus/packages/protocol"
-	"github.com/Cosss7/amadeus/services/amadeusd/internal/engine"
-	"github.com/Cosss7/amadeus/services/amadeusd/internal/engine/fake"
+	"github.com/Cosss7/amadeus/services/amadeusd/internal/adapter"
+	"github.com/Cosss7/amadeus/services/amadeusd/internal/adapter/fake"
 	"github.com/Cosss7/amadeus/services/amadeusd/internal/posttool"
 )
 
@@ -271,14 +271,14 @@ type noRefreshSession struct {
 	closes *atomic.Int32
 }
 
-func (d *noRefreshDriver) Create(ctx context.Context, options engine.OpenOptions) (engine.Session, error) {
+func (d *noRefreshDriver) Create(ctx context.Context, options adapter.OpenOptions) (adapter.Session, error) {
 	s, err := d.Driver.Create(ctx, options)
 	if err != nil {
 		return nil, err
 	}
 	return &noRefreshSession{s.(*fake.Session), &d.closes}, nil
 }
-func (s *noRefreshSession) Info() engine.SessionInfo {
+func (s *noRefreshSession) Info() adapter.SessionInfo {
 	info := s.Session.Info()
 	info.Capabilities.Resume = false
 	return info

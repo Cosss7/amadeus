@@ -1,4 +1,4 @@
-package engine
+package adapter
 
 import (
 	"context"
@@ -27,7 +27,7 @@ type configuredDriver struct {
 	status     protocol.EngineRegistration
 }
 
-func NewAdapter(ctx context.Context, drivers ...Driver) (*Adapter, error) {
+func New(ctx context.Context, drivers ...Driver) (*Adapter, error) {
 	adapter := &Adapter{drivers: make(map[string]configuredDriver, len(drivers))}
 	for _, driver := range drivers {
 		if nilValue(driver) {

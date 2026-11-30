@@ -8,8 +8,8 @@ import (
 	"time"
 
 	p "github.com/Cosss7/amadeus/packages/protocol"
-	"github.com/Cosss7/amadeus/services/amadeusd/internal/engine"
-	"github.com/Cosss7/amadeus/services/amadeusd/internal/engine/fake"
+	"github.com/Cosss7/amadeus/services/amadeusd/internal/adapter"
+	"github.com/Cosss7/amadeus/services/amadeusd/internal/adapter/fake"
 )
 
 func TestMain(m *testing.M) {
@@ -34,7 +34,7 @@ func TestScriptedPostHelperExitsBeforeTurnStopAndSessionCanContinue(t *testing.T
 			driver := fake.NewScripted()
 			ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 			defer cancel()
-			session, err := driver.Create(ctx, engine.OpenOptions{SessionID: "scripted", Config: p.SessionConfig{EngineID: "fake", Cwd: directory, Model: model}, ToolEnvironment: map[string]string{"AMADEUS_POST_COMMAND": os.Args[0], "AMADEUS_TEST_PENDING_POST": marker}})
+			session, err := driver.Create(ctx, adapter.OpenOptions{SessionID: "scripted", Config: p.SessionConfig{EngineID: "fake", Cwd: directory, Model: model}, ToolEnvironment: map[string]string{"AMADEUS_POST_COMMAND": os.Args[0], "AMADEUS_TEST_PENDING_POST": marker}})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -53,7 +53,7 @@ func TestScriptedPostHelperExitsBeforeTurnStopAndSessionCanContinue(t *testing.T
 				case <-time.After(10 * time.Millisecond):
 				}
 			}
-			proof, err := session.(engine.Interrupter).Interrupt(ctx, "first")
+			proof, err := session.(adapter.Interrupter).Interrupt(ctx, "first")
 			if err != nil || !proof.ConfirmsStop() || !proof.SessionUsable || proof.Workload != p.ExitExited {
 				t.Fatal(proof, err)
 			}

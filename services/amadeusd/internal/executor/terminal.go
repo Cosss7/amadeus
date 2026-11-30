@@ -8,7 +8,7 @@ import (
 	"time"
 
 	p "github.com/Cosss7/amadeus/packages/protocol"
-	"github.com/Cosss7/amadeus/services/amadeusd/internal/engine"
+	"github.com/Cosss7/amadeus/services/amadeusd/internal/adapter"
 	"github.com/Cosss7/amadeus/services/amadeusd/internal/workspace"
 )
 
@@ -74,7 +74,7 @@ func (r *Executor) persistTerminal(phase string, attempt func() error) error {
 	}
 }
 
-func (r *Executor) closeTerminal(ctx context.Context, session engine.Session, progress *terminalProgress) (*p.StopEvidence, error) {
+func (r *Executor) closeTerminal(ctx context.Context, session adapter.Session, progress *terminalProgress) (*p.StopEvidence, error) {
 	r.mu.Lock()
 	if progress.closeStarted {
 		done := progress.closeDone

@@ -7,7 +7,7 @@ import (
 	"testing"
 
 	p "github.com/Cosss7/amadeus/packages/protocol"
-	"github.com/Cosss7/amadeus/services/amadeusd/internal/engine"
+	"github.com/Cosss7/amadeus/services/amadeusd/internal/adapter"
 	"github.com/Cosss7/amadeus/services/amadeusd/internal/localdb"
 )
 
@@ -92,7 +92,7 @@ func TestLegacyCommandsMigrateBeforeRecovery(t *testing.T) {
 		t.Fatal("migrated cancellation could not be replayed", err)
 	}
 	cancel.Reason = "different request with the same ID"
-	if err := r.Handle(t.Context(), &cancel); !errors.Is(err, engine.ErrConflict) {
+	if err := r.Handle(t.Context(), &cancel); !errors.Is(err, adapter.ErrConflict) {
 		t.Fatal("changed cancellation replay was accepted", err)
 	}
 	var legacyRecords int

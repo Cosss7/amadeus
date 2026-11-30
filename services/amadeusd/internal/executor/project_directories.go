@@ -9,7 +9,7 @@ import (
 	"path/filepath"
 
 	p "github.com/Cosss7/amadeus/packages/protocol"
-	"github.com/Cosss7/amadeus/services/amadeusd/internal/engine"
+	"github.com/Cosss7/amadeus/services/amadeusd/internal/adapter"
 	"github.com/Cosss7/amadeus/services/amadeusd/internal/workspace"
 )
 
@@ -28,17 +28,17 @@ func (r *Executor) prepareProjectCommand(request p.PrepareProject) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.closed {
-		return engine.ErrClosed
+		return adapter.ErrClosed
 	}
 	if _, exists, err := r.journal.get(request.CommandID); err != nil {
 		return err
 	} else if exists {
-		return engine.ErrConflict
+		return adapter.ErrConflict
 	}
 	if _, exists, err := r.journal.getWorkspaceCommand(request.CommandID); err != nil {
 		return err
 	} else if exists {
-		return engine.ErrConflict
+		return adapter.ErrConflict
 	}
 	command, exists, err := r.journal.getProjectCommand(request.CommandID)
 	if err != nil {
@@ -46,7 +46,7 @@ func (r *Executor) prepareProjectCommand(request p.PrepareProject) error {
 	}
 	if exists {
 		if command.Request != request {
-			return engine.ErrConflict
+			return adapter.ErrConflict
 		}
 		if command.Result != nil {
 			if err := r.journal.putProjectCommand(command); err != nil {

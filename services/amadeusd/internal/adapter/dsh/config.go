@@ -10,7 +10,7 @@ import (
 	"strings"
 
 	"github.com/Cosss7/amadeus/packages/startup"
-	"github.com/Cosss7/amadeus/services/amadeusd/internal/engine"
+	"github.com/Cosss7/amadeus/services/amadeusd/internal/adapter"
 )
 
 type Config struct {
@@ -29,7 +29,7 @@ type Options struct {
 }
 
 // New applies deployment settings and constructs the driver.
-func New(config Config, source startup.EngineSource) (engine.Driver, error) {
+func New(config Config, source startup.EngineSource) (adapter.Driver, error) {
 	options := defaultOptions()
 	options.Command = slices.Clone(config.Command)
 	options.Provider = config.Provider

@@ -9,8 +9,8 @@ import (
 	"time"
 
 	p "github.com/Cosss7/amadeus/packages/protocol"
-	"github.com/Cosss7/amadeus/services/amadeusd/internal/engine"
-	"github.com/Cosss7/amadeus/services/amadeusd/internal/engine/fake"
+	"github.com/Cosss7/amadeus/services/amadeusd/internal/adapter"
+	"github.com/Cosss7/amadeus/services/amadeusd/internal/adapter/fake"
 )
 
 type identityFaultLog struct {
@@ -30,7 +30,7 @@ func (l *identityFaultLog) contains(text string) bool {
 	return strings.Contains(l.text.String(), text)
 }
 
-func identityRuntime(t *testing.T, driver engine.Driver) *executorFixture {
+func identityRuntime(t *testing.T, driver adapter.Driver) *executorFixture {
 	t.Helper()
 	config := testConfig(t)
 	config.MaxConcurrent = 1
