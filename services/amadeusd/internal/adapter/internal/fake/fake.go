@@ -10,7 +10,7 @@ import (
 	"time"
 
 	"github.com/Cosss7/amadeus/packages/protocol"
-	"github.com/Cosss7/amadeus/services/amadeusd/internal/adapter"
+	backend "github.com/Cosss7/amadeus/services/amadeusd/internal/adapter/internal/driver"
 )
 
 var capabilities = protocol.Capabilities{Resume: true, Interrupt: protocol.InterruptTurn}
@@ -39,12 +39,12 @@ func New() *Driver {
 	return &Driver{identity: rand.Text(), histories: make(map[string]*history), live: make(map[string]bool)}
 }
 
-func (*Driver) Definition() adapter.Definition {
-	return adapter.Definition{ID: "fake", Capabilities: capabilities}
+func (*Driver) Definition() backend.Definition {
+	return backend.Definition{ID: "fake", Capabilities: capabilities}
 }
 
-func (*Driver) RegistrationChoices() adapter.RegistrationChoices {
-	return adapter.RegistrationChoices{}
+func (*Driver) RegistrationChoices() backend.RegistrationChoices {
+	return backend.RegistrationChoices{}
 }
 
 func (*Driver) ValidateRegistration(_ string, options protocol.EngineOptions) error {
@@ -54,7 +54,7 @@ func (*Driver) ValidateRegistration(_ string, options protocol.EngineOptions) er
 	return nil
 }
 
-func (d *Driver) RouterRegistrationChoices() adapter.RegistrationChoices {
+func (d *Driver) RouterRegistrationChoices() backend.RegistrationChoices {
 	return d.RegistrationChoices()
 }
 
@@ -62,27 +62,27 @@ func (d *Driver) ValidateRouterRegistration(model string, options protocol.Engin
 	return d.ValidateRegistration(model, options)
 }
 
-func (*Driver) Probe(ctx context.Context, _ protocol.SessionConfig) (adapter.Probe, error) {
+func (*Driver) Probe(ctx context.Context, _ protocol.SessionConfig) (backend.Probe, error) {
 	if err := ctx.Err(); err != nil {
-		return adapter.Probe{}, err
+		return backend.Probe{}, err
 	}
-	return adapter.Probe{Available: true, Version: "fake-v1", Capabilities: capabilities}, nil
+	return backend.Probe{Available: true, Version: "fake-v1", Capabilities: capabilities}, nil
 }
 
-func (d *Driver) Create(ctx context.Context, options adapter.OpenOptions) (adapter.Session, error) {
+func (d *Driver) Create(ctx context.Context, options backend.OpenOptions) (backend.Session, error) {
 	if err := ctx.Err(); err != nil {
-		return nil, adapter.BeforeOpen(err)
+		return nil, backend.BeforeOpen(err)
 	}
 	if err := options.Validate(); err != nil {
-		return nil, adapter.BeforeOpen(err)
+		return nil, backend.BeforeOpen(err)
 	}
 	if options.Config.EngineID != "fake" {
-		return nil, adapter.BeforeOpen(adapter.ErrUnavailable)
+		return nil, backend.BeforeOpen(backend.ErrUnavailable)
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if d.live[options.SessionID] {
-		return nil, adapter.ErrConflict
+		return nil, backend.ErrConflict
 	}
 	d.nextID++
 	nativeID := fmt.Sprintf("fake-native-%s-%d", d.identity, d.nextID)
@@ -90,40 +90,40 @@ func (d *Driver) Create(ctx context.Context, options adapter.OpenOptions) (adapt
 	return d.openLocked(options, nativeID), nil
 }
 
-func (d *Driver) Resume(ctx context.Context, handle protocol.SessionHandle, options adapter.OpenOptions) (adapter.Session, error) {
+func (d *Driver) Resume(ctx context.Context, handle protocol.SessionHandle, options backend.OpenOptions) (backend.Session, error) {
 	if err := ctx.Err(); err != nil {
-		return nil, adapter.BeforeOpen(err)
+		return nil, backend.BeforeOpen(err)
 	}
 	if err := handle.Validate(); err != nil {
-		return nil, adapter.BeforeOpen(err)
+		return nil, backend.BeforeOpen(err)
 	}
 	if err := options.Validate(); err != nil {
-		return nil, adapter.BeforeOpen(err)
+		return nil, backend.BeforeOpen(err)
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	stored := d.histories[handle.NativeID]
 	if options.Config.EngineID != "fake" || handle.EngineID != "fake" || handle.SessionID != options.SessionID || stored == nil ||
 		stored.sessionID != options.SessionID || stored.cwd != options.Config.Cwd {
-		return nil, adapter.BeforeOpen(adapter.ErrResumeRejected)
+		return nil, backend.BeforeOpen(backend.ErrResumeRejected)
 	}
 	if d.live[options.SessionID] {
-		return nil, adapter.ErrConflict
+		return nil, backend.ErrConflict
 	}
 	return d.openLocked(options, handle.NativeID), nil
 }
 
-func (d *Driver) openLocked(options adapter.OpenOptions, nativeID string) *Session {
+func (d *Driver) openLocked(options backend.OpenOptions, nativeID string) *Session {
 	d.nextID++
 	d.live[options.SessionID] = true
 	return &Session{
 		driver: d,
-		info: adapter.SessionInfo{
+		info: backend.SessionInfo{
 			SessionID: options.SessionID, InstanceID: fmt.Sprintf("fake-instance-%s-%d", d.identity, d.nextID),
 			Capabilities: capabilities,
 			Handle:       &protocol.SessionHandle{EngineID: "fake", SessionID: options.SessionID, NativeID: nativeID},
 		},
-		updates: make(chan adapter.Update, 64), commands: make(map[string]command),
+		updates: make(chan backend.Update, 64), commands: make(map[string]command),
 		activities: make(map[string]bool), done: make(chan struct{}),
 	}
 }
@@ -169,8 +169,8 @@ type command struct {
 type Session struct {
 	mu          sync.Mutex
 	driver      *Driver
-	info        adapter.SessionInfo
-	updates     chan adapter.Update
+	info        backend.SessionInfo
+	updates     chan backend.Update
 	commands    map[string]command
 	activities  map[string]bool
 	active      *protocol.Input
@@ -181,38 +181,38 @@ type Session struct {
 	helperExits map[string]bool
 }
 
-func (s *Session) Info() adapter.SessionInfo {
+func (s *Session) Info() backend.SessionInfo {
 	info := s.info
 	handle := *info.Handle
 	info.Handle = &handle
 	return info
 }
 
-func (s *Session) Updates() <-chan adapter.Update { return s.updates }
+func (s *Session) Updates() <-chan backend.Update { return s.updates }
 
 func (s *Session) Submit(ctx context.Context, input protocol.Input) (protocol.Receipt, error) {
 	if err := ctx.Err(); err != nil {
-		return protocol.Receipt{}, adapter.BeforeSubmit(err)
+		return protocol.Receipt{}, backend.BeforeSubmit(err)
 	}
 	if err := input.Validate(); err != nil {
-		return protocol.Receipt{}, adapter.BeforeSubmit(err)
+		return protocol.Receipt{}, backend.BeforeSubmit(err)
 	}
 	if input.Execution.SessionID != s.info.SessionID || input.InstanceID != s.info.InstanceID {
-		return protocol.Receipt{}, adapter.BeforeSubmit(adapter.ErrConflict)
+		return protocol.Receipt{}, backend.BeforeSubmit(backend.ErrConflict)
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.closed {
-		return protocol.Receipt{}, adapter.BeforeSubmit(adapter.ErrClosed)
+		return protocol.Receipt{}, backend.BeforeSubmit(backend.ErrClosed)
 	}
 	if prior, exists := s.commands[input.CommandID]; exists {
 		if prior.input != input {
-			return protocol.Receipt{}, adapter.BeforeSubmit(adapter.ErrConflict)
+			return protocol.Receipt{}, backend.BeforeSubmit(backend.ErrConflict)
 		}
 		return prior.receipt, nil
 	}
 	if s.activities[input.Execution.ActivityID] {
-		return protocol.Receipt{}, adapter.BeforeSubmit(adapter.ErrConflict)
+		return protocol.Receipt{}, backend.BeforeSubmit(backend.ErrConflict)
 	}
 	receipt := protocol.Receipt{CommandID: input.CommandID, Execution: input.Execution,
 		InstanceID: s.info.InstanceID, Admission: protocol.Accepted}
@@ -226,7 +226,7 @@ func (s *Session) Submit(ctx context.Context, input protocol.Input) (protocol.Re
 			needed++
 		}
 		if cap(s.updates)-len(s.updates) < needed {
-			return protocol.Receipt{}, adapter.BeforeSubmit(fmt.Errorf("fake update stream must be drained"))
+			return protocol.Receipt{}, backend.BeforeSubmit(fmt.Errorf("fake update stream must be drained"))
 		}
 		s.active = &input
 		s.activities[input.Execution.ActivityID] = true
@@ -234,10 +234,10 @@ func (s *Session) Submit(ctx context.Context, input protocol.Input) (protocol.Re
 		if !s.opened {
 			s.opened = true
 			s.seq++
-			s.updates <- adapter.Update{Event: &protocol.Event{Execution: input.Execution, InstanceID: s.info.InstanceID, CommandID: input.CommandID, Seq: s.seq, OccurredAt: time.Now().UTC(), Kind: protocol.SessionOpened, Handle: s.Info().Handle}}
+			s.updates <- backend.Update{Event: &protocol.Event{Execution: input.Execution, InstanceID: s.info.InstanceID, CommandID: input.CommandID, Seq: s.seq, OccurredAt: time.Now().UTC(), Kind: protocol.SessionOpened, Handle: s.Info().Handle}}
 		}
 		s.seq++
-		s.updates <- adapter.Update{Event: &protocol.Event{
+		s.updates <- backend.Update{Event: &protocol.Event{
 			Execution: input.Execution, InstanceID: s.info.InstanceID, CommandID: input.CommandID,
 			Seq: s.seq, OccurredAt: time.Now().UTC(), Kind: protocol.ActivityStarted,
 		}}
@@ -251,10 +251,10 @@ func (s *Session) Complete(activityID, output string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.closed {
-		return adapter.ErrClosed
+		return backend.ErrClosed
 	}
 	if s.active == nil || s.active.Execution.ActivityID != activityID {
-		return adapter.ErrStaleActivity
+		return backend.ErrStaleActivity
 	}
 	if err := s.finishLocked(protocol.Completed, output, nil, nil); err != nil {
 		return err
@@ -270,10 +270,10 @@ func (s *Session) Fail(activityID string, failure protocol.Failure) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.closed {
-		return adapter.ErrClosed
+		return backend.ErrClosed
 	}
 	if s.active == nil || s.active.Execution.ActivityID != activityID {
-		return adapter.ErrStaleActivity
+		return backend.ErrStaleActivity
 	}
 	return s.finishLocked(protocol.Failed, "", &failure, nil)
 }
@@ -285,7 +285,7 @@ func (s *Session) Interrupt(ctx context.Context, activityID string) (protocol.St
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.closed {
-		return protocol.StopEvidence{}, adapter.ErrClosed
+		return protocol.StopEvidence{}, backend.ErrClosed
 	}
 	stop := protocol.StopEvidence{Mode: protocol.InterruptTurn, ActivityStopped: true,
 		SessionUsable: true, Root: protocol.ExitNotApplicable, Workload: protocol.ExitNotApplicable}
@@ -296,7 +296,7 @@ func (s *Session) Interrupt(ctx context.Context, activityID string) (protocol.St
 		if s.activities[activityID] {
 			return stop, nil
 		}
-		return protocol.StopEvidence{}, adapter.ErrStaleActivity
+		return protocol.StopEvidence{}, backend.ErrStaleActivity
 	}
 	stop.Requested = true
 	if err := s.finishLocked(protocol.Cancelled, "", nil, &stop); err != nil {
@@ -344,12 +344,12 @@ func (s *Session) finishLocked(state protocol.TerminalState, output string, fail
 		Seq: s.seq, OccurredAt: time.Now().UTC(), State: state, Output: output, Failure: failure, Stop: stop,
 		Handle: s.Info().Handle,
 	}
-	s.updates <- adapter.Update{Result: result}
+	s.updates <- backend.Update{Result: result}
 	s.active = nil
 	return nil
 }
 
-var _ adapter.Driver = (*Driver)(nil)
-var _ adapter.Resumer = (*Driver)(nil)
-var _ adapter.Session = (*Session)(nil)
-var _ adapter.Interrupter = (*Session)(nil)
+var _ backend.Driver = (*Driver)(nil)
+var _ backend.Resumer = (*Driver)(nil)
+var _ backend.Session = (*Session)(nil)
+var _ backend.Interrupter = (*Session)(nil)

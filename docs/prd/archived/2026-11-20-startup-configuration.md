@@ -8,7 +8,7 @@
 
 ## 解决的问题
 
-CLI 读取节点配置后会将环境变量覆盖的结果写回文件。`AMADEUS_DSH_PROFILE` 只有在同时设置 `AMADEUS_DSH_BIN` 时才会生效。设置 `AMADEUS_DSH_BIN` 会替换整个 `dsh` 配置块，清除文件中已配置但未通过环境变量重新指定的 `home`。用 fake 模式启动也会从文件删除该配置块。与此同时，dsh 适配器在打开会话时另行读取 `DSH_HOME`，Git 工作区模块在执行命令时读取 `AMADEUS_GIT_BIN`。[dsh 适配器](../../../services/amadeusd/internal/adapter/dsh/dsh.go) · [Git 工作区](../../../services/amadeusd/internal/workspace/workspace.go)
+CLI 读取节点配置后会将环境变量覆盖的结果写回文件。`AMADEUS_DSH_PROFILE` 只有在同时设置 `AMADEUS_DSH_BIN` 时才会生效。设置 `AMADEUS_DSH_BIN` 会替换整个 `dsh` 配置块，清除文件中已配置但未通过环境变量重新指定的 `home`。用 fake 模式启动也会从文件删除该配置块。与此同时，dsh 适配器在打开会话时另行读取 `DSH_HOME`，Git 工作区模块在执行命令时读取 `AMADEUS_GIT_BIN`。[dsh 适配器](../../../services/amadeusd/internal/adapter/internal/dsh/dsh.go) · [Git 工作区](../../../services/amadeusd/internal/workspace/workspace.go)
 
 同一个节点文件还承载 CLI 自动同步的项目授权和停止标志。用户编辑长期设置与运行时更新共用一个写入目标，使一次启动、同步或停止都可能改写长期配置。[当前本机启动与停止](../../reference/local-instance.md) · [现行配置说明](../../../README.md#本机配置与数据)
 

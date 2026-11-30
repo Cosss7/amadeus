@@ -7,7 +7,7 @@ import (
 	"time"
 
 	p "github.com/Cosss7/amadeus/packages/protocol"
-	"github.com/Cosss7/amadeus/services/amadeusd/internal/adapter"
+	backend "github.com/Cosss7/amadeus/services/amadeusd/internal/adapter/internal/driver"
 )
 
 func TestNativeExitProvesReleaseWithoutInventingResult(t *testing.T) {
@@ -23,7 +23,7 @@ func TestNativeExitProvesReleaseWithoutInventingResult(t *testing.T) {
 			driver := &Driver{Options: Options{Command: []string{os.Args[0], "-test.run=TestSDKFixture", "--", "--sdk-fixture", directory}, Home: directory}}
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
-			session, err := driver.Create(ctx, adapter.OpenOptions{SessionID: "logical", Config: p.SessionConfig{EngineID: "dsh", Cwd: directory}})
+			session, err := driver.Create(ctx, backend.OpenOptions{SessionID: "logical", Config: p.SessionConfig{EngineID: "dsh", Cwd: directory}})
 			if err != nil {
 				t.Fatal(err)
 			}

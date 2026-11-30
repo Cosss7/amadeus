@@ -45,7 +45,7 @@ func TestRunDoesNotAnnounceHTTPWhenRecoveryFails(t *testing.T) {
 	err = run(ctx, daemonConfig{
 		Addr: "127.0.0.1:0", Database: filename,
 		Execution: executionConfig{MaxConcurrent: 1, Roots: []string{root}},
-		Adapter:   adapterConfig{launch: adapter.LaunchContext{DisableDiscovery: true}},
+		launch:    adapter.LaunchContext{DisableDiscovery: true},
 	}, nil)
 	if err == nil || !strings.Contains(err.Error(), "injected recovery failure") {
 		t.Fatalf("expected startup to report recovery failure, got %v", err)

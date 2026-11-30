@@ -6,12 +6,12 @@ import (
 	"time"
 
 	p "github.com/Cosss7/amadeus/packages/protocol"
-	"github.com/Cosss7/amadeus/services/amadeusd/internal/adapter/fake"
+	"github.com/Cosss7/amadeus/services/amadeusd/internal/adapter/testkit"
 )
 
 func TestObserveRunsPreservesEarlyNativeHandleAcrossRestart(t *testing.T) {
 	config := testConfig(t)
-	driver := &heldSubmitDriver{Driver: fake.New(), submitting: make(chan struct{}), release: make(chan struct{})}
+	driver := &heldSubmitDriver{Driver: testkit.NewFake(), submitting: make(chan struct{}), release: make(chan struct{})}
 	adapter := testAdapter(t, driver)
 	r, err := newExecutorFixture(config, adapter)
 	if err != nil {

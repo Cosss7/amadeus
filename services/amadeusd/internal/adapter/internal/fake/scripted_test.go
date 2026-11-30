@@ -8,10 +8,11 @@ import (
 
 	p "github.com/Cosss7/amadeus/packages/protocol"
 	"github.com/Cosss7/amadeus/services/amadeusd/internal/adapter"
-	"github.com/Cosss7/amadeus/services/amadeusd/internal/adapter/fake"
+	backend "github.com/Cosss7/amadeus/services/amadeusd/internal/adapter/internal/driver"
+	"github.com/Cosss7/amadeus/services/amadeusd/internal/adapter/internal/fake"
 )
 
-func scriptedResult(t *testing.T, session adapter.Session) (*p.Result, []p.Event) {
+func scriptedResult(t *testing.T, session backend.Session) (*p.Result, []p.Event) {
 	t.Helper()
 	timer := time.NewTimer(3 * time.Second)
 	defer timer.Stop()
@@ -37,7 +38,7 @@ func scriptedResult(t *testing.T, session adapter.Session) (*p.Result, []p.Event
 	}
 }
 
-func scriptedInput(session adapter.Session, commandID string) p.Input {
+func scriptedInput(session backend.Session, commandID string) p.Input {
 	return p.Input{CommandID: commandID, InstanceID: session.Info().InstanceID, Text: "只处理当前 Thread 的协作内容。", Execution: p.Execution{ProjectID: "project", RunID: commandID, AgentID: "thread_agent-anna", SessionID: session.Info().SessionID, ActivityID: commandID}}
 }
 
@@ -128,7 +129,7 @@ func TestScriptedWaitOnlyEndsOnExplicitStopAndMissingHistoryHasNoProcess(t *test
 		t.Fatal(result)
 	}
 	_, err = fake.NewScripted().Resume(ctx, *result.Handle, configuration)
-	var opened *adapter.OpenError
+	var opened *backend.OpenError
 	if !errors.Is(err, adapter.ErrResumeRejected) || !errors.As(err, &opened) || opened.Stop == nil || !opened.Stop.ConfirmsStop() || opened.InstanceID != "" {
 		t.Fatal("missing in-memory history did not preserve known absence of a runtime", opened, err)
 	}

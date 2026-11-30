@@ -8,8 +8,6 @@ import (
 	"testing"
 
 	"github.com/Cosss7/amadeus/services/amadeusd/internal/adapter"
-	"github.com/Cosss7/amadeus/services/amadeusd/internal/adapter/codex"
-	"github.com/Cosss7/amadeus/services/amadeusd/internal/adapter/dsh"
 )
 
 func isolateEnvironment(t *testing.T) {
@@ -55,8 +53,8 @@ execution:
 	if config.Execution.GitBin != filepath.Join(base, "tools", "my git") || !reflect.DeepEqual(config.Execution.Roots, []string{filepath.Join(cwd, "environment repo")}) {
 		t.Fatalf("workspace configuration: git %q, roots %q", config.Execution.GitBin, config.Execution.Roots)
 	}
-	if config.Adapter.launch != (adapter.LaunchContext{WorkingDir: cwd, FileDir: base}) {
-		t.Fatalf("adapter launch context: %+v", config.Adapter.launch)
+	if config.launch != (adapter.LaunchContext{WorkingDir: cwd, FileDir: base}) {
+		t.Fatalf("adapter launch context: %+v", config.launch)
 	}
 
 	t.Setenv("AMADEUS_ADDR", "")
@@ -83,11 +81,11 @@ func TestLoadDecodesAdapterSettings(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	wantCodex := codex.Options{Command: []string{"./tools/codex", "app-server", ""}, Home: "codex home", NetworkAccess: true}
+	wantCodex := adapter.CodexConfig{Command: []string{"./tools/codex", "app-server", ""}, Home: "codex home", NetworkAccess: true}
 	if !reflect.DeepEqual(config.Adapter.Codex, wantCodex) {
 		t.Fatalf("Codex configuration: %+v", config.Adapter.Codex)
 	}
-	wantDSH := dsh.Config{Command: []string{"node", "./tools/dsh entry.js"}, Profile: new(""), Provider: "file-provider"}
+	wantDSH := adapter.DSHConfig{Command: []string{"node", "./tools/dsh entry.js"}, Profile: new(""), Provider: "file-provider"}
 	if !reflect.DeepEqual(config.Adapter.DSH, wantDSH) {
 		t.Fatalf("dsh configuration: %+v", config.Adapter.DSH)
 	}

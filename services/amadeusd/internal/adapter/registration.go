@@ -6,6 +6,7 @@ import (
 	"slices"
 
 	p "github.com/Cosss7/amadeus/packages/protocol"
+	backend "github.com/Cosss7/amadeus/services/amadeusd/internal/adapter/internal/driver"
 )
 
 type registrationDiscovery interface {
@@ -22,20 +23,8 @@ type routerRegistration interface {
 	ValidateRouterRegistration(model string, options p.EngineOptions) error
 }
 
-type RegistrationChoices struct {
-	Profiles                []string           `json:"profiles,omitempty"`
-	DefaultProfile          string             `json:"defaultProfile,omitempty"`
-	DefaultModel            string             `json:"defaultModel,omitempty"`
-	DefaultModelsByProfile  map[string]string  `json:"defaultModelsByProfile,omitempty"`
-	Models                  []Model            `json:"models,omitempty"`
-	ModelsByProfile         map[string][]Model `json:"modelsByProfile,omitempty"`
-	SupportsReasoningEffort bool               `json:"supportsReasoningEffort,omitempty"`
-}
-
-type Model struct {
-	ID               string   `json:"id"`
-	ReasoningEfforts []string `json:"reasoningEfforts"`
-}
+type RegistrationChoices = backend.RegistrationChoices
+type Model = backend.Model
 
 type RegistrationRole uint8
 
@@ -80,7 +69,7 @@ func (a *Adapter) ValidateRegistration(id string, role RegistrationRole, model s
 	return validate(model, options)
 }
 
-func registrationFor(driver Driver, role RegistrationRole) (func() RegistrationChoices, func(string, p.EngineOptions) error) {
+func registrationFor(driver backend.Driver, role RegistrationRole) (func() RegistrationChoices, func(string, p.EngineOptions) error) {
 	switch role {
 	case WorkerRegistration:
 		if registration, ok := driver.(workerRegistration); ok {

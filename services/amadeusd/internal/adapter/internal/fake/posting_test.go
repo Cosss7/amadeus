@@ -9,7 +9,8 @@ import (
 
 	p "github.com/Cosss7/amadeus/packages/protocol"
 	"github.com/Cosss7/amadeus/services/amadeusd/internal/adapter"
-	"github.com/Cosss7/amadeus/services/amadeusd/internal/adapter/fake"
+	backend "github.com/Cosss7/amadeus/services/amadeusd/internal/adapter/internal/driver"
+	"github.com/Cosss7/amadeus/services/amadeusd/internal/adapter/internal/fake"
 )
 
 func TestMain(m *testing.M) {
@@ -53,7 +54,7 @@ func TestScriptedPostHelperExitsBeforeTurnStopAndSessionCanContinue(t *testing.T
 				case <-time.After(10 * time.Millisecond):
 				}
 			}
-			proof, err := session.(adapter.Interrupter).Interrupt(ctx, "first")
+			proof, err := session.(backend.Interrupter).Interrupt(ctx, "first")
 			if err != nil || !proof.ConfirmsStop() || !proof.SessionUsable || proof.Workload != p.ExitExited {
 				t.Fatal(proof, err)
 			}

@@ -11,7 +11,7 @@ import (
 
 	p "github.com/Cosss7/amadeus/packages/protocol"
 	"github.com/Cosss7/amadeus/services/amadeusd/internal/adapter"
-	"github.com/Cosss7/amadeus/services/amadeusd/internal/adapter/fake"
+	"github.com/Cosss7/amadeus/services/amadeusd/internal/adapter/testkit"
 	"github.com/Cosss7/amadeus/services/amadeusd/internal/posttool"
 )
 
@@ -258,20 +258,20 @@ func TestCachedActivityReceivesNewToolScopeWithoutRevivingOldScope(t *testing.T)
 }
 
 type noRefreshDriver struct {
-	*fake.Driver
+	*Driver
 	closes atomic.Int32
 }
 type noRefreshSession struct {
-	*fake.Session
+	*Session
 	closes *atomic.Int32
 }
 
-func (d *noRefreshDriver) Create(ctx context.Context, options adapter.OpenOptions) (adapter.Session, error) {
+func (d *noRefreshDriver) Create(ctx context.Context, options adapter.OpenOptions) (testkit.Session, error) {
 	s, err := d.Driver.Create(ctx, options)
 	if err != nil {
 		return nil, err
 	}
-	return &noRefreshSession{s.(*fake.Session), &d.closes}, nil
+	return &noRefreshSession{s.(*Session), &d.closes}, nil
 }
 func (s *noRefreshSession) Info() adapter.SessionInfo {
 	info := s.Session.Info()
@@ -285,7 +285,7 @@ func (s *noRefreshSession) Close(ctx context.Context) (p.StopEvidence, error) {
 
 func TestUnrefreshableNonresumableCacheIsPreservedWhenNewToolIdentityCannotBeInstalled(t *testing.T) {
 	config := testConfig(t)
-	driver := &noRefreshDriver{Driver: fake.New()}
+	driver := &noRefreshDriver{Driver: testkit.NewFake()}
 	adapter := testAdapter(t, driver)
 	r, err := newExecutorFixture(config, adapter)
 	if err != nil {

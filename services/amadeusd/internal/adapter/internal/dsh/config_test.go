@@ -9,7 +9,7 @@ import (
 	"testing"
 
 	p "github.com/Cosss7/amadeus/packages/protocol"
-	"github.com/Cosss7/amadeus/services/amadeusd/internal/adapter"
+	backend "github.com/Cosss7/amadeus/services/amadeusd/internal/adapter/internal/driver"
 )
 
 func isolateLaunchEnvironment(t *testing.T) {
@@ -19,7 +19,7 @@ func isolateLaunchEnvironment(t *testing.T) {
 	}
 }
 
-func readOptions(t *testing.T, config Config, source adapter.LaunchContext) Options {
+func readOptions(t *testing.T, config Config, source backend.LaunchContext) Options {
 	t.Helper()
 	driver, err := New(config, source)
 	if err != nil {
@@ -30,7 +30,7 @@ func readOptions(t *testing.T, config Config, source adapter.LaunchContext) Opti
 
 func TestResolveOptionsHonorsFileAndEnvironmentSources(t *testing.T) {
 	isolateLaunchEnvironment(t)
-	source := adapter.LaunchContext{WorkingDir: t.TempDir(), FileDir: t.TempDir()}
+	source := backend.LaunchContext{WorkingDir: t.TempDir(), FileDir: t.TempDir()}
 	config := Config{
 		Command: []string{"./tools/direct dsh", "--flag", "relative argument"},
 		Profile: new("file-profile"), Provider: "file-provider", Home: new("stored home"),
@@ -67,7 +67,7 @@ func TestResolveOptionsHonorsFileAndEnvironmentSources(t *testing.T) {
 
 func TestNewResolvesNodeScriptRelativeToConfiguration(t *testing.T) {
 	isolateLaunchEnvironment(t)
-	source := adapter.LaunchContext{WorkingDir: t.TempDir(), FileDir: t.TempDir()}
+	source := backend.LaunchContext{WorkingDir: t.TempDir(), FileDir: t.TempDir()}
 	options := readOptions(t, Config{Command: []string{"node", "./tools/dsh entry.js", "relative argument"}}, source)
 	entry := filepath.Join(source.FileDir, "tools", "dsh entry.js")
 	if options.EntryScript != entry || !reflect.DeepEqual(options.Command, []string{"node", entry, "relative argument"}) {
@@ -88,7 +88,7 @@ func TestNewPrefersFirstNativeEntryUnlessExplicitlyConfigured(t *testing.T) {
 		}
 	}
 	t.Setenv("PATH", strings.Join([]string{wrappers, first, second}, string(os.PathListSeparator)))
-	source := adapter.LaunchContext{FileDir: second}
+	source := backend.LaunchContext{FileDir: second}
 	if got := readOptions(t, Config{}, source).Command; !reflect.DeepEqual(got, []string{filepath.Join(first, name)}) {
 		t.Fatalf("discovered command: %q", got)
 	}
@@ -111,7 +111,7 @@ func TestNewRejectsInvalidDeploymentSettings(t *testing.T) {
 		{Config{Command: []string{""}}, "command requires a launch program"},
 		{Config{Profile: new("sdk-minimal")}, "no longer offered"},
 	} {
-		_, err := New(test.config, adapter.LaunchContext{})
+		_, err := New(test.config, backend.LaunchContext{})
 		if err == nil || !strings.Contains(err.Error(), test.want) {
 			t.Fatalf("expected a %q error, got %v", test.want, err)
 		}
@@ -120,7 +120,7 @@ func TestNewRejectsInvalidDeploymentSettings(t *testing.T) {
 
 func TestRetiredProfileRemainsValidForExistingDispatch(t *testing.T) {
 	isolateLaunchEnvironment(t)
-	source := adapter.LaunchContext{DisableDiscovery: true}
+	source := backend.LaunchContext{DisableDiscovery: true}
 	engineDriver, err := New(Config{}, source)
 	if err != nil {
 		t.Fatal(err)

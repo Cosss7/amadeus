@@ -8,9 +8,7 @@ import (
 	"testing"
 
 	p "github.com/Cosss7/amadeus/packages/protocol"
-	"github.com/Cosss7/amadeus/services/amadeusd/internal/adapter"
-	"github.com/Cosss7/amadeus/services/amadeusd/internal/adapter/dsh"
-	"github.com/Cosss7/amadeus/services/amadeusd/internal/adapter/fake"
+	"github.com/Cosss7/amadeus/services/amadeusd/internal/adapter/testkit"
 	"github.com/Cosss7/amadeus/services/amadeusd/internal/executor"
 	"github.com/Cosss7/amadeus/services/amadeusd/internal/localdb"
 )
@@ -29,17 +27,17 @@ func testStore(t *testing.T, filename string) *projectFixture {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { database.Close() })
-	adapter, err := adapter.New(t.Context(), fake.New(), availableDSH{&dsh.Driver{}})
+	adapter, err := testkit.NewAdapter(t.Context(), testkit.NewFake(), availableDSH{&testkit.DSHDriver{}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	return &projectFixture{Service: New(database.DB, adapter, nil), database: database}
 }
 
-type availableDSH struct{ *dsh.Driver }
+type availableDSH struct{ *testkit.DSHDriver }
 
-func (d availableDSH) Probe(context.Context, p.SessionConfig) (adapter.Probe, error) {
-	return adapter.Probe{Available: true, Capabilities: d.Definition().Capabilities}, nil
+func (d availableDSH) Probe(context.Context, p.SessionConfig) (testkit.Probe, error) {
+	return testkit.Probe{Available: true, Capabilities: d.Definition().Capabilities}, nil
 }
 
 func (availableDSH) DiscoverRegistration(context.Context) error { return nil }

@@ -14,9 +14,12 @@ import (
 
 	p "github.com/Cosss7/amadeus/packages/protocol"
 	"github.com/Cosss7/amadeus/services/amadeusd/internal/adapter"
-	"github.com/Cosss7/amadeus/services/amadeusd/internal/adapter/fake"
+	"github.com/Cosss7/amadeus/services/amadeusd/internal/adapter/testkit"
 	"github.com/Cosss7/amadeus/services/amadeusd/internal/localdb"
 )
+
+type Driver = testkit.FakeDriver
+type Session = testkit.FakeSession
 
 type executorFixtureConfig struct {
 	Config
@@ -32,8 +35,8 @@ type executorFixture struct {
 }
 
 type resumableFixtureDriver interface {
-	adapter.Driver
-	adapter.Resumer
+	testkit.Driver
+	testkit.Resumer
 	RegistrationChoices() adapter.RegistrationChoices
 	ValidateRegistration(string, p.EngineOptions) error
 	RouterRegistrationChoices() adapter.RegistrationChoices
@@ -45,7 +48,7 @@ type trackedSessionDriver struct {
 	sessions sync.Map
 }
 
-func (d *trackedSessionDriver) Create(ctx context.Context, options adapter.OpenOptions) (adapter.Session, error) {
+func (d *trackedSessionDriver) Create(ctx context.Context, options adapter.OpenOptions) (testkit.Session, error) {
 	session, err := d.resumableFixtureDriver.Create(ctx, options)
 	if err == nil {
 		d.sessions.Store(options.SessionID, session)
@@ -53,7 +56,7 @@ func (d *trackedSessionDriver) Create(ctx context.Context, options adapter.OpenO
 	return session, err
 }
 
-func (d *trackedSessionDriver) Resume(ctx context.Context, handle p.SessionHandle, options adapter.OpenOptions) (adapter.Session, error) {
+func (d *trackedSessionDriver) Resume(ctx context.Context, handle p.SessionHandle, options adapter.OpenOptions) (testkit.Session, error) {
 	session, err := d.resumableFixtureDriver.Resume(ctx, handle, options)
 	if err == nil {
 		d.sessions.Store(options.SessionID, session)
@@ -82,9 +85,9 @@ func completeDriverSession(t *testing.T, fixture *executorFixture, execution p.E
 	}
 }
 
-func testAdapter(t *testing.T, drivers ...adapter.Driver) *adapter.Adapter {
+func testAdapter(t *testing.T, drivers ...testkit.Driver) *adapter.Adapter {
 	t.Helper()
-	adapter, err := adapter.New(t.Context(), drivers...)
+	adapter, err := testkit.NewAdapter(t.Context(), drivers...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -120,7 +123,7 @@ func testConfig(t *testing.T) executorFixtureConfig {
 }
 func testExecutor(t *testing.T, config executorFixtureConfig) *executorFixture {
 	t.Helper()
-	return testExecutorWithTrackedDriver(t, config, fake.NewScripted())
+	return testExecutorWithTrackedDriver(t, config, testkit.NewScripted())
 }
 
 func testExecutorWithTrackedDriver(t *testing.T, config executorFixtureConfig, driver resumableFixtureDriver) *executorFixture {
@@ -207,13 +210,13 @@ func TestTurnCancellationKeepsSessionAndLateCancelCannotStopNextActivity(t *test
 }
 
 type blockingDriver struct {
-	*fake.Driver
+	*Driver
 	opened  chan struct{}
 	release chan struct{}
-	created chan adapter.Session
+	created chan testkit.Session
 }
 
-func (d *blockingDriver) Create(ctx context.Context, o adapter.OpenOptions) (adapter.Session, error) {
+func (d *blockingDriver) Create(ctx context.Context, o adapter.OpenOptions) (testkit.Session, error) {
 	close(d.opened)
 	select {
 	case <-ctx.Done():
@@ -228,7 +231,7 @@ func (d *blockingDriver) Create(ctx context.Context, o adapter.OpenOptions) (ada
 }
 func TestCancellationDuringOpenNeverSubmitsInput(t *testing.T) {
 	config := testConfig(t)
-	driver := &blockingDriver{Driver: fake.New(), opened: make(chan struct{}), release: make(chan struct{}), created: make(chan adapter.Session, 1)}
+	driver := &blockingDriver{Driver: testkit.NewFake(), opened: make(chan struct{}), release: make(chan struct{}), created: make(chan testkit.Session, 1)}
 	adapter := testAdapter(t, driver)
 	r, err := newExecutorFixture(config, adapter)
 	if err != nil {
@@ -255,24 +258,24 @@ func TestCancellationDuringOpenNeverSubmitsInput(t *testing.T) {
 	}
 }
 
-type uncertainDriver struct{ *fake.Driver }
+type uncertainDriver struct{ *Driver }
 
-func (d *uncertainDriver) Create(ctx context.Context, o adapter.OpenOptions) (adapter.Session, error) {
+func (d *uncertainDriver) Create(ctx context.Context, o adapter.OpenOptions) (testkit.Session, error) {
 	s, err := d.Driver.Create(ctx, o)
 	if err != nil {
 		return nil, err
 	}
-	return &uncertainSession{Session: s.(*fake.Session)}, nil
+	return &uncertainSession{Session: s.(*Session)}, nil
 }
 
-type uncertainSession struct{ *fake.Session }
+type uncertainSession struct{ *Session }
 
 func (s *uncertainSession) Interrupt(context.Context, string) (p.StopEvidence, error) {
 	return p.StopEvidence{Mode: p.InterruptTurn, Requested: true, Root: p.ExitNotApplicable, Workload: p.ExitUnproven, SessionUsable: true}, fmt.Errorf("tool workload exit is unproven")
 }
 func TestUnprovenStopRemainsUnknownInsteadOfSynthesizingCancellation(t *testing.T) {
 	config := testConfig(t)
-	driver := &uncertainDriver{fake.New()}
+	driver := &uncertainDriver{testkit.NewFake()}
 	adapter := testAdapter(t, driver)
 	r, err := newExecutorFixture(config, adapter)
 	if err != nil {

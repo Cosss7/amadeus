@@ -14,13 +14,13 @@ import (
 
 	p "github.com/Cosss7/amadeus/packages/protocol"
 	"github.com/Cosss7/amadeus/services/amadeusd/internal/adapter"
-	"github.com/Cosss7/amadeus/services/amadeusd/internal/adapter/fake"
+	"github.com/Cosss7/amadeus/services/amadeusd/internal/adapter/testkit"
 	"github.com/Cosss7/amadeus/services/amadeusd/internal/workspace"
 )
 
-func deliveryRuntime(t *testing.T, config executorFixtureConfig) (*executorFixture, *fake.Driver) {
+func deliveryRuntime(t *testing.T, config executorFixtureConfig) (*executorFixture, *Driver) {
 	t.Helper()
-	driver := fake.New()
+	driver := testkit.NewFake()
 	r := testExecutorWithTrackedDriver(t, config, driver)
 	t.Cleanup(func() { r.Close() })
 	return r, driver
@@ -179,17 +179,17 @@ func TestDeliveryRetainsDiffWithinContentBudget(t *testing.T) {
 	}
 }
 
-type cleanupUnknownDriver struct{ *fake.Driver }
+type cleanupUnknownDriver struct{ *Driver }
 
-func (d *cleanupUnknownDriver) Create(ctx context.Context, o adapter.OpenOptions) (adapter.Session, error) {
+func (d *cleanupUnknownDriver) Create(ctx context.Context, o adapter.OpenOptions) (testkit.Session, error) {
 	s, err := d.Driver.Create(ctx, o)
 	if err != nil {
 		return nil, err
 	}
-	return &cleanupUnknownSession{Session: s.(*fake.Session)}, nil
+	return &cleanupUnknownSession{Session: s.(*Session)}, nil
 }
 
-type cleanupUnknownSession struct{ *fake.Session }
+type cleanupUnknownSession struct{ *Session }
 
 func (s *cleanupUnknownSession) Close(ctx context.Context) (p.StopEvidence, error) {
 	s.Session.Close(ctx)
@@ -201,7 +201,7 @@ func TestUnprovenCleanupKeepsTerminalFactAndBlocksWorkspaceReuse(t *testing.T) {
 		t.Run(fmt.Sprint(cancelled), func(t *testing.T) {
 			config := testConfig(t)
 			gitFixture(t, config.Roots[0])
-			driver := &cleanupUnknownDriver{Driver: fake.New()}
+			driver := &cleanupUnknownDriver{Driver: testkit.NewFake()}
 			r := testExecutorWithTrackedDriver(t, config, driver)
 			defer r.Close()
 			d := testDispatch(config)

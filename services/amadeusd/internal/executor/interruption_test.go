@@ -10,22 +10,22 @@ import (
 
 	p "github.com/Cosss7/amadeus/packages/protocol"
 	"github.com/Cosss7/amadeus/services/amadeusd/internal/adapter"
-	"github.com/Cosss7/amadeus/services/amadeusd/internal/adapter/fake"
+	"github.com/Cosss7/amadeus/services/amadeusd/internal/adapter/testkit"
 )
 
 type countedDriver struct {
-	*fake.Driver
+	*Driver
 	creates atomic.Int32
 }
 
-func (d *countedDriver) Create(ctx context.Context, o adapter.OpenOptions) (adapter.Session, error) {
+func (d *countedDriver) Create(ctx context.Context, o adapter.OpenOptions) (testkit.Session, error) {
 	d.creates.Add(1)
 	return d.Driver.Create(ctx, o)
 }
 
 func TestLateOriginalDispatchInheritsExactCancellationBeforeAnyFactoryCall(t *testing.T) {
 	config := testConfig(t)
-	driver := &countedDriver{Driver: fake.New()}
+	driver := &countedDriver{Driver: testkit.NewFake()}
 	adapter := testAdapter(t, driver)
 	r, err := newExecutorFixture(config, adapter)
 	if err != nil {
@@ -85,21 +85,21 @@ func TestLateOriginalDispatchInheritsExactCancellationBeforeAnyFactoryCall(t *te
 }
 
 type lostFactsDriver struct {
-	*fake.Driver
+	*Driver
 	session *lostFactsSession
 }
 type lostFactsSession struct {
-	*fake.Session
+	*Session
 	updates   chan adapter.Update
 	uncertain atomic.Bool
 }
 
-func (d *lostFactsDriver) Create(ctx context.Context, o adapter.OpenOptions) (adapter.Session, error) {
+func (d *lostFactsDriver) Create(ctx context.Context, o adapter.OpenOptions) (testkit.Session, error) {
 	base, err := d.Driver.Create(ctx, o)
 	if err != nil {
 		return nil, err
 	}
-	d.session = &lostFactsSession{Session: base.(*fake.Session), updates: make(chan adapter.Update)}
+	d.session = &lostFactsSession{Session: base.(*Session), updates: make(chan adapter.Update)}
 	return d.session, nil
 }
 func (s *lostFactsSession) Updates() <-chan adapter.Update { return s.updates }
@@ -116,7 +116,7 @@ func (s *lostFactsSession) loseFacts() { s.uncertain.Store(true); close(s.update
 func TestClosedUnknownStreamStopsWithoutResultAndProofSurvivesAtomicFailureAndRestart(t *testing.T) {
 	config := testConfig(t)
 	config.MaxConcurrent = 1
-	driver := &lostFactsDriver{Driver: fake.New()}
+	driver := &lostFactsDriver{Driver: testkit.NewFake()}
 	adapter := testAdapter(t, driver)
 	r, err := newExecutorFixture(config, adapter)
 	if err != nil {
@@ -216,7 +216,7 @@ func TestClosedUnknownStreamStopsWithoutResultAndProofSurvivesAtomicFailureAndRe
 
 func TestShutdownReleasesUnobservedActivityWithoutChangingAcceptance(t *testing.T) {
 	config := testConfig(t)
-	driver := &lostFactsDriver{Driver: fake.New()}
+	driver := &lostFactsDriver{Driver: testkit.NewFake()}
 	adapter := testAdapter(t, driver)
 	r, err := newExecutorFixture(config, adapter)
 	if err != nil {
@@ -276,21 +276,21 @@ func TestPreconstructionCancellationWithResumeDoesNotDenyExistingNativeSession(t
 }
 
 type delayedCancelDriver struct {
-	*fake.Driver
+	*Driver
 	release chan struct{}
 	held    chan *p.Result
 }
 type delayedCancelSession struct {
-	*fake.Session
+	*Session
 	updates chan adapter.Update
 }
 
-func (d *delayedCancelDriver) Create(ctx context.Context, o adapter.OpenOptions) (adapter.Session, error) {
+func (d *delayedCancelDriver) Create(ctx context.Context, o adapter.OpenOptions) (testkit.Session, error) {
 	base, err := d.Driver.Create(ctx, o)
 	if err != nil {
 		return nil, err
 	}
-	session := &delayedCancelSession{Session: base.(*fake.Session), updates: make(chan adapter.Update, 16)}
+	session := &delayedCancelSession{Session: base.(*Session), updates: make(chan adapter.Update, 16)}
 	go func() {
 		defer close(session.updates)
 		for update := range base.Updates() {
@@ -308,7 +308,7 @@ func (s *delayedCancelSession) Updates() <-chan adapter.Update { return s.update
 func TestWorkspaceLateCancelledResultCannotCloseNextNativeInstance(t *testing.T) {
 	config := testConfig(t)
 	gitFixture(t, config.Roots[0])
-	driver := &delayedCancelDriver{Driver: fake.New(), release: make(chan struct{}), held: make(chan *p.Result, 1)}
+	driver := &delayedCancelDriver{Driver: testkit.NewFake(), release: make(chan struct{}), held: make(chan *p.Result, 1)}
 	r := testExecutorWithTrackedDriver(t, config, driver)
 	var release sync.Once
 	defer func() { release.Do(func() { close(driver.release) }); r.Close() }()

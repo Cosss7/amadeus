@@ -13,7 +13,7 @@ import (
 	"time"
 
 	p "github.com/Cosss7/amadeus/packages/protocol"
-	"github.com/Cosss7/amadeus/services/amadeusd/internal/adapter"
+	backend "github.com/Cosss7/amadeus/services/amadeusd/internal/adapter/internal/driver"
 )
 
 func TestNewPrefersFirstCodexEntryUnlessExplicitlyConfigured(t *testing.T) {
@@ -30,7 +30,7 @@ func TestNewPrefersFirstCodexEntryUnlessExplicitlyConfigured(t *testing.T) {
 	}
 	t.Setenv("PATH", first+string(os.PathListSeparator)+second)
 	t.Setenv("CODEX_HOME", "")
-	launch := adapter.LaunchContext{FileDir: second}
+	launch := backend.LaunchContext{FileDir: second}
 	command := func(options Options) []string {
 		t.Helper()
 		driver, err := New(options, launch)
@@ -117,7 +117,7 @@ func TestInterruptWaitsForOwnedWorkloadRelease(t *testing.T) {
 	if err != nil || receipt.Admission != p.Accepted {
 		t.Fatalf("submission = %+v, %v", receipt, err)
 	}
-	proof, err := s.(adapter.Interrupter).Interrupt(ctx, input.Execution.ActivityID)
+	proof, err := s.(backend.Interrupter).Interrupt(ctx, input.Execution.ActivityID)
 	if err != nil || !proof.ConfirmsRelease(true) {
 		t.Fatalf("interrupt proof = %+v, %v", proof, err)
 	}
@@ -130,7 +130,7 @@ func TestInterruptWaitsForOwnedWorkloadRelease(t *testing.T) {
 	}
 }
 
-func openTestSession(t *testing.T, mode string, env map[string]string) (adapter.Session, context.Context) {
+func openTestSession(t *testing.T, mode string, env map[string]string) (backend.Session, context.Context) {
 	t.Helper()
 	program, err := os.Executable()
 	if err != nil {
@@ -144,7 +144,7 @@ func openTestSession(t *testing.T, mode string, env map[string]string) (adapter.
 	env["AMADEUS_CODEX_TEST_MODE"] = mode
 	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 	t.Cleanup(cancel)
-	s, err := d.Create(ctx, adapter.OpenOptions{
+	s, err := d.Create(ctx, backend.OpenOptions{
 		SessionID: "logical", Config: p.SessionConfig{EngineID: "codex", Cwd: dir}, ToolEnvironment: env,
 	})
 	if err != nil {
@@ -158,16 +158,16 @@ func openTestSession(t *testing.T, mode string, env map[string]string) (adapter.
 	return s, ctx
 }
 
-func testInput(s adapter.Session) p.Input {
+func testInput(s backend.Session) p.Input {
 	return p.Input{
 		CommandID: "input", InstanceID: s.Info().InstanceID, Text: "Work on the test fixture.",
 		Execution: p.Execution{ProjectID: "project", RunID: "run", AgentID: "agent", SessionID: "logical", ActivityID: "activity"},
 	}
 }
 
-func readUpdates(t *testing.T, s adapter.Session, ctx context.Context) []adapter.Update {
+func readUpdates(t *testing.T, s backend.Session, ctx context.Context) []backend.Update {
 	t.Helper()
-	var updates []adapter.Update
+	var updates []backend.Update
 	for {
 		select {
 		case update, open := <-s.Updates():

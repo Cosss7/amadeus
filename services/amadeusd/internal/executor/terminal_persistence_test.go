@@ -14,7 +14,7 @@ import (
 
 	p "github.com/Cosss7/amadeus/packages/protocol"
 	"github.com/Cosss7/amadeus/services/amadeusd/internal/adapter"
-	"github.com/Cosss7/amadeus/services/amadeusd/internal/adapter/fake"
+	"github.com/Cosss7/amadeus/services/amadeusd/internal/adapter/testkit"
 	"github.com/Cosss7/amadeus/services/amadeusd/internal/localdb"
 	"github.com/Cosss7/amadeus/services/amadeusd/internal/workspace"
 )
@@ -37,7 +37,7 @@ func (l *terminalFactLog) contains(text string) bool {
 }
 
 type terminalFactDriver struct {
-	*fake.Scripted
+	*testkit.Scripted
 	closes  atomic.Int32
 	submits atomic.Int32
 	creates atomic.Int32
@@ -45,12 +45,12 @@ type terminalFactDriver struct {
 }
 
 type terminalFactSession struct {
-	adapter.Session
+	testkit.Session
 	closes  *atomic.Int32
 	submits *atomic.Int32
 }
 
-func (d *terminalFactDriver) Create(ctx context.Context, options adapter.OpenOptions) (adapter.Session, error) {
+func (d *terminalFactDriver) Create(ctx context.Context, options adapter.OpenOptions) (testkit.Session, error) {
 	d.creates.Add(1)
 	session, err := d.Scripted.Create(ctx, options)
 	if err != nil {
@@ -59,7 +59,7 @@ func (d *terminalFactDriver) Create(ctx context.Context, options adapter.OpenOpt
 	return &terminalFactSession{Session: session, closes: &d.closes, submits: &d.submits}, nil
 }
 
-func (d *terminalFactDriver) Resume(ctx context.Context, handle p.SessionHandle, options adapter.OpenOptions) (adapter.Session, error) {
+func (d *terminalFactDriver) Resume(ctx context.Context, handle p.SessionHandle, options adapter.OpenOptions) (testkit.Session, error) {
 	d.resumes.Add(1)
 	session, err := d.Scripted.Resume(ctx, handle, options)
 	if err != nil {
@@ -73,11 +73,11 @@ func (s *terminalFactSession) Complete(activity, output string) error {
 }
 
 func (s *terminalFactSession) SetToolEnvironment(environment map[string]string) error {
-	return s.Session.(adapter.ToolEnvironmentUpdater).SetToolEnvironment(environment)
+	return s.Session.(testkit.ToolEnvironmentUpdater).SetToolEnvironment(environment)
 }
 
 func (s *terminalFactSession) Interrupt(ctx context.Context, activity string) (p.StopEvidence, error) {
-	return s.Session.(adapter.Interrupter).Interrupt(ctx, activity)
+	return s.Session.(testkit.Interrupter).Interrupt(ctx, activity)
 }
 
 func (s *terminalFactSession) Submit(ctx context.Context, input p.Input) (p.Receipt, error) {
@@ -96,7 +96,7 @@ func terminalRuntime(t *testing.T, withWorkspace bool) (*executorFixture, *termi
 	if withWorkspace {
 		gitFixture(t, config.Roots[0])
 	}
-	driver := &terminalFactDriver{Scripted: fake.NewScripted()}
+	driver := &terminalFactDriver{Scripted: testkit.NewScripted()}
 	r := testExecutorWithTrackedDriver(t, config, driver)
 	t.Cleanup(func() { r.Close() })
 	dispatch := testDispatch(config)
@@ -355,7 +355,7 @@ func TestTerminalFinalWriteRetryKeepsReusableTurnInstance(t *testing.T) {
 func TestTerminalCheckpointRetryPreservesStopAndLeavesLaterWorkspaceInstanceAlone(t *testing.T) {
 	config := testConfig(t)
 	gitFixture(t, config.Roots[0])
-	driver := &delayedCancelDriver{Driver: fake.New(), release: make(chan struct{}), held: make(chan *p.Result, 1)}
+	driver := &delayedCancelDriver{Driver: testkit.NewFake(), release: make(chan struct{}), held: make(chan *p.Result, 1)}
 	r := testExecutorWithTrackedDriver(t, config, driver)
 	var release sync.Once
 	t.Cleanup(func() { release.Do(func() { close(driver.release) }); r.Close() })
@@ -419,22 +419,22 @@ begin select raise(abort,'terminal storage unavailable'); end`); err != nil {
 }
 
 type pressuredTerminalDriver struct {
-	*fake.Driver
+	*Driver
 	session *pressuredTerminalSession
 }
 
 type pressuredTerminalSession struct {
-	*fake.Session
+	*Session
 	updates chan adapter.Update
 	flood   sync.Mutex
 }
 
-func (d *pressuredTerminalDriver) Create(ctx context.Context, options adapter.OpenOptions) (adapter.Session, error) {
+func (d *pressuredTerminalDriver) Create(ctx context.Context, options adapter.OpenOptions) (testkit.Session, error) {
 	base, err := d.Driver.Create(ctx, options)
 	if err != nil {
 		return nil, err
 	}
-	session := &pressuredTerminalSession{Session: base.(*fake.Session), updates: make(chan adapter.Update, 1)}
+	session := &pressuredTerminalSession{Session: base.(*Session), updates: make(chan adapter.Update, 1)}
 	d.session = session
 	go func() {
 		defer close(session.updates)
@@ -461,7 +461,7 @@ func (s *pressuredTerminalSession) Close(ctx context.Context) (p.StopEvidence, e
 
 func TestTerminalDrainTimeoutConsumesNotificationsNeededByEngineClose(t *testing.T) {
 	config := testConfig(t)
-	driver := &pressuredTerminalDriver{Driver: fake.New()}
+	driver := &pressuredTerminalDriver{Driver: testkit.NewFake()}
 	adapter := testAdapter(t, driver)
 	r, err := newExecutorFixture(config, adapter)
 	if err != nil {
@@ -492,21 +492,21 @@ func TestTerminalDrainTimeoutConsumesNotificationsNeededByEngineClose(t *testing
 }
 
 type shutdownProofDriver struct {
-	*fake.Driver
+	*Driver
 	session *shutdownProofSession
 }
 
 type shutdownProofSession struct {
-	*fake.Session
+	*Session
 	closes atomic.Int32
 }
 
-func (d *shutdownProofDriver) Create(ctx context.Context, options adapter.OpenOptions) (adapter.Session, error) {
+func (d *shutdownProofDriver) Create(ctx context.Context, options adapter.OpenOptions) (testkit.Session, error) {
 	session, err := d.Driver.Create(ctx, options)
 	if err != nil {
 		return nil, err
 	}
-	d.session = &shutdownProofSession{Session: session.(*fake.Session)}
+	d.session = &shutdownProofSession{Session: session.(*Session)}
 	return d.session, nil
 }
 
@@ -520,7 +520,7 @@ func (s *shutdownProofSession) Close(ctx context.Context) (p.StopEvidence, error
 
 func TestShutdownNewCleanupEvidenceMustPersistBeforeReportingSuccess(t *testing.T) {
 	config := testConfig(t)
-	driver := &shutdownProofDriver{Driver: fake.New()}
+	driver := &shutdownProofDriver{Driver: testkit.NewFake()}
 	adapter := testAdapter(t, driver)
 	r, err := newExecutorFixture(config, adapter)
 	if err != nil {

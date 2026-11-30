@@ -4,6 +4,7 @@ import (
 	"errors"
 
 	p "github.com/Cosss7/amadeus/packages/protocol"
+	backend "github.com/Cosss7/amadeus/services/amadeusd/internal/adapter/internal/driver"
 )
 
 // OpenError preserves what is known about resources created before a factory
@@ -24,22 +25,37 @@ func (e *OpenError) Unwrap() error { return e.Cause }
 // BeforeOpen records a failure before this factory created a native instance. It does
 // not remove or replace any previously bound native history.
 func BeforeOpen(cause error) error {
-	return &OpenError{Cause: cause, Stop: &p.StopEvidence{Mode: p.InterruptNone, ActivityStopped: true, Root: p.ExitNotApplicable, Workload: p.ExitNotApplicable}, BeforeConstruction: true}
+	return wrapOpenError(backend.BeforeOpen(cause))
 }
 
-func FailedOpen(cause error, info SessionInfo, stop p.StopEvidence) *OpenError {
-	if !stop.ConfirmsStop() {
-		cause = errors.Join(ErrUncertain, cause)
-	}
-	return &OpenError{Cause: cause, Stop: &stop, Handle: info.Handle, InstanceID: info.InstanceID, BeforeConstruction: false}
-}
-
-func FailedOpenSession(cause error, session Session, stop p.StopEvidence) error {
-	return (&AgentSession{native: session}).FailedOpen(cause, stop)
+func failedOpen(cause error, info SessionInfo, stop p.StopEvidence) *OpenError {
+	return wrapOpenError(backend.FailedOpen(cause, info, stop))
 }
 
 func (s *AgentSession) FailedOpen(cause error, stop p.StopEvidence) error {
-	failure := FailedOpen(cause, s.Info(), stop)
+	failure := failedOpen(cause, s.Info(), stop)
 	failure.Session = s
+	return failure
+}
+
+func translateOpenError(err error) error {
+	var opened *backend.OpenError
+	if !errors.As(err, &opened) {
+		return err
+	}
+	return wrapOpenError(opened)
+}
+
+func wrapOpenError(opened *backend.OpenError) *OpenError {
+	failure := &OpenError{
+		Cause:              opened.Cause,
+		Stop:               opened.Stop,
+		Handle:             opened.Handle,
+		InstanceID:         opened.InstanceID,
+		BeforeConstruction: opened.BeforeConstruction,
+	}
+	if !nilValue(opened.Session) {
+		failure.Session = &AgentSession{native: opened.Session}
+	}
 	return failure
 }

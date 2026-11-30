@@ -5,11 +5,11 @@ import (
 	"testing"
 
 	p "github.com/Cosss7/amadeus/packages/protocol"
-	"github.com/Cosss7/amadeus/services/amadeusd/internal/adapter"
-	"github.com/Cosss7/amadeus/services/amadeusd/internal/adapter/fake"
+	backend "github.com/Cosss7/amadeus/services/amadeusd/internal/adapter/internal/driver"
+	"github.com/Cosss7/amadeus/services/amadeusd/internal/adapter/internal/fake"
 )
 
-func completeScriptedRound(t *testing.T, session adapter.Session, input p.Input) *p.Result {
+func completeScriptedRound(t *testing.T, session backend.Session, input p.Input) *p.Result {
 	t.Helper()
 	t.Cleanup(func() { session.Close(ctx) })
 	if receipt, err := session.Submit(ctx, input); err != nil || receipt.Admission != p.Accepted {

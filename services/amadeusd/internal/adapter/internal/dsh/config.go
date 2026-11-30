@@ -10,14 +10,14 @@ import (
 	"strings"
 
 	"github.com/Cosss7/amadeus/packages/startup"
-	"github.com/Cosss7/amadeus/services/amadeusd/internal/adapter"
+	backend "github.com/Cosss7/amadeus/services/amadeusd/internal/adapter/internal/driver"
 )
 
 type Config struct {
-	Command  startup.Command `yaml:"command"`
-	Profile  *string         `yaml:"profile"`
-	Provider string          `yaml:"provider"`
-	Home     *string         `yaml:"home"`
+	Command  startup.Command
+	Profile  *string
+	Provider string
+	Home     *string
 }
 
 type Options struct {
@@ -29,7 +29,7 @@ type Options struct {
 }
 
 // New applies deployment settings and constructs the driver.
-func New(config Config, launch adapter.LaunchContext) (adapter.Driver, error) {
+func New(config Config, launch backend.LaunchContext) (backend.Driver, error) {
 	options := defaultOptions()
 	options.Command = slices.Clone(config.Command)
 	options.Provider = config.Provider

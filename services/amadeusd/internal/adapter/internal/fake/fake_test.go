@@ -11,7 +11,8 @@ import (
 
 	p "github.com/Cosss7/amadeus/packages/protocol"
 	"github.com/Cosss7/amadeus/services/amadeusd/internal/adapter"
-	"github.com/Cosss7/amadeus/services/amadeusd/internal/adapter/fake"
+	backend "github.com/Cosss7/amadeus/services/amadeusd/internal/adapter/internal/driver"
+	"github.com/Cosss7/amadeus/services/amadeusd/internal/adapter/internal/fake"
 )
 
 var ctx = context.Background()
@@ -33,12 +34,12 @@ func open(t *testing.T, d *fake.Driver, sessionID string) *fake.Session {
 func options(id string) adapter.OpenOptions {
 	return adapter.OpenOptions{SessionID: id, Config: p.SessionConfig{EngineID: "fake", Cwd: "/work"}}
 }
-func input(s adapter.Session, id string) p.Input {
+func input(s backend.Session, id string) p.Input {
 	return p.Input{CommandID: "command-" + id, InstanceID: s.Info().InstanceID, Text: "prompt-" + id,
 		Execution: p.Execution{ProjectID: "project-1", RunID: "run-" + id, AgentID: "agent-" + s.Info().SessionID,
 			SessionID: s.Info().SessionID, ActivityID: "activity-" + id}}
 }
-func submit(t *testing.T, s adapter.Session, in p.Input) p.Receipt {
+func submit(t *testing.T, s backend.Session, in p.Input) p.Receipt {
 	t.Helper()
 	r, err := s.Submit(ctx, in)
 	if err != nil {
@@ -49,7 +50,7 @@ func submit(t *testing.T, s adapter.Session, in p.Input) p.Receipt {
 	}
 	return r
 }
-func update(t *testing.T, s adapter.Session) adapter.Update {
+func update(t *testing.T, s backend.Session) adapter.Update {
 	t.Helper()
 	for {
 		select {
@@ -235,7 +236,7 @@ func TestClosePreservesHistoryAndResumeRejectsMissingHistory(t *testing.T) {
 	if stop, err := s.Close(ctx); err != nil || !stop.ConfirmsStop() || stop.SessionUsable {
 		t.Fatalf("close: %+v %v", stop, err)
 	}
-	engines, err := adapter.New(t.Context(), d)
+	engines, err := adapter.NewWithDrivers(t.Context(), d)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -262,7 +263,7 @@ func TestClosePreservesHistoryAndResumeRejectsMissingHistory(t *testing.T) {
 	if _, err := engines.Resume(ctx, missing, options("s")); !errors.Is(err, adapter.ErrResumeRejected) {
 		t.Fatal(err)
 	}
-	restarted, err := adapter.New(t.Context(), fake.New())
+	restarted, err := adapter.NewWithDrivers(t.Context(), fake.New())
 	if err != nil {
 		t.Fatal(err)
 	}

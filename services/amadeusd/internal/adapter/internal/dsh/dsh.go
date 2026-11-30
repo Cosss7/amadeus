@@ -15,7 +15,7 @@ import (
 	"time"
 
 	p "github.com/Cosss7/amadeus/packages/protocol"
-	"github.com/Cosss7/amadeus/services/amadeusd/internal/adapter"
+	backend "github.com/Cosss7/amadeus/services/amadeusd/internal/adapter/internal/driver"
 	"github.com/Cosss7/amadeus/services/amadeusd/internal/process"
 )
 
@@ -27,69 +27,69 @@ type Driver struct {
 
 var caps = p.Capabilities{Resume: true, Interrupt: p.InterruptProcess}
 
-func (*Driver) Definition() adapter.Definition {
-	return adapter.Definition{ID: "dsh", Capabilities: caps}
+func (*Driver) Definition() backend.Definition {
+	return backend.Definition{ID: "dsh", Capabilities: caps}
 }
-func (d *Driver) Probe(ctx context.Context, config p.SessionConfig) (adapter.Probe, error) {
+func (d *Driver) Probe(ctx context.Context, config p.SessionConfig) (backend.Probe, error) {
 	if err := ctx.Err(); err != nil {
-		return adapter.Probe{}, err
+		return backend.Probe{}, err
 	}
 	if len(d.Options.Command) == 0 {
-		return adapter.Probe{Diagnostic: "dsh command is not configured and no default executable was discovered", Capabilities: caps}, nil
+		return backend.Probe{Diagnostic: "dsh command is not configured and no default executable was discovered", Capabilities: caps}, nil
 	}
 	_, err := exec.LookPath(d.Options.Command[0])
 	if _, configErr := d.validateConfig(config); configErr != nil {
-		return adapter.Probe{Diagnostic: configErr.Error(), Capabilities: caps}, nil
+		return backend.Probe{Diagnostic: configErr.Error(), Capabilities: caps}, nil
 	}
 	if err != nil {
-		return adapter.Probe{Version: "stdio-v1", Diagnostic: err.Error(), Capabilities: caps}, nil
+		return backend.Probe{Version: "stdio-v1", Diagnostic: err.Error(), Capabilities: caps}, nil
 	}
 	if script := d.Options.EntryScript; script != "" {
 		info, err := os.Stat(script)
 		if err != nil {
-			return adapter.Probe{Version: "stdio-v1", Diagnostic: fmt.Sprintf("dsh entry script: %v", err), Capabilities: caps}, nil
+			return backend.Probe{Version: "stdio-v1", Diagnostic: fmt.Sprintf("dsh entry script: %v", err), Capabilities: caps}, nil
 		}
 		if !info.Mode().IsRegular() {
-			return adapter.Probe{Version: "stdio-v1", Diagnostic: fmt.Sprintf("dsh entry script %q is not a regular file", script), Capabilities: caps}, nil
+			return backend.Probe{Version: "stdio-v1", Diagnostic: fmt.Sprintf("dsh entry script %q is not a regular file", script), Capabilities: caps}, nil
 		}
 	}
-	return adapter.Probe{Available: true, Version: "stdio-v1", Diagnostic: "launch program is available; authentication and model access are verified during execution", Capabilities: caps}, nil
+	return backend.Probe{Available: true, Version: "stdio-v1", Diagnostic: "launch program is available; authentication and model access are verified during execution", Capabilities: caps}, nil
 }
-func (d *Driver) Create(ctx context.Context, o adapter.OpenOptions) (adapter.Session, error) {
+func (d *Driver) Create(ctx context.Context, o backend.OpenOptions) (backend.Session, error) {
 	return d.open(ctx, o, nil)
 }
-func (d *Driver) Resume(ctx context.Context, h p.SessionHandle, o adapter.OpenOptions) (adapter.Session, error) {
+func (d *Driver) Resume(ctx context.Context, h p.SessionHandle, o backend.OpenOptions) (backend.Session, error) {
 	return d.open(ctx, o, &h)
 }
-func (d *Driver) open(ctx context.Context, o adapter.OpenOptions, resume *p.SessionHandle) (adapter.Session, error) {
+func (d *Driver) open(ctx context.Context, o backend.OpenOptions, resume *p.SessionHandle) (backend.Session, error) {
 	if err := o.Validate(); err != nil {
-		return nil, adapter.BeforeOpen(err)
+		return nil, backend.BeforeOpen(err)
 	}
 	profile, err := d.validateConfig(o.Config)
 	if err != nil {
-		return nil, adapter.BeforeOpen(err)
+		return nil, backend.BeforeOpen(err)
 	}
 	cwd, err := filepath.Abs(o.Config.Cwd)
 	if err != nil {
-		return nil, adapter.BeforeOpen(err)
+		return nil, backend.BeforeOpen(err)
 	}
 	o.Config.Cwd = cwd
 	if len(d.Options.Command) == 0 {
-		return nil, adapter.BeforeOpen(adapter.ErrUnavailable)
+		return nil, backend.BeforeOpen(backend.ErrUnavailable)
 	}
 	if d.Options.Home == "" {
-		return nil, adapter.BeforeOpen(errors.New("dsh home is not configured"))
+		return nil, backend.BeforeOpen(errors.New("dsh home is not configured"))
 	}
 	home, err := filepath.Abs(d.Options.Home)
 	if err != nil {
-		return nil, adapter.BeforeOpen(err)
+		return nil, backend.BeforeOpen(err)
 	}
 	launchHome := home
 	var router routerLaunch
 	if o.Config.Role == "router" {
 		router, err = prepareRouterLaunch(home, o.ToolEnvironment)
 		if err != nil {
-			return nil, adapter.BeforeOpen(err)
+			return nil, backend.BeforeOpen(err)
 		}
 		launchHome, home, profile = router.home, router.historyRoot, routerProfileName
 	}
@@ -103,7 +103,7 @@ func (d *Driver) open(ctx context.Context, o adapter.OpenOptions, resume *p.Sess
 	provider := catalog.executionProvider(d.Options.Provider)
 	model, err := catalog.executionModel(o.Config.Model, provider)
 	if err != nil {
-		return nil, adapter.BeforeOpen(err)
+		return nil, backend.BeforeOpen(err)
 	}
 	args := append([]string(nil), d.Options.Command[1:]...)
 	if profile != "" {
@@ -121,13 +121,13 @@ func (d *Driver) open(ctx context.Context, o adapter.OpenOptions, resume *p.Sess
 	}
 	stdinRead, stdin, err := os.Pipe()
 	if err != nil {
-		return nil, adapter.BeforeOpen(err)
+		return nil, backend.BeforeOpen(err)
 	}
 	stdout, stdoutWrite, err := os.Pipe()
 	if err != nil {
 		stdinRead.Close()
 		stdin.Close()
-		return nil, adapter.BeforeOpen(err)
+		return nil, backend.BeforeOpen(err)
 	}
 	stderr, stderrWrite, err := os.Pipe()
 	if err != nil {
@@ -135,7 +135,7 @@ func (d *Driver) open(ctx context.Context, o adapter.OpenOptions, resume *p.Sess
 		stdin.Close()
 		stdout.Close()
 		stdoutWrite.Close()
-		return nil, adapter.BeforeOpen(err)
+		return nil, backend.BeforeOpen(err)
 	}
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = stdinRead, stdoutWrite, stderrWrite
 	scope, err := process.Start(cmd)
@@ -150,10 +150,10 @@ func (d *Driver) open(ctx context.Context, o adapter.OpenOptions, resume *p.Sess
 		var start *process.StartError
 		if errors.As(err, &start) {
 			if start.BeforeStart {
-				return nil, adapter.BeforeOpen(cause)
+				return nil, backend.BeforeOpen(cause)
 			}
 			if start.Stop != nil {
-				return nil, adapter.FailedOpen(cause, adapter.SessionInfo{SessionID: o.SessionID}, *start.Stop)
+				return nil, backend.FailedOpen(cause, backend.SessionInfo{SessionID: o.SessionID}, *start.Stop)
 			}
 		}
 		return nil, cause
@@ -165,15 +165,15 @@ func (d *Driver) open(ctx context.Context, o adapter.OpenOptions, resume *p.Sess
 			os.RemoveAll(router.home)
 		}()
 	}
-	s := &Session{scope: scope, stdin: stdin, updates: make(chan adapter.Update, 256), nativeID: "amadeus-" + rand.Text(), info: adapter.SessionInfo{SessionID: o.SessionID, InstanceID: rand.Text(), Capabilities: p.Capabilities{Interrupt: p.InterruptProcess}}, commands: map[string]p.Receipt{}, inputs: map[string]p.Input{}}
+	s := &Session{scope: scope, stdin: stdin, updates: make(chan backend.Update, 256), nativeID: "amadeus-" + rand.Text(), info: backend.SessionInfo{SessionID: o.SessionID, InstanceID: rand.Text(), Capabilities: p.Capabilities{Interrupt: p.InterruptProcess}}, commands: map[string]p.Receipt{}, inputs: map[string]p.Input{}}
 	s.cwd = o.Config.Cwd
 	s.home = home
 	s.rpc = newRPC(stdin, stdout, stderr, s.onEvent)
-	cleanup := func(cause error) (adapter.Session, error) {
+	cleanup := func(cause error) (backend.Session, error) {
 		cleanupCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 		defer cancel()
 		proof, closeErr := s.Close(cleanupCtx)
-		return nil, adapter.FailedOpenSession(errors.Join(cause, closeErr), s, proof)
+		return nil, backend.FailedOpenSession(errors.Join(cause, closeErr), s, proof)
 	}
 	init := map[string]any{"cwd": o.Config.Cwd, "provider": provider, "model": model}
 	if effort := o.Config.Options.ReasoningEffort; effort != "" {
@@ -196,17 +196,17 @@ func (d *Driver) open(ctx context.Context, o adapter.OpenOptions, resume *p.Sess
 	s.resumeSupported = featureErr != nil && strings.Contains(featureErr.Error(), "session/resume requires a non-empty sessionId")
 	if resume != nil {
 		if !s.resumeSupported {
-			return cleanup(adapter.ErrUnsupported)
+			return cleanup(backend.ErrUnsupported)
 		}
 		if resume.EngineID != "dsh" || resume.SessionID != o.SessionID {
-			return cleanup(adapter.ErrResumeRejected)
+			return cleanup(backend.ErrResumeRejected)
 		}
 		if resume.Binding.Home != home || resume.Binding.Cwd != o.Config.Cwd {
-			return cleanup(fmt.Errorf("%w: persistence home or working directory changed", adapter.ErrResumeRejected))
+			return cleanup(fmt.Errorf("%w: persistence home or working directory changed", backend.ErrResumeRejected))
 		}
 		s.nativeID = resume.NativeID
 		if err := s.rpc.call(callCtx, "session/resume", map[string]any{"sessionId": resume.NativeID}, nil); err != nil {
-			return cleanup(fmt.Errorf("%w: %v", adapter.ErrResumeRejected, err))
+			return cleanup(fmt.Errorf("%w: %v", backend.ErrResumeRejected, err))
 		}
 		s.setHandle(home)
 	}
@@ -217,12 +217,12 @@ func (d *Driver) open(ctx context.Context, o adapter.OpenOptions, resume *p.Sess
 type Session struct {
 	mu              sync.Mutex
 	infoMu          sync.RWMutex
-	info            adapter.SessionInfo
+	info            backend.SessionInfo
 	nativeID, home  string
 	cwd             string
 	scope           *process.Scope
 	rpc             *rpc
-	updates         chan adapter.Update
+	updates         chan backend.Update
 	active          *p.Input
 	prepareSent     bool
 	observeWake     chan struct{}
@@ -246,7 +246,7 @@ type nativeTerminal struct {
 	failure *p.Failure
 }
 
-func (s *Session) Info() adapter.SessionInfo {
+func (s *Session) Info() backend.SessionInfo {
 	s.infoMu.RLock()
 	defer s.infoMu.RUnlock()
 	info := s.info
@@ -275,35 +275,35 @@ func (s *Session) setUncertain(value bool) {
 	s.info.Uncertain = value
 	s.infoMu.Unlock()
 }
-func (s *Session) Updates() <-chan adapter.Update { return s.updates }
+func (s *Session) Updates() <-chan backend.Update { return s.updates }
 func (s *Session) Submit(ctx context.Context, in p.Input) (p.Receipt, error) {
 	if err := in.Validate(); err != nil {
-		return p.Receipt{}, adapter.BeforeSubmit(err)
+		return p.Receipt{}, backend.BeforeSubmit(err)
 	}
 	s.mu.Lock()
 	if s.closed || s.stopping {
 		s.mu.Unlock()
-		return p.Receipt{}, adapter.BeforeSubmit(adapter.ErrClosed)
+		return p.Receipt{}, backend.BeforeSubmit(backend.ErrClosed)
 	}
 	if in.Execution.SessionID != s.info.SessionID || in.InstanceID != s.info.InstanceID {
 		s.mu.Unlock()
-		return p.Receipt{}, adapter.BeforeSubmit(adapter.ErrConflict)
+		return p.Receipt{}, backend.BeforeSubmit(backend.ErrConflict)
 	}
 	if prior, ok := s.commands[in.CommandID]; ok {
 		if s.inputs[in.CommandID] != in {
 			s.mu.Unlock()
-			return p.Receipt{}, adapter.BeforeSubmit(adapter.ErrConflict)
+			return p.Receipt{}, backend.BeforeSubmit(backend.ErrConflict)
 		}
 		s.mu.Unlock()
 		return prior, nil
 	}
 	if s.info.Uncertain {
 		s.mu.Unlock()
-		return p.Receipt{}, adapter.BeforeSubmit(adapter.ErrUncertain)
+		return p.Receipt{}, backend.BeforeSubmit(backend.ErrUncertain)
 	}
 	if s.active != nil {
 		s.mu.Unlock()
-		return p.Receipt{}, adapter.BeforeSubmit(adapter.ErrConflict)
+		return p.Receipt{}, backend.BeforeSubmit(backend.ErrConflict)
 	}
 	s.active = &in
 	s.observeWake = make(chan struct{}, 1)
@@ -325,7 +325,7 @@ func (s *Session) Submit(ctx context.Context, in p.Input) (p.Receipt, error) {
 	canSubmit := s.active == &in && !s.stopping && !s.streamClosed
 	s.mu.Unlock()
 	if !canSubmit {
-		return s.reject(&in, p.PhaseSubmit, "native_prompt_not_sent", "dsh 会话已停止，本轮输入未发送。", adapter.ErrClosed), nil
+		return s.reject(&in, p.PhaseSubmit, "native_prompt_not_sent", "dsh 会话已停止，本轮输入未发送。", backend.ErrClosed), nil
 	}
 	params := map[string]any{"sessionId": s.nativeID, "contentBlocks": []map[string]string{{"type": "text", "text": in.Text}}}
 	err := s.rpc.callObserved(callCtx, "session/prompt", params, nil, func(reply rpcReply) { s.acceptPrompt(&in, reply) }, true)
@@ -412,7 +412,7 @@ func (s *Session) acceptPrompt(input *p.Input, reply rpcReply) {
 		NativeMessageID: message.ID, Handle: s.info.Handle}
 	s.commands[input.CommandID] = receipt
 	// The original call may have timed out, so publish the receipt independently.
-	s.updates <- adapter.Update{Receipt: &receipt}
+	s.updates <- backend.Update{Receipt: &receipt}
 }
 
 func (s *Session) wait(input *p.Input, wake <-chan struct{}) {
@@ -477,7 +477,7 @@ func (s *Session) reportWaitIssue(input *p.Input, failure p.Failure, publish boo
 
 // Called with s.mu held.
 func (s *Session) publishObservationIssue(input *p.Input, failure p.Failure, stop *p.StopEvidence) {
-	s.updates <- adapter.Update{Issue: &p.ExecutionIssue{CommandID: input.CommandID, Execution: input.Execution,
+	s.updates <- backend.Update{Issue: &p.ExecutionIssue{CommandID: input.CommandID, Execution: input.Execution,
 		InstanceID: input.InstanceID, Phase: p.PhaseObserve, Failure: failure, Stop: stop}}
 }
 
@@ -516,7 +516,7 @@ func (s *Session) publishOpened() {
 	s.opened = true
 	event := s.event(p.SessionOpened)
 	event.Handle = s.info.Handle
-	s.updates <- adapter.Update{Event: event}
+	s.updates <- backend.Update{Event: event}
 }
 func (s *Session) finish(state p.TerminalState, failure *p.Failure, stop *p.StopEvidence) {
 	if s.active == nil || s.streamClosed {
@@ -524,7 +524,7 @@ func (s *Session) finish(state p.TerminalState, failure *p.Failure, stop *p.Stop
 	}
 	s.seq++
 	usage := s.usage
-	s.updates <- adapter.Update{Result: &p.Result{Execution: s.active.Execution, InstanceID: s.info.InstanceID, CommandID: s.active.CommandID, Seq: s.seq, OccurredAt: time.Now().UTC(), State: state, Output: s.output, Failure: failure, Stop: stop, Handle: s.info.Handle, Usage: &usage}}
+	s.updates <- backend.Update{Result: &p.Result{Execution: s.active.Execution, InstanceID: s.info.InstanceID, CommandID: s.active.CommandID, Seq: s.seq, OccurredAt: time.Now().UTC(), State: state, Output: s.output, Failure: failure, Stop: stop, Handle: s.info.Handle, Usage: &usage}}
 	s.active = nil
 }
 func (s *Session) onEvent(params json.RawMessage) {
@@ -577,32 +577,32 @@ func (s *Session) onEvent(params json.RawMessage) {
 		if !s.opened {
 			s.publishOpened()
 		}
-		s.updates <- adapter.Update{Event: s.event(p.ActivityStarted)}
+		s.updates <- backend.Update{Event: s.event(p.ActivityStarted)}
 	case "assistant/message":
 		s.output = text.String()
 		if text.Len() > 0 {
 			event := s.event(p.MessageText)
 			event.Text = s.output
-			s.updates <- adapter.Update{Event: event}
+			s.updates <- backend.Update{Event: event}
 		}
 		if data.Usage != nil && data.Usage.Validate() == nil {
 			s.usage.InputTokens += data.Usage.InputTokens
 			s.usage.OutputTokens += data.Usage.OutputTokens
 			event := s.event(p.UsageReported)
 			event.Usage = data.Usage
-			s.updates <- adapter.Update{Event: event}
+			s.updates <- backend.Update{Event: event}
 		}
 	case "tool/call":
 		if data.CallID != "" && data.Name != "" {
 			event := s.event(p.ToolCall)
 			event.Tool = &p.Tool{CallID: data.CallID, Name: data.Name, Input: data.Arguments}
-			s.updates <- adapter.Update{Event: event}
+			s.updates <- backend.Update{Event: event}
 		}
 	case "tool/result":
 		if data.Message.ToolCallID != "" {
 			event := s.event(p.ToolResult)
 			event.Tool = &p.Tool{CallID: data.Message.ToolCallID, Output: text.String(), IsError: data.Message.IsError}
-			s.updates <- adapter.Update{Event: event}
+			s.updates <- backend.Update{Event: event}
 		}
 	case "turn/end":
 		if data.Reason.Kind == "" {
@@ -652,7 +652,7 @@ func (s *Session) Interrupt(ctx context.Context, activityID string) (p.StopEvide
 	s.mu.Lock()
 	if s.active == nil || s.active.Execution.ActivityID != activityID {
 		s.mu.Unlock()
-		return p.StopEvidence{}, adapter.ErrStaleActivity
+		return p.StopEvidence{}, backend.ErrStaleActivity
 	}
 	s.stopping = true
 	s.mu.Unlock()
@@ -694,13 +694,13 @@ func (s *Session) Close(ctx context.Context) (p.StopEvidence, error) {
 	return proof, err
 }
 
-var _ adapter.Driver = (*Driver)(nil)
-var _ adapter.Resumer = (*Driver)(nil)
-var _ adapter.Interrupter = (*Session)(nil)
+var _ backend.Driver = (*Driver)(nil)
+var _ backend.Resumer = (*Driver)(nil)
+var _ backend.Interrupter = (*Session)(nil)
 
 func (d *Driver) validateConfig(config p.SessionConfig) (string, error) {
 	if config.SystemPrompt != "" {
-		return "", fmt.Errorf("%w: native SDK does not expose a systemPrompt parameter", adapter.ErrUnsupported)
+		return "", fmt.Errorf("%w: native SDK does not expose a systemPrompt parameter", backend.ErrUnsupported)
 	}
 	if profile := string(config.Options.Profile); profile != "" {
 		if !validProfile(profile) {

@@ -25,7 +25,8 @@ type daemonConfig struct {
 	Addr      string          `yaml:"addr"`
 	Database  string          `yaml:"database"`
 	Execution executionConfig `yaml:"execution"`
-	Adapter   adapterConfig   `yaml:"engines"`
+	Adapter   adapter.Config  `yaml:"engines"`
+	launch    adapter.LaunchContext
 }
 
 type executionConfig struct {
@@ -57,7 +58,7 @@ func loadConfig(file string) (daemonConfig, error) {
 	} else if file != "" || !errors.Is(err, os.ErrNotExist) {
 		return daemonConfig{}, fmt.Errorf("read deployment configuration: %w", err)
 	}
-	config.Adapter.launch = adapter.LaunchContext{
+	config.launch = adapter.LaunchContext{
 		WorkingDir:       cwd,
 		FileDir:          fileDir,
 		DisableDiscovery: os.Getenv("AMADEUS_DISABLE_ENGINE_DISCOVERY") == "1",

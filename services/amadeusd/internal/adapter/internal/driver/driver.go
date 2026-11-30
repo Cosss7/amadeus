@@ -1,5 +1,5 @@
-// Package adapter provides access to the agent backends configured for amadeusd.
-package adapter
+// Package driver defines the contract between the agent adapter and built-in drivers.
+package driver
 
 import (
 	"context"

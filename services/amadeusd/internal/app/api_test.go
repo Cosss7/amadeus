@@ -14,8 +14,7 @@ import (
 
 	p "github.com/Cosss7/amadeus/packages/protocol"
 	"github.com/Cosss7/amadeus/services/amadeusd/internal/adapter"
-	"github.com/Cosss7/amadeus/services/amadeusd/internal/adapter/dsh"
-	"github.com/Cosss7/amadeus/services/amadeusd/internal/adapter/fake"
+	"github.com/Cosss7/amadeus/services/amadeusd/internal/adapter/testkit"
 	"github.com/Cosss7/amadeus/services/amadeusd/internal/app/project"
 	"github.com/Cosss7/amadeus/services/amadeusd/internal/localdb"
 )
@@ -27,7 +26,7 @@ func testAPI(t *testing.T) (*project.Service, *httptest.Server) {
 	return store, server
 }
 
-func testAPIUnconfigured(t *testing.T, drivers ...adapter.Driver) (*project.Service, *httptest.Server) {
+func testAPIUnconfigured(t *testing.T, drivers ...testkit.Driver) (*project.Service, *httptest.Server) {
 	t.Helper()
 	database, err := localdb.Open(":memory:", project.InitSchema)
 	if err != nil {
@@ -43,27 +42,27 @@ func testAPIUnconfigured(t *testing.T, drivers ...adapter.Driver) (*project.Serv
 	return projects, server
 }
 
-func testEngineAdapter(t *testing.T, drivers ...adapter.Driver) *adapter.Adapter {
+func testEngineAdapter(t *testing.T, drivers ...testkit.Driver) *adapter.Adapter {
 	t.Helper()
-	adapter, err := adapter.New(t.Context(), append([]adapter.Driver{fake.New(), availableDSH{&dsh.Driver{}}}, drivers...)...)
+	adapter, err := testkit.NewAdapter(t.Context(), append([]testkit.Driver{testkit.NewFake(), availableDSH{&testkit.DSHDriver{}}}, drivers...)...)
 	if err != nil {
 		t.Fatal(err)
 	}
 	return adapter
 }
 
-type availableDSH struct{ *dsh.Driver }
+type availableDSH struct{ *testkit.DSHDriver }
 
-func (d availableDSH) Probe(context.Context, p.SessionConfig) (adapter.Probe, error) {
-	return adapter.Probe{Available: true, Capabilities: d.Definition().Capabilities}, nil
+func (d availableDSH) Probe(context.Context, p.SessionConfig) (testkit.Probe, error) {
+	return testkit.Probe{Available: true, Capabilities: d.Definition().Capabilities}, nil
 }
 
 func (availableDSH) DiscoverRegistration(context.Context) error { return nil }
 
-type reviewEngine struct{ *fake.Driver }
+type reviewEngine struct{ *testkit.FakeDriver }
 
-func (d reviewEngine) Definition() adapter.Definition {
-	definition := d.Driver.Definition()
+func (d reviewEngine) Definition() testkit.Definition {
+	definition := d.FakeDriver.Definition()
 	definition.ID = "review"
 	return definition
 }
@@ -83,7 +82,7 @@ func (reviewEngine) ValidateRegistration(model string, options p.EngineOptions) 
 }
 
 func TestAgentRegistrationUsesEachEngineCatalogAndValidation(t *testing.T) {
-	_, server := testAPIUnconfigured(t, reviewEngine{fake.New()})
+	_, server := testAPIUnconfigured(t, reviewEngine{testkit.NewFake()})
 	var state struct {
 		Engines []engineView
 	}

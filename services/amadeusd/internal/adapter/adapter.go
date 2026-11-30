@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/Cosss7/amadeus/packages/protocol"
+	backend "github.com/Cosss7/amadeus/services/amadeusd/internal/adapter/internal/driver"
 )
 
 // Adapter discovers and opens the engines configured at startup.
@@ -22,12 +23,13 @@ type Adapter struct {
 }
 
 type configuredDriver struct {
-	Driver
-	definition Definition
+	backend.Driver
+	definition backend.Definition
 	status     protocol.EngineRegistration
 }
 
-func New(ctx context.Context, drivers ...Driver) (*Adapter, error) {
+// NewWithDrivers registers and probes a supplied set of backends.
+func NewWithDrivers(ctx context.Context, drivers ...backend.Driver) (*Adapter, error) {
 	adapter := &Adapter{drivers: make(map[string]configuredDriver, len(drivers))}
 	for _, driver := range drivers {
 		if nilValue(driver) {
@@ -44,7 +46,7 @@ func New(ctx context.Context, drivers ...Driver) (*Adapter, error) {
 			return nil, err
 		}
 		if definition.Capabilities.Resume {
-			if _, ok := driver.(Resumer); !ok {
+			if _, ok := driver.(backend.Resumer); !ok {
 				return nil, fmt.Errorf("engine %q declares resume without an implementation", definition.ID)
 			}
 		}
@@ -105,7 +107,7 @@ func (a *Adapter) Open(ctx context.Context, options OpenOptions) (*AgentSession,
 	}
 	session, err := driver.Create(ctx, options)
 	if err != nil {
-		return nil, err
+		return nil, translateOpenError(err)
 	}
 	return checkedSession(session, options, caps, nil)
 }
@@ -121,18 +123,18 @@ func (a *Adapter) Resume(ctx context.Context, handle protocol.SessionHandle, opt
 	if err != nil {
 		return nil, err
 	}
-	resumer, ok := driver.(Resumer)
+	resumer, ok := driver.(backend.Resumer)
 	if !ok || !caps.Resume {
 		return nil, BeforeOpen(ErrUnsupported)
 	}
 	session, err := resumer.Resume(ctx, handle, options)
 	if err != nil {
-		return nil, err
+		return nil, translateOpenError(err)
 	}
 	return checkedSession(session, options, caps, &handle)
 }
 
-func (a *Adapter) resolve(ctx context.Context, options OpenOptions) (Driver, protocol.Capabilities, error) {
+func (a *Adapter) resolve(ctx context.Context, options OpenOptions) (backend.Driver, protocol.Capabilities, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, protocol.Capabilities{}, BeforeOpen(err)
 	}
@@ -159,7 +161,7 @@ func (a *Adapter) resolve(ctx context.Context, options OpenOptions) (Driver, pro
 	return driver.Driver, probe.Capabilities, nil
 }
 
-func checkedSession(session Session, options OpenOptions, caps protocol.Capabilities, resumed *protocol.SessionHandle) (*AgentSession, error) {
+func checkedSession(session backend.Session, options OpenOptions, caps protocol.Capabilities, resumed *protocol.SessionHandle) (*AgentSession, error) {
 	if nilValue(session) {
 		return nil, errors.Join(ErrUncertain, fmt.Errorf("driver returned no session"))
 	}
@@ -180,12 +182,12 @@ func checkedSession(session Session, options OpenOptions, caps protocol.Capabili
 		} else if info.Handle != nil && (info.Handle.Validate() != nil || info.Handle.SessionID != options.SessionID || info.Handle.EngineID != options.Config.EngineID) {
 			info.Handle = nil
 		}
-		return nil, FailedOpen(errors.Join(err, closeErr), info, stop)
+		return nil, failedOpen(errors.Join(err, closeErr), info, stop)
 	}
 	return &AgentSession{native: session}, nil
 }
 
-func validateSession(session Session, options OpenOptions, caps protocol.Capabilities) error {
+func validateSession(session backend.Session, options OpenOptions, caps protocol.Capabilities) error {
 	info := session.Info()
 	if info.SessionID != options.SessionID || info.InstanceID == "" {
 		return fmt.Errorf("driver returned invalid session identity")
@@ -207,12 +209,12 @@ func validateSession(session Session, options OpenOptions, caps protocol.Capabil
 		return fmt.Errorf("resumable session has no native handle")
 	}
 	if info.Capabilities.Interrupt != protocol.InterruptNone {
-		if _, ok := session.(Interrupter); !ok {
+		if _, ok := session.(backend.Interrupter); !ok {
 			return fmt.Errorf("session declares interrupt without an implementation")
 		}
 	}
 	if info.Capabilities.Respond {
-		if _, ok := session.(Responder); !ok {
+		if _, ok := session.(backend.Responder); !ok {
 			return fmt.Errorf("session declares respond without an implementation")
 		}
 	}

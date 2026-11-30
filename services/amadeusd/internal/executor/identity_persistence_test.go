@@ -9,8 +9,7 @@ import (
 	"time"
 
 	p "github.com/Cosss7/amadeus/packages/protocol"
-	"github.com/Cosss7/amadeus/services/amadeusd/internal/adapter"
-	"github.com/Cosss7/amadeus/services/amadeusd/internal/adapter/fake"
+	"github.com/Cosss7/amadeus/services/amadeusd/internal/adapter/testkit"
 )
 
 type identityFaultLog struct {
@@ -30,7 +29,7 @@ func (l *identityFaultLog) contains(text string) bool {
 	return strings.Contains(l.text.String(), text)
 }
 
-func identityRuntime(t *testing.T, driver adapter.Driver) *executorFixture {
+func identityRuntime(t *testing.T, driver testkit.Driver) *executorFixture {
 	t.Helper()
 	config := testConfig(t)
 	config.MaxConcurrent = 1
@@ -76,7 +75,7 @@ func waitIdentityFault(t *testing.T, capture *identityFaultLog, operation string
 }
 
 func TestUnpersistedIdentityRetriesAndSubmitsOnce(t *testing.T) {
-	driver := fake.NewScripted()
+	driver := testkit.NewScripted()
 	r := identityRuntime(t, driver)
 	failIdentityWrites(t, r)
 	capture := captureIdentityFault(t)
@@ -106,7 +105,7 @@ func TestUnpersistedIdentityRetriesAndSubmitsOnce(t *testing.T) {
 }
 
 func TestUnpersistedIdentityCancelClosesWithoutSubmit(t *testing.T) {
-	driver := fake.New()
+	driver := testkit.NewFake()
 	r := identityRuntime(t, driver)
 	failIdentityWrites(t, r)
 	capture := captureIdentityFault(t)

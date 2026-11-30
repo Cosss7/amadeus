@@ -12,6 +12,7 @@ import (
 	"time"
 
 	p "github.com/Cosss7/amadeus/packages/protocol"
+	"github.com/Cosss7/amadeus/services/amadeusd/internal/adapter"
 	"github.com/Cosss7/amadeus/services/amadeusd/internal/app"
 	"github.com/Cosss7/amadeus/services/amadeusd/internal/app/project"
 	"github.com/Cosss7/amadeus/services/amadeusd/internal/executor"
@@ -22,7 +23,7 @@ import (
 var webFS embed.FS
 
 func run(ctx context.Context, config daemonConfig, launcherDone <-chan error) (result error) {
-	adapter, err := newAdapter(ctx, config.Adapter)
+	engines, err := adapter.New(ctx, config.Adapter, config.launch)
 	if err != nil {
 		return err
 	}
@@ -36,10 +37,10 @@ func run(ctx context.Context, config daemonConfig, launcherDone <-chan error) (r
 		return err
 	}
 	events := app.NewEventStream()
-	projects := project.New(database.DB, adapter, events.Publish)
+	projects := project.New(database.DB, engines, events.Publish)
 	execution, err := executor.NewWithDatabase(executor.Config{
 		MaxConcurrent: config.Execution.MaxConcurrent, GitBin: config.Execution.GitBin, Roots: config.Execution.Roots,
-	}, adapter, database.DB)
+	}, engines, database.DB)
 	if err != nil {
 		return err
 	}
@@ -66,7 +67,7 @@ func run(ctx context.Context, config daemonConfig, launcherDone <-chan error) (r
 	}()
 	go func() { linkDone <- execution.Serve(linkCtx, right) }()
 	server := &http.Server{
-		Handler:           app.NewHandler(static, projects, adapter, events),
+		Handler:           app.NewHandler(static, projects, engines, events),
 		ReadHeaderTimeout: 5 * time.Second,
 	}
 	serverDone := make(chan error, 1)

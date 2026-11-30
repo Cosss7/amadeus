@@ -11,26 +11,16 @@ import (
 
 	p "github.com/Cosss7/amadeus/packages/protocol"
 	"github.com/Cosss7/amadeus/packages/startup"
-	"github.com/Cosss7/amadeus/services/amadeusd/internal/adapter"
-	"gopkg.in/yaml.v3"
+	backend "github.com/Cosss7/amadeus/services/amadeusd/internal/adapter/internal/driver"
 )
 
 type Options struct {
-	Command       startup.Command `yaml:"command"`
-	Home          string          `yaml:"home"`
-	NetworkAccess networkAccess   `yaml:"networkAccess"`
+	Command       startup.Command
+	Home          string
+	NetworkAccess bool
 }
 
-type networkAccess bool
-
-func (access *networkAccess) UnmarshalYAML(node *yaml.Node) error {
-	if node.ShortTag() != "!!bool" {
-		return &yaml.TypeError{Errors: []string{fmt.Sprintf("line %d: networkAccess requires a boolean", node.Line)}}
-	}
-	return node.Decode((*bool)(access))
-}
-
-func New(options Options, launch adapter.LaunchContext) (adapter.Driver, error) {
+func New(options Options, launch backend.LaunchContext) (backend.Driver, error) {
 	if len(options.Command) > 0 {
 		if strings.TrimSpace(options.Command[0]) == "" {
 			return nil, errors.New("command requires an executable as its first entry")
@@ -60,7 +50,7 @@ func New(options Options, launch adapter.LaunchContext) (adapter.Driver, error) 
 	return &Driver{options: options}, nil
 }
 
-func (d *Driver) RegistrationChoices() adapter.RegistrationChoices {
+func (d *Driver) RegistrationChoices() backend.RegistrationChoices {
 	choices := d.registration
 	choices.SupportsReasoningEffort = true
 	return choices
@@ -89,7 +79,7 @@ func validateSessionOptions(options p.EngineOptions) error {
 	return options.Validate()
 }
 
-func (d *Driver) RouterRegistrationChoices() adapter.RegistrationChoices {
+func (d *Driver) RouterRegistrationChoices() backend.RegistrationChoices {
 	return d.RegistrationChoices()
 }
 

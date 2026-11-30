@@ -7,7 +7,7 @@ import (
 	"testing"
 
 	p "github.com/Cosss7/amadeus/packages/protocol"
-	"github.com/Cosss7/amadeus/services/amadeusd/internal/adapter/dsh"
+	"github.com/Cosss7/amadeus/services/amadeusd/internal/adapter/testkit"
 )
 
 func TestDshLaunchFailureRejectsWithoutHoldingCapacity(t *testing.T) {
@@ -17,7 +17,7 @@ func TestDshLaunchFailureRejectsWithoutHoldingCapacity(t *testing.T) {
 	if err := os.WriteFile(launcher, []byte("not an executable"), 0700); err != nil {
 		t.Fatal(err)
 	}
-	driver := &dsh.Driver{Options: dsh.Options{Command: []string{launcher}, Home: config.Roots[0]}}
+	driver := &testkit.DSHDriver{Options: testkit.DSHOptions{Command: []string{launcher}, Home: config.Roots[0]}}
 	adapter := testAdapter(t, driver)
 	if status, ok := adapter.Status("dsh"); !ok || !status.Available {
 		t.Fatalf("unexpected startup status: %+v", status)

@@ -9,24 +9,24 @@ import (
 
 	p "github.com/Cosss7/amadeus/packages/protocol"
 	"github.com/Cosss7/amadeus/services/amadeusd/internal/adapter"
-	"github.com/Cosss7/amadeus/services/amadeusd/internal/adapter/fake"
+	"github.com/Cosss7/amadeus/services/amadeusd/internal/adapter/testkit"
 )
 
-type retryCloseDriver struct{ *fake.Driver }
+type retryCloseDriver struct{ *Driver }
 
-func (d *retryCloseDriver) Create(ctx context.Context, options adapter.OpenOptions) (adapter.Session, error) {
+func (d *retryCloseDriver) Create(ctx context.Context, options adapter.OpenOptions) (testkit.Session, error) {
 	session, err := d.Driver.Create(ctx, options)
 	if err != nil {
 		return nil, err
 	}
 	return &retryCloseSession{
-		Session: session.(*fake.Session), retryStarted: make(chan struct{}),
+		Session: session.(*Session), retryStarted: make(chan struct{}),
 		retryMayFinish: make(chan struct{}),
 	}, nil
 }
 
 type retryCloseSession struct {
-	*fake.Session
+	*Session
 	calls, closing atomic.Int32
 	concurrent     atomic.Bool
 	retryStarted   chan struct{}
@@ -55,7 +55,7 @@ func (s *retryCloseSession) Close(ctx context.Context) (p.StopEvidence, error) {
 func runtimeWithUnprovenTerminal(t *testing.T) (*executorFixture, record, *retryCloseSession) {
 	t.Helper()
 	config := testConfig(t)
-	driver := &retryCloseDriver{Driver: fake.New()}
+	driver := &retryCloseDriver{Driver: testkit.NewFake()}
 	r := testExecutorWithTrackedDriver(t, config, driver)
 	t.Cleanup(func() { r.Close() })
 	dispatch := testDispatch(config)
@@ -193,20 +193,20 @@ func TestQuiesceJoinsBackgroundCleanupBeforeClosingTheInstance(t *testing.T) {
 }
 
 type workspaceStopDriver struct {
-	*fake.Driver
+	*Driver
 	allowClose atomic.Bool
 }
 
-func (d *workspaceStopDriver) Create(ctx context.Context, options adapter.OpenOptions) (adapter.Session, error) {
+func (d *workspaceStopDriver) Create(ctx context.Context, options adapter.OpenOptions) (testkit.Session, error) {
 	session, err := d.Driver.Create(ctx, options)
 	if err != nil {
 		return nil, err
 	}
-	return &workspaceStopSession{Session: session.(*fake.Session), allowClose: &d.allowClose}, nil
+	return &workspaceStopSession{Session: session.(*Session), allowClose: &d.allowClose}, nil
 }
 
 type workspaceStopSession struct {
-	*fake.Session
+	*Session
 	allowClose *atomic.Bool
 }
 
@@ -220,7 +220,7 @@ func (s *workspaceStopSession) Close(ctx context.Context) (p.StopEvidence, error
 func TestWorkspaceCancelRetriesWhenCloseRemainsUnproven(t *testing.T) {
 	config := testConfig(t)
 	gitFixture(t, config.Roots[0])
-	driver := &workspaceStopDriver{Driver: fake.New()}
+	driver := &workspaceStopDriver{Driver: testkit.NewFake()}
 	adapter := testAdapter(t, driver)
 	r, err := newExecutorFixture(config, adapter)
 	if err != nil {

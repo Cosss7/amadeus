@@ -5,15 +5,15 @@ import (
 	"slices"
 
 	p "github.com/Cosss7/amadeus/packages/protocol"
-	"github.com/Cosss7/amadeus/services/amadeusd/internal/adapter"
+	backend "github.com/Cosss7/amadeus/services/amadeusd/internal/adapter/internal/driver"
 )
 
-func (d *Driver) RegistrationChoices() adapter.RegistrationChoices {
-	choices := adapter.RegistrationChoices{
+func (d *Driver) RegistrationChoices() backend.RegistrationChoices {
+	choices := backend.RegistrationChoices{
 		Profiles: d.Options.Profiles(), DefaultProfile: d.Options.Profile,
 		DefaultModel:            d.catalogFor(d.Options.Profile, false).DefaultModel,
 		SupportsReasoningEffort: true,
-		ModelsByProfile:         make(map[string][]adapter.Model),
+		ModelsByProfile:         make(map[string][]backend.Model),
 		DefaultModelsByProfile:  make(map[string]string),
 	}
 	for _, profile := range choices.Profiles {
@@ -28,8 +28,8 @@ func (d *Driver) RegistrationChoices() adapter.RegistrationChoices {
 	return choices
 }
 
-func (d *Driver) RouterRegistrationChoices() adapter.RegistrationChoices {
-	return adapter.RegistrationChoices{
+func (d *Driver) RouterRegistrationChoices() backend.RegistrationChoices {
+	return backend.RegistrationChoices{
 		DefaultModel:            d.routerCatalog.DefaultModel,
 		Models:                  d.routerCatalog.Models,
 		SupportsReasoningEffort: true,

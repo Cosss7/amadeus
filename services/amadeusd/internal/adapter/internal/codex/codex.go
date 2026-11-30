@@ -12,28 +12,28 @@ import (
 	"time"
 
 	p "github.com/Cosss7/amadeus/packages/protocol"
-	"github.com/Cosss7/amadeus/services/amadeusd/internal/adapter"
+	backend "github.com/Cosss7/amadeus/services/amadeusd/internal/adapter/internal/driver"
 	"github.com/Cosss7/amadeus/services/amadeusd/internal/process"
 )
 
 type Driver struct {
 	options      Options
-	registration adapter.RegistrationChoices
+	registration backend.RegistrationChoices
 }
 
 var capabilities = p.Capabilities{Resume: true, Interrupt: p.InterruptProcess}
 
 const rpcTimeout = 30 * time.Second
 
-func (*Driver) Definition() adapter.Definition {
-	return adapter.Definition{ID: "codex", Capabilities: capabilities}
+func (*Driver) Definition() backend.Definition {
+	return backend.Definition{ID: "codex", Capabilities: capabilities}
 }
 
-func (d *Driver) Probe(ctx context.Context, config p.SessionConfig) (adapter.Probe, error) {
+func (d *Driver) Probe(ctx context.Context, config p.SessionConfig) (backend.Probe, error) {
 	if err := ctx.Err(); err != nil {
-		return adapter.Probe{}, err
+		return backend.Probe{}, err
 	}
-	probe := adapter.Probe{Capabilities: capabilities, Version: "app-server"}
+	probe := backend.Probe{Capabilities: capabilities, Version: "app-server"}
 	switch {
 	case len(d.options.Command) == 0:
 		probe.Diagnostic = "Codex command is not configured and no default executable was discovered"
@@ -51,45 +51,45 @@ func (d *Driver) Probe(ctx context.Context, config p.SessionConfig) (adapter.Pro
 	return probe, nil
 }
 
-func (d *Driver) Create(ctx context.Context, options adapter.OpenOptions) (adapter.Session, error) {
+func (d *Driver) Create(ctx context.Context, options backend.OpenOptions) (backend.Session, error) {
 	return d.open(ctx, options, nil)
 }
 
-func (d *Driver) Resume(ctx context.Context, handle p.SessionHandle, options adapter.OpenOptions) (adapter.Session, error) {
+func (d *Driver) Resume(ctx context.Context, handle p.SessionHandle, options backend.OpenOptions) (backend.Session, error) {
 	return d.open(ctx, options, &handle)
 }
 
-func (d *Driver) open(ctx context.Context, options adapter.OpenOptions, resume *p.SessionHandle) (adapter.Session, error) {
+func (d *Driver) open(ctx context.Context, options backend.OpenOptions, resume *p.SessionHandle) (backend.Session, error) {
 	if err := options.Validate(); err != nil {
-		return nil, adapter.BeforeOpen(err)
+		return nil, backend.BeforeOpen(err)
 	}
 	probe, err := d.Probe(ctx, options.Config)
 	if err != nil {
-		return nil, adapter.BeforeOpen(err)
+		return nil, backend.BeforeOpen(err)
 	}
 	if !probe.Available {
-		return nil, adapter.BeforeOpen(fmt.Errorf("%w: %s", adapter.ErrUnavailable, probe.Diagnostic))
+		return nil, backend.BeforeOpen(fmt.Errorf("%w: %s", backend.ErrUnavailable, probe.Diagnostic))
 	}
 	cwd, err := filepath.Abs(options.Config.Cwd)
 	if err != nil {
-		return nil, adapter.BeforeOpen(err)
+		return nil, backend.BeforeOpen(err)
 	}
 	binding := p.SessionBinding{Cwd: cwd, Home: d.options.Home, Role: options.Config.Role}
 	if resume != nil && (resume.EngineID != d.Definition().ID || resume.SessionID != options.SessionID ||
 		resume.NativeID == "" || resume.Binding != binding) {
-		return nil, adapter.BeforeOpen(fmt.Errorf("%w: Codex thread identity, role, working directory or home changed", adapter.ErrResumeRejected))
+		return nil, backend.BeforeOpen(fmt.Errorf("%w: Codex thread identity, role, working directory or home changed", backend.ErrResumeRejected))
 	}
 	environment := options.ToolEnvironment
 	var router *routerTools
 	if options.Config.Role == "router" {
 		if options.CallThreadTool == nil {
-			return nil, adapter.BeforeOpen(errors.New("Codex Router requires an activity-scoped Thread tool caller"))
+			return nil, backend.BeforeOpen(errors.New("Codex Router requires an activity-scoped Thread tool caller"))
 		}
 		environment = nil
 		router = &routerTools{invoke: options.CallThreadTool}
 	}
 	cmd := d.command(cwd, environment)
-	info := adapter.SessionInfo{SessionID: options.SessionID, InstanceID: rand.Text(), Handle: resume, Capabilities: capabilities}
+	info := backend.SessionInfo{SessionID: options.SessionID, InstanceID: rand.Text(), Handle: resume, Capabilities: capabilities}
 	app, err := launch(cmd, info)
 	if err != nil {
 		return nil, err
@@ -99,7 +99,7 @@ func (d *Driver) open(ctx context.Context, options adapter.OpenOptions, resume *
 	}
 	s := &session{
 		info: info, scope: app.scope, cwd: cwd, model: options.Config.Model, effort: string(options.Config.Options.ReasoningEffort),
-		networkAccess: bool(d.options.NetworkAccess), router: router, updates: make(chan adapter.Update, 8),
+		networkAccess: bool(d.options.NetworkAccess), router: router, updates: make(chan backend.Update, 8),
 		interrupted: make(chan struct{}), stopping: make(chan struct{}, 1),
 	}
 	s.rpc = newRPC(app.stdin, app.stdout, app.stderr, s.notify, s.handleToolCall)
@@ -110,7 +110,7 @@ func (d *Driver) open(ctx context.Context, options adapter.OpenOptions, resume *
 		cleanup, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 		defer cancel()
 		stop, closeErr := s.Close(cleanup)
-		return nil, adapter.FailedOpenSession(errors.Join(err, closeErr), s, stop)
+		return nil, backend.FailedOpenSession(errors.Join(err, closeErr), s, stop)
 	}
 	return s, nil
 }
@@ -133,23 +133,23 @@ type appProcess struct {
 	stdin, stdout, stderr *os.File
 }
 
-func launch(cmd *exec.Cmd, info adapter.SessionInfo) (appProcess, error) {
+func launch(cmd *exec.Cmd, info backend.SessionInfo) (appProcess, error) {
 	stdinRead, stdin, err := os.Pipe()
 	if err != nil {
-		return appProcess{}, adapter.BeforeOpen(err)
+		return appProcess{}, backend.BeforeOpen(err)
 	}
 	defer stdinRead.Close()
 	stdout, stdoutWrite, err := os.Pipe()
 	if err != nil {
 		stdin.Close()
-		return appProcess{}, adapter.BeforeOpen(err)
+		return appProcess{}, backend.BeforeOpen(err)
 	}
 	defer stdoutWrite.Close()
 	stderr, stderrWrite, err := os.Pipe()
 	if err != nil {
 		stdin.Close()
 		stdout.Close()
-		return appProcess{}, adapter.BeforeOpen(err)
+		return appProcess{}, backend.BeforeOpen(err)
 	}
 	defer stderrWrite.Close()
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = stdinRead, stdoutWrite, stderrWrite
@@ -164,13 +164,13 @@ func launch(cmd *exec.Cmd, info adapter.SessionInfo) (appProcess, error) {
 	var start *process.StartError
 	if errors.As(err, &start) {
 		if start.BeforeStart {
-			cause = adapter.BeforeOpen(cause)
+			cause = backend.BeforeOpen(cause)
 		} else if start.Stop != nil {
-			cause = adapter.FailedOpen(cause, info, *start.Stop)
+			cause = backend.FailedOpen(cause, info, *start.Stop)
 		}
 	}
 	return appProcess{}, cause
 }
 
-var _ adapter.Driver = (*Driver)(nil)
-var _ adapter.Resumer = (*Driver)(nil)
+var _ backend.Driver = (*Driver)(nil)
+var _ backend.Resumer = (*Driver)(nil)

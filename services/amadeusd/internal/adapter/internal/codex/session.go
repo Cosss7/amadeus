@@ -10,7 +10,7 @@ import (
 	"time"
 
 	p "github.com/Cosss7/amadeus/packages/protocol"
-	"github.com/Cosss7/amadeus/services/amadeusd/internal/adapter"
+	backend "github.com/Cosss7/amadeus/services/amadeusd/internal/adapter/internal/driver"
 	"github.com/Cosss7/amadeus/services/amadeusd/internal/process"
 )
 
@@ -21,11 +21,11 @@ type session struct {
 	effort        string
 	networkAccess bool
 	router        *routerTools
-	updates       chan adapter.Update
+	updates       chan backend.Update
 	interrupted   chan struct{}
 	stopping      chan struct{}
 	mu            sync.Mutex
-	info          adapter.SessionInfo
+	info          backend.SessionInfo
 	activity      *activity
 	closing       bool
 	stopProof     *p.StopEvidence
@@ -98,7 +98,7 @@ func (s *session) openThread(ctx context.Context, environment map[string]string,
 	}
 	if _, err := s.rpc.call(ctx, method, params, &result, nil); err != nil {
 		if resume != nil {
-			return fmt.Errorf("%w: %w", adapter.ErrResumeRejected, err)
+			return fmt.Errorf("%w: %w", backend.ErrResumeRejected, err)
 		}
 		return err
 	}
@@ -106,7 +106,7 @@ func (s *session) openThread(ctx context.Context, environment map[string]string,
 	case result.Thread.ID == "":
 		return fmt.Errorf("%s returned no Codex thread ID", method)
 	case resume != nil && resume.NativeID != result.Thread.ID:
-		return adapter.ErrResumeRejected
+		return backend.ErrResumeRejected
 	}
 	s.mu.Lock()
 	s.info.Handle = &p.SessionHandle{EngineID: "codex", SessionID: s.info.SessionID, NativeID: result.Thread.ID,
@@ -115,27 +115,27 @@ func (s *session) openThread(ctx context.Context, environment map[string]string,
 	return nil
 }
 
-func (s *session) Info() adapter.SessionInfo {
+func (s *session) Info() backend.SessionInfo {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.info
 }
 
-func (s *session) Updates() <-chan adapter.Update { return s.updates }
+func (s *session) Updates() <-chan backend.Update { return s.updates }
 
 func (s *session) Submit(ctx context.Context, input p.Input) (p.Receipt, error) {
 	if err := input.Validate(); err != nil {
-		return p.Receipt{}, adapter.BeforeSubmit(err)
+		return p.Receipt{}, backend.BeforeSubmit(err)
 	}
 	s.mu.Lock()
 	if input.Execution.SessionID != s.info.SessionID || input.InstanceID != s.info.InstanceID {
 		s.mu.Unlock()
-		return p.Receipt{}, adapter.BeforeSubmit(adapter.ErrConflict)
+		return p.Receipt{}, backend.BeforeSubmit(backend.ErrConflict)
 	}
 	if previous := s.activity; previous != nil {
 		s.mu.Unlock()
 		if previous.input != input {
-			return p.Receipt{}, adapter.BeforeSubmit(adapter.ErrConflict)
+			return p.Receipt{}, backend.BeforeSubmit(backend.ErrConflict)
 		}
 		select {
 		case <-previous.submitted:
@@ -148,7 +148,7 @@ func (s *session) Submit(ctx context.Context, input p.Input) (p.Receipt, error) 
 	}
 	if s.closing || s.info.Handle == nil {
 		s.mu.Unlock()
-		return p.Receipt{}, adapter.BeforeSubmit(adapter.ErrClosed)
+		return p.Receipt{}, backend.BeforeSubmit(backend.ErrClosed)
 	}
 	handle := s.info.Handle
 	a := &activity{input: input, submitted: make(chan struct{}), receipt: p.Receipt{
@@ -231,7 +231,7 @@ func (s *session) acceptTurn(observed turn) {
 	a.turnID = observed.ID
 	a.receipt.Admission, a.receipt.Phase, a.receipt.Failure = p.Accepted, "", nil
 	receipt := a.receipt
-	s.updates <- adapter.Update{Receipt: &receipt}
+	s.updates <- backend.Update{Receipt: &receipt}
 }
 
 func (s *session) notify(method string, params json.RawMessage) {
@@ -265,7 +265,7 @@ func (s *session) notify(method string, params json.RawMessage) {
 		if a.turnID != "" && a.turnID == note.Turn.ID && note.Turn.Status == "inProgress" && !a.started {
 			a.started = true
 			a.seq++
-			s.updates <- adapter.Update{Event: &p.Event{
+			s.updates <- backend.Update{Event: &p.Event{
 				Execution: a.input.Execution, CommandID: a.input.CommandID, InstanceID: a.input.InstanceID,
 				Seq: a.seq, OccurredAt: time.Now(), Kind: p.ActivityStarted,
 			}}
@@ -319,7 +319,7 @@ func (s *session) complete(a *activity, observed turn) {
 func (s *session) terminal(a *activity, state p.TerminalState, output string, failure *p.Failure, proof *p.StopEvidence) {
 	a.terminal = true
 	a.seq++
-	s.updates <- adapter.Update{Result: &p.Result{
+	s.updates <- backend.Update{Result: &p.Result{
 		Execution: a.input.Execution, CommandID: a.input.CommandID, InstanceID: a.input.InstanceID,
 		Seq: a.seq, OccurredAt: time.Now(), State: state, Output: output, Failure: failure,
 		Handle: s.info.Handle, Stop: proof,
@@ -358,7 +358,7 @@ func (s *session) watch() {
 	}
 	s.info.Uncertain = true
 	cause := errors.Join(s.rpc.cause(), s.scope.WaitError(), stopErr)
-	s.updates <- adapter.Update{Issue: &p.ExecutionIssue{
+	s.updates <- backend.Update{Issue: &p.ExecutionIssue{
 		Execution: a.input.Execution, CommandID: a.input.CommandID, InstanceID: a.input.InstanceID,
 		Phase: p.PhaseObserve, Stop: &proof,
 		Failure: p.Failure{Code: "codex_observation_lost", Message: cause.Error(), UserMessage: "Codex 执行连接已关闭，结果需要核实。"},
@@ -370,7 +370,7 @@ func (s *session) Interrupt(ctx context.Context, activityID string) (p.StopEvide
 	a := s.activity
 	s.mu.Unlock()
 	if a == nil || a.input.Execution.ActivityID != activityID {
-		return p.StopEvidence{}, adapter.ErrStaleActivity
+		return p.StopEvidence{}, backend.ErrStaleActivity
 	}
 	return s.Close(ctx)
 }
@@ -426,5 +426,5 @@ func (s *session) Close(ctx context.Context) (p.StopEvidence, error) {
 	return proof, err
 }
 
-var _ adapter.Session = (*session)(nil)
-var _ adapter.Interrupter = (*session)(nil)
+var _ backend.Session = (*session)(nil)
+var _ backend.Interrupter = (*session)(nil)

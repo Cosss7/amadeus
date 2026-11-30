@@ -15,16 +15,16 @@ import (
 	"time"
 
 	p "github.com/Cosss7/amadeus/packages/protocol"
-	"github.com/Cosss7/amadeus/services/amadeusd/internal/adapter"
+	backend "github.com/Cosss7/amadeus/services/amadeusd/internal/adapter/internal/driver"
 )
 
 func TestRouterRegistrationUsesDedicatedProfile(t *testing.T) {
 	driver := &Driver{
 		Options: Options{Profile: "sdk"},
 		catalogs: map[string]modelCatalog{
-			"sdk": {DefaultModel: "shared-model", Models: []adapter.Model{{ID: "shared-model", ReasoningEfforts: []string{"high"}}}},
+			"sdk": {DefaultModel: "shared-model", Models: []backend.Model{{ID: "shared-model", ReasoningEfforts: []string{"high"}}}},
 		},
-		routerCatalog: modelCatalog{DefaultModel: "shared-model", Models: []adapter.Model{{ID: "shared-model", ReasoningEfforts: []string{"low"}}}},
+		routerCatalog: modelCatalog{DefaultModel: "shared-model", Models: []backend.Model{{ID: "shared-model", ReasoningEfforts: []string{"low"}}}},
 	}
 	choices := driver.RouterRegistrationChoices()
 	if len(choices.Profiles) != 0 || choices.DefaultProfile != "" || len(choices.ModelsByProfile) != 0 ||
@@ -52,7 +52,7 @@ func TestRouterRegistrationUsesDedicatedProfile(t *testing.T) {
 func TestRouterRequiresThreadToolEndpoint(t *testing.T) {
 	dir := t.TempDir()
 	driver := &Driver{Options: Options{Command: []string{os.Args[0]}, Home: dir}}
-	_, err := driver.Create(context.Background(), adapter.OpenOptions{SessionID: "router", Config: p.SessionConfig{EngineID: "dsh", Cwd: dir, Role: "router"}})
+	_, err := driver.Create(context.Background(), backend.OpenOptions{SessionID: "router", Config: p.SessionConfig{EngineID: "dsh", Cwd: dir, Role: "router"}})
 	if err == nil || !strings.Contains(err.Error(), "activity-scoped Thread tool endpoint") {
 		t.Fatalf("expected the router launch to reject missing tool credentials, got %v", err)
 	}
@@ -159,7 +159,7 @@ func TestRouterDSHOffline(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 	defer cancel()
 	catalog, err := driver.discoverProfile(ctx, routerProfileName, true)
-	if err != nil || !slices.ContainsFunc(catalog.Models, func(entry adapter.Model) bool {
+	if err != nil || !slices.ContainsFunc(catalog.Models, func(entry backend.Model) bool {
 		return entry.ID == "deepseek-flash" && len(entry.ReasoningEfforts) > 0
 	}) {
 		t.Fatalf("managed credential did not make the native model catalog available: %+v, %v", catalog, err)
@@ -175,12 +175,12 @@ func TestRouterDSHOffline(t *testing.T) {
 		if err := os.WriteFile(invocation, []byte(fmt.Sprintf(`{"credential":%q}`, turn)), 0600); err != nil {
 			t.Fatal(err)
 		}
-		options := adapter.OpenOptions{
+		options := backend.OpenOptions{
 			SessionID:       "router-session",
 			Config:          p.SessionConfig{EngineID: "dsh", Cwd: cwd, Role: "router", Model: model},
 			ToolEnvironment: map[string]string{"AMADEUS_THREAD_TOOL_ENDPOINT": server.URL + "/thread-tool", "AMADEUS_INVOCATION_FILE": invocation},
 		}
-		var session adapter.Session
+		var session backend.Session
 		var err error
 		if handle == nil {
 			session, err = driver.Create(ctx, options)

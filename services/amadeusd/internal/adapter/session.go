@@ -6,11 +6,12 @@ import (
 	"sync"
 
 	p "github.com/Cosss7/amadeus/packages/protocol"
+	backend "github.com/Cosss7/amadeus/services/amadeusd/internal/adapter/internal/driver"
 )
 
 // AgentSession is the adapter's handle to an open agent session.
 type AgentSession struct {
-	native Session
+	native backend.Session
 	stopMu sync.Mutex
 	stop   *sessionStop
 }
@@ -26,7 +27,7 @@ func (s *AgentSession) Updates() <-chan Update { return s.native.Updates() }
 // RefreshTools prepares an idle session for its next activity. A false result
 // allows the caller to release this instance and resume the same history.
 func (s *AgentSession) RefreshTools(environment map[string]string) (bool, error) {
-	if updater, ok := s.native.(ToolEnvironmentUpdater); ok {
+	if updater, ok := s.native.(backend.ToolEnvironmentUpdater); ok {
 		err := updater.SetToolEnvironment(environment)
 		return err == nil, err
 	}
@@ -50,7 +51,7 @@ func (s *AgentSession) Close(ctx context.Context) (p.StopEvidence, error) {
 }
 
 func (s *AgentSession) StopActivity(ctx context.Context, activity string) (p.StopEvidence, error) {
-	interrupter, ok := s.native.(Interrupter)
+	interrupter, ok := s.native.(backend.Interrupter)
 	if !ok || activity == "" || s.Info().Capabilities.Interrupt == p.InterruptNone {
 		return s.Close(ctx)
 	}

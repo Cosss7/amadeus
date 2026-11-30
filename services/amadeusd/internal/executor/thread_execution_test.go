@@ -8,25 +8,25 @@ import (
 
 	p "github.com/Cosss7/amadeus/packages/protocol"
 	"github.com/Cosss7/amadeus/services/amadeusd/internal/adapter"
-	"github.com/Cosss7/amadeus/services/amadeusd/internal/adapter/fake"
+	"github.com/Cosss7/amadeus/services/amadeusd/internal/adapter/testkit"
 )
 
 type heldSubmitDriver struct {
-	*fake.Driver
+	*Driver
 	submitting chan struct{}
 	release    chan struct{}
 }
 
-func (d *heldSubmitDriver) Create(ctx context.Context, options adapter.OpenOptions) (adapter.Session, error) {
+func (d *heldSubmitDriver) Create(ctx context.Context, options adapter.OpenOptions) (testkit.Session, error) {
 	session, err := d.Driver.Create(ctx, options)
 	if err != nil {
 		return nil, err
 	}
-	return &heldSubmitSession{Session: session.(*fake.Session), submitting: d.submitting, release: d.release}, nil
+	return &heldSubmitSession{Session: session.(*Session), submitting: d.submitting, release: d.release}, nil
 }
 
 type heldSubmitSession struct {
-	*fake.Session
+	*Session
 	submitting chan struct{}
 	release    chan struct{}
 }
@@ -44,7 +44,7 @@ func (s *heldSubmitSession) Submit(ctx context.Context, input p.Input) (p.Receip
 func TestFrozenInputAndNativeIdentitySurviveAReleasedInstance(t *testing.T) {
 	config := testConfig(t)
 	gitFixture(t, config.Roots[0])
-	driver := &heldSubmitDriver{Driver: fake.New(), submitting: make(chan struct{}), release: make(chan struct{})}
+	driver := &heldSubmitDriver{Driver: testkit.NewFake(), submitting: make(chan struct{}), release: make(chan struct{})}
 	r := testExecutorWithTrackedDriver(t, config, driver)
 	defer r.Close()
 	d := testDispatch(config)
@@ -91,11 +91,11 @@ func TestFrozenInputAndNativeIdentitySurviveAReleasedInstance(t *testing.T) {
 }
 
 type failedConstructionDriver struct {
-	*fake.Driver
+	*Driver
 	unproven bool
 }
 
-func (d *failedConstructionDriver) Create(ctx context.Context, options adapter.OpenOptions) (adapter.Session, error) {
+func (d *failedConstructionDriver) Create(ctx context.Context, options adapter.OpenOptions) (testkit.Session, error) {
 	session, err := d.Driver.Create(ctx, options)
 	if err != nil {
 		return nil, err
@@ -104,7 +104,7 @@ func (d *failedConstructionDriver) Create(ctx context.Context, options adapter.O
 	if d.unproven {
 		proof.Root, proof.Workload = p.ExitUnproven, p.ExitUnproven
 	}
-	return nil, adapter.FailedOpen(errors.Join(errors.New("construction rejected"), closeErr), session.Info(), proof)
+	return nil, testkit.FailedOpen(errors.Join(errors.New("construction rejected"), closeErr), session.Info(), proof)
 }
 
 func TestConstructorFailureProvesInputWasNotSubmittedBeforeResourceRelease(t *testing.T) {
@@ -115,7 +115,7 @@ func TestConstructorFailureProvesInputWasNotSubmittedBeforeResourceRelease(t *te
 		}
 		t.Run(label, func(t *testing.T) {
 			config := testConfig(t)
-			driver := &failedConstructionDriver{Driver: fake.New(), unproven: unproven}
+			driver := &failedConstructionDriver{Driver: testkit.NewFake(), unproven: unproven}
 			adapter := testAdapter(t, driver)
 			r, err := newExecutorFixture(config, adapter)
 			if err != nil {

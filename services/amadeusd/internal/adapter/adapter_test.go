@@ -7,25 +7,26 @@ import (
 
 	p "github.com/Cosss7/amadeus/packages/protocol"
 	"github.com/Cosss7/amadeus/services/amadeusd/internal/adapter"
+	backend "github.com/Cosss7/amadeus/services/amadeusd/internal/adapter/internal/driver"
 )
 
 type stubDriver struct {
-	definition adapter.Definition
-	probe      adapter.Probe
-	session    adapter.Session
+	definition backend.Definition
+	probe      backend.Probe
+	session    backend.Session
 }
 
-func (d *stubDriver) Definition() adapter.Definition { return d.definition }
-func (d *stubDriver) Probe(context.Context, p.SessionConfig) (adapter.Probe, error) {
+func (d *stubDriver) Definition() backend.Definition { return d.definition }
+func (d *stubDriver) Probe(context.Context, p.SessionConfig) (backend.Probe, error) {
 	return d.probe, nil
 }
-func (d *stubDriver) Create(context.Context, adapter.OpenOptions) (adapter.Session, error) {
+func (d *stubDriver) Create(context.Context, adapter.OpenOptions) (backend.Session, error) {
 	return d.session, nil
 }
 
 type resumeDriver struct{ *stubDriver }
 
-func (d resumeDriver) Resume(context.Context, p.SessionHandle, adapter.OpenOptions) (adapter.Session, error) {
+func (d resumeDriver) Resume(context.Context, p.SessionHandle, adapter.OpenOptions) (backend.Session, error) {
 	return d.session, nil
 }
 
@@ -73,25 +74,25 @@ func (s *stubSession) Close(context.Context) (p.StopEvidence, error) {
 func stub() (*stubDriver, *stubSession, adapter.OpenOptions) {
 	caps := p.Capabilities{Interrupt: p.InterruptNone}
 	s := &stubSession{info: adapter.SessionInfo{SessionID: "s", InstanceID: "i", Capabilities: caps}, updates: make(chan adapter.Update)}
-	d := &stubDriver{definition: adapter.Definition{ID: "stub", Capabilities: caps}, probe: adapter.Probe{Available: true, Capabilities: caps}, session: s}
+	d := &stubDriver{definition: backend.Definition{ID: "stub", Capabilities: caps}, probe: backend.Probe{Available: true, Capabilities: caps}, session: s}
 	return d, s, adapter.OpenOptions{SessionID: "s", Config: p.SessionConfig{EngineID: "stub", Cwd: "/work"}}
 }
 
 func TestRegistrationRejectsUnsupportedDeclarations(t *testing.T) {
 	var typedNil *stubDriver
-	if _, err := adapter.New(t.Context(), typedNil); err == nil {
+	if _, err := adapter.NewWithDrivers(t.Context(), typedNil); err == nil {
 		t.Fatal("registered typed nil")
 	}
 	d, _, _ := stub()
 	d.definition.Capabilities.Resume = true
-	if _, err := adapter.New(t.Context(), d); err == nil {
+	if _, err := adapter.NewWithDrivers(t.Context(), d); err == nil {
 		t.Fatal("registered resume without a resumer")
 	}
 	d.definition.Capabilities.Resume = false
-	if _, err := adapter.New(t.Context(), d); err != nil {
+	if _, err := adapter.NewWithDrivers(t.Context(), d); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := adapter.New(t.Context(), d, d); err == nil {
+	if _, err := adapter.NewWithDrivers(t.Context(), d, d); err == nil {
 		t.Fatal("registered duplicate engine")
 	}
 }
@@ -101,7 +102,7 @@ func TestRegistrationUsesTheStartupProbeAndDiscoveredChoices(t *testing.T) {
 	missing, _, _ := stub()
 	missing.definition.ID = "missing"
 	missing.probe.Available, missing.probe.Diagnostic = false, "launcher was removed"
-	engines, err := adapter.New(t.Context(), &registrationDriver{stubDriver: available}, &registrationDriver{stubDriver: missing})
+	engines, err := adapter.NewWithDrivers(t.Context(), &registrationDriver{stubDriver: available}, &registrationDriver{stubDriver: missing})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -128,7 +129,7 @@ func TestLiveCapabilitiesCannotWidenOrInventImplementations(t *testing.T) {
 	for _, scenario := range []string{"probe widens", "session widens", "missing interrupt", "missing responder", "missing handle", "missing stream", "wrong session"} {
 		t.Run(scenario, func(t *testing.T) {
 			d, s, options := stub()
-			var driver adapter.Driver = d
+			var driver backend.Driver = d
 			switch scenario {
 			case "probe widens":
 				d.probe.Capabilities.Respond = true
@@ -152,7 +153,7 @@ func TestLiveCapabilitiesCannotWidenOrInventImplementations(t *testing.T) {
 			case "wrong session":
 				s.info.SessionID = "another"
 			}
-			engines, err := adapter.New(t.Context(), driver)
+			engines, err := adapter.NewWithDrivers(t.Context(), driver)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -172,7 +173,7 @@ func TestResumeNeverFallsBackToAnotherNativeSession(t *testing.T) {
 	d.probe.Capabilities.Resume = true
 	s.info.Capabilities.Resume = true
 	s.info.Handle = &p.SessionHandle{EngineID: "stub", SessionID: "s", NativeID: "new-history"}
-	engines, err := adapter.New(t.Context(), resumeDriver{d})
+	engines, err := adapter.NewWithDrivers(t.Context(), resumeDriver{d})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -184,14 +185,14 @@ func TestResumeNeverFallsBackToAnotherNativeSession(t *testing.T) {
 
 func TestUnavailableAndUnsupportedAreExplicit(t *testing.T) {
 	d, _, options := stub()
-	empty, err := adapter.New(t.Context())
+	empty, err := adapter.NewWithDrivers(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err := empty.Open(context.Background(), options); !errors.Is(err, adapter.ErrUnavailable) {
 		t.Fatal(err)
 	}
-	engines, err := adapter.New(t.Context(), d)
+	engines, err := adapter.NewWithDrivers(t.Context(), d)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -213,7 +214,7 @@ func TestRejectedConstructorKeepsUnprovenCleanupEvenWithoutCloseError(t *testing
 	s.info.SessionID = "unrelated-session"
 	s.info.InstanceID = "opened-instance"
 	s.stop = &p.StopEvidence{Mode: p.InterruptProcess, Root: p.ExitLive, Workload: p.ExitUnproven}
-	engines, err := adapter.New(t.Context(), d)
+	engines, err := adapter.NewWithDrivers(t.Context(), d)
 	if err != nil {
 		t.Fatal(err)
 	}

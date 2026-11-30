@@ -10,11 +10,11 @@ import (
 
 	p "github.com/Cosss7/amadeus/packages/protocol"
 	"github.com/Cosss7/amadeus/services/amadeusd/internal/adapter"
-	"github.com/Cosss7/amadeus/services/amadeusd/internal/adapter/fake"
+	"github.com/Cosss7/amadeus/services/amadeusd/internal/adapter/testkit"
 )
 
 type preconstructionDriver struct {
-	*fake.Scripted
+	*testkit.Scripted
 	creates      atomic.Int32
 	failure      string
 	unavailable  atomic.Bool
@@ -23,7 +23,7 @@ type preconstructionDriver struct {
 	probeRelease chan struct{}
 }
 
-func (d *preconstructionDriver) Probe(ctx context.Context, config p.SessionConfig) (adapter.Probe, error) {
+func (d *preconstructionDriver) Probe(ctx context.Context, config p.SessionConfig) (testkit.Probe, error) {
 	if config.Cwd == "." {
 		return d.Scripted.Probe(ctx, config)
 	}
@@ -34,12 +34,12 @@ func (d *preconstructionDriver) Probe(ctx context.Context, config p.SessionConfi
 		}
 		select {
 		case <-ctx.Done():
-			return adapter.Probe{}, ctx.Err()
+			return testkit.Probe{}, ctx.Err()
 		case <-d.probeRelease:
 		}
 	}
 	if failure := d.probeFailure.Load(); failure != nil {
-		return adapter.Probe{}, *failure
+		return testkit.Probe{}, *failure
 	}
 	probe, err := d.Scripted.Probe(ctx, config)
 	if d.unavailable.Load() {
@@ -48,7 +48,7 @@ func (d *preconstructionDriver) Probe(ctx context.Context, config p.SessionConfi
 	return probe, err
 }
 
-func (d *preconstructionDriver) Create(ctx context.Context, options adapter.OpenOptions) (adapter.Session, error) {
+func (d *preconstructionDriver) Create(ctx context.Context, options adapter.OpenOptions) (testkit.Session, error) {
 	d.creates.Add(1)
 	if d.failure == "unknown_without_identity" {
 		return nil, adapter.ErrUncertain
@@ -59,12 +59,12 @@ func (d *preconstructionDriver) Create(ctx context.Context, options adapter.Open
 	}
 	proof, closeErr := session.Close(ctx)
 	if d.failure == "failed_without_identity" {
-		return nil, adapter.FailedOpen(errors.Join(errors.New("factory lost native identity after creation"), closeErr), adapter.SessionInfo{}, p.StopEvidence{Mode: p.InterruptNone, ActivityStopped: true, Root: p.ExitNotApplicable, Workload: p.ExitNotApplicable})
+		return nil, testkit.FailedOpen(errors.Join(errors.New("factory lost native identity after creation"), closeErr), adapter.SessionInfo{}, p.StopEvidence{Mode: p.InterruptNone, ActivityStopped: true, Root: p.ExitNotApplicable, Workload: p.ExitNotApplicable})
 	}
 	if d.failure == "unknown_with_history" {
 		proof.Root, proof.Workload = p.ExitUnproven, p.ExitUnproven
 	}
-	return nil, adapter.FailedOpen(errors.Join(errors.New("factory failed after native creation"), closeErr), session.Info(), proof)
+	return nil, testkit.FailedOpen(errors.Join(errors.New("factory failed after native creation"), closeErr), session.Info(), proof)
 }
 
 func preconstructionRuntime(t *testing.T, config executorFixtureConfig, driver *preconstructionDriver) *executorFixture {
@@ -122,7 +122,7 @@ func failPreconstructionToolEnvironment(r *executorFixture) func() {
 func TestPreconstructionCapacityRefusalDoesNotPreventFirstNativeStart(t *testing.T) {
 	config := testConfig(t)
 	config.MaxConcurrent = 1
-	driver := &preconstructionDriver{Scripted: fake.NewScripted()}
+	driver := &preconstructionDriver{Scripted: testkit.NewScripted()}
 	r := preconstructionRuntime(t, config, driver)
 	defer r.Close()
 	holding := nextPreconstructionDispatch(testDispatch(config), "holding")
@@ -151,7 +151,7 @@ func TestPreconstructionCapacityRefusalDoesNotPreventFirstNativeStart(t *testing
 func TestPreconstructionPolicyRefusalDoesNotPreventFirstNativeStart(t *testing.T) {
 	config := testConfig(t)
 	config.projectDirectory = ""
-	driver := &preconstructionDriver{Scripted: fake.NewScripted()}
+	driver := &preconstructionDriver{Scripted: testkit.NewScripted()}
 	r := preconstructionRuntime(t, config, driver)
 	defer r.Close()
 	original := testDispatch(config)
@@ -170,7 +170,7 @@ func TestPreconstructionPolicyRefusalDoesNotPreventFirstNativeStart(t *testing.T
 
 func TestPreconstructionShutdownRefusalSurvivesRestartWithoutInventingHistory(t *testing.T) {
 	config := testConfig(t)
-	driver := &preconstructionDriver{Scripted: fake.NewScripted()}
+	driver := &preconstructionDriver{Scripted: testkit.NewScripted()}
 	r := preconstructionRuntime(t, config, driver)
 	if err := r.Quiesce(); err != nil {
 		t.Fatal(err)
@@ -194,7 +194,7 @@ func TestPreconstructionShutdownRefusalSurvivesRestartWithoutInventingHistory(t 
 func TestPreconstructionWorkspaceRefusalDoesNotPreventFirstNativeStart(t *testing.T) {
 	config := testConfig(t)
 	initUnbornGitFixture(t, config.Roots[0])
-	driver := &preconstructionDriver{Scripted: fake.NewScripted()}
+	driver := &preconstructionDriver{Scripted: testkit.NewScripted()}
 	r := preconstructionRuntime(t, config, driver)
 	defer r.Close()
 	original := testDispatch(config)
@@ -214,7 +214,7 @@ func TestPreconstructionRetryStillRequiresNativeHistoryOrUncertaintyToBeRespecte
 	for _, failure := range []string{"created_with_history", "failed_without_identity", "unknown_with_history", "unknown_without_identity"} {
 		t.Run(failure, func(t *testing.T) {
 			config := testConfig(t)
-			driver := &preconstructionDriver{Scripted: fake.NewScripted(), failure: failure}
+			driver := &preconstructionDriver{Scripted: testkit.NewScripted(), failure: failure}
 			r := preconstructionRuntime(t, config, driver)
 			defer r.Close()
 			original := testDispatch(config)
@@ -247,7 +247,7 @@ func TestPreconstructionRetryStillRequiresNativeHistoryOrUncertaintyToBeRespecte
 
 func TestPreconstructionToolEnvironmentRefusalDoesNotPreventFirstNativeStart(t *testing.T) {
 	config := testConfig(t)
-	driver := &preconstructionDriver{Scripted: fake.NewScripted()}
+	driver := &preconstructionDriver{Scripted: testkit.NewScripted()}
 	r := preconstructionRuntime(t, config, driver)
 	defer r.Close()
 	restore := failPreconstructionToolEnvironment(r)
@@ -266,7 +266,7 @@ func TestPreconstructionToolEnvironmentRefusalDoesNotPreventFirstNativeStart(t *
 
 func TestPreconstructionProbeFailureDoesNotPreventFirstNativeStart(t *testing.T) {
 	config := testConfig(t)
-	driver := &preconstructionDriver{Scripted: fake.NewScripted()}
+	driver := &preconstructionDriver{Scripted: testkit.NewScripted()}
 	driver.unavailable.Store(true)
 	r := preconstructionRuntime(t, config, driver)
 	defer r.Close()
@@ -298,7 +298,7 @@ func TestPreconstructionProbeErrorCanRetryWithoutLosingItsCause(t *testing.T) {
 		}
 		t.Run(name, func(t *testing.T) {
 			config := testConfig(t)
-			driver := &preconstructionDriver{Scripted: fake.NewScripted()}
+			driver := &preconstructionDriver{Scripted: testkit.NewScripted()}
 			cause := errors.New("controlled probe transport failure")
 			if cancelDuringProbe {
 				cause = context.Canceled
@@ -352,7 +352,7 @@ func TestPreconstructionProbeErrorCanRetryWithoutLosingItsCause(t *testing.T) {
 
 func TestPreconstructionCancelledResolveDoesNotInventNativeHistoryAcrossRestart(t *testing.T) {
 	config := testConfig(t)
-	driver := &preconstructionDriver{Scripted: fake.NewScripted()}
+	driver := &preconstructionDriver{Scripted: testkit.NewScripted()}
 	r := preconstructionRuntime(t, config, driver)
 	r.cancel()
 	original := testDispatch(config)
@@ -381,7 +381,7 @@ func TestPreconstructionCancelledResolveDoesNotInventNativeHistoryAcrossRestart(
 
 func TestPreconstructionToolEnvironmentRefusalCannotDiscardAResumeHandle(t *testing.T) {
 	config := testConfig(t)
-	driver := &preconstructionDriver{Scripted: fake.NewScripted()}
+	driver := &preconstructionDriver{Scripted: testkit.NewScripted()}
 	original := testDispatch(config)
 	prior, err := driver.Scripted.Create(context.Background(), adapter.OpenOptions{SessionID: original.Execution.SessionID, Config: original.Config})
 	if err != nil {
@@ -421,7 +421,7 @@ func TestPreconstructionToolEnvironmentRefusalCannotDiscardAResumeHandle(t *test
 
 func TestPreconstructionRefusalDoesNotEraseAnEarlierNativeSession(t *testing.T) {
 	config := testConfig(t)
-	driver := &preconstructionDriver{Scripted: fake.NewScripted()}
+	driver := &preconstructionDriver{Scripted: testkit.NewScripted()}
 	r := preconstructionRuntime(t, config, driver)
 	t.Cleanup(func() { r.Close() })
 	original := testDispatch(config)
