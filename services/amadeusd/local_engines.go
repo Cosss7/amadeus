@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log"
 	"maps"
 	"slices"
 
@@ -81,6 +82,17 @@ func localEngines(ctx context.Context, configs startup.EngineConfigs) (*engine.R
 	if checkIdentity {
 		if err := process.CheckExecutionIdentity(); err != nil {
 			return nil, nil, err
+		}
+		for _, report := range reports {
+			if !report.Available {
+				continue
+			}
+			registration, _ := registry.Registration(report.ID)
+			if discovery, ok := registration.(engine.RegistrationDiscovery); ok {
+				if err := discovery.DiscoverRegistration(ctx); err != nil {
+					log.Printf("read %s registration choices: %v", report.ID, err)
+				}
+			}
 		}
 	}
 	return registry, reports, nil

@@ -81,7 +81,7 @@ engines:
     command: [codex, app-server]
 ```
 
-启动探测通过后，在 Agent 设置中可以将 Codex 用于 Christina，也可以单独注册 Codex Worker。在本机完成 Codex 登录后，通过 `@Christina` 交办项目讨论的协调工作，通过 `@注册名` 邀请对应的 Worker。历史目录、模型目录和命令网络设置见 [引擎适配器](docs/reference/engines.md#codex)。
+启动探测通过后，在 Agent 设置中可以将 Codex 用于 Christina，也可以单独注册 Codex Worker。注册时可按 Codex 提供的模型目录选择模型和推理强度。在本机完成 Codex 登录后，通过 `@Christina` 交办项目讨论的协调工作，通过 `@注册名` 邀请对应的 Worker。[Codex 配置与工具](docs/reference/engines.md#codex)
 
 ## 测试与验收
 

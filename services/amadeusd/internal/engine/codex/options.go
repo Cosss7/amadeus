@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -18,11 +17,9 @@ import (
 const reasoningEffort = "reasoningEffort"
 
 type Options struct {
-	Command       []string            `json:"command,omitempty"`
-	Home          string              `json:"home,omitempty"`
-	Model         string              `json:"model,omitempty"`
-	Models        map[string][]string `json:"models,omitempty"`
-	NetworkAccess bool                `json:"networkAccess,omitempty"`
+	Command       []string `json:"command,omitempty"`
+	Home          string   `json:"home,omitempty"`
+	NetworkAccess bool     `json:"networkAccess,omitempty"`
 }
 
 func ResolveOptions(raw json.RawMessage, source startup.EngineSource) (json.RawMessage, error) {
@@ -60,21 +57,6 @@ func decodeOptions(raw json.RawMessage) (Options, error) {
 	if len(options.Command) > 0 && strings.TrimSpace(options.Command[0]) == "" {
 		return options, errors.New("command requires an executable as its first entry")
 	}
-	if options.Model != strings.TrimSpace(options.Model) {
-		return options, errors.New("model must have no leading or trailing whitespace")
-	}
-	for model, efforts := range options.Models {
-		if model == "" || model != strings.TrimSpace(model) {
-			return options, errors.New("models requires a nonempty model ID")
-		}
-		seen := make(map[string]bool, len(efforts))
-		for _, effort := range efforts {
-			if effort == "" || effort != strings.TrimSpace(effort) || seen[effort] {
-				return options, fmt.Errorf("model %q requires distinct, nonempty reasoning efforts", model)
-			}
-			seen[effort] = true
-		}
-	}
 	return options, nil
 }
 
@@ -90,34 +72,37 @@ func New(raw json.RawMessage) (engine.Driver, error) {
 }
 
 func (d *Driver) RegistrationChoices() engine.RegistrationChoices {
-	choices := engine.RegistrationChoices{
-		DefaultModel: d.options.Model, SupportsReasoningEffort: true,
-	}
-	for _, model := range slices.Sorted(maps.Keys(d.options.Models)) {
-		choices.Models = append(choices.Models, engine.Model{
-			ID: model, ReasoningEfforts: append([]string{}, d.options.Models[model]...),
-		})
-	}
+	choices := d.registration
+	choices.SupportsReasoningEffort = true
 	return choices
 }
 
 func (d *Driver) ValidateRegistration(model string, options map[string]json.RawMessage) error {
 	if model == "" {
-		model = d.options.Model
+		model = d.registration.DefaultModel
 	}
-	for key, value := range options {
-		if key != reasoningEffort {
-			return fmt.Errorf("不支持的 Codex 选项：%s", key)
-		}
-		var effort string
-		if json.Unmarshal(value, &effort) != nil || effort == "" || effort != strings.TrimSpace(effort) {
-			return errors.New("reasoningEffort 必须是首尾无空白的非空字符串")
-		}
-		if choices, known := d.options.Models[model]; known && !slices.Contains(choices, effort) {
+	effort, err := parseOptions(options)
+	if err != nil {
+		return err
+	}
+	for _, entry := range d.registration.Models {
+		if effort != "" && entry.ID == model && !slices.Contains(entry.ReasoningEfforts, effort) {
 			return errors.New("所选模型不支持此推理强度")
 		}
 	}
 	return nil
+}
+
+func parseOptions(options map[string]json.RawMessage) (effort string, err error) {
+	for key, value := range options {
+		if key != reasoningEffort {
+			return "", fmt.Errorf("不支持的 Codex 选项：%s", key)
+		}
+		if json.Unmarshal(value, &effort) != nil || effort == "" || effort != strings.TrimSpace(effort) {
+			return "", errors.New("reasoningEffort 必须是首尾无空白的非空字符串")
+		}
+	}
+	return effort, nil
 }
 
 func (d *Driver) RouterRegistrationChoices() engine.RegistrationChoices {

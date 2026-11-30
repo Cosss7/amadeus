@@ -114,8 +114,10 @@ func (r *rpc) answerRequest(message rpcInput, toolCall toolCallHandler) error {
 	case "item/commandExecution/requestApproval", "item/fileChange/requestApproval":
 		reply.Result = json.RawMessage(`{"decision":"decline"}`)
 	case "item/tool/call":
-		if result, handled := toolCall(message.Params); handled {
-			reply.Result, _ = json.Marshal(result)
+		if toolCall != nil {
+			if result, handled := toolCall(message.Params); handled {
+				reply.Result, _ = json.Marshal(result)
+			}
 		}
 	}
 	if reply.Result == nil {

@@ -16,7 +16,10 @@ import (
 	"github.com/Cosss7/amadeus/services/amadeusd/internal/process"
 )
 
-type Driver struct{ options Options }
+type Driver struct {
+	options      Options
+	registration engine.RegistrationChoices
+}
 
 var capabilities = p.Capabilities{Resume: true, Interrupt: p.InterruptProcess}
 
@@ -37,7 +40,7 @@ func (d *Driver) Probe(ctx context.Context, config p.SessionConfig) (engine.Prob
 	case config.SystemPrompt != "":
 		probe.Diagnostic = "Codex does not accept a custom system prompt"
 	default:
-		if err := d.ValidateRegistration(config.Model, config.Options); err != nil {
+		if _, err := parseOptions(config.Options); err != nil {
 			probe.Diagnostic = err.Error()
 		} else if _, err := exec.LookPath(d.options.Command[0]); err != nil {
 			probe.Diagnostic = err.Error()
@@ -85,15 +88,7 @@ func (d *Driver) open(ctx context.Context, options engine.OpenOptions, resume *p
 		environment = nil
 		router = &routerTools{invoke: options.CallThreadTool}
 	}
-	cmd := exec.Command(d.options.Command[0], d.options.Command[1:]...)
-	cmd.Dir = cwd
-	cmd.Env = cmd.Environ()
-	for key, value := range environment {
-		cmd.Env = append(cmd.Env, key+"="+value)
-	}
-	if d.options.Home != "" {
-		cmd.Env = append(cmd.Env, "CODEX_HOME="+d.options.Home)
-	}
+	cmd := d.command(cwd, environment)
 	info := engine.SessionInfo{SessionID: options.SessionID, InstanceID: rand.Text(), Handle: resume, Capabilities: capabilities}
 	app, err := launch(cmd, info)
 	if err != nil {
@@ -102,12 +97,8 @@ func (d *Driver) open(ctx context.Context, options engine.OpenOptions, resume *p
 	if router != nil {
 		router.ctx, router.cancel = context.WithCancel(context.Background())
 	}
-	model := options.Config.Model
-	if model == "" {
-		model = d.options.Model
-	}
 	s := &session{
-		info: info, scope: app.scope, cwd: cwd, model: model, effort: options.Config.Options[reasoningEffort],
+		info: info, scope: app.scope, cwd: cwd, model: options.Config.Model, effort: options.Config.Options[reasoningEffort],
 		networkAccess: d.options.NetworkAccess, router: router, updates: make(chan engine.Update, 8),
 		interrupted: make(chan struct{}), stopping: make(chan struct{}, 1),
 	}
@@ -122,6 +113,19 @@ func (d *Driver) open(ctx context.Context, options engine.OpenOptions, resume *p
 		return nil, engine.FailedOpenSession(errors.Join(err, closeErr), s, stop)
 	}
 	return s, nil
+}
+
+func (d *Driver) command(cwd string, environment map[string]string) *exec.Cmd {
+	cmd := exec.Command(d.options.Command[0], d.options.Command[1:]...)
+	cmd.Dir = cwd
+	cmd.Env = cmd.Environ()
+	for key, value := range environment {
+		cmd.Env = append(cmd.Env, key+"="+value)
+	}
+	if d.options.Home != "" {
+		cmd.Env = append(cmd.Env, "CODEX_HOME="+d.options.Home)
+	}
+	return cmd
 }
 
 type appProcess struct {

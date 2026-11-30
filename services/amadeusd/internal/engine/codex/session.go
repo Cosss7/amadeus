@@ -46,17 +46,24 @@ type activity struct {
 	interrupted bool
 }
 
-func (s *session) openThread(ctx context.Context, environment map[string]string, resume *p.SessionHandle, home string) error {
+func (r *rpc) initialize(ctx context.Context, experimental bool) error {
 	client := map[string]string{"name": "amadeus", "title": "Amadeus", "version": "1"}
 	initialize := map[string]any{"clientInfo": client}
-	if s.router != nil {
+	if experimental {
 		initialize["capabilities"] = map[string]bool{"experimentalApi": true}
 	}
-	if _, err := s.rpc.call(ctx, "initialize", initialize, nil, nil); err != nil {
+	if _, err := r.call(ctx, "initialize", initialize, nil, nil); err != nil {
 		return err
 	}
-	if _, err := s.rpc.write(ctx, rpcMessage{Method: "initialized"}); err != nil {
+	if _, err := r.write(ctx, rpcMessage{Method: "initialized"}); err != nil {
 		return fmt.Errorf("initialized: %w", err)
+	}
+	return nil
+}
+
+func (s *session) openThread(ctx context.Context, environment map[string]string, resume *p.SessionHandle, home string) error {
+	if err := s.rpc.initialize(ctx, s.router != nil); err != nil {
+		return err
 	}
 	params := map[string]any{"cwd": s.cwd, "approvalPolicy": "never", "sandbox": "workspace-write"}
 	if s.model != "" {

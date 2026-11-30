@@ -35,7 +35,9 @@ dsh 在提交 prompt 前准备原生会话。准备调用失败时，本轮输�
 
 ## Codex
 
-默认从 `PATH` 查找 `codex` 并附加 `app-server` 参数。可通过 `engines.codex.command` 指定 Codex App Server 的 stdio 启动命令。认证由 Codex 处理，`home` 可指向已登录的 Codex 目录，省略时使用 `CODEX_HOME` 或 `~/.codex`。可用 `model` 指定默认模型，并用 `models` 提供离线目录。目录按模型 ID 列出支持的推理强度，模型访问由实际执行确认。[Codex 部署与注册选项](../../services/amadeusd/internal/engine/codex/options.go)
+默认从 `PATH` 查找 `codex` 并附加 `app-server` 参数。可通过 `engines.codex.command` 指定 Codex App Server 的 stdio 启动命令。认证由 Codex 处理，`home` 可指向已登录的 Codex 目录，省略时使用 `CODEX_HOME` 或 `~/.codex`。[Codex 部署配置](../../services/amadeusd/internal/engine/codex/options.go)
+
+启动探测通过后，适配器从 Codex App Server 读取可用模型和各自支持的推理强度，供 Worker 与 Christina 注册使用。未选模型时使用 Codex 的原生配置。查询失败时仍可手动填写模型和推理强度，实际可用性由 Codex 在执行时确认。[Codex 目录查询](../../services/amadeusd/internal/engine/codex/models.go) · [注册与校验](../../services/amadeusd/internal/engine/codex/options.go)
 
 每次执行打开独立的 App Server 实例。Amadeus 保存 Codex 原生 thread ID，后续通过原 ID 接续。适配器按本轮 turn ID 收取回执和最终回答。Codex 的终态和进程树释放分别核对。[Codex 执行实现](../../services/amadeusd/internal/engine/codex/session.go) · [离线续接回归](../../tests/integration/codex.e2e.test.ts)
 

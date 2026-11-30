@@ -1,10 +1,16 @@
 package engine
 
 import (
+	"context"
 	"encoding/json"
 	"maps"
 	"slices"
 )
+
+// RegistrationDiscovery is an optional startup lookup for native registration choices.
+type RegistrationDiscovery interface {
+	DiscoverRegistration(context.Context) error
+}
 
 // Registration describes configuration that can be selected before a driver is available.
 type Registration interface {
