@@ -189,8 +189,11 @@ func TestLegacySDKResumeIsNarrowedWithoutCreatingReplacement(t *testing.T) {
 			t.Fatal(ctx.Err())
 		}
 	}
-	if session.Info().Capabilities.Resume || result.Handle.Metadata["resume"] != "false" {
+	if session.Info().Capabilities.Resume {
 		t.Fatal("unsupported capability advertised")
+	}
+	if result.Handle == nil || result.Handle.Binding != (p.SessionBinding{Home: directory, Cwd: directory}) {
+		t.Fatalf("native history has incorrect binding: %+v", result.Handle)
 	}
 	session.Close(ctx)
 	if _, err := registry.Resume(ctx, *result.Handle, options); !errors.Is(err, engine.ErrUnsupported) {

@@ -233,7 +233,7 @@ func TestTerminalSnapshotCanSupplyHandleWithoutChangingResult(t *testing.T) {
 	result.Stop = provenStop()
 	response := observationFor(run, "completed", 2)
 	response.Result = &result
-	response.Handle = &p.SessionHandle{EngineID: "fake", SessionID: run.Dispatch.Execution.SessionID, NativeID: "snapshot-native", Metadata: map[string]string{"home": "original"}}
+	response.Handle = &p.SessionHandle{EngineID: "fake", SessionID: run.Dispatch.Execution.SessionID, NativeID: "snapshot-native", Binding: p.SessionBinding{Home: "original"}}
 	if err := s.ApplyObservations(ctx, []p.Observation{response}); err != nil {
 		t.Fatal(err)
 	}
@@ -313,7 +313,7 @@ func TestReceiptAndObservationPersistTheFirstNativeHandle(t *testing.T) {
 	executionThread(t, s, project, "first")
 	run := claim(t, s, registration)
 	sent(t, s, run)
-	handle := &p.SessionHandle{EngineID: "fake", SessionID: run.Dispatch.Execution.SessionID, NativeID: "native", Metadata: map[string]string{"cwd": "original"}}
+	handle := &p.SessionHandle{EngineID: "fake", SessionID: run.Dispatch.Execution.SessionID, NativeID: "native", Binding: p.SessionBinding{Cwd: "original"}}
 	receipt := p.Receipt{CommandID: run.Dispatch.CommandID, Execution: run.Dispatch.Execution, Admission: p.Admitted, InstanceID: "instance-" + run.ID, Handle: handle}
 	accept(t, s, "receipt", receipt)
 	session, _ := s.Session(ctx, run.Dispatch.Execution.SessionID)
@@ -326,7 +326,7 @@ func TestReceiptAndObservationPersistTheFirstNativeHandle(t *testing.T) {
 		t.Fatal(err)
 	}
 	wrong := *handle
-	wrong.Metadata = map[string]string{"cwd": "other"}
+	wrong.Binding.Cwd = "other"
 	response.Handle = &wrong
 	requireCode(t, s.ApplyObservations(ctx, []p.Observation{response}), "conflict")
 }

@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
-	"reflect"
 	"slices"
 
 	p "github.com/Cosss7/amadeus/packages/protocol"
@@ -372,7 +371,7 @@ func bindHandle(session *Session, run Run, handle *p.SessionHandle) error {
 	if handle.SessionID != session.ID || handle.EngineID != run.Dispatch.Config.EngineID {
 		return problem("conflict", "原生会话与执行关联不匹配")
 	}
-	if session.Handle != nil && !reflect.DeepEqual(session.Handle, handle) {
+	if session.Handle != nil && *session.Handle != *handle {
 		return problem("conflict", "Agent 不能切换原生会话或历史位置")
 	}
 	session.Handle = handle

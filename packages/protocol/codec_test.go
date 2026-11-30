@@ -58,6 +58,29 @@ func TestMessageRoundTrips(t *testing.T) {
 	}
 }
 
+func TestDecodeSavedDshSessionBinding(t *testing.T) {
+	receipt := p.Receipt{
+		CommandID: "command-1", Execution: execution(), InstanceID: "instance-1", Admission: p.Admitted,
+		Handle: &p.SessionHandle{EngineID: "dsh", SessionID: execution().SessionID, NativeID: "native",
+			Binding: p.SessionBinding{Cwd: "/work", Home: "/history"}},
+	}
+	encoded, err := p.Encode("frame-1", receipt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	saved := strings.Replace(string(encoded), `"home":"/history"`, `"home":"/history","resume":"false"`, 1)
+	if saved == string(encoded) {
+		t.Fatalf("encoded handle has no history directory: %s", encoded)
+	}
+	frame, err := p.Decode([]byte(saved))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if binding := frame.Message.(*p.Receipt).Handle.Binding; binding != receipt.Handle.Binding {
+		t.Fatalf("stored binding changed: %+v", binding)
+	}
+}
+
 func TestLanguageNeutralFlowFixture(t *testing.T) {
 	data, err := os.ReadFile("testdata/flow.json")
 	if err != nil {

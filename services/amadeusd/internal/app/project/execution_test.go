@@ -201,7 +201,7 @@ func TestFrozenBackgroundAndNativeSessionBindingSurviveRestart(t *testing.T) {
 	}
 	sent(t, s, run)
 	opened := event(run, 1, p.SessionOpened)
-	opened.Handle = &p.SessionHandle{EngineID: "fake", SessionID: run.Dispatch.Execution.SessionID, NativeID: "native-one", Metadata: map[string]string{"cwd": "original"}}
+	opened.Handle = &p.SessionHandle{EngineID: "fake", SessionID: run.Dispatch.Execution.SessionID, NativeID: "native-one", Binding: p.SessionBinding{Cwd: "original"}}
 	accept(t, s, "opened", opened)
 	started := event(run, 2, p.ActivityStarted)
 	accept(t, s, "started", started)
@@ -450,18 +450,18 @@ func TestClaimRollbackAndEarliestQueuedWork(t *testing.T) {
 	}
 }
 
-func TestNativeHandleMetadataCannotChangeAndLowSequenceCanAddHandle(t *testing.T) {
+func TestNativeHandleBindingCannotChangeAndLowSequenceCanAddHandle(t *testing.T) {
 	s := testStore(t, ":memory:")
 	project, registration := executionProject(t, s)
 	executionThread(t, s, project, "first")
 	run := claim(t, s, registration)
 	sent(t, s, run)
 	opened := event(run, 1, p.SessionOpened)
-	opened.Handle = &p.SessionHandle{EngineID: "fake", SessionID: run.Dispatch.Execution.SessionID, NativeID: "native", Metadata: map[string]string{"cwd": "recorded"}}
+	opened.Handle = &p.SessionHandle{EngineID: "fake", SessionID: run.Dispatch.Execution.SessionID, NativeID: "native", Binding: p.SessionBinding{Cwd: "recorded"}}
 	accept(t, s, "handle", opened)
 	changed := opened
 	changed.Seq = 2
-	changed.Handle = &p.SessionHandle{EngineID: "fake", SessionID: run.Dispatch.Execution.SessionID, NativeID: "native", Metadata: map[string]string{"cwd": "redirected"}}
+	changed.Handle = &p.SessionHandle{EngineID: "fake", SessionID: run.Dispatch.Execution.SessionID, NativeID: "native", Binding: p.SessionBinding{Cwd: "redirected"}}
 	requireCode(t, s.AcceptExecutionFact(t.Context(), "redirect", changed), "conflict")
 }
 

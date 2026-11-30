@@ -104,10 +104,24 @@ func (e Execution) Validate() error {
 }
 
 type SessionHandle struct {
-	EngineID  string            `json:"engineId"`
-	SessionID string            `json:"sessionId"`
-	NativeID  string            `json:"nativeId"`
-	Metadata  map[string]string `json:"metadata,omitempty"`
+	EngineID  string         `json:"engineId"`
+	SessionID string         `json:"sessionId"`
+	NativeID  string         `json:"nativeId"`
+	Binding   SessionBinding `json:"metadata,omitzero"`
+}
+
+// SessionBinding identifies the environment that owns the native history.
+type SessionBinding struct {
+	Cwd  string `json:"cwd,omitempty"`
+	Home string `json:"home,omitempty"`
+	Role string `json:"role,omitempty"`
+}
+
+func (b *SessionBinding) UnmarshalJSON(data []byte) error {
+	// Persisted handles can include the former dsh resume hint. Resume is
+	// determined by probing the active engine.
+	type fields SessionBinding
+	return json.Unmarshal(data, (*fields)(b))
 }
 
 func (h SessionHandle) Validate() error {

@@ -199,11 +199,6 @@ func sameDispatch(saved *p.Dispatch, incoming p.Dispatch) bool {
 	}
 	original := *saved
 	original.Config.Options, incoming.Config.Options = nil, nil
-	if incoming.Resume != nil && len(incoming.Resume.Metadata) == 0 {
-		handle := *incoming.Resume
-		handle.Metadata = nil
-		incoming.Resume = &handle
-	}
 	return reflect.DeepEqual(original, incoming)
 }
 

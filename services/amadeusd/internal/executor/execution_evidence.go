@@ -104,7 +104,7 @@ func (r *Executor) saveSubmissionLocked(rec record, receipt p.Receipt) error {
 		receipt.Handle = rec.Handle
 	}
 	if receipt.Handle != nil {
-		if rec.Handle != nil && !reflect.DeepEqual(rec.Handle, receipt.Handle) {
+		if rec.Handle != nil && *rec.Handle != *receipt.Handle {
 			return fmt.Errorf("%w: submission receipt changes native session", engine.ErrConflict)
 		}
 		rec.Handle = receipt.Handle

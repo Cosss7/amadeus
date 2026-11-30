@@ -74,9 +74,9 @@ func (d *Driver) open(ctx context.Context, options engine.OpenOptions, resume *p
 	if err != nil {
 		return nil, engine.BeforeOpen(err)
 	}
+	binding := p.SessionBinding{Cwd: cwd, Home: d.options.Home, Role: options.Config.Role}
 	if resume != nil && (resume.EngineID != d.Definition().ID || resume.SessionID != options.SessionID ||
-		resume.NativeID == "" || resume.Metadata["cwd"] != cwd || resume.Metadata["home"] != d.options.Home ||
-		resume.Metadata["role"] != options.Config.Role) {
+		resume.NativeID == "" || resume.Binding != binding) {
 		return nil, engine.BeforeOpen(fmt.Errorf("%w: Codex thread identity, role, working directory or home changed", engine.ErrResumeRejected))
 	}
 	environment := options.ToolEnvironment
@@ -106,7 +106,7 @@ func (d *Driver) open(ctx context.Context, options engine.OpenOptions, resume *p
 	go s.watch()
 	call, cancel := context.WithTimeout(ctx, rpcTimeout)
 	defer cancel()
-	if err := s.openThread(call, environment, resume, d.options.Home); err != nil {
+	if err := s.openThread(call, environment, resume, binding); err != nil {
 		cleanup, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 		defer cancel()
 		stop, closeErr := s.Close(cleanup)

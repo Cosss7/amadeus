@@ -61,7 +61,7 @@ func (r *rpc) initialize(ctx context.Context, experimental bool) error {
 	return nil
 }
 
-func (s *session) openThread(ctx context.Context, environment map[string]string, resume *p.SessionHandle, home string) error {
+func (s *session) openThread(ctx context.Context, environment map[string]string, resume *p.SessionHandle, binding p.SessionBinding) error {
 	if err := s.rpc.initialize(ctx, s.router != nil); err != nil {
 		return err
 	}
@@ -109,12 +109,8 @@ func (s *session) openThread(ctx context.Context, environment map[string]string,
 		return engine.ErrResumeRejected
 	}
 	s.mu.Lock()
-	metadata := map[string]string{"cwd": s.cwd, "home": home}
-	if s.router != nil {
-		metadata["role"] = "router"
-	}
 	s.info.Handle = &p.SessionHandle{EngineID: "codex", SessionID: s.info.SessionID, NativeID: result.Thread.ID,
-		Metadata: metadata}
+		Binding: binding}
 	s.mu.Unlock()
 	return nil
 }

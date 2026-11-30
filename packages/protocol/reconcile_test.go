@@ -41,7 +41,7 @@ func TestObservationValidatesExecutionEvidence(t *testing.T) {
 
 func TestObservationCannotClaimTwoNativeHistories(t *testing.T) {
 	terminal := result()
-	handle := &p.SessionHandle{EngineID: "fake", SessionID: terminal.Execution.SessionID, NativeID: "native", Metadata: map[string]string{"home": "/original-history"}}
+	handle := &p.SessionHandle{EngineID: "fake", SessionID: terminal.Execution.SessionID, NativeID: "native", Binding: p.SessionBinding{Home: "/original-history"}}
 	terminal.Handle = handle
 	observation := p.Observation{
 		Execution: terminal.Execution, InstanceID: terminal.InstanceID, LastSeq: terminal.Seq,
@@ -56,7 +56,7 @@ func TestObservationCannotClaimTwoNativeHistories(t *testing.T) {
 			if field == "native" {
 				changed.NativeID = "another-native"
 			} else {
-				changed.Metadata = map[string]string{"home": "/different-history"}
+				changed.Binding.Home = "/different-history"
 			}
 			conflict := observation
 			conflict.Handle = &changed

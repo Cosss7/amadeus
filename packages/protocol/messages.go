@@ -3,7 +3,6 @@ package protocol
 import (
 	"encoding/json"
 	"fmt"
-	"reflect"
 	"time"
 )
 
@@ -386,7 +385,7 @@ func (m Observation) Validate() error {
 	if err := result.Validate(); err != nil {
 		return err
 	}
-	if m.Handle != nil && result.Handle != nil && !reflect.DeepEqual(m.Handle, result.Handle) {
+	if m.Handle != nil && result.Handle != nil && *m.Handle != *result.Handle {
 		return fmt.Errorf("observed handle does not match its terminal result")
 	}
 	if result.Execution != m.Execution || result.InstanceID != m.InstanceID || string(result.State) != m.State || result.Seq != m.LastSeq {

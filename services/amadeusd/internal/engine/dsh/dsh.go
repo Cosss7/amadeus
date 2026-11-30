@@ -201,8 +201,8 @@ func (d *Driver) open(ctx context.Context, o engine.OpenOptions, resume *p.Sessi
 		if resume.EngineID != "dsh" || resume.SessionID != o.SessionID {
 			return cleanup(engine.ErrResumeRejected)
 		}
-		if resume.Metadata["home"] != home || resume.Metadata["cwd"] != o.Config.Cwd {
-			return cleanup(fmt.Errorf("%w: persistence home changed", engine.ErrResumeRejected))
+		if resume.Binding.Home != home || resume.Binding.Cwd != o.Config.Cwd {
+			return cleanup(fmt.Errorf("%w: persistence home or working directory changed", engine.ErrResumeRejected))
 		}
 		s.nativeID = resume.NativeID
 		if err := s.rpc.call(callCtx, "session/resume", map[string]any{"sessionId": resume.NativeID}, nil); err != nil {
@@ -257,7 +257,6 @@ func (s *Session) Info() engine.SessionInfo {
 	}
 	if info.Handle != nil {
 		h := *info.Handle
-		h.Metadata = map[string]string{"home": s.home, "cwd": s.cwd, "resume": fmt.Sprint(s.resumeSupported)}
 		info.Handle = &h
 	}
 	return info
@@ -265,7 +264,10 @@ func (s *Session) Info() engine.SessionInfo {
 func (s *Session) setHandle(home string) {
 	s.infoMu.Lock()
 	defer s.infoMu.Unlock()
-	s.info.Handle = &p.SessionHandle{EngineID: "dsh", SessionID: s.info.SessionID, NativeID: s.nativeID, Metadata: map[string]string{"home": home, "cwd": s.cwd, "resume": fmt.Sprint(s.resumeSupported)}}
+	s.info.Handle = &p.SessionHandle{
+		EngineID: "dsh", SessionID: s.info.SessionID, NativeID: s.nativeID,
+		Binding: p.SessionBinding{Home: home, Cwd: s.cwd},
+	}
 	s.info.Capabilities.Resume = s.resumeSupported
 }
 func (s *Session) setUncertain(value bool) {
