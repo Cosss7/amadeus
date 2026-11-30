@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"maps"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -31,6 +32,10 @@ func ResolveOptions(raw json.RawMessage, source startup.EngineSource) (json.RawM
 	}
 	if len(options.Command) > 0 {
 		options.Command[0] = startup.ResolveExecutable(source.FileDir, options.Command[0])
+	} else if !source.DisableDiscovery {
+		if executable, err := exec.LookPath("codex"); err == nil {
+			options.Command = []string{executable, "app-server"}
+		}
 	}
 	if options.Home != "" {
 		options.Home = startup.ResolvePath(source.FileDir, options.Home)

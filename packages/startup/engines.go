@@ -13,9 +13,10 @@ import (
 
 // EngineSource records the bases for resolving file and process overrides.
 type EngineSource struct {
-	WorkingDir     string
-	FileDir        string
-	NodeExecutable string
+	WorkingDir       string
+	FileDir          string
+	NodeExecutable   string
+	DisableDiscovery bool
 }
 
 // EngineConfigs carries raw adapter settings keyed by engine ID.

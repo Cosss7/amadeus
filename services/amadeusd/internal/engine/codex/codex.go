@@ -33,7 +33,7 @@ func (d *Driver) Probe(ctx context.Context, config p.SessionConfig) (engine.Prob
 	probe := engine.Probe{Capabilities: capabilities, Version: "app-server"}
 	switch {
 	case len(d.options.Command) == 0:
-		probe.Diagnostic = "Codex command is not configured"
+		probe.Diagnostic = "Codex command is not configured and no default executable was discovered"
 	case config.Role != "":
 		probe.Diagnostic = "Codex only supports Worker execution"
 	case config.SystemPrompt != "":

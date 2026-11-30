@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 
 	"github.com/Cosss7/amadeus/packages/startup"
@@ -38,10 +39,37 @@ func ResolveOptions(raw json.RawMessage, source startup.EngineSource) (json.RawM
 	}
 	options.resolveFilePaths(source.FileDir)
 	options.applyEnvironment(source)
+	if len(options.Command) == 0 && !source.DisableDiscovery {
+		if executable := discoverExecutable(); executable != "" {
+			options.Command = []string{executable}
+		}
+	}
 	if err := options.validate(); err != nil {
 		return nil, err
 	}
 	return json.Marshal(options)
+}
+
+func discoverExecutable() string {
+	if runtime.GOOS != "windows" {
+		executable, err := exec.LookPath("dsh")
+		if err != nil {
+			return ""
+		}
+		return executable
+	}
+	// LookPath on Windows can append PATHEXT entries even to a name
+	// ending in .exe. Check the exact name in each PATH directory.
+	for _, directory := range filepath.SplitList(os.Getenv("PATH")) {
+		if !filepath.IsAbs(directory) {
+			continue
+		}
+		candidate := filepath.Join(directory, "dsh.exe")
+		if info, err := os.Stat(candidate); err == nil && !info.IsDir() {
+			return candidate
+		}
+	}
+	return ""
 }
 
 // New constructs a driver using options already resolved by the launcher.

@@ -55,7 +55,12 @@ func Load(options Options) (Config, error) {
 		filename = DefaultFile
 	}
 	filename = ResolvePath(cwd, filename)
-	config.EngineSource = EngineSource{WorkingDir: cwd, FileDir: filepath.Dir(filename), NodeExecutable: options.NodeExecutable}
+	config.EngineSource = EngineSource{
+		WorkingDir:       cwd,
+		FileDir:          filepath.Dir(filename),
+		NodeExecutable:   options.NodeExecutable,
+		DisableDiscovery: os.Getenv("AMADEUS_DISABLE_ENGINE_DISCOVERY") == "1",
+	}
 	data, err := os.ReadFile(filename)
 	if err == nil {
 		if err := decodeConfig(data, &config); err != nil {

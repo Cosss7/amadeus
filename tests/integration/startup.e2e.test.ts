@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
@@ -50,6 +51,70 @@ async function stopLauncher(env: ReturnType<typeof fixture>, owner: RunningProce
     clearTimeout(timer);
   }
 }
+
+test('从 PATH 发现引擎，显式命令优先，离线启动关闭发现', async (t) => {
+  const env = fixture(t, 'engine-discovery');
+  const windows = process.platform === 'win32';
+  const dshName = windows ? 'dsh.exe' : 'dsh';
+  const codexName = windows ? 'codex.cmd' : 'codex';
+  const wrappers = path.join(env.directory, 'wrappers');
+  const first = path.join(env.directory, 'first bin');
+  const second = path.join(env.directory, 'second bin');
+  for (const directory of [wrappers, first, second]) mkdirSync(directory);
+  if (windows) {
+    for (const name of ['dsh.cmd', 'dsh.exe.cmd']) writeFileSync(path.join(wrappers, name), '');
+  }
+  for (const directory of [first, second]) {
+    for (const name of [dshName, codexName]) writeFileSync(path.join(directory, name), '', { mode: 0o700 });
+  }
+  const launchEnv = offlineEnvironment();
+  for (const key of Object.keys(launchEnv)) {
+    if (['PATH', 'PATHEXT'].includes(key.toUpperCase())) delete launchEnv[key];
+  }
+  const configPath = path.join(env.directory, 'config.yaml');
+  writeFileSync(configPath, '{}\n');
+  const resolve = (directories: string[], disableDiscovery = '0') => {
+    const output = execFileSync(env.binary('amadeusd'), ['-resolve-config', '--config', configPath], {
+      cwd: env.directory,
+      encoding: 'utf8',
+      env: {
+        ...launchEnv,
+        PATH: directories.join(path.delimiter),
+        ...(windows ? { PATHEXT: '.COM;.EXE;.BAT;.CMD' } : {}),
+        AMADEUS_DISABLE_ENGINE_DISCOVERY: disableDiscovery,
+      },
+      windowsHide: true,
+    });
+    return (JSON.parse(output) as { engines: Record<string, { command?: string[] | null }> }).engines;
+  };
+  const candidates = [wrappers, first, second];
+  const engines = resolve(candidates);
+  assert.deepEqual(engines.dsh?.command, [path.join(first, dshName)]);
+  assert.deepEqual(engines.codex?.command, [path.join(first, codexName), 'app-server']);
+  const app = await env.startApp(await freePort(), undefined, { engines });
+  const state = await json<State>(app.base, '/api/state');
+  assert.deepEqual(
+    state.engines
+      .filter((engine) => engine.available)
+      .map((engine) => engine.id)
+      .sort(),
+    ['codex', 'dsh', 'fake'],
+  );
+
+  assert.equal(resolve([wrappers]).dsh?.command, null);
+  const offline = resolve(candidates, '1');
+  assert.equal(offline.dsh?.command, null);
+  assert.equal(offline.codex?.command, undefined);
+
+  const explicit = {
+    dsh: { command: [path.join(second, dshName)] },
+    codex: { command: [path.join(second, codexName), 'custom-argument'] },
+  };
+  writeFileSync(configPath, JSON.stringify({ engines: explicit }));
+  const configured = resolve(candidates);
+  assert.deepEqual(configured.dsh?.command, explicit.dsh.command);
+  assert.deepEqual(configured.codex?.command, explicit.codex.command);
+});
 
 test('目录授权在启动时生效，重启后恢复项目和 Agent 注册', async (t) => {
   const env = fixture(t, 'startup');

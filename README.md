@@ -53,7 +53,9 @@ Windows 启动器将构建产物复制到 `%LOCALAPPDATA%/Amadeus/runtime/`，�
 
 ## 使用真实 dsh
 
-准备可用的 profile、认证与原生历史目录，在 `.amadeus/config.yaml` 中配置以下内容，再运行 `pnpm start`。已有的 `execution.dsh` 配置应移至顶层 `engines.dsh`。
+`pnpm start` 默认使用 `PATH` 中第一个匹配的 dsh 启动入口，Windows 查找 `dsh.exe`，macOS 和 Linux 查找 `dsh`。启动探测通过后，可在 Agent 设置中选择 dsh。实际执行需要可用的 profile 和认证。
+
+需要指定启动入口、profile 或原生历史目录时，在 `.amadeus/config.yaml` 中配置 `engines.dsh`。
 
 ```yaml
 engines:
@@ -67,11 +69,11 @@ engines:
 
 `command` 使用 `node` 加脚本路径时，脚本的相对路径以配置文件所在目录为基准。启动探测检查 Node 和脚本文件。
 
-`AMADEUS_DSH_BIN` 可临时指定 JavaScript 入口，CLI 用当前 Node.js 执行该入口。`AMADEUS_DSH_PROFILE`、`AMADEUS_DSH_PROVIDER`、`AMADEUS_DSH_MODEL` 和 `AMADEUS_DSH_HOME` 分别覆盖对应字段。`home` 还可从 `DSH_HOME` 读取，默认使用 `~/.dsh`。
+`AMADEUS_DSH_BIN` 可临时指定 JavaScript 入口并覆盖 `command`，CLI 用当前 Node.js 执行该入口。`AMADEUS_DSH_PROFILE`、`AMADEUS_DSH_PROVIDER`、`AMADEUS_DSH_MODEL` 和 `AMADEUS_DSH_HOME` 分别覆盖对应字段。`home` 还可从 `DSH_HOME` 读取，默认使用 `~/.dsh`。
 
 ## 使用 Codex Worker
 
-在本机完成 Codex 登录后，把 App Server 加入同一个 `engines` 配置。Windows 可填 `codex.exe` 的完整路径。
+`pnpm start` 默认从 `PATH` 查找 `codex` 并使用 `app-server` 参数。需要指定其他入口或参数时，配置 `engines.codex.command`。Windows 可填 `codex.exe` 的完整路径。
 
 ```yaml
 engines:
@@ -79,7 +81,7 @@ engines:
     command: [codex, app-server]
 ```
 
-启动后在 Agent 设置中选择 Codex 注册 Worker，再通过 `@注册名` 邀请它工作。Christina 使用支持 Router 的引擎。Codex 可选的历史目录、模型目录和命令网络设置见 [引擎适配器](docs/reference/engines.md#codex-worker)。
+启动探测通过后，在 Agent 设置中选择 Codex 注册 Worker。在本机完成 Codex 登录后，通过 `@注册名` 邀请它工作。Christina 使用支持 Router 的引擎。Codex 可选的历史目录、模型目录和命令网络设置见 [引擎适配器](docs/reference/engines.md#codex-worker)。
 
 ## 测试与验收
 
@@ -89,7 +91,7 @@ engines:
 | `pnpm test:browser` | 构建后以 Chrome 和 fake 引擎验证本机界面协作 | 涉及界面交互时 |
 | `pnpm test:real:dsh` | 使用显式配置运行真实 dsh 场景 | 主动按需运行 |
 
-`pnpm verify` 自动构建，与手工 Go 和 Node 测试共用执行入口。默认显示步骤和结果，测试失败时输出相关诊断。可用 `pnpm verify --verbose` 查看完整日志。单独执行 Go 与 Node 回归前，先运行 `pnpm build`。Go 测试从仓库根模块发现各包，系统测试位于 `tests/integration/`。常规回归忽略终端残留的真实模型配置。可单独运行 `pnpm run docs:check` 检查文档。GitHub CI 仅保留手动运行。 [提交前检查](AGENTS.md#提交前检查)
+`pnpm verify` 自动构建，与手工 Go 和 Node 测试共用执行入口。默认显示步骤和结果，测试失败时输出相关诊断。可用 `pnpm verify --verbose` 查看完整日志。单独执行 Go 与 Node 回归前，先运行 `pnpm build`。Go 测试从仓库根模块发现各包，系统测试位于 `tests/integration/`。常规回归和离线演示关闭引擎自动发现，隔离终端残留的真实模型配置。可单独运行 `pnpm run docs:check` 检查文档。GitHub CI 仅保留手动运行。 [提交前检查](AGENTS.md#提交前检查)
 
 浏览器入口从本机启动和创建项目开始，覆盖 Thread 邀请、正式回复、首页待处理、原名接续、草稿、迟到响应、失败、取消和停止。脚本查找系统安装的 Chrome/Chromium，也可用 `AMADEUS_CHROME_BIN` 指定可执行文件的绝对路径。结果、日志和 320px/375px 截图保存在 `.build/browser-regression-*`，结束时停止自启进程。
 

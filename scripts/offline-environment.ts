@@ -1,8 +1,11 @@
+const disableEngineDiscovery = 'AMADEUS_DISABLE_ENGINE_DISCOVERY';
+
 export function offlineEnvironment(source: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
-  const environment: NodeJS.ProcessEnv = {};
+  const environment: NodeJS.ProcessEnv = { [disableEngineDiscovery]: '1' };
   for (const [key, value] of Object.entries(source)) {
     const name = key.toUpperCase();
     if (
+      name === disableEngineDiscovery ||
       name === 'DSH_HOME' ||
       name === 'AMADEUS_CONTROL_ADDR' ||
       name === 'AMADEUS_WITH_NODE' ||

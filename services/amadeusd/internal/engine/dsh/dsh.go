@@ -31,7 +31,7 @@ func (d *Driver) Probe(ctx context.Context, config p.SessionConfig) (engine.Prob
 		return engine.Probe{}, err
 	}
 	if len(d.Options.Command) == 0 {
-		return engine.Probe{Diagnostic: "dsh command is not configured", Capabilities: caps}, nil
+		return engine.Probe{Diagnostic: "dsh command is not configured and no default executable was discovered", Capabilities: caps}, nil
 	}
 	_, err := exec.LookPath(d.Options.Command[0])
 	if _, configErr := d.validateConfig(config); configErr != nil {

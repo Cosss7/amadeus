@@ -8,9 +8,11 @@
 
 部署文件的 `engines` 按引擎 ID 存放各适配器的启动配置。`execution` 存放执行器共用的 `roots`、`gitBin` 和 `maxConcurrent`。启动流程按引擎 ID 分发配置，各适配器依据自己的命令和目录约定处理默认值、文件路径、环境变量和合法性校验。例如，dsh 在解析 Node.js 启动命令和 `AMADEUS_DSH_BIN` 时记录脚本入口，供托管进程探测。[启动配置](../../packages/startup/config.go) · [dsh 配置解析](../../services/amadeusd/internal/engine/dsh/config.go)
 
+没有显式启动命令时，适配器按 `PATH` 顺序查找第一个匹配的入口，并将绝对路径交给托管进程。dsh 在 Windows 查找 `dsh.exe`，在 macOS 和 Linux 查找 `dsh`。启动探测只检查本机入口与必要配置，网络、认证和模型访问在实际执行时确认。[dsh 探测](../../services/amadeusd/internal/engine/dsh/dsh.go)
+
 新增 Worker 或新增、变更 Christina 配置时，服务要求引擎通过启动探测，再由对应角色的适配器校验所选配置。浏览器按角色提供注册选项，并从目录读取模型和推理强度。已有注册保留，目录继续提供引擎诊断。重送 Christina 当前配置时，服务直接返回已保存配置。[注册接口](../../services/amadeusd/internal/engine/registration.go) · [创建 Agent](../../services/amadeusd/internal/app/project/service.go) · [Router 配置](../../services/amadeusd/internal/app/project/router_agent.go) · [注册表单](../../apps/web/src/App.tsx)
 
-内置 fake 引擎用于离线验证，无需配置。dsh 的本机探测检查启动配置以及所需入口。网络、认证和模型访问在实际执行时确认。[fake 驱动](../../services/amadeusd/internal/engine/fake/fake.go) · [dsh 探测](../../services/amadeusd/internal/engine/dsh/dsh.go)
+内置 fake 引擎用于离线验证，无需配置。离线演示和常规测试关闭引擎自动发现。[fake 驱动](../../services/amadeusd/internal/engine/fake/fake.go)
 
 dsh 自行决定最大输出 Token 数。Agent 注册和执行初始化均无此设置。[注册校验](../../services/amadeusd/internal/engine/dsh/models.go) · [dsh 初始化](../../services/amadeusd/internal/engine/dsh/dsh.go)
 
@@ -33,7 +35,7 @@ dsh 在提交 prompt 前准备原生会话。准备调用失败时，本轮输�
 
 ## Codex Worker
 
-在 `engines.codex.command` 配置 Codex App Server 的 stdio 启动命令，例如 `[codex, app-server]`。启动阶段检查本机可执行文件。认证由 Codex 处理，`home` 可指向已登录的 Codex 目录，省略时使用 `CODEX_HOME` 或 `~/.codex`。可用 `model` 指定默认模型，并用 `models` 提供离线目录。目录按模型 ID 列出支持的推理强度，模型访问由实际执行确认。[Codex 部署与注册选项](../../services/amadeusd/internal/engine/codex/options.go)
+默认从 `PATH` 查找 `codex` 并附加 `app-server` 参数。可通过 `engines.codex.command` 指定 Codex App Server 的 stdio 启动命令。认证由 Codex 处理，`home` 可指向已登录的 Codex 目录，省略时使用 `CODEX_HOME` 或 `~/.codex`。可用 `model` 指定默认模型，并用 `models` 提供离线目录。目录按模型 ID 列出支持的推理强度，模型访问由实际执行确认。[Codex 部署与注册选项](../../services/amadeusd/internal/engine/codex/options.go)
 
 每次执行打开独立的 App Server 实例。Amadeus 保存 Codex 原生 thread ID，后续通过原 ID 接续。适配器按本轮 turn ID 收取回执和最终回答。Codex 的终态和进程树释放分别核对。Codex 适配器提供 Worker 注册能力，Christina 由支持其 Thread 工具的适配器执行。[Codex 执行实现](../../services/amadeusd/internal/engine/codex/session.go) · [离线续接回归](../../tests/integration/codex.e2e.test.ts)
 
