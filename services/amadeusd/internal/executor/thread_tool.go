@@ -30,14 +30,22 @@ func (r *Executor) serveThreadTool(w http.ResponseWriter, request *http.Request)
 		localPostError(w, http.StatusForbidden, "invocation_unavailable", "current activity invocation is invalid")
 		return
 	}
-	var input p.ThreadToolInput
+	var wire p.ThreadToolWire
 	decoder := json.NewDecoder(http.MaxBytesReader(w, request.Body, 2<<20))
 	decoder.DisallowUnknownFields()
-	if decoder.Decode(&input) != nil || input.Action == "" || decoder.Decode(new(any)) != io.EOF {
+	if decoder.Decode(&wire) != nil || wire.Action == "" || decoder.Decode(new(any)) != io.EOF {
 		localPostError(w, http.StatusBadRequest, "invalid_argument", "expected one thread tool operation with an action")
 		return
 	}
-	result, err := r.callThreadTool(request.Context(), scope, input)
+	var result any
+	call, err := r.threadToolCaller(scope)
+	if err == nil {
+		var input p.ThreadToolInput
+		input, err = wire.Decode()
+		if err == nil {
+			result, err = call(request.Context(), input)
+		}
+	}
 	if err != nil {
 		var failure *p.ThreadToolError
 		if !errors.As(err, &failure) {
@@ -65,6 +73,14 @@ func (r *Executor) serveThreadTool(w http.ResponseWriter, request *http.Request)
 }
 
 func (r *Executor) callThreadTool(ctx context.Context, scope postScope, input p.ThreadToolInput) (any, error) {
+	call, err := r.threadToolCaller(scope)
+	if err != nil {
+		return nil, err
+	}
+	return call(ctx, input)
+}
+
+func (r *Executor) threadToolCaller(scope postScope) (func(context.Context, p.ThreadToolInput) (any, error), error) {
 	r.mu.Lock()
 	instanceID, err := r.activeToolInstance(scope)
 	handler := r.threadToolHandler
@@ -75,8 +91,9 @@ func (r *Executor) callThreadTool(ctx context.Context, scope postScope, input p.
 	if instanceID == "" {
 		return nil, &p.ThreadToolError{Code: "activity_inactive", Message: "this activity no longer accepts thread tool operations"}
 	}
-	return handler(ctx, p.ThreadToolRequest{
-		Execution: scope.Execution, CommandID: scope.CommandID, InstanceID: instanceID,
-		Action: input.Action, ThreadID: input.ThreadID, OperationID: input.OperationID, Params: input.Params,
-	})
+	return func(ctx context.Context, input p.ThreadToolInput) (any, error) {
+		return handler(ctx, p.ThreadToolRequest{
+			Execution: scope.Execution, CommandID: scope.CommandID, InstanceID: instanceID, Input: input,
+		})
+	}, nil
 }

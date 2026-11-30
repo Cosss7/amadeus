@@ -5,17 +5,13 @@ import (
 	"database/sql"
 	"sort"
 	"strings"
+
+	p "github.com/Cosss7/amadeus/packages/protocol"
 )
 
-type workerContextSelection struct {
-	Posts []workerContextPost `json:"posts,omitempty"`
-	Note  string              `json:"note,omitempty"`
-}
+type workerContextSelection = p.WorkerContextSelection
 
-type workerContextPost struct {
-	PostID   string `json:"postId"`
-	Revision int64  `json:"revision"`
-}
+type workerContextPost = p.WorkerContextPost
 
 type workerContext struct {
 	Posts      []Post              `json:"posts,omitempty"`

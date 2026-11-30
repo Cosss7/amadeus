@@ -22,14 +22,17 @@ func TestThreadToolUsesCurrentActivityIdentity(t *testing.T) {
 	defer cancel()
 	calls := make(chan p.ThreadToolRequest, 1)
 	r.SetThreadToolHandler(func(_ context.Context, request p.ThreadToolRequest) (any, error) {
+		if invalid, ok := request.Input.Operation.(*p.InvalidThreadToolOperation); ok {
+			return nil, invalid.Failure
+		}
 		calls <- request
-		return map[string]string{"id": request.ThreadID}, nil
+		return map[string]string{"id": request.Input.ThreadID}, nil
 	})
 	getenv := func(name string) string {
 		return map[string]string{"AMADEUS_INVOCATION_FILE": file, "AMADEUS_THREAD_TOOL_ENDPOINT": r.postGateway.threadToolEndpoint}[name]
 	}
 	var output, diagnostics bytes.Buffer
-	args := []string{"--thread-id", "another-thread"}
+	args := []string{"--thread-id", "another-thread", "--after-sequence", "42"}
 	if code := posttool.RunReadThread(ctx, args, getenv, &output, &diagnostics); code != 0 {
 		t.Fatal(code, output.String(), diagnostics.String())
 	}
@@ -39,7 +42,8 @@ func TestThreadToolUsesCurrentActivityIdentity(t *testing.T) {
 	}
 	select {
 	case request := <-calls:
-		if request.Execution != dispatch.Execution || request.CommandID != dispatch.CommandID || request.InstanceID != started.Receipt.InstanceID || request.Action != "read_thread" || request.ThreadID != "another-thread" {
+		read, ok := request.Input.Operation.(*p.ReadThread)
+		if request.Execution != dispatch.Execution || request.CommandID != dispatch.CommandID || request.InstanceID != started.Receipt.InstanceID || request.Input.ThreadID != "another-thread" || !ok || read.AfterSequence != 42 {
 			t.Fatalf("wrong thread tool request: %+v", request)
 		}
 	default:
@@ -80,6 +84,8 @@ func TestThreadToolUsesCurrentActivityIdentity(t *testing.T) {
 	assertRejection("invalid", `{"action":"read_thread","threadId":"another-thread"}`, http.StatusForbidden, "invocation_unavailable")
 	assertRejection(invocation.Credential, `{"action":"read_thread","threadId":"another-thread","execution":{"agentId":"other"}}`, http.StatusBadRequest, "invalid_argument")
 	assertRejection(invocation.Credential, `{"action":"read_thread","threadId":"another-thread"} {}`, http.StatusBadRequest, "invalid_argument")
+	assertRejection(invocation.Credential, `{"action":"read_thread","threadId":"another-thread","params":{"title":"unexpected"}}`, http.StatusBadRequest, "invalid_argument")
+	assertRejection(invocation.Credential, `{"action":"read_thread","threadId":"another-thread","params":null}`, http.StatusBadRequest, "invalid_argument")
 	r.mu.Lock()
 	session := r.sessions[dispatch.Execution.SessionID]
 	r.mu.Unlock()
@@ -88,4 +94,5 @@ func TestThreadToolUsesCurrentActivityIdentity(t *testing.T) {
 	}
 	waitRecord(t, r, func(rec record) bool { return rec.Result != nil })
 	assertRejection(invocation.Credential, `{"action":"read_thread","threadId":"another-thread"}`, http.StatusConflict, "activity_inactive")
+	assertRejection(invocation.Credential, `{"action":"read_thread","threadId":"another-thread","params":null}`, http.StatusConflict, "activity_inactive")
 }

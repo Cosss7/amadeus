@@ -32,13 +32,16 @@ func TestThreadToolAllowsProjectReadsForEitherRole(t *testing.T) {
 	for _, target := range []ThreadDetail{routerThread, workerThread} {
 		run := claim(t, s, registration)
 		sent(t, s, run)
-		request := p.ThreadToolRequest{Execution: run.Dispatch.Execution, CommandID: run.Dispatch.CommandID, InstanceID: "instance", Action: "read_thread", ThreadID: target.Thread.ID}
+		request := p.ThreadToolRequest{
+			Execution: run.Dispatch.Execution, CommandID: run.Dispatch.CommandID, InstanceID: "instance",
+			Input: p.ThreadToolInput{Operation: &p.ReadThread{}, ThreadID: target.Thread.ID},
+		}
 		result, err := s.HandleThreadTool(ctx, request)
 		discussion, ok := result.(threadDiscussion)
 		if err != nil || !ok || len(discussion.Posts) != 1 || discussion.Posts[0].ID != target.Posts[0].ID || target.Thread.ID == run.ThreadID {
 			t.Fatal(result, err, run.ThreadID)
 		}
-		request.ThreadID = outside.Thread.ID
+		request.Input.ThreadID = outside.Thread.ID
 		_, err = s.HandleThreadTool(ctx, request)
 		var denied *p.ThreadToolError
 		if !errors.As(err, &denied) || denied.Code != "forbidden" {

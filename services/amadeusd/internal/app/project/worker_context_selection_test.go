@@ -4,6 +4,8 @@ import (
 	"database/sql"
 	"slices"
 	"testing"
+
+	p "github.com/Cosss7/amadeus/packages/protocol"
 )
 
 func TestWorkerContextFreezesSelectedVersionsInPublicationOrder(t *testing.T) {
@@ -26,11 +28,11 @@ func TestWorkerContextFreezesSelectedVersionsInPublicationOrder(t *testing.T) {
 	}
 	edit := func(operation, body string) {
 		t.Helper()
-		toolValue[Post](t, s, routerToolRequest(router, "edit_post", operation, threadID, `{"postId":"`+original.ID+`","body":"`+body+`"}`))
+		toolValue[Post](t, s, routerToolRequest(router, &p.EditPost{PostID: original.ID, Body: body}, operation, threadID))
 	}
 	edit("edit-1", "选中的正文")
 	read := func() threadDiscussion {
-		return toolValue[threadDiscussion](t, s, routerToolRequest(router, "read_thread", "", threadID, ""))
+		return toolValue[threadDiscussion](t, s, routerToolRequest(router, &p.ReadThread{}, "", threadID))
 	}
 	first := read()
 	if len(first.Posts) != 3 || first.Posts[0].Revision != 2 || first.Posts[0].Body != "选中的正文" || first.Posts[1].Revision != 1 {

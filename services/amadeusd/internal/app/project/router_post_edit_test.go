@@ -12,16 +12,17 @@ func TestRouterPostEditPreservesOriginalWorkInput(t *testing.T) {
 	project, router, source := activeRouter(t, s)
 	target := executionThread(t, s, project, "worker-target")
 	original := target.Posts[0]
-	request := routerToolRequest(router, "edit_post", "edit-1", target.Thread.ID, `{"postId":"`+original.ID+`","body":"新版正文 @helper"}`)
+	edit := &p.EditPost{PostID: original.ID, Body: "新版正文 @helper"}
+	request := routerToolRequest(router, edit, "edit-1", target.Thread.ID)
 	updated := toolValue[Post](t, s, request)
 	replayed := toolValue[Post](t, s, request)
 	if updated.EditedBy == nil || updated.EditedBy.ID != router.Dispatch.Execution.AgentID || updated.ID != original.ID || updated.Author != original.Author || updated.EditedAt != replayed.EditedAt {
 		t.Fatal(updated, replayed)
 	}
-	request.ThreadID, request.OperationID = source.Thread.ID, "wrong-thread"
+	request.Input.ThreadID, request.Input.OperationID = source.Thread.ID, "wrong-thread"
 	_, err := s.HandleThreadTool(ctx, request)
 	requireToolCode(t, err, "not_found")
-	discussion := toolValue[threadDiscussion](t, s, routerToolRequest(router, "read_thread", "", target.Thread.ID, ""))
+	discussion := toolValue[threadDiscussion](t, s, routerToolRequest(router, &p.ReadThread{}, "", target.Thread.ID))
 	if len(discussion.Posts) != 1 || discussion.Posts[0].Body != updated.Body {
 		t.Fatal(discussion)
 	}
@@ -40,7 +41,7 @@ func TestRouterPostEditPreservesOriginalWorkInput(t *testing.T) {
 	registration := testExecutionCapacity{MaxConcurrent: 1, Engines: []p.EngineRegistration{{ID: "fake", Available: true, Capabilities: p.Capabilities{Resume: true, Interrupt: p.InterruptNone}}}}
 	preparation := claim(t, s, registration)
 	sent(t, s, preparation)
-	if _, err := s.HandleThreadTool(ctx, routerToolRequest(preparation, "prepare_worker_context", "no-context", "", "{}")); err != nil {
+	if _, err := s.HandleThreadTool(ctx, routerToolRequest(preparation, &p.PrepareWorkerContext{}, "no-context", "")); err != nil {
 		t.Fatal(err)
 	}
 	prepared := terminal(preparation, 1, p.Completed)
@@ -52,6 +53,6 @@ func TestRouterPostEditPreservesOriginalWorkInput(t *testing.T) {
 		t.Fatal(worker.WorkID, input)
 	}
 	sent(t, s, worker)
-	_, err = s.HandleThreadTool(ctx, routerToolRequest(worker, "edit_post", "worker-edit", target.Thread.ID, string(request.Params)))
+	_, err = s.HandleThreadTool(ctx, routerToolRequest(worker, edit, "worker-edit", target.Thread.ID))
 	requireToolCode(t, err, "forbidden")
 }

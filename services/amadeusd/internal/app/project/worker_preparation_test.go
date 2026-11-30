@@ -64,11 +64,13 @@ func TestInitialWorkerInputUsesOnlyChristinasSelectionAndResumesWithUnseenPosts(
 		t.Fatal(preparation.Dispatch.Input)
 	}
 	sent(t, s, preparation)
-	read := toolValue[threadDiscussion](t, s, routerToolRequest(preparation, "read_thread", "", threadID, ""))
+	read := toolValue[threadDiscussion](t, s, routerToolRequest(preparation, &p.ReadThread{}, "", threadID))
 	if len(read.Posts) != 3 || read.Posts[1].Revision != 2 {
 		t.Fatal(read.Posts)
 	}
-	choice := routerToolRequest(preparation, "prepare_worker_context", "choose", "", `{"posts":[{"postId":"`+handoff.ID+`","revision":2}],"note":"关注重试"}`)
+	choice := routerToolRequest(preparation, &p.PrepareWorkerContext{WorkerContextSelection: p.WorkerContextSelection{
+		Posts: []p.WorkerContextPost{{PostID: handoff.ID, Revision: 2}}, Note: "关注重试",
+	}}, "choose", "")
 	for range 2 {
 		if !toolValue[struct {
 			Accepted bool `json:"accepted"`
@@ -77,7 +79,7 @@ func TestInitialWorkerInputUsesOnlyChristinasSelectionAndResumesWithUnseenPosts(
 		}
 	}
 	tooLate := choice
-	tooLate.OperationID = "change"
+	tooLate.Input.OperationID = "change"
 	_, err = s.HandleThreadTool(ctx, tooLate)
 	requireToolCode(t, err, "conflict")
 	if run, err := s.ClaimNextRun(ctx, registration.MaxConcurrent, registration.Engines); err != nil || run != nil {
@@ -138,7 +140,7 @@ func TestWorkerPreparationFallbackAndCancellation(t *testing.T) {
 			trigger := detail.Posts[0]
 			preparation := claim(t, s, registration)
 			sent(t, s, preparation)
-			request := routerToolRequest(preparation, "prepare_worker_context", "choose", "", "{}")
+			request := routerToolRequest(preparation, &p.PrepareWorkerContext{}, "choose", "")
 			switch name {
 			case "empty":
 				toolValue[map[string]bool](t, s, request)

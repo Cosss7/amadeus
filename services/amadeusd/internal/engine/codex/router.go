@@ -1,6 +1,7 @@
 package codex
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -126,12 +127,12 @@ type toolContent struct {
 }
 
 type dynamicToolCall struct {
-	ThreadID  string                     `json:"threadId"`
-	TurnID    string                     `json:"turnId"`
-	CallID    string                     `json:"callId"`
-	Tool      string                     `json:"tool"`
-	Namespace string                     `json:"namespace"`
-	Arguments map[string]json.RawMessage `json:"arguments"`
+	ThreadID  string          `json:"threadId"`
+	TurnID    string          `json:"turnId"`
+	CallID    string          `json:"callId"`
+	Tool      string          `json:"tool"`
+	Namespace string          `json:"namespace"`
+	Arguments json.RawMessage `json:"arguments"`
 }
 
 func (s *session) handleToolCall(params json.RawMessage) (toolCallResult, bool) {
@@ -139,7 +140,7 @@ func (s *session) handleToolCall(params json.RawMessage) (toolCallResult, bool) 
 		return toolCallResult{}, false
 	}
 	var call dynamicToolCall
-	if err := json.Unmarshal(params, &call); err != nil || call.Arguments == nil {
+	if err := json.Unmarshal(params, &call); err != nil || !bytes.HasPrefix(bytes.TrimSpace(call.Arguments), []byte("{")) {
 		return toolFailure("invalid_argument", "Thread tool arguments must be an object"), true
 	}
 	if !s.activeToolCall(call) {
@@ -162,12 +163,16 @@ func (s *session) activeToolCall(call dynamicToolCall) bool {
 }
 
 func (r *routerTools) call(definition dynamicTool, call dynamicToolCall) toolCallResult {
-	input := p.ThreadToolInput{Action: definition.Name}
-	if definition.scoped {
-		if err := json.Unmarshal(call.Arguments["threadId"], &input.ThreadID); err != nil || strings.TrimSpace(input.ThreadID) == "" {
-			return toolFailure("invalid_argument", "a Thread ID is required")
+	input, err := p.DecodeThreadToolArguments(definition.Name, call.Arguments, definition.scoped)
+	if err != nil {
+		var failure *p.ThreadToolError
+		if errors.As(err, &failure) {
+			return toolFailure(failure.Code, failure.Message)
 		}
-		delete(call.Arguments, "threadId")
+		return toolFailure("invalid_argument", "invalid Thread tool arguments")
+	}
+	if definition.scoped && strings.TrimSpace(input.ThreadID) == "" {
+		return toolFailure("invalid_argument", "a Thread ID is required")
 	}
 	if definition.writes {
 		input.OperationID = strings.TrimSpace(call.CallID)
@@ -175,7 +180,6 @@ func (r *routerTools) call(definition dynamicTool, call dynamicToolCall) toolCal
 			return toolFailure("invalid_argument", "a tool call ID is required")
 		}
 	}
-	input.Params, _ = json.Marshal(call.Arguments)
 	ctx, cancel := context.WithTimeout(r.ctx, 20*time.Second)
 	defer cancel()
 	result, err := r.invoke(ctx, input)

@@ -14,7 +14,7 @@
 
 ## 执行期间的协作工具
 
-协作工具按当前派发身份执行。HTTP 工具请求由执行器检查活动凭证。Codex 适配器从 App Server 的 stdio 接收 Router 动态工具请求，核对原生 thread ID 和 turn ID，再调用执行器为本次 Run 提供的回调。活动身份保留在执行器进程内，回调和 HTTP 工具入口共用执行身份检查与协作服务。[执行身份检查](../../services/amadeusd/internal/executor/thread_tool.go) · [回调绑定](../../services/amadeusd/internal/executor/executor.go) · [Codex 动态工具](../../services/amadeusd/internal/engine/codex/router.go)
+协作工具按当前派发身份执行。HTTP 工具请求由执行器检查活动凭证。Codex 适配器从 App Server 的 stdio 接收 Router 动态工具请求，核对原生 thread ID 和 turn ID，再调用执行器为本次 Run 提供的回调。HTTP 和 Codex 入口各自将工具参数解码为对应操作的 Go 类型。后续同进程调用携带该操作和执行身份，由协作服务核对权限并处理。[执行身份检查](../../services/amadeusd/internal/executor/thread_tool.go) · [操作类型](../../packages/protocol/thread_tool.go) · [Codex 动态工具](../../services/amadeusd/internal/engine/codex/router.go)
 
 Thread 读取按发表顺序分页，用返回的最后序号接续读取。Worker 的新发帖请求需要活动仍在执行、实例已知且尚未收到停止请求。Router 写入由协作服务在同一 Run 内登记操作和结果。[Worker 发帖](../../services/amadeusd/internal/executor/agent_post.go) · [Router 写入与重放](../../services/amadeusd/internal/app/project/router_thread_tools.go)
 

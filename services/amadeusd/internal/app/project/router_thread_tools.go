@@ -1,20 +1,21 @@
 package project
 
 import (
-	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"reflect"
 	"strings"
 
 	p "github.com/Cosss7/amadeus/packages/protocol"
 )
 
 type threadToolOperation struct {
-	Input   p.ThreadToolInput `json:"input"`
-	Result  json.RawMessage   `json:"result,omitempty"`
-	Failure *Error            `json:"failure,omitempty"`
+	Input        json.RawMessage `json:"input"`
+	ParamsDigest string          `json:"undecodedParamsDigest,omitempty"`
+	Result       json.RawMessage `json:"result,omitempty"`
+	Failure      *Error          `json:"failure,omitempty"`
 }
 
 func (s *Service) handleThreadToolWrite(ctx context.Context, request p.ThreadToolRequest) (any, error) {
@@ -27,31 +28,36 @@ func (s *Service) handleThreadToolWrite(ctx context.Context, request p.ThreadToo
 		if run.Dispatch.Config.Role != "router" {
 			return problem("forbidden", "Worker Agent 只能通过发帖工具在自己的 Thread 发帖")
 		}
-		operationID := strings.TrimSpace(request.OperationID)
+		operationID := strings.TrimSpace(request.Input.OperationID)
 		if operationID == "" || len(operationID) > 256 {
 			return problem("invalid_argument", "修改操作需要有效的 operationId")
 		}
-		input := p.ThreadToolInput{Action: request.Action, ThreadID: request.ThreadID, Params: request.Params}
+		input := request.Input
+		input.OperationID = ""
 		previous, err := many[threadToolOperation](ctx, tx, "select body from thread_tool_operation where run_id=? and operation_id=?", run.ID, operationID)
 		if err != nil {
 			return err
 		}
 		if len(previous) > 0 {
 			operation = previous[0]
-			original, err := json.Marshal(operation.Input)
+			matches, err := operation.matches(input)
 			if err != nil {
 				return err
 			}
-			incoming, err := json.Marshal(input)
-			if err != nil {
-				return err
-			}
-			if !bytes.Equal(original, incoming) {
+			if !matches {
 				return problem("conflict", "同一操作身份不能用于不同的工具请求")
 			}
 			return nil
 		}
-		operation.Input = input
+		operation.ParamsDigest = input.UndecodedParamsDigest()
+		if operation.ParamsDigest != "" {
+			operation.Input, err = json.Marshal(p.ThreadToolWire{Action: input.Action(), ThreadID: input.ThreadID})
+		} else {
+			operation.Input, err = json.Marshal(input)
+		}
+		if err != nil {
+			return err
+		}
 		if _, err := tx.ExecContext(ctx, "savepoint thread_tool_write"); err != nil {
 			return err
 		}
@@ -83,27 +89,49 @@ func (s *Service) handleThreadToolWrite(ctx context.Context, request p.ThreadToo
 	return operation.Result, nil
 }
 
+func (operation threadToolOperation) matches(input p.ThreadToolInput) (bool, error) {
+	var original p.ThreadToolInput
+	if err := json.Unmarshal(operation.Input, &original); err != nil {
+		if operation.Failure != nil {
+			return false, nil
+		}
+		return false, err
+	}
+	digest := operation.ParamsDigest
+	if digest == "" {
+		digest = original.UndecodedParamsDigest()
+	}
+	if incoming := input.UndecodedParamsDigest(); digest != "" || incoming != "" {
+		return digest == incoming && input.Action() == original.Action() && input.ThreadID == original.ThreadID, nil
+	}
+	return reflect.DeepEqual(original, input), nil
+}
+
 func applyRouterThreadTool(ctx context.Context, tx *sql.Tx, run Run, work Work, input p.ThreadToolInput) (any, error) {
-	if input.Action == "prepare_worker_context" {
+	invalid, _ := input.Operation.(*p.InvalidThreadToolOperation)
+	action := input.Action()
+	if action == "prepare_worker_context" {
 		if work.PreparesWorkID == "" {
 			return nil, problem("forbidden", "只有准备 Worker 上下文的工作可以提交选择")
 		}
 		if input.ThreadID != "" {
 			return nil, problem("invalid_argument", "上下文准备使用原交办的 Thread，请省略 threadId")
 		}
-		var selection workerContextSelection
-		if err := decodeThreadToolParams(input.Params, &selection); err != nil {
-			return nil, err
+		if invalid != nil {
+			return nil, problem(invalid.Failure.Code, invalid.Failure.Message)
 		}
-		return prepareWorkerContext(ctx, tx, work, selection)
+		return prepareWorkerContext(ctx, tx, work, input.Operation.(*p.PrepareWorkerContext).WorkerContextSelection)
 	}
 	if work.PreparesWorkID != "" {
 		return nil, problem("forbidden", "本轮只能读取讨论并提交 Worker 的上下文选择")
 	}
 	projectID := run.Dispatch.Execution.ProjectID
 	author := Author{Kind: "agent", ID: run.Dispatch.Execution.AgentID, Name: routerAgentName}
-	if input.Action == "create_thread" {
-		return createRouterThread(ctx, tx, projectID, author, input.Params)
+	if action == "create_thread" {
+		if invalid != nil {
+			return nil, problem(invalid.Failure.Code, invalid.Failure.Message)
+		}
+		return createRouterThread(ctx, tx, projectID, author, *input.Operation.(*p.CreateThread))
 	}
 	thread, err := loadThread(ctx, tx, input.ThreadID)
 	if err != nil {
@@ -112,22 +140,13 @@ func applyRouterThreadTool(ctx context.Context, tx *sql.Tx, run Run, work Work, 
 	if thread.ProjectID != projectID {
 		return nil, problem("forbidden", "Router Agent 只能修改本项目的 Thread")
 	}
-	switch input.Action {
-	case "update_thread":
-		var update ThreadUpdate
-		if err := decodeThreadToolParams(input.Params, &update); err != nil {
-			return nil, err
-		}
-		return updateThread(ctx, tx, thread, update)
-	case "publish_post":
-		var params struct {
-			Body          string                  `json:"body"`
-			Mention       *MentionInput           `json:"mention"`
-			WorkerContext *workerContextSelection `json:"workerContext"`
-		}
-		if err := decodeThreadToolParams(input.Params, &params); err != nil {
-			return nil, err
-		}
+	if invalid != nil {
+		return nil, problem(invalid.Failure.Code, invalid.Failure.Message)
+	}
+	switch params := input.Operation.(type) {
+	case *p.UpdateThread:
+		return updateThread(ctx, tx, thread, *params)
+	case *p.PublishPost:
 		binding, err := routerWorkerTarget(ctx, tx, thread.ID, params.Mention, false)
 		if err != nil {
 			return nil, err
@@ -137,47 +156,21 @@ func applyRouterThreadTool(ctx context.Context, tx *sql.Tx, run Run, work Work, 
 			return nil, err
 		}
 		return post, setPostedWorkerContext(ctx, tx, post, params.WorkerContext)
-	case "edit_post":
-		var params struct {
-			PostID string `json:"postId"`
-			Body   string `json:"body"`
-		}
-		if err := decodeThreadToolParams(input.Params, &params); err != nil {
-			return nil, err
-		}
+	case *p.EditPost:
 		if params.PostID == "" {
 			return nil, problem("invalid_argument", "编辑 Post 需要指定 postId")
 		}
 		return editPost(ctx, tx, thread, params.PostID, params.Body, author)
-	case "close_thread":
-		var params struct {
-			FinalBody string `json:"finalBody"`
-		}
-		if err := decodeThreadToolParams(input.Params, &params); err != nil {
-			return nil, err
-		}
+	case *p.CloseThread:
 		return closeRouterThread(ctx, tx, run, thread, author, params.FinalBody)
-	case "reopen_thread":
-		if err := decodeThreadToolParams(input.Params, &struct{}{}); err != nil {
-			return nil, err
-		}
+	case *p.ReopenThread:
 		return reopenThread(ctx, tx, thread)
 	default:
 		return nil, problem("forbidden", "Router Agent 无权执行此 Thread 操作")
 	}
 }
 
-func createRouterThread(ctx context.Context, tx *sql.Tx, projectID string, author Author, raw json.RawMessage) (any, error) {
-	var params struct {
-		Title         string                  `json:"title"`
-		Tags          []string                `json:"tags"`
-		Body          string                  `json:"body"`
-		Mention       *MentionInput           `json:"mention"`
-		WorkerContext *workerContextSelection `json:"workerContext"`
-	}
-	if err := decodeThreadToolParams(raw, &params); err != nil {
-		return nil, err
-	}
+func createRouterThread(ctx context.Context, tx *sql.Tx, projectID string, author Author, params p.CreateThread) (any, error) {
 	title, err := validateThreadTitle(params.Title)
 	if err != nil {
 		return nil, err

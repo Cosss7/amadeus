@@ -214,7 +214,7 @@ func (wire *recoveryWire) readNewWorkerDispatch(store *project.Service) *p.Dispa
 	instance := "preparation-" + preparation.Execution.RunID
 	if _, err := store.HandleThreadTool(wire.ctx, p.ThreadToolRequest{
 		Execution: preparation.Execution, CommandID: preparation.CommandID, InstanceID: instance,
-		Action: "prepare_worker_context", OperationID: "empty-selection", Params: json.RawMessage(`{}`),
+		Input: p.ThreadToolInput{Operation: &p.PrepareWorkerContext{}, OperationID: "empty-selection"},
 	}); err != nil {
 		wire.t.Fatal(err)
 	}

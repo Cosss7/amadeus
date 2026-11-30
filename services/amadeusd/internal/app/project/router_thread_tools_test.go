@@ -1,6 +1,7 @@
 package project
 
 import (
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"testing"
@@ -48,10 +49,15 @@ func TestRouterConfigurationChangeWaitsForResourceRelease(t *testing.T) {
 	}
 }
 
-func routerToolRequest(run Run, action, operation, target, params string) p.ThreadToolRequest {
+func routerToolRequest(run Run, operation p.ThreadToolOperation, operationID, target string) p.ThreadToolRequest {
+	return toolInputForRun(run, p.ThreadToolInput{Operation: operation, OperationID: operationID, ThreadID: target})
+}
+
+func toolInputForRun(run Run, input p.ThreadToolInput) p.ThreadToolRequest {
 	return p.ThreadToolRequest{
 		Execution: run.Dispatch.Execution, CommandID: run.Dispatch.CommandID,
-		InstanceID: "instance-" + run.ID, Action: action, OperationID: operation, ThreadID: target, Params: json.RawMessage(params),
+		InstanceID: "instance-" + run.ID,
+		Input:      input,
 	}
 }
 
@@ -85,7 +91,10 @@ func TestRouterCreatesThreadAndDelegatesToNewAndExistingWorker(t *testing.T) {
 	ctx := t.Context()
 	project, run, trigger := activeRouter(t, s)
 	registered := registeredMention(t, s, "helper")
-	create := routerToolRequest(run, "create_thread", "create", "", `{ "title":"Triage","tags":["issue"],"body":"请处理 <file>","mention":{"kind":"registered_agent","id":"`+registered.ID+`"}}`)
+	create := routerToolRequest(run, &p.CreateThread{
+		Title: "Triage", Tags: []string{"issue"},
+		PublishPost: p.PublishPost{Body: "请处理 <file>", Mention: registered},
+	}, "create", "")
 	type createdThread struct {
 		Thread Thread `json:"thread"`
 		Post   Post   `json:"post"`
@@ -96,18 +105,25 @@ func TestRouterCreatesThreadAndDelegatesToNewAndExistingWorker(t *testing.T) {
 		t.Fatal(created, replay)
 	}
 	worker := created.Post.Work
-	follow := routerToolRequest(run, "publish_post", "continue", created.Thread.ID, `{"body":"继续","mention":{"kind":"thread_agent","id":"`+worker.ThreadAgentID+`"}}`)
+	follow := routerToolRequest(run, &p.PublishPost{
+		Body: "继续", Mention: &p.MentionInput{Kind: "thread_agent", ID: worker.ThreadAgentID},
+	}, "continue", created.Thread.ID)
 	continued := toolValue[Post](t, s, follow)
 	if continued.Work == nil || continued.Work.SessionID != worker.SessionID || continued.Mention == nil || continued.Mention.Kind != "thread_agent" {
 		t.Fatal(continued)
 	}
-	follow.ThreadID = trigger.Thread.ID
+	follow.Input.ThreadID = trigger.Thread.ID
 	_, err := s.HandleThreadTool(ctx, follow)
 	requireToolCode(t, err, "conflict")
-	follow.OperationID = "outside-thread"
+	follow.Input.OperationID = "outside-thread"
 	_, err = s.HandleThreadTool(ctx, follow)
 	requireToolCode(t, err, "forbidden")
-	delete := routerToolRequest(run, "delete_thread", "delete", created.Thread.ID, "")
+	var unsupported p.ThreadToolInput
+	if err := json.Unmarshal([]byte(`{"action":"delete_thread"}`), &unsupported); err != nil {
+		t.Fatal(err)
+	}
+	unsupported.ThreadID, unsupported.OperationID = created.Thread.ID, "delete"
+	delete := toolInputForRun(run, unsupported)
 	_, err = s.HandleThreadTool(ctx, delete)
 	requireToolCode(t, err, "forbidden")
 	detail, err := s.Thread(ctx, created.Thread.ID)
@@ -128,7 +144,7 @@ func TestRouterCannotWriteToAnotherProject(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	request := routerToolRequest(run, "publish_post", "outside-project", outside.Thread.ID, `{"body":"尝试跨项目发帖"}`)
+	request := routerToolRequest(run, &p.PublishPost{Body: "尝试跨项目发帖"}, "outside-project", outside.Thread.ID)
 	_, err = s.HandleThreadTool(ctx, request)
 	requireToolCode(t, err, "forbidden")
 	loaded, err := s.Thread(ctx, outside.Thread.ID)
@@ -137,24 +153,91 @@ func TestRouterCannotWriteToAnotherProject(t *testing.T) {
 	}
 }
 
+func TestRouterToolRejectsReuseOfAnOperationWithInvalidParameters(t *testing.T) {
+	s := testStore(t, ":memory:")
+	ctx := t.Context()
+	_, run, trigger := activeRouter(t, s)
+	const operationID = "invalid-publish"
+	legacy := threadToolOperation{
+		Input:   json.RawMessage(`{"action":"publish_post","threadId":"` + trigger.Thread.ID + `","params":{"body":4}}`),
+		Failure: &Error{Code: "invalid_argument", Message: "body must be a string"},
+	}
+	if err := s.change(ctx, func(tx *sql.Tx) error {
+		return save(ctx, tx, "insert into thread_tool_operation(run_id,operation_id,body) values(?,?,?)", legacy, run.ID, operationID)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	invalid, err := (p.ThreadToolWire{
+		Action: "publish_post", OperationID: operationID, ThreadID: trigger.Thread.ID, Params: json.RawMessage(`{"body":4}`),
+	}).Decode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = s.HandleThreadTool(ctx, toolInputForRun(run, invalid))
+	requireToolCode(t, err, "invalid_argument")
+	request := routerToolRequest(run, &p.PublishPost{Body: "修正正文"}, operationID, trigger.Thread.ID)
+	_, err = s.HandleThreadTool(ctx, request)
+	requireToolCode(t, err, "conflict")
+	detail, err := s.Thread(ctx, trigger.Thread.ID)
+	if err != nil || len(detail.Posts) != 1 {
+		t.Fatal(detail, err)
+	}
+}
+
+func TestRouterToolPersistsAndReplaysInvalidParameters(t *testing.T) {
+	s := testStore(t, ":memory:")
+	ctx := t.Context()
+	_, run, trigger := activeRouter(t, s)
+	const operationID = "invalid-publish"
+	input, err := (p.ThreadToolWire{
+		Action: "publish_post", OperationID: operationID, ThreadID: trigger.Thread.ID, Params: json.RawMessage(`{"body":4}`),
+	}).Decode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, first := s.HandleThreadTool(ctx, toolInputForRun(run, input))
+	requireToolCode(t, first, "invalid_argument")
+	flat, err := p.DecodeThreadToolArguments("publish_post", json.RawMessage(`{"threadId":"`+trigger.Thread.ID+`","body":4}`), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	flat.OperationID = operationID
+	_, replay := s.HandleThreadTool(ctx, toolInputForRun(run, flat))
+	requireToolCode(t, replay, "invalid_argument")
+	if replay.Error() != first.Error() {
+		t.Fatalf("replay returned %v, original decision was %v", replay, first)
+	}
+	_, err = s.HandleThreadTool(ctx, routerToolRequest(run, &p.PublishPost{Body: "不同请求"}, operationID, input.ThreadID))
+	requireToolCode(t, err, "conflict")
+	detail, err := s.Thread(ctx, input.ThreadID)
+	if err != nil || len(detail.Posts) != 1 {
+		t.Fatal(detail, err)
+	}
+}
+
 func TestRouterPublishesNewWorkerWithPreparedContext(t *testing.T) {
 	s := testStore(t, ":memory:")
 	ctx := t.Context()
 	project, router, source := activeRouter(t, s)
 	registered := registeredMention(t, s, "helper")
-	_, err := s.HandleThreadTool(ctx, routerToolRequest(router, "prepare_worker_context", "wrong-mode", "", `{}`))
+	_, err := s.HandleThreadTool(ctx, routerToolRequest(router, &p.PrepareWorkerContext{}, "wrong-mode", ""))
 	requireToolCode(t, err, "forbidden")
 
 	target, err := s.CreateThread(ctx, CreateThreadInput{ClientID: "review-thread", ProjectID: project.ID, Title: "Review", Body: "交接原文"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	selection := func(postID string) string {
-		return `{"body":"请评审","mention":{"kind":"registered_agent","id":"` + registered.ID + `"},"workerContext":{"posts":[{"postId":"` + postID + `","revision":1}],"note":"核对交接内容"}}`
+	selection := func(postID string) *p.PublishPost {
+		return &p.PublishPost{
+			Body: "请评审", Mention: registered,
+			WorkerContext: &p.WorkerContextSelection{
+				Posts: []p.WorkerContextPost{{PostID: postID, Revision: 1}}, Note: "核对交接内容",
+			},
+		}
 	}
-	_, err = s.HandleThreadTool(ctx, routerToolRequest(router, "publish_post", "outside-context", target.Thread.ID, selection(source.Posts[0].ID)))
+	_, err = s.HandleThreadTool(ctx, routerToolRequest(router, selection(source.Posts[0].ID), "outside-context", target.Thread.ID))
 	requireToolCode(t, err, "not_found")
-	published := toolValue[Post](t, s, routerToolRequest(router, "publish_post", "selected-context", target.Thread.ID, selection(target.Posts[0].ID)))
+	published := toolValue[Post](t, s, routerToolRequest(router, selection(target.Posts[0].ID), "selected-context", target.Thread.ID))
 	detail, err := s.Thread(ctx, target.Thread.ID)
 	if err != nil || len(detail.Posts) != 2 || len(detail.ThreadAgents) != 1 || published.Work == nil {
 		t.Fatal(detail, published, err)
@@ -182,7 +265,7 @@ func TestWorkerCannotMutateThreadThroughRouterTool(t *testing.T) {
 	thread := executionThread(t, s, project, "worker-thread")
 	run := claim(t, s, registration)
 	sent(t, s, run)
-	request := routerToolRequest(run, "update_thread", "edit", thread.Thread.ID, `{"title":"Changed"}`)
+	request := routerToolRequest(run, &p.UpdateThread{Title: new("Changed")}, "edit", thread.Thread.ID)
 	_, err := s.HandleThreadTool(t.Context(), request)
 	requireToolCode(t, err, "forbidden")
 }
@@ -196,7 +279,7 @@ func TestRouterClosesTriggerThreadWithExactlyOneFinalReply(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	request := routerToolRequest(run, "close_thread", "close-busy", threadID, `{"finalBody":"确认关闭"}`)
+	request := routerToolRequest(run, &p.CloseThread{FinalBody: "确认关闭"}, "close-busy", threadID)
 	_, err = s.HandleThreadTool(ctx, request)
 	requireToolCode(t, err, "conflict")
 	detail, err := s.Thread(ctx, threadID)
@@ -208,7 +291,7 @@ func TestRouterClosesTriggerThreadWithExactlyOneFinalReply(t *testing.T) {
 	}
 	_, err = s.HandleThreadTool(ctx, request)
 	requireToolCode(t, err, "conflict")
-	request.OperationID = "close-idle"
+	request.Input.OperationID = "close-idle"
 	if closed := toolValue[Thread](t, s, request); closed.ClosedAt == "" {
 		t.Fatal(closed)
 	}

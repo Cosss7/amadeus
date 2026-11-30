@@ -71,10 +71,7 @@ type Mention struct {
 	Name string `json:"name"`
 }
 
-type MentionInput struct {
-	Kind string `json:"kind"`
-	ID   string `json:"id"`
-}
+type MentionInput = p.MentionInput
 
 type ThreadAgent struct {
 	ID                string `json:"id"`
@@ -183,10 +180,7 @@ type Thread struct {
 	CreatedAt string   `json:"createdAt"`
 }
 
-type ThreadUpdate struct {
-	Title *string   `json:"title,omitempty"`
-	Tags  *[]string `json:"tags,omitempty"`
-}
+type ThreadUpdate = p.UpdateThread
 
 type PostPreview struct {
 	ID        string `json:"id"`

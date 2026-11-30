@@ -62,8 +62,9 @@ func TestReadThreadCLIUsesCursorAndAcceptsLargePage(t *testing.T) {
 		if err := json.NewDecoder(r.Body).Decode(&input); err != nil {
 			t.Error(err)
 		}
-		if input.Action != "read_thread" || input.ThreadID != "thread-1" || string(input.Params) != `{"afterSequence":42}` {
-			t.Errorf("unexpected thread tool request: %+v (%s)", input, input.Params)
+		read, ok := input.Operation.(*p.ReadThread)
+		if !ok || input.ThreadID != "thread-1" || read.AfterSequence != 42 {
+			t.Errorf("unexpected thread tool request: %+v", input)
 		}
 		json.NewEncoder(w).Encode(map[string]string{"body": body})
 	}))

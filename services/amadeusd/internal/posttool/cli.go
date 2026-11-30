@@ -76,11 +76,8 @@ func RunReadThread(ctx context.Context, args []string, getenv func(string) strin
 	if endpoint == "" {
 		return fail(stdout, "invocation_unavailable", "current thread tool endpoint is unavailable", 1)
 	}
-	call := p.ThreadToolInput{Action: "read_thread", ThreadID: strings.TrimSpace(*threadID)}
-	if *afterSequence != 0 {
-		call.Params, _ = json.Marshal(struct {
-			AfterSequence int64 `json:"afterSequence"`
-		}{AfterSequence: *afterSequence})
+	call := p.ThreadToolInput{
+		ThreadID: strings.TrimSpace(*threadID), Operation: &p.ReadThread{AfterSequence: *afterSequence},
 	}
 	input, _ := json.Marshal(call)
 	return send(ctx, endpoint, invocation.Credential, input, stdout, 8<<20,

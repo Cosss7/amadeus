@@ -69,7 +69,13 @@ func TestRouterDSHOffline(t *testing.T) {
 	var mu sync.Mutex
 	var requests []map[string]json.RawMessage
 	var credentials []string
-	var actions []p.ThreadToolInput
+	type toolCall struct {
+		Action      string          `json:"action"`
+		ThreadID    string          `json:"threadId"`
+		OperationID string          `json:"operationId"`
+		Params      json.RawMessage `json:"params"`
+	}
+	var actions []toolCall
 	toolCalls := map[int]struct{ name, input string }{
 		1: {name: "read_thread", input: `{"threadId":"thread-1","afterSequence":12}`},
 		2: {name: "prepare_worker_context", input: `{}`},
@@ -81,7 +87,7 @@ func TestRouterDSHOffline(t *testing.T) {
 		defer mu.Unlock()
 		switch {
 		case r.URL.Path == "/thread-tool":
-			var action p.ThreadToolInput
+			var action toolCall
 			if err := json.NewDecoder(r.Body).Decode(&action); err != nil {
 				http.Error(w, err.Error(), http.StatusBadRequest)
 				return

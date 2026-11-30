@@ -1,7 +1,6 @@
 package project
 
 import (
-	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -24,7 +23,9 @@ type discussionPost struct {
 }
 
 func (s *Service) HandleThreadTool(ctx context.Context, request p.ThreadToolRequest) (any, error) {
-	if request.Action != "read_thread" && request.Action != "list_threads" {
+	action := request.Input.Action()
+	reading, listing := action == "read_thread", action == "list_threads"
+	if !reading && !listing {
 		return s.handleThreadToolWrite(ctx, request)
 	}
 	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
@@ -36,10 +37,13 @@ func (s *Service) HandleThreadTool(ctx context.Context, request p.ThreadToolRequ
 	if err != nil {
 		return nil, threadToolError(err)
 	}
-	if request.Action == "list_threads" {
-		if err := decodeThreadToolParams(request.Params, &struct{}{}); err != nil {
-			return nil, threadToolError(err)
-		}
+	if reading && request.Input.ThreadID == "" {
+		return nil, &p.ThreadToolError{Code: "invalid_argument", Message: "读取 Thread 需要指定 threadId"}
+	}
+	if invalid, ok := request.Input.Operation.(*p.InvalidThreadToolOperation); ok {
+		return nil, invalid.Failure
+	}
+	if listing {
 		threads, err := many[Thread](ctx, tx, "select body from thread where project_id=? order by rowid", run.Dispatch.Execution.ProjectID)
 		if err != nil {
 			return nil, err
@@ -59,26 +63,18 @@ func (s *Service) HandleThreadTool(ctx context.Context, request p.ThreadToolRequ
 			RegisteredAgents []Mention `json:"registeredAgents,omitempty"`
 		}{threads, registered}, tx.Commit()
 	}
-	if request.ThreadID == "" {
-		return nil, &p.ThreadToolError{Code: "invalid_argument", Message: "读取 Thread 需要指定 threadId"}
-	}
-	var params struct {
-		AfterSequence int64 `json:"afterSequence"`
-	}
-	if err := decodeThreadToolParams(request.Params, &params); err != nil {
-		return nil, threadToolError(err)
-	}
-	if params.AfterSequence < 0 {
+	read := request.Input.Operation.(*p.ReadThread)
+	if read.AfterSequence < 0 {
 		return nil, &p.ThreadToolError{Code: "invalid_argument", Message: "afterSequence 必须为非负整数"}
 	}
-	thread, err := loadThread(ctx, tx, request.ThreadID)
+	thread, err := loadThread(ctx, tx, request.Input.ThreadID)
 	if err != nil {
 		return nil, threadToolError(err)
 	}
 	if thread.ProjectID != run.Dispatch.Execution.ProjectID {
 		return nil, &p.ThreadToolError{Code: "forbidden", Message: "只能读取本项目的 Thread"}
 	}
-	posts, next, err := discussionPage(ctx, tx, thread.ID, params.AfterSequence)
+	posts, next, err := discussionPage(ctx, tx, thread.ID, read.AfterSequence)
 	if err != nil {
 		return nil, err
 	}
@@ -87,22 +83,6 @@ func (s *Service) HandleThreadTool(ctx context.Context, request p.ThreadToolRequ
 		return nil, err
 	}
 	return threadDiscussion{Thread: thread, Posts: posts, ThreadAgents: agents, NextAfterSequence: next}, tx.Commit()
-}
-
-func decodeThreadToolParams(raw json.RawMessage, target any) error {
-	if len(raw) == 0 {
-		return nil
-	}
-	raw = bytes.TrimSpace(raw)
-	if len(raw) == 0 || raw[0] != '{' {
-		return problem("invalid_argument", "工具参数必须是 JSON 对象")
-	}
-	decoder := json.NewDecoder(bytes.NewReader(raw))
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(target); err != nil {
-		return problem("invalid_argument", err.Error())
-	}
-	return nil
 }
 
 func discussionPage(ctx context.Context, tx *sql.Tx, threadID string, after int64) ([]discussionPost, int64, error) {
