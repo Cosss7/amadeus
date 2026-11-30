@@ -9,7 +9,7 @@
 
 ## 需求描述
 
-本机实例在启动时检查 Codex App Server 的启动入口。显式命令优先，未指定时从 `PATH` 发现入口。检查通过后，用户可以为 Worker 选择 Codex，保存注册名、模型和推理强度。Codex 使用本机配置的认证和历史目录。Christina 使用支持 Router 协作工具的引擎。
+本机实例在启动时检查 Codex App Server 的启动入口。显式命令优先，未指定时从 `PATH` 发现入口。检查通过后，用户可以为 Worker 选择 Codex，保存注册名、模型和推理强度。Codex 使用本机配置的认证和历史目录。Christina 的独立配置见[单独注册 Christina 的执行 Agent](2026-12-02-christina-execution-registration.md)。
 
 执行时，Codex 在 Thread 工作区中接收冻结的本轮输入。执行器把 Codex 的最终回答交给 Thread，按原活动处理停止和资源释放。用户可以在同一 Thread 中继续提及原参与者，服务重启后仍可接续原生历史。
 

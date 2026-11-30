@@ -33,13 +33,17 @@ engines:
 
 dsh 在提交 prompt 前准备原生会话。准备调用失败时，本轮输入可以确认为未提交。prompt 发送后的通用 JSON-RPC 错误保留为提交待核实，带有原生消息身份的回执可补充接收证据。等待执行结果出错时，驱动单独报告观测错误，并继续处理原会话能提供的事实。[提交和观测](../../services/amadeusd/internal/engine/dsh/dsh.go) · [RPC 传输](../../services/amadeusd/internal/engine/dsh/rpc.go)
 
-## Codex Worker
+## Codex
 
 默认从 `PATH` 查找 `codex` 并附加 `app-server` 参数。可通过 `engines.codex.command` 指定 Codex App Server 的 stdio 启动命令。认证由 Codex 处理，`home` 可指向已登录的 Codex 目录，省略时使用 `CODEX_HOME` 或 `~/.codex`。可用 `model` 指定默认模型，并用 `models` 提供离线目录。目录按模型 ID 列出支持的推理强度，模型访问由实际执行确认。[Codex 部署与注册选项](../../services/amadeusd/internal/engine/codex/options.go)
 
-每次执行打开独立的 App Server 实例。Amadeus 保存 Codex 原生 thread ID，后续通过原 ID 接续。适配器按本轮 turn ID 收取回执和最终回答。Codex 的终态和进程树释放分别核对。Codex 适配器提供 Worker 注册能力，Christina 由支持其 Thread 工具的适配器执行。[Codex 执行实现](../../services/amadeusd/internal/engine/codex/session.go) · [离线续接回归](../../tests/integration/codex.e2e.test.ts)
+每次执行打开独立的 App Server 实例。Amadeus 保存 Codex 原生 thread ID，后续通过原 ID 接续。适配器按本轮 turn ID 收取回执和最终回答。Codex 的终态和进程树释放分别核对。[Codex 执行实现](../../services/amadeusd/internal/engine/codex/session.go) · [离线续接回归](../../tests/integration/codex.e2e.test.ts)
 
-Codex 在 Thread 工作区内以非交互方式执行。`engines.codex.networkAccess` 默认关闭命令网络。若要在系统限制命令网络时使用通过回环 HTTP 访问 Amadeus 的协作命令，可在部署配置显式将它设为 `true`，允许 Codex 引擎中的命令访问网络。[Codex App Server](https://learn.chatgpt.com/docs/app-server)
+Codex Worker 在 Thread 工作区内以非交互方式执行。`engines.codex.networkAccess` 默认关闭命令网络。若要在系统限制命令网络时使用通过回环 HTTP 访问 Amadeus 的协作命令，可在部署配置显式将它设为 `true`，允许 Codex 引擎中的命令访问网络。[Codex App Server](https://learn.chatgpt.com/docs/app-server)
+
+Christina 选用 Codex 时，适配器在建立原生 thread 时提供项目讨论和 Thread 管理的动态工具。接续时，App Server 从原生会话恢复工具目录，执行器为本次 Run 提供新的调用回调。dsh 的专用 profile 和 Codex 的动态工具使用同一套协作规则。[Codex 原生会话](../../services/amadeusd/internal/engine/codex/session.go) · [协作工具协议](execution-protocol.md#执行期间的协作工具)
+
+Christina 的 Codex 回合采用只读沙箱并关闭命令网络。适配器为本次会话关闭 Shell、网页搜索、应用、插件和 Hooks 等功能，并逐项停用 Codex 配置中的 MCP 服务。这些设置作为 App Server 的会话配置传入。[Codex Router 配置](../../services/amadeusd/internal/engine/codex/router.go)
 
 ## 原生历史与实例
 

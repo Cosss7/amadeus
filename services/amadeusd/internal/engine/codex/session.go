@@ -20,6 +20,7 @@ type session struct {
 	cwd, model    string
 	effort        json.RawMessage
 	networkAccess bool
+	router        *routerTools
 	updates       chan engine.Update
 	interrupted   chan struct{}
 	stopping      chan struct{}
@@ -47,7 +48,11 @@ type activity struct {
 
 func (s *session) openThread(ctx context.Context, environment map[string]string, resume *p.SessionHandle, home string) error {
 	client := map[string]string{"name": "amadeus", "title": "Amadeus", "version": "1"}
-	if _, err := s.rpc.call(ctx, "initialize", map[string]any{"clientInfo": client}, nil, nil); err != nil {
+	initialize := map[string]any{"clientInfo": client}
+	if s.router != nil {
+		initialize["capabilities"] = map[string]bool{"experimentalApi": true}
+	}
+	if _, err := s.rpc.call(ctx, "initialize", initialize, nil, nil); err != nil {
 		return err
 	}
 	if _, err := s.rpc.write(ctx, rpcMessage{Method: "initialized"}); err != nil {
@@ -61,9 +66,20 @@ func (s *session) openThread(ctx context.Context, environment map[string]string,
 		// This also forwards the variables after Codex's inherited environment filtering.
 		params["config"] = map[string]any{"shell_environment_policy.set": environment}
 	}
+	if s.router != nil {
+		params["sandbox"] = "read-only"
+		config, err := s.routerCodexConfig(ctx)
+		if err != nil {
+			return err
+		}
+		params["config"] = config
+	}
 	method := "thread/start"
 	if resume == nil {
 		params["ephemeral"] = false
+		if s.router != nil {
+			params["dynamicTools"] = routerToolDefinitions
+		}
 	} else {
 		method = "thread/resume"
 		params["threadId"], params["excludeTurns"] = resume.NativeID, true
@@ -86,8 +102,12 @@ func (s *session) openThread(ctx context.Context, environment map[string]string,
 		return engine.ErrResumeRejected
 	}
 	s.mu.Lock()
+	metadata := map[string]string{"cwd": s.cwd, "home": home}
+	if s.router != nil {
+		metadata["role"] = "router"
+	}
 	s.info.Handle = &p.SessionHandle{EngineID: "codex", SessionID: s.info.SessionID, NativeID: result.Thread.ID,
-		Metadata: map[string]string{"cwd": s.cwd, "home": home}}
+		Metadata: metadata}
 	s.mu.Unlock()
 	return nil
 }
@@ -144,6 +164,9 @@ func (s *session) Submit(ctx context.Context, input p.Input) (p.Receipt, error) 
 	}
 	if len(s.effort) > 0 {
 		params["effort"] = s.effort
+	}
+	if s.router != nil {
+		params["sandboxPolicy"] = map[string]any{"type": "readOnly", "networkAccess": false}
 	}
 	call, cancel := context.WithTimeout(ctx, rpcTimeout)
 	defer cancel()
@@ -363,6 +386,9 @@ func (s *session) Close(ctx context.Context) (p.StopEvidence, error) {
 		return proof, nil
 	}
 	s.closing = true
+	if s.router != nil {
+		s.router.cancel()
+	}
 	var threadID, turnID string
 	if a := s.activity; a != nil && !a.terminal && !a.interrupted {
 		threadID, turnID = s.info.Handle.NativeID, a.turnID

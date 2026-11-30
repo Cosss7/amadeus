@@ -19,4 +19,8 @@
 
 例如，某引擎的启动入口在本机可用时，通用注册入口和表单可直接使用适配器提供的模型和推理强度选项。移除启动入口并重启后，已有注册仍可查看，引擎会显示不可用原因，新增注册须选择探测通过的引擎。 [注册接口](../services/amadeusd/internal/engine/registration.go) · [注册回归](../tests/integration/registration.e2e.test.ts)
 
-同一引擎按角色使用不同启动配置时，注册目录和校验依据该角色实际使用的启动配置。例如，同一个 dsh 模型在 Worker profile 和 `amadeus-router` 中可以支持不同推理强度。Christina 的注册只提供专用 profile 支持的值。[dsh 配置校验](../services/amadeusd/internal/engine/dsh/models.go) · [角色专用配置回归](../services/amadeusd/internal/engine/dsh/router_test.go)
+同一引擎按角色使用不同启动配置时，注册目录和校验依据该角色实际使用的启动配置。例如，同一个 dsh 模型在 Worker profile 和 `amadeus-router` 中可以支持不同推理强度。选择 dsh 为 Christina 注册时，表单只提供专用 profile 支持的值。[dsh 配置校验](../services/amadeusd/internal/engine/dsh/models.go) · [角色专用配置回归](../services/amadeusd/internal/engine/dsh/router_test.go)
+
+## 协作工具权限归协作服务
+
+不同引擎为同一角色提供协作工具时，适配器负责对接各自的工具协议，协作服务按原 Run 确定角色、项目和操作权限。例如，Christina 使用 dsh 的专用 profile 或 Codex 的动态工具请求读取其他项目的 Thread，协作服务都会拒绝。[讨论读取权限](../services/amadeusd/internal/app/project/thread_tool.go) · [引擎适配器](reference/engines.md)

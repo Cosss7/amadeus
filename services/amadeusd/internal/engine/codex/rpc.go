@@ -37,6 +37,8 @@ type pendingCall struct {
 	observe func(rpcMessage)
 }
 
+type toolCallHandler func(json.RawMessage) (toolCallResult, bool)
+
 type rpc struct {
 	stdin, stdout, stderr *os.File
 	writing               chan struct{}
@@ -48,7 +50,7 @@ type rpc struct {
 	stderrTail            stderrTail
 }
 
-func newRPC(stdin, stdout, stderr *os.File, notify func(string, json.RawMessage)) *rpc {
+func newRPC(stdin, stdout, stderr *os.File, notify func(string, json.RawMessage), toolCall toolCallHandler) *rpc {
 	r := &rpc{
 		stdin: stdin, stdout: stdout, stderr: stderr, done: make(chan struct{}), stderrDone: make(chan struct{}),
 		writing: make(chan struct{}, 1), pending: make(map[string]pendingCall),
@@ -58,13 +60,13 @@ func newRPC(stdin, stdout, stderr *os.File, notify func(string, json.RawMessage)
 		defer stderr.Close()
 		io.Copy(&r.stderrTail, stderr)
 	}()
-	go r.read(notify)
+	go r.read(notify, toolCall)
 	return r
 }
 
-func (r *rpc) read(notify func(string, json.RawMessage)) {
+func (r *rpc) read(notify func(string, json.RawMessage), toolCall toolCallHandler) {
 	defer r.stdout.Close()
-	err := r.readMessages(notify)
+	err := r.readMessages(notify, toolCall)
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	clear(r.pending)
@@ -72,7 +74,7 @@ func (r *rpc) read(notify func(string, json.RawMessage)) {
 	close(r.done)
 }
 
-func (r *rpc) readMessages(notify func(string, json.RawMessage)) error {
+func (r *rpc) readMessages(notify func(string, json.RawMessage), toolCall toolCallHandler) error {
 	scanner := bufio.NewScanner(r.stdout)
 	scanner.Buffer(make([]byte, 8192), 16<<20)
 	for scanner.Scan() {
@@ -83,7 +85,7 @@ func (r *rpc) readMessages(notify func(string, json.RawMessage)) error {
 		if input.Method != "" {
 			if len(input.ID) == 0 {
 				notify(input.Method, input.Params)
-			} else if err := r.rejectRequest(input.rpcMessage); err != nil {
+			} else if err := r.answerRequest(input, toolCall); err != nil {
 				return err
 			}
 			continue
@@ -106,12 +108,17 @@ func (r *rpc) readMessages(notify func(string, json.RawMessage)) error {
 	return io.EOF
 }
 
-func (r *rpc) rejectRequest(message rpcMessage) error {
+func (r *rpc) answerRequest(message rpcInput, toolCall toolCallHandler) error {
 	reply := rpcMessage{ID: message.ID}
 	switch message.Method {
 	case "item/commandExecution/requestApproval", "item/fileChange/requestApproval":
 		reply.Result = json.RawMessage(`{"decision":"decline"}`)
-	default:
+	case "item/tool/call":
+		if result, handled := toolCall(message.Params); handled {
+			reply.Result, _ = json.Marshal(result)
+		}
+	}
+	if reply.Result == nil {
 		reply.Error = &rpcError{Code: -32601, Message: "Amadeus does not support this interactive request"}
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)

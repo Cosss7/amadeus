@@ -37,6 +37,8 @@ type OpenOptions struct {
 	Config    protocol.SessionConfig
 	// ToolEnvironment is supplied by the executor, never registration config.
 	ToolEnvironment map[string]string
+	// CallThreadTool invokes a collaboration tool under the current Router activity's identity.
+	CallThreadTool func(context.Context, protocol.ThreadToolInput) (any, error)
 }
 
 func (o OpenOptions) Validate() error {

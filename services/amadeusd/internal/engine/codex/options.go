@@ -119,3 +119,11 @@ func (d *Driver) ValidateRegistration(model string, options map[string]json.RawM
 	}
 	return nil
 }
+
+func (d *Driver) RouterRegistrationChoices() engine.RegistrationChoices {
+	return d.RegistrationChoices()
+}
+
+func (d *Driver) ValidateRouterRegistration(model string, options map[string]json.RawMessage) error {
+	return d.ValidateRegistration(model, options)
+}

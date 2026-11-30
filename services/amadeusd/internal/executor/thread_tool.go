@@ -37,22 +37,7 @@ func (r *Executor) serveThreadTool(w http.ResponseWriter, request *http.Request)
 		localPostError(w, http.StatusBadRequest, "invalid_argument", "expected one thread tool operation with an action")
 		return
 	}
-	r.mu.Lock()
-	instanceID, err := r.activeToolInstance(scope)
-	handler := r.threadToolHandler
-	r.mu.Unlock()
-	if err != nil || handler == nil {
-		localPostError(w, http.StatusServiceUnavailable, "unavailable", "thread tools are unavailable")
-		return
-	}
-	if instanceID == "" {
-		localPostError(w, http.StatusConflict, "activity_inactive", "this activity no longer accepts thread tool operations")
-		return
-	}
-	result, err := handler(request.Context(), p.ThreadToolRequest{
-		Execution: scope.Execution, CommandID: scope.CommandID, InstanceID: instanceID,
-		Action: input.Action, ThreadID: input.ThreadID, OperationID: input.OperationID, Params: input.Params,
-	})
+	result, err := r.callThreadTool(request.Context(), scope, input)
 	if err != nil {
 		var failure *p.ThreadToolError
 		if !errors.As(err, &failure) {
@@ -67,12 +52,31 @@ func (r *Executor) serveThreadTool(w http.ResponseWriter, request *http.Request)
 			status = http.StatusForbidden
 		case "not_found":
 			status = http.StatusNotFound
-		case "conflict":
+		case "conflict", "activity_inactive":
 			status = http.StatusConflict
+		case "unavailable":
+			status = http.StatusServiceUnavailable
 		}
 		localPostError(w, status, failure.Code, failure.Message)
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(result)
+}
+
+func (r *Executor) callThreadTool(ctx context.Context, scope postScope, input p.ThreadToolInput) (any, error) {
+	r.mu.Lock()
+	instanceID, err := r.activeToolInstance(scope)
+	handler := r.threadToolHandler
+	r.mu.Unlock()
+	if err != nil || handler == nil {
+		return nil, &p.ThreadToolError{Code: "unavailable", Message: "thread tools are unavailable"}
+	}
+	if instanceID == "" {
+		return nil, &p.ThreadToolError{Code: "activity_inactive", Message: "this activity no longer accepts thread tool operations"}
+	}
+	return handler(ctx, p.ThreadToolRequest{
+		Execution: scope.Execution, CommandID: scope.CommandID, InstanceID: instanceID,
+		Action: input.Action, ThreadID: input.ThreadID, OperationID: input.OperationID, Params: input.Params,
+	})
 }

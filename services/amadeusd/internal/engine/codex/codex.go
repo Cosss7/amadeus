@@ -34,10 +34,8 @@ func (d *Driver) Probe(ctx context.Context, config p.SessionConfig) (engine.Prob
 	switch {
 	case len(d.options.Command) == 0:
 		probe.Diagnostic = "Codex command is not configured and no default executable was discovered"
-	case config.Role != "":
-		probe.Diagnostic = "Codex only supports Worker execution"
 	case config.SystemPrompt != "":
-		probe.Diagnostic = "Codex Worker does not accept a custom system prompt"
+		probe.Diagnostic = "Codex does not accept a custom system prompt"
 	default:
 		if err := d.ValidateRegistration(config.Model, config.Options); err != nil {
 			probe.Diagnostic = err.Error()
@@ -74,13 +72,23 @@ func (d *Driver) open(ctx context.Context, options engine.OpenOptions, resume *p
 		return nil, engine.BeforeOpen(err)
 	}
 	if resume != nil && (resume.EngineID != d.Definition().ID || resume.SessionID != options.SessionID ||
-		resume.NativeID == "" || resume.Metadata["cwd"] != cwd || resume.Metadata["home"] != d.options.Home) {
-		return nil, engine.BeforeOpen(fmt.Errorf("%w: Codex thread identity, worktree or home changed", engine.ErrResumeRejected))
+		resume.NativeID == "" || resume.Metadata["cwd"] != cwd || resume.Metadata["home"] != d.options.Home ||
+		resume.Metadata["role"] != options.Config.Role) {
+		return nil, engine.BeforeOpen(fmt.Errorf("%w: Codex thread identity, role, working directory or home changed", engine.ErrResumeRejected))
+	}
+	environment := options.ToolEnvironment
+	var router *routerTools
+	if options.Config.Role == "router" {
+		if options.CallThreadTool == nil {
+			return nil, engine.BeforeOpen(errors.New("Codex Router requires an activity-scoped Thread tool caller"))
+		}
+		environment = nil
+		router = &routerTools{invoke: options.CallThreadTool}
 	}
 	cmd := exec.Command(d.options.Command[0], d.options.Command[1:]...)
 	cmd.Dir = cwd
 	cmd.Env = cmd.Environ()
-	for key, value := range options.ToolEnvironment {
+	for key, value := range environment {
 		cmd.Env = append(cmd.Env, key+"="+value)
 	}
 	if d.options.Home != "" {
@@ -91,20 +99,23 @@ func (d *Driver) open(ctx context.Context, options engine.OpenOptions, resume *p
 	if err != nil {
 		return nil, err
 	}
+	if router != nil {
+		router.ctx, router.cancel = context.WithCancel(context.Background())
+	}
 	model := options.Config.Model
 	if model == "" {
 		model = d.options.Model
 	}
 	s := &session{
 		info: info, scope: app.scope, cwd: cwd, model: model, effort: options.Config.Options[reasoningEffort],
-		networkAccess: d.options.NetworkAccess, updates: make(chan engine.Update, 8),
+		networkAccess: d.options.NetworkAccess, router: router, updates: make(chan engine.Update, 8),
 		interrupted: make(chan struct{}), stopping: make(chan struct{}, 1),
 	}
-	s.rpc = newRPC(app.stdin, app.stdout, app.stderr, s.notify)
+	s.rpc = newRPC(app.stdin, app.stdout, app.stderr, s.notify, s.handleToolCall)
 	go s.watch()
 	call, cancel := context.WithTimeout(ctx, rpcTimeout)
 	defer cancel()
-	if err := s.openThread(call, options.ToolEnvironment, resume, d.options.Home); err != nil {
+	if err := s.openThread(call, environment, resume, d.options.Home); err != nil {
 		cleanup, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 		defer cancel()
 		stop, closeErr := s.Close(cleanup)
@@ -160,3 +171,4 @@ func launch(cmd *exec.Cmd, info engine.SessionInfo) (appProcess, error) {
 var _ engine.Driver = (*Driver)(nil)
 var _ engine.Resumer = (*Driver)(nil)
 var _ engine.Registration = (*Driver)(nil)
+var _ engine.RouterRegistration = (*Driver)(nil)

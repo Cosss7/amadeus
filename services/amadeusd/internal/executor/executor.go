@@ -337,6 +337,12 @@ func (r *Executor) execute(ctx context.Context, d p.Dispatch) {
 		return
 	}
 	options.ToolEnvironment = environment
+	if d.Config.Role == "router" {
+		scope := postScope{CommandID: d.CommandID, Execution: d.Execution}
+		options.CallThreadTool = func(ctx context.Context, input p.ThreadToolInput) (any, error) {
+			return r.callThreadTool(ctx, scope, input)
+		}
+	}
 	var session *liveSession
 	reused := false
 	if d.Workspace == nil && d.Resume != nil && canReuse && cached.Info().Handle != nil && cached.Info().Handle.NativeID == d.Resume.NativeID && reflect.DeepEqual(cachedConfig, d.Config) {
