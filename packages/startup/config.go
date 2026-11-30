@@ -21,36 +21,28 @@ import (
 const DefaultFile = ".amadeus/config.yaml"
 
 type Config struct {
-	Addr         string        `json:"addr" yaml:"addr"`
-	Database     string        `json:"database" yaml:"database"`
-	Execution    Execution     `json:"execution" yaml:"execution"`
-	Engines      EngineConfigs `json:"engines,omitempty" yaml:"engines"`
-	EngineSource EngineSource  `json:"-" yaml:"-"`
+	Addr         string        `yaml:"addr"`
+	Database     string        `yaml:"database"`
+	Execution    Execution     `yaml:"execution"`
+	Engines      EngineConfigs `yaml:"engines"`
+	EngineSource EngineSource  `yaml:"-"`
 }
 
 type Execution struct {
-	MaxConcurrent int      `json:"maxConcurrent" yaml:"maxConcurrent"`
-	Roots         []string `json:"roots" yaml:"roots"`
-	GitBin        string   `json:"gitBin" yaml:"gitBin"`
+	MaxConcurrent int      `yaml:"maxConcurrent"`
+	Roots         []string `yaml:"roots"`
+	GitBin        string   `yaml:"gitBin"`
 }
 
-// Options lists the explicit process entry overrides. An empty File selects
-// the optional configuration at DefaultFile in the invocation directory.
-type Options struct {
-	File           string
-	Addr           string
-	DB             string
-	WorkDir        string
-	NodeExecutable string
-}
-
-func Load(options Options) (Config, error) {
+// Load reads the deployment file. An empty filename selects the optional
+// DefaultFile in the invocation directory.
+func Load(file string) (Config, error) {
 	cwd, err := os.Getwd()
 	if err != nil {
 		return Config{}, err
 	}
 	config := defaults(cwd)
-	filename := options.File
+	filename := file
 	if filename == "" {
 		filename = DefaultFile
 	}
@@ -58,7 +50,6 @@ func Load(options Options) (Config, error) {
 	config.EngineSource = EngineSource{
 		WorkingDir:       cwd,
 		FileDir:          filepath.Dir(filename),
-		NodeExecutable:   options.NodeExecutable,
 		DisableDiscovery: os.Getenv("AMADEUS_DISABLE_ENGINE_DISCOVERY") == "1",
 	}
 	data, err := os.ReadFile(filename)
@@ -67,7 +58,7 @@ func Load(options Options) (Config, error) {
 			return Config{}, fmt.Errorf("deployment configuration %q: %w", filename, err)
 		}
 		config.resolveFilePaths(filepath.Dir(filename))
-	} else if options.File != "" || !errors.Is(err, os.ErrNotExist) {
+	} else if file != "" || !errors.Is(err, os.ErrNotExist) {
 		return Config{}, fmt.Errorf("read deployment configuration: %w", err)
 	}
 	if value := os.Getenv("AMADEUS_ADDR"); value != "" {
@@ -76,20 +67,13 @@ func Load(options Options) (Config, error) {
 	if value := os.Getenv("AMADEUS_DB"); value != "" {
 		config.Database = resolveDatabase(cwd, value)
 	}
-	if options.Addr != "" {
-		config.Addr = options.Addr
-	}
-	if options.DB != "" {
-		config.Database = resolveDatabase(cwd, options.DB)
-	}
 	if err := applyExecutionEnvironment(&config.Execution, cwd); err != nil {
 		return Config{}, err
 	}
-	applyRootOverride(&config.Execution, cwd, options.WorkDir)
 	if config.Execution.GitBin == "" {
 		config.Execution.GitBin = defaultGit()
 	}
-	return config, config.Validate()
+	return config, config.validate()
 }
 
 func defaults(cwd string) Config {
@@ -168,16 +152,10 @@ func applyExecutionEnvironment(execution *Execution, cwd string) error {
 	if value := os.Getenv("AMADEUS_GIT_BIN"); value != "" {
 		execution.GitBin = ResolveExecutable(cwd, value)
 	}
-	return nil
-}
-
-func applyRootOverride(execution *Execution, cwd, workDir string) {
-	if workDir == "" {
-		workDir = os.Getenv("AMADEUS_WORK_DIR")
-	}
-	if workDir != "" {
+	if workDir := os.Getenv("AMADEUS_WORK_DIR"); workDir != "" {
 		execution.Roots = []string{ResolvePath(cwd, workDir)}
 	}
+	return nil
 }
 
 func ResolvePath(dir, value string) string {
@@ -218,7 +196,7 @@ func defaultGit() string {
 	return "git"
 }
 
-func (config Config) Validate() error {
+func (config Config) validate() error {
 	host, port, err := net.SplitHostPort(config.Addr)
 	number, portErr := strconv.Atoi(port)
 	if err != nil || portErr != nil || number < 1 || number > 65535 {

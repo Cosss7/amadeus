@@ -2,6 +2,8 @@ package dsh
 
 import (
 	"encoding/json"
+	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -20,11 +22,7 @@ func isolateLaunchEnvironment(t *testing.T) {
 
 func readOptions(t *testing.T, raw json.RawMessage, source startup.EngineSource) Options {
 	t.Helper()
-	resolved, err := ResolveOptions(raw, source)
-	if err != nil {
-		t.Fatal(err)
-	}
-	driver, err := New(resolved)
+	driver, err := New(raw, source)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -33,7 +31,7 @@ func readOptions(t *testing.T, raw json.RawMessage, source startup.EngineSource)
 
 func TestResolveOptionsHonorsFileAndEnvironmentSources(t *testing.T) {
 	isolateLaunchEnvironment(t)
-	source := startup.EngineSource{WorkingDir: t.TempDir(), FileDir: t.TempDir(), NodeExecutable: "./tools/custom node"}
+	source := startup.EngineSource{WorkingDir: t.TempDir(), FileDir: t.TempDir()}
 	raw := json.RawMessage(`{"command":["./tools/direct dsh","--flag","relative argument"],"profile":"file-profile","provider":"file-provider","home":"stored home"}`)
 	options := readOptions(t, raw, source)
 	wantCommand := []string{filepath.Join(source.FileDir, "tools", "direct dsh"), "--flag", "relative argument"}
@@ -47,7 +45,11 @@ func TestResolveOptionsHonorsFileAndEnvironmentSources(t *testing.T) {
 	t.Setenv("DSH_HOME", "dsh home")
 	options = readOptions(t, raw, source)
 	entry := filepath.Join(source.WorkingDir, "actual entry.js")
-	wantCommand = []string{filepath.Join(source.WorkingDir, "tools", "custom node"), entry}
+	node, err := exec.LookPath("node")
+	if err != nil {
+		node = "node"
+	}
+	wantCommand = []string{node, entry}
 	if !reflect.DeepEqual(options.Command, wantCommand) || options.EntryScript != entry || options.Home != filepath.Join(source.WorkingDir, "dsh home") ||
 		options.Profile != "env-profile" || options.Provider != "file-provider" {
 		t.Fatalf("environment options: %+v", options)
@@ -61,35 +63,48 @@ func TestResolveOptionsHonorsFileAndEnvironmentSources(t *testing.T) {
 	}
 }
 
-func TestResolvedNodeScriptSurvivesLauncherTransport(t *testing.T) {
+func TestNewResolvesNodeScriptRelativeToConfiguration(t *testing.T) {
 	isolateLaunchEnvironment(t)
 	source := startup.EngineSource{WorkingDir: t.TempDir(), FileDir: t.TempDir()}
 	raw := json.RawMessage(`{"command":["node","./tools/dsh entry.js","relative argument"]}`)
-	resolved, err := ResolveOptions(raw, source)
-	if err != nil {
-		t.Fatal(err)
-	}
-	data, err := json.Marshal(startup.Config{Engines: startup.EngineConfigs{"dsh": resolved}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	var managed startup.Config
-	if err := json.Unmarshal(data, &managed); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("AMADEUS_DSH_BIN", "ignored entry.js")
-	driver, err := New(managed.Engines["dsh"])
-	if err != nil {
-		t.Fatal(err)
-	}
-	options := driver.(*Driver).Options
+	options := readOptions(t, raw, source)
 	entry := filepath.Join(source.FileDir, "tools", "dsh entry.js")
 	if options.EntryScript != entry || !reflect.DeepEqual(options.Command, []string{"node", entry, "relative argument"}) {
-		t.Fatalf("managed command %q with entry %q", options.Command, options.EntryScript)
+		t.Fatalf("command %q with entry %q", options.Command, options.EntryScript)
 	}
 }
 
-func TestResolveOptionsRejectsMalformedDeploymentSettings(t *testing.T) {
+func TestNewPrefersFirstNativeEntryUnlessExplicitlyConfigured(t *testing.T) {
+	isolateLaunchEnvironment(t)
+	name := "dsh"
+	if os.PathSeparator == '\\' {
+		name = "dsh.exe"
+	}
+	wrappers, first, second := t.TempDir(), t.TempDir(), t.TempDir()
+	for _, candidate := range []string{filepath.Join(wrappers, "dsh.exe.cmd"), filepath.Join(first, name), filepath.Join(second, name)} {
+		if err := os.WriteFile(candidate, nil, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("PATH", strings.Join([]string{wrappers, first, second}, string(os.PathListSeparator)))
+	source := startup.EngineSource{FileDir: second}
+	if got := readOptions(t, nil, source).Command; !reflect.DeepEqual(got, []string{filepath.Join(first, name)}) {
+		t.Fatalf("discovered command: %q", got)
+	}
+	raw, err := json.Marshal(map[string][]string{"command": {filepath.Join(second, name)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := readOptions(t, raw, source).Command; !reflect.DeepEqual(got, []string{filepath.Join(second, name)}) {
+		t.Fatalf("explicit command: %q", got)
+	}
+	source.DisableDiscovery = true
+	if got := readOptions(t, nil, source).Command; len(got) != 0 {
+		t.Fatalf("offline command: %q", got)
+	}
+}
+
+func TestNewRejectsMalformedDeploymentSettings(t *testing.T) {
 	isolateLaunchEnvironment(t)
 	for _, test := range []struct{ raw, want string }{
 		{`{"command":[""]}`, "command requires a launch program"},
@@ -99,7 +114,7 @@ func TestResolveOptionsRejectsMalformedDeploymentSettings(t *testing.T) {
 		{`{"models":{"sdk":{"model":["high"]}}}`, "unknown configuration field"},
 		{`{"secret":true}`, "unknown configuration field"},
 	} {
-		_, err := ResolveOptions(json.RawMessage(test.raw), startup.EngineSource{})
+		_, err := New(json.RawMessage(test.raw), startup.EngineSource{})
 		if err == nil || !strings.Contains(err.Error(), test.want) || strings.Contains(err.Error(), "secret") {
 			t.Fatalf("expected a safe %q error, got %v", test.want, err)
 		}
@@ -109,11 +124,7 @@ func TestResolveOptionsRejectsMalformedDeploymentSettings(t *testing.T) {
 func TestRetiredProfileRemainsValidForExistingDispatch(t *testing.T) {
 	isolateLaunchEnvironment(t)
 	source := startup.EngineSource{DisableDiscovery: true}
-	resolved, err := ResolveOptions(nil, source)
-	if err != nil {
-		t.Fatal(err)
-	}
-	engineDriver, err := New(resolved)
+	engineDriver, err := New(nil, source)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -129,7 +140,7 @@ func TestRetiredProfileRemainsValidForExistingDispatch(t *testing.T) {
 		t.Fatalf("existing dispatch profile = %q, %v", profile, err)
 	}
 	t.Setenv("AMADEUS_DSH_PROFILE", "sdk-minimal")
-	if _, err := ResolveOptions(nil, source); err == nil || !strings.Contains(err.Error(), "no longer offered") {
+	if _, err := New(nil, source); err == nil || !strings.Contains(err.Error(), "no longer offered") {
 		t.Fatalf("retired deployment default was not rejected: %v", err)
 	}
 }

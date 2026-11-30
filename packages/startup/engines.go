@@ -15,7 +15,6 @@ import (
 type EngineSource struct {
 	WorkingDir       string
 	FileDir          string
-	NodeExecutable   string
 	DisableDiscovery bool
 }
 

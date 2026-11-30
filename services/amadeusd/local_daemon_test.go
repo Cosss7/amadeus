@@ -44,7 +44,8 @@ func TestRunLocalDoesNotAnnounceHTTPWhenRecoveryFails(t *testing.T) {
 	defer cancel()
 	err = runLocal(ctx, startup.Config{
 		Addr: "127.0.0.1:0", Database: filename,
-		Execution: startup.Execution{MaxConcurrent: 1, Roots: []string{root}},
+		Execution:    startup.Execution{MaxConcurrent: 1, Roots: []string{root}},
+		EngineSource: startup.EngineSource{DisableDiscovery: true},
 	}, nil)
 	if err == nil || !strings.Contains(err.Error(), "injected recovery failure") {
 		t.Fatalf("expected startup to report recovery failure, got %v", err)

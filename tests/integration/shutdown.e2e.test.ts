@@ -74,21 +74,18 @@ function fixture(t: TestContext) {
 }
 
 function launch(directory: string, port: number): Owner {
-  const base = `http://127.0.0.1:${port}`;
+  const addr = `127.0.0.1:${port}`;
+  const base = `http://${addr}`;
   const config = path.join(directory, 'deployment config.yaml');
   const database = path.join(directory, 'project data.db');
   mkdirSync(directory, { recursive: true });
-  writeFileSync(config, JSON.stringify({ execution: { roots: [ROOT] } }), { mode: 0o600 });
-  const child = spawn(
-    process.execPath,
-    [CLI, 'up', '--addr', `127.0.0.1:${port}`, '--db', database, '--config', config],
-    {
-      cwd: ROOT,
-      env: offlineEnvironment(),
-      windowsHide: true,
-      stdio: ['ignore', 'pipe', 'pipe'],
-    },
-  );
+  writeFileSync(config, JSON.stringify({ addr, database, execution: { roots: [ROOT] } }), { mode: 0o600 });
+  const child = spawn(process.execPath, [CLI, 'up', '--config', config], {
+    cwd: ROOT,
+    env: offlineEnvironment(),
+    windowsHide: true,
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
   let log = '';
   let failure: Error | undefined;
   child.on('error', (error) => {

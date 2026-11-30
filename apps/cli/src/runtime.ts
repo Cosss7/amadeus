@@ -86,19 +86,3 @@ export function runtimeExecutables(repository: string, sources: readonly string[
     throw new Error('Cannot prepare Amadeus executables in the local user runtime directory: ' + detail, { cause });
   }
 }
-
-export function checkRuntimeNode(binary: string): void {
-  if (process.platform !== 'win32') return;
-  try {
-    execFileSync(binary, ['-check-environment'], {
-      windowsHide: true,
-      timeout: 5000,
-      stdio: ['ignore', 'pipe', 'pipe'],
-    });
-  } catch (cause) {
-    const diagnostic = cause && typeof cause === 'object' && 'stderr' in cause ? String(cause.stderr).trim() : '';
-    throw new Error(`Amadeus runtime execution identity check failed${diagnostic ? ': ' + diagnostic : '.'}`, {
-      cause,
-    });
-  }
-}

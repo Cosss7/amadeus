@@ -22,12 +22,15 @@ type Options struct {
 	NetworkAccess bool     `json:"networkAccess,omitempty"`
 }
 
-func ResolveOptions(raw json.RawMessage, source startup.EngineSource) (json.RawMessage, error) {
-	options, err := decodeOptions(raw)
-	if err != nil {
+func New(raw json.RawMessage, source startup.EngineSource) (engine.Driver, error) {
+	var options Options
+	if err := startup.DecodeEngine(raw, &options); err != nil {
 		return nil, err
 	}
 	if len(options.Command) > 0 {
+		if strings.TrimSpace(options.Command[0]) == "" {
+			return nil, errors.New("command requires an executable as its first entry")
+		}
 		options.Command[0] = startup.ResolveExecutable(source.FileDir, options.Command[0])
 	} else if !source.DisableDiscovery {
 		if executable, err := exec.LookPath("codex"); err == nil {
@@ -45,25 +48,6 @@ func ResolveOptions(raw json.RawMessage, source startup.EngineSource) (json.RawM
 			}
 			options.Home = filepath.Join(home, ".codex")
 		}
-	}
-	return json.Marshal(options)
-}
-
-func decodeOptions(raw json.RawMessage) (Options, error) {
-	var options Options
-	if err := startup.DecodeEngine(raw, &options); err != nil {
-		return options, err
-	}
-	if len(options.Command) > 0 && strings.TrimSpace(options.Command[0]) == "" {
-		return options, errors.New("command requires an executable as its first entry")
-	}
-	return options, nil
-}
-
-func New(raw json.RawMessage) (engine.Driver, error) {
-	options, err := decodeOptions(raw)
-	if err != nil {
-		return nil, err
 	}
 	if len(options.Command) > 0 && !filepath.IsAbs(options.Home) {
 		return nil, errors.New("a configured Codex command requires an absolute, resolved home")

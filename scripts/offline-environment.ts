@@ -7,6 +7,9 @@ export function offlineEnvironment(source: NodeJS.ProcessEnv = process.env): Nod
     if (
       name === disableEngineDiscovery ||
       name === 'DSH_HOME' ||
+      name === 'AMADEUS_ADDR' ||
+      name === 'AMADEUS_DB' ||
+      name === 'AMADEUS_MAX_CONCURRENT' ||
       name === 'AMADEUS_CONTROL_ADDR' ||
       name === 'AMADEUS_WITH_NODE' ||
       name === 'AMADEUS_WORK_DIR' ||

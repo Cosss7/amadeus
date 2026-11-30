@@ -22,7 +22,7 @@ pnpm stop --addr 127.0.0.1:7801
 
 ### 本机配置与数据
 
-`pnpm start` 启动一个 `amadeusd` 服务进程。配置默认从 `.amadeus/config.yaml` 读取，未创建文件时使用默认值。可通过 `--config FILE` 指定文件。设置按默认值、YAML、环境变量、显式命令行参数的顺序覆盖。YAML 中的相对路径以文件所在目录为基准。
+`pnpm start` 启动一个 `amadeusd` 服务进程，由服务读取启动目录下的 `.amadeus/config.yaml`。默认配置文件缺失时使用默认值。可通过 `--config FILE` 指定配置文件，直接运行 `amadeusd` 也使用同一参数。YAML 覆盖默认值，环境变量覆盖 YAML。YAML 中的相对路径以文件所在目录为基准。
 
 ```yaml
 addr: 127.0.0.1:7801
@@ -32,14 +32,14 @@ execution:
     - 'C:/code'
 ```
 
-默认只监听本机环回地址，允许使用启动目录或当前系统用户主目录下的项目。可用 `execution.roots` 配置允许范围，或用 `--work-dir DIR` 为本次启动指定单个目录。配置在启动时读取，修改后重启生效。服务只读配置文件。引擎和工具以运行 `amadeusd` 的系统用户权限执行。
+默认只监听本机环回地址，允许使用启动目录或当前系统用户主目录下的项目。用 `execution.roots` 配置允许范围。配置在启动时读取，修改后重启生效。服务只读配置文件。引擎和工具以运行 `amadeusd` 的系统用户权限执行。
 
 本机执行器通过 `execution` 设置授权目录、并发上限和 Git 程序。各引擎的启动配置按引擎 ID 放在顶层 `engines` 下。[引擎配置参考](docs/reference/engines.md)
 
-从保存节点记录的开发库更新时，用 `database` 或 `--db` 指定新的开发库文件。
+从保存节点记录的开发库更新时，用 `database` 指定新的开发库文件。
 
 ```sh
-pnpm start --addr 127.0.0.1:7802 --db .amadeus/work.db --work-dir C:/code/my-project
+pnpm start --config .amadeus/work.yaml
 pnpm build     # 构建嵌入 Web 界面的 amadeusd
 pnpm demo      # 使用 .build 下的独立仓库和数据进行离线演示
 pnpm clean     # 清理构建产物
@@ -71,7 +71,7 @@ engines:
 
 部署配置中原先指定的 `sdk-minimal` 可改为 `sdk`。已有 Worker 继续使用注册时保存的 profile。
 
-`AMADEUS_DSH_BIN` 可临时指定 JavaScript 入口并覆盖 `command`，CLI 用当前 Node.js 执行该入口。`AMADEUS_DSH_PROFILE`、`AMADEUS_DSH_PROVIDER` 和 `AMADEUS_DSH_HOME` 分别覆盖对应字段。`home` 还可从 `DSH_HOME` 读取，默认使用 `~/.dsh`。
+`AMADEUS_DSH_BIN` 可临时指定 JavaScript 入口并覆盖 `command`，服务用 `PATH` 中的 Node.js 执行该入口。`AMADEUS_DSH_PROFILE`、`AMADEUS_DSH_PROVIDER` 和 `AMADEUS_DSH_HOME` 分别覆盖对应字段。`home` 还可从 `DSH_HOME` 读取，默认使用 `~/.dsh`。
 
 ## 使用 Codex
 

@@ -144,7 +144,8 @@ test('重启未发现引擎后保留已注册配置，拒绝新注册和更换�
   const routerConfig = { engineId: 'dsh', model: 'router-model' };
   const router = await configureRouterAgent(initial.base, routerConfig);
   await stop(initial);
-  renameSync(dshFixture.entryScript, dshFixture.entryScript + '.disabled');
+  const [, entryScript] = dshFixture.command;
+  renameSync(entryScript, entryScript + '.disabled');
 
   const { base } = await env.startApp(await freePort(), undefined, { engines: { dsh: dshFixture } });
   type EngineStatus = { id: string; available: boolean; reason: string };

@@ -4,8 +4,9 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { checkRuntimeNode, runtimeExecutables } from '../../apps/cli/src/runtime.ts';
+import { runtimeExecutables } from '../../apps/cli/src/runtime.ts';
 import { freePort } from '../loopback-port.ts';
+import { offlineEnvironment } from '../offline-environment.ts';
 import { resolveExecutable } from './config.mjs';
 import { readNativeHistory, verifyNativeInputs, verifyNativeRun } from './native.mjs';
 
@@ -20,11 +21,12 @@ export function processAlive(pid) {
   }
 }
 
-export function launchProcess(label, executable, args, directory, secrets = [], managed = false) {
+export function launchProcess(label, executable, args, directory, secrets = [], { managed = false, env } = {}) {
   const redact = (value) => secrets.reduce((text, secret) => text.split(secret).join('[redacted]'), value);
   const owned = { label, output: '', error: undefined, expectedExit: false };
   owned.child = spawn(executable, args, {
     cwd: directory,
+    env,
     windowsHide: true,
     stdio: [managed ? 'pipe' : 'ignore', 'pipe', 'pipe'],
   });
@@ -190,9 +192,18 @@ export class Harness {
   }
 
   async startApp() {
-    this.app = launchProcess(`amadeusd-${this.processes.length}`, this.executable, ['-managed'], this.root, [], true);
+    const filename = 'amadeusd.yaml';
+    this.write(filename, this.localConfig);
+    this.app = launchProcess(
+      `amadeusd-${this.processes.length}`,
+      this.executable,
+      ['-managed', '--config', path.join(this.directory, filename)],
+      this.root,
+      [],
+      { managed: true, env: offlineEnvironment() },
+    );
     this.processes.push(this.app);
-    this.app.child.stdin.write(JSON.stringify(this.localConfig) + '\n');
+    this.app.child.stdin.write('\n');
     await this.wait(
       async () => {
         try {
@@ -244,9 +255,13 @@ export class Harness {
     this.baseRevision = git('rev-parse', 'HEAD');
     const extension = process.platform === 'win32' ? '.exe' : '';
     this.executable = runtimeExecutables(this.root, [path.join(this.root, '.build', 'amadeusd' + extension)])[0];
-    checkRuntimeNode(this.executable);
     this.port = await freePort();
     this.base = `http://127.0.0.1:${this.port}`;
+    const [program, ...args] = this.config.dsh.command;
+    const executable = resolveExecutable(program);
+    assert.ok(executable, 'dsh.command executable was not found');
+    if (/^(node(?:\.exe)?|nodejs)$/i.test(path.basename(executable)) && args[0] && !args[0].startsWith('-'))
+      args[0] = path.resolve(args[0]);
     this.localConfig = {
       addr: `127.0.0.1:${this.port}`,
       database: this.database,
@@ -258,7 +273,7 @@ export class Harness {
       engines: {
         dsh: {
           ...this.config.dsh,
-          command: [resolveExecutable(this.config.dsh.command[0]), ...this.config.dsh.command.slice(1)],
+          command: [path.resolve(executable), ...args],
         },
       },
     };

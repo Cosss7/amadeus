@@ -23,7 +23,7 @@ import (
 var webFS embed.FS
 
 func runLocal(ctx context.Context, config startup.Config, launcherDone <-chan error) (result error) {
-	registry, engines, err := localEngines(ctx, config.Engines)
+	registry, engines, err := localEngines(ctx, config.Engines, config.EngineSource)
 	if err != nil {
 		return err
 	}

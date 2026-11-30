@@ -53,14 +53,18 @@ export async function runBrowserRegression(check) {
     JSON.stringify({ dsh: { profile: { bundles: ['@deepseek-ai/dsh-sdk-app'] } } }),
   );
   const config = path.join(directory, 'config.yaml');
-  const configContents = `execution:
+  const address = '127.0.0.1:' + (await freePort());
+  const configContents = `addr: ${address}
+database: projects.db
+execution:
   maxConcurrent: 1
+  roots: ['.']
 engines:
   dsh:
+    command: ${JSON.stringify([process.execPath, path.basename(dshEntry)])}
     home: dsh-home
 `;
   writeFileSync(config, configContents);
-  const address = '127.0.0.1:' + (await freePort());
   const base = 'http://' + address;
   const children = [];
   const results = [];
@@ -146,21 +150,8 @@ engines:
   };
   const startApp = async () => {
     assert.ok(!app || hasExited(app), 'The previous local instance must stop first.');
-    app = launch(
-      'amadeus-up-' + ++appStarts,
-      process.execPath,
-      [cli, 'up', '--addr', address, '--config', config, '--db', database, '--work-dir', directory],
-      { ...offlineEnvironment(), AMADEUS_DSH_BIN: dshEntry },
-    );
-    await wait(async () => {
-      try {
-        const response = await fetch(base + '/health', { signal: AbortSignal.timeout(700) });
-        await response.body?.cancel();
-        return response.ok;
-      } catch {
-        return false;
-      }
-    }, 'local Amadeus health');
+    app = launch('amadeus-up-' + ++appStarts, process.execPath, [cli, 'up', '--config', config]);
+    await wait(() => app.log.includes(`Amadeus: ${base}\n`), 'owned Amadeus startup');
     const state = await request('/api/state');
     assert.equal(state.engines.find((engine) => engine.id === 'dsh')?.available, existsSync(dshEntry));
   };

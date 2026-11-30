@@ -1,17 +1,18 @@
 #!/usr/bin/env node
 import { spawn, type ChildProcess } from 'node:child_process';
+import { once } from 'node:events';
 import { existsSync } from 'node:fs';
 import { isIP } from 'node:net';
 import path from 'node:path';
+import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
-import { launchConfiguration } from './config.ts';
-import { startInstanceControl, stopInstance } from './instance-control.ts';
-import { checkRuntimeNode, runtimeExecutables } from './runtime.ts';
+import { startInstanceControl, stopInstance, type InstanceControl } from './instance-control.ts';
+import { runtimeExecutables } from './runtime.ts';
 
 const ROOT = fileURLToPath(new URL('../../..', import.meta.url));
 const EXE = process.platform === 'win32' ? '.exe' : '';
 const AMADEUSD = path.join(ROOT, '.build', `amadeusd${EXE}`);
-const USAGE = `Usage: amadeus up [--config FILE] [--addr IP:PORT] [--db FILE] [--work-dir DIR]
+const USAGE = `Usage: amadeus up [--config FILE]
        amadeus down [--addr IP:PORT]`;
 
 function serviceBase(addr: string): string {
@@ -52,32 +53,39 @@ async function waitForExit(child: ChildProcess, timeoutMs: number): Promise<bool
 }
 
 async function up(args: string[]): Promise<void> {
+  if (args.length !== 0 && (args.length !== 2 || args[0] !== '--config' || !args[1] || args[1].startsWith('--'))) {
+    throw new Error(USAGE);
+  }
   if (!existsSync(AMADEUSD)) throw new Error(`${AMADEUSD} is missing. Run pnpm build first.`);
   const binary = runtimeExecutables(ROOT, [AMADEUSD])[0]!;
-  const { effective, filename } = launchConfiguration(binary, args);
-  const base = serviceBase(effective.addr);
-  checkRuntimeNode(binary);
-
-  let child: ChildProcess | undefined;
+  const daemon = spawn(binary, ['-managed', ...args], {
+    windowsHide: true,
+    stdio: ['pipe', 'pipe', 'inherit'],
+  });
+  const startup = new AbortController();
+  let instance: Promise<InstanceControl> | undefined;
+  let acknowledged = false;
+  let ready = false;
   let stopping: Promise<void> | undefined;
-  const instance = await startInstanceControl(ROOT, base, () => stop(0).catch(reportFailure));
   function stop(code: number): Promise<void> {
     stopping ??= (async () => {
-      if (child && !childExited(child)) {
-        child.stdin?.end();
-        if (!(await waitForExit(child, 15_000))) {
-          child.kill();
-          if (!(await waitForExit(child, 5000))) {
+      startup.abort();
+      if (!childExited(daemon)) {
+        daemon.stdin.end();
+        if (!(await waitForExit(daemon, 15_000))) {
+          daemon.kill();
+          if (!(await waitForExit(daemon, 5000))) {
             console.error('[amadeus] The owned amadeusd did not exit; its instance record is retained.');
             process.exit(1);
           }
         }
       }
-      if (child && (child.signalCode !== null || (child.pid && child.exitCode !== 0))) {
+      if (acknowledged && (daemon.signalCode !== null || daemon.exitCode !== 0)) {
         console.error('[amadeus] amadeusd did not confirm a clean shutdown; its instance record is retained.');
         process.exit(1);
       }
-      await instance.close();
+      const control = await instance?.catch(() => undefined);
+      await control?.close();
       process.off('SIGINT', onSignal);
       process.off('SIGTERM', onSignal);
       process.exitCode = code;
@@ -88,12 +96,6 @@ async function up(args: string[]): Promise<void> {
   const onSignal = () => void stop(0).catch(reportFailure);
   process.on('SIGINT', onSignal);
   process.on('SIGTERM', onSignal);
-  const daemon = spawn(binary, ['-managed'], {
-    cwd: ROOT,
-    windowsHide: true,
-    stdio: ['pipe', 'inherit', 'inherit'],
-  });
-  child = daemon;
   daemon.on('error', (error) => {
     console.error(`[amadeus] Failed to start amadeusd: ${error.message}`);
     void stop(1).catch(reportFailure);
@@ -104,33 +106,53 @@ async function up(args: string[]): Promise<void> {
     void stop(1).catch(reportFailure);
   });
   daemon.on('exit', (code) => {
-    if (!stopping) void stop(code ?? 1).catch(reportFailure);
+    if (!stopping) void stop(ready ? (code ?? 1) : 1).catch(reportFailure);
   });
-  daemon.stdin.write(JSON.stringify(effective) + '\n');
-
-  const deadline = Date.now() + 15_000;
-  for (;;) {
-    if (stopping) break;
+  try {
+    const output = createInterface({ input: daemon.stdout, crlfDelay: Infinity });
+    let address: string;
     try {
-      const health = await fetch(base + '/health', { signal: AbortSignal.timeout(1000), redirect: 'error' });
-      const status = health.ok ? ((await health.json()) as { pid?: number }) : undefined;
-      if (!health.ok) await health.body?.cancel();
-      if (!stopping && status?.pid !== undefined && status.pid === daemon.pid) {
-        console.log(`\nAmadeus: ${base}\nLocal database: ${effective.database}\nConfiguration: ${filename}\n`);
-        return;
+      [address] = await once(output, 'line', {
+        signal: AbortSignal.any([startup.signal, AbortSignal.timeout(5000)]),
+      });
+    } finally {
+      output.close();
+    }
+    if (stopping) return stopping;
+    const base = serviceBase(address);
+    instance = startInstanceControl(ROOT, base, () => stop(0));
+    await instance;
+    if (stopping) return stopping;
+    // Release the daemon only after its stop channel has been registered.
+    acknowledged = true;
+    daemon.stdin.write('\n');
+
+    const deadline = Date.now() + 15_000;
+    while (!stopping && Date.now() < deadline) {
+      try {
+        const health = await fetch(base + '/health', {
+          signal: AbortSignal.any([startup.signal, AbortSignal.timeout(1000)]),
+          redirect: 'error',
+        });
+        const status = health.ok ? ((await health.json()) as { pid?: number }) : undefined;
+        if (!health.ok) await health.body?.cancel();
+        if (!stopping && status?.pid !== undefined && status.pid === daemon.pid) {
+          ready = true;
+          console.log(`\nAmadeus: ${base}\n`);
+          return;
+        }
+      } catch {
+        // The local daemon may still be opening its stores.
       }
-    } catch {
-      // The local daemon may still be opening its stores.
+      if (!stopping) await new Promise((resolve) => setTimeout(resolve, 50));
     }
-    if (stopping) break;
-    if (Date.now() > deadline) {
-      console.error('[amadeus] amadeusd health timeout.');
-      await stop(1);
-      return;
-    }
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    if (stopping) return stopping;
+    throw new Error('amadeusd health timeout.');
+  } catch (error) {
+    if (stopping) return stopping;
+    console.error('[amadeus] ' + String(error));
+    await stop(1);
   }
-  await stopping;
 }
 
 async function main(): Promise<void> {

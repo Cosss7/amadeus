@@ -59,26 +59,21 @@ const baseRevision = git(repository, 'rev-parse', 'HEAD');
 const configPath = path.join(directory, 'config.yaml');
 const db = path.join(directory, 'projects.db');
 const port = process.env.AMADEUS_PORT || (await freePort());
-const base = `http://127.0.0.1:${port}`;
-writeFileSync(configPath, '{}\n', { mode: 0o600 });
+const addr = `127.0.0.1:${port}`;
+const base = `http://${addr}`;
+writeFileSync(
+  configPath,
+  JSON.stringify({ addr, database: 'projects.db', execution: { roots: ['repository'] } }, null, 2) + '\n',
+  { mode: 0o600 },
+);
 let log = '';
 let failure: Error | undefined;
-const child = spawn(
-  process.execPath,
-  [
-    path.join(root, 'apps/cli/src/main.ts'),
-    'up',
-    '--addr',
-    `127.0.0.1:${port}`,
-    '--db',
-    db,
-    '--config',
-    configPath,
-    '--work-dir',
-    repository,
-  ],
-  { cwd: root, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'], env: offlineEnvironment() },
-);
+const child = spawn(process.execPath, [path.join(root, 'apps/cli/src/main.ts'), 'up', '--config', configPath], {
+  cwd: root,
+  windowsHide: true,
+  stdio: ['ignore', 'pipe', 'pipe'],
+  env: offlineEnvironment(),
+});
 child.on('error', (error) => {
   failure = error;
 });

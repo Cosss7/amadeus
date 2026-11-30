@@ -4,17 +4,8 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
 import { registeredMention, work, type Detail, type Post } from './execution-fixture.ts';
-import { gitExecutable, initializeRepository } from './git.ts';
-import {
-  configureRouterAgent,
-  fixture,
-  freePort,
-  json,
-  stop,
-  waitFor,
-  waitForApp,
-  writeManagedConfig,
-} from './helpers.ts';
+import { initializeRepository } from './git.ts';
+import { configureRouterAgent, fixture, freePort, json, stop, waitFor } from './helpers.ts';
 
 const firstPrompt = '在工作区保存这次进度。';
 const nextPrompt = '读取已有进度后继续。';
@@ -87,28 +78,13 @@ test('重启单机应用后，回答待处理问题可用本机历史和原工�
   const sdkFile = path.join(env.directory, 'offline dsh.mjs');
   writeFileSync(sdkFile, sdk);
   const port = await freePort();
-  const addr = `127.0.0.1:${port}`;
-  const base = `http://${addr}`;
-
-  const start = async () => {
-    const child = env.launch(env.binary('amadeusd'), ['-managed'], { controlPipe: true });
-    await writeManagedConfig(child, {
-      addr,
-      database: path.join(env.directory, 'projects.db'),
-      execution: {
-        roots: [repository],
-        maxConcurrent: 1,
-        gitBin: gitExecutable(),
-      },
-      engines: {
-        dsh: { command: [process.execPath, sdkFile], entryScript: sdkFile, home },
-      },
+  const start = () =>
+    env.startApp(port, undefined, {
+      roots: [repository],
+      engines: { dsh: { command: [process.execPath, sdkFile], home } },
     });
-    await waitForApp(base, child);
-    return child;
-  };
-
   const initial = await start();
+  const { base } = initial;
   const agent = await json<{ id: string }>(base, '/api/agents', {
     name: 'worker',
     engineId: 'dsh',

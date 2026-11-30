@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -29,70 +28,78 @@ func main() {
 		defer cancel()
 		os.Exit(posttool.RunReadThread(ctx, os.Args[2:], os.Getenv, os.Stdout, os.Stderr))
 	}
-	var options startup.Options
-	flag.StringVar(&options.File, "config", "", "Amadeus configuration (default .amadeus/config.yaml)")
-	flag.StringVar(&options.Addr, "addr", "", "Local Web address")
-	flag.StringVar(&options.DB, "db", "", "Local database path")
-	flag.StringVar(&options.WorkDir, "work-dir", "", "Override the local work directory root")
-	flag.StringVar(&options.NodeExecutable, "node-executable", "", "Node.js executable available to engine adapters")
-	managed := flag.Bool("managed", false, "Read configuration from the launcher pipe and stop when it closes")
-	resolve := flag.Bool("resolve-config", false, "Write the resolved configuration as JSON and exit")
+	filename := flag.String("config", "", "Amadeus configuration (default "+startup.DefaultFile+")")
+	managed := flag.Bool("managed", false, "Coordinate startup and shutdown with the launcher")
 	checkEnvironment := flag.Bool("check-environment", false, "Check operating-system execution identity and exit")
 	flag.Parse()
 	if flag.NArg() != 0 {
 		log.Fatal("Unexpected positional arguments")
 	}
+	if *checkEnvironment && flag.NFlag() != 1 {
+		log.Fatal("-check-environment cannot be combined with other options")
+	}
+	if err := process.CheckExecutionIdentity(); err != nil {
+		log.Fatal(err)
+	}
 	if *checkEnvironment {
-		if flag.NFlag() != 1 {
-			log.Fatal("-check-environment cannot be combined with other options")
-		}
-		if err := process.CheckExecutionIdentity(); err != nil {
-			log.Fatal(err)
-		}
 		return
 	}
 
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
-	var config startup.Config
-	var launcherDone chan error
+	config, err := startup.Load(*filename)
+	if err != nil {
+		log.Fatal(err)
+	}
+	var launcherDone <-chan error
 	if *managed {
-		if flag.NFlag() != 1 {
-			log.Fatal("Managed startup receives configuration only from the launcher")
-		}
-		decoder := json.NewDecoder(os.Stdin)
-		decoder.DisallowUnknownFields()
-		if err := decoder.Decode(&config); err != nil {
-			log.Fatalf("read launcher startup configuration: %v", err)
-		}
-		if err := config.Validate(); err != nil {
-			log.Fatal(err)
-		}
-		launcherDone = make(chan error, 1)
-		go func() {
-			_, err := io.Copy(io.Discard, os.Stdin)
-			if err != nil {
-				err = fmt.Errorf("wait for launcher pipe to close: %w", err)
-			}
-			launcherDone <- err
-		}()
-	} else {
-		var err error
-		config, err = startup.Load(options)
+		launcherDone, err = waitForLauncher(ctx, config.Addr)
 		if err != nil {
 			log.Fatal(err)
 		}
-		if err := resolveLocalEngines(&config); err != nil {
-			log.Fatal(err)
-		}
-		if *resolve {
-			if err := json.NewEncoder(os.Stdout).Encode(config); err != nil {
-				log.Fatal(err)
-			}
+		if launcherDone == nil {
 			return
 		}
 	}
 	if err := runLocal(ctx, config, launcherDone); err != nil && !errors.Is(err, context.Canceled) {
 		log.Fatalf("amadeusd: %v", err)
+	}
+}
+
+// The launcher registers the address before the daemon opens any stores or
+// serves HTTP. After acknowledging registration, it keeps stdin open until stop.
+func waitForLauncher(ctx context.Context, addr string) (<-chan error, error) {
+	if _, err := fmt.Fprintln(os.Stdout, addr); err != nil {
+		return nil, fmt.Errorf("report address to launcher: %w", err)
+	}
+	ack := make(chan error, 1)
+	done := make(chan error, 1)
+	go func() {
+		var input [1]byte
+		_, err := io.ReadFull(os.Stdin, input[:])
+		if err == nil && input[0] != '\n' {
+			err = errors.New("invalid launcher acknowledgement")
+		}
+		ack <- err
+		if err != nil {
+			return
+		}
+		_, err = io.Copy(io.Discard, os.Stdin)
+		if err != nil {
+			err = fmt.Errorf("wait for launcher pipe to close: %w", err)
+		}
+		done <- err
+	}()
+	select {
+	case <-ctx.Done():
+		return nil, nil
+	case err := <-ack:
+		if errors.Is(err, io.EOF) {
+			return nil, nil
+		}
+		if err != nil {
+			return nil, fmt.Errorf("wait for launcher acknowledgement: %w", err)
+		}
+		return done, nil
 	}
 }

@@ -6,9 +6,9 @@
 
 同一执行器可以装配多个引擎适配器。服务启动时探测各受支持引擎的本机启动入口和必要配置，结果用于 Agent 注册和协作服务的派发判断。执行器按 Agent 选定的引擎打开或接续会话，并依据本轮配置探测驱动。执行器只在驱动声明、当前环境的探测结果和实例实际支持的范围内调用操作。[驱动装配](../../services/amadeusd/local_engines.go) · [能力校验](../../services/amadeusd/internal/engine/registry.go) · [能力与实际操作不一致的用例](../../services/amadeusd/internal/engine/registry_test.go)
 
-部署文件的 `engines` 按引擎 ID 存放各适配器的启动配置。`execution` 存放执行器共用的 `roots`、`gitBin` 和 `maxConcurrent`。启动流程按引擎 ID 分发配置，各适配器依据自己的命令和目录约定处理默认值、文件路径、环境变量和合法性校验。例如，dsh 在解析 Node.js 启动命令和 `AMADEUS_DSH_BIN` 时记录脚本入口，供托管进程探测。[启动配置](../../packages/startup/config.go) · [dsh 配置解析](../../services/amadeusd/internal/engine/dsh/config.go)
+部署文件的 `engines` 按引擎 ID 存放各适配器的启动配置。`execution` 存放执行器共用的 `roots`、`gitBin` 和 `maxConcurrent`。服务按引擎 ID 分发配置，各适配器依据自己的命令和目录约定处理默认值、文件路径、环境变量和合法性校验。例如，dsh 在解析 Node.js 启动命令和 `AMADEUS_DSH_BIN` 时记录要探测的脚本入口。[启动配置](../../packages/startup/config.go) · [dsh 配置解析](../../services/amadeusd/internal/engine/dsh/config.go)
 
-没有显式启动命令时，适配器按 `PATH` 顺序查找第一个匹配的入口，并将绝对路径交给托管进程。dsh 在 Windows 查找 `dsh.exe`，在 macOS 和 Linux 查找 `dsh`。启动探测只检查本机入口与必要配置，网络、认证和模型访问在实际执行时确认。[dsh 探测](../../services/amadeusd/internal/engine/dsh/dsh.go)
+没有显式启动命令时，适配器按 `PATH` 顺序选择第一个匹配的入口。dsh 在 Windows 查找 `dsh.exe`，在 macOS 和 Linux 查找 `dsh`。启动探测只检查本机入口与必要配置，网络、认证和模型访问在实际执行时确认。[dsh 探测](../../services/amadeusd/internal/engine/dsh/dsh.go)
 
 新增 Worker 或新增、变更 Christina 配置时，服务要求引擎通过启动探测，再由对应角色的适配器校验所选配置。浏览器按角色提供注册选项，并从目录读取模型和推理强度。已有注册保留，目录继续提供引擎诊断。重送 Christina 当前配置时，服务直接返回已保存配置。[注册接口](../../services/amadeusd/internal/engine/registration.go) · [创建 Agent](../../services/amadeusd/internal/app/project/service.go) · [Router 配置](../../services/amadeusd/internal/app/project/router_agent.go) · [注册表单](../../apps/web/src/App.tsx)
 

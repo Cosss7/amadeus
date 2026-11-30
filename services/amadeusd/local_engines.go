@@ -15,48 +15,19 @@ import (
 	"github.com/Cosss7/amadeus/services/amadeusd/internal/engine/codex"
 	"github.com/Cosss7/amadeus/services/amadeusd/internal/engine/dsh"
 	"github.com/Cosss7/amadeus/services/amadeusd/internal/engine/fake"
-	"github.com/Cosss7/amadeus/services/amadeusd/internal/process"
 )
 
-type engineFactory struct {
-	resolve func(json.RawMessage, startup.EngineSource) (json.RawMessage, error)
-	create  func(json.RawMessage) (engine.Driver, error)
-}
-
 // The daemon is the composition root for external engine adapters.
-var localEngineFactories = map[string]engineFactory{
-	"codex": {resolve: codex.ResolveOptions, create: codex.New},
-	"dsh":   {resolve: dsh.ResolveOptions, create: dsh.New},
+var localEngineFactories = map[string]func(json.RawMessage, startup.EngineSource) (engine.Driver, error){
+	"codex": codex.New,
+	"dsh":   dsh.New,
 }
 
-func checkEngineIDs(configs startup.EngineConfigs) error {
+func localEngines(ctx context.Context, configs startup.EngineConfigs, source startup.EngineSource) (*engine.Registry, []p.EngineRegistration, error) {
 	for _, id := range slices.Sorted(maps.Keys(configs)) {
 		if _, ok := localEngineFactories[id]; !ok {
-			return fmt.Errorf("engines.%s: unsupported engine", id)
+			return nil, nil, fmt.Errorf("engines.%s: unsupported engine", id)
 		}
-	}
-	return nil
-}
-
-func resolveLocalEngines(config *startup.Config) error {
-	if err := checkEngineIDs(config.Engines); err != nil {
-		return err
-	}
-	resolved := make(startup.EngineConfigs, len(localEngineFactories))
-	for _, id := range slices.Sorted(maps.Keys(localEngineFactories)) {
-		options, err := localEngineFactories[id].resolve(config.Engines[id], config.EngineSource)
-		if err != nil {
-			return fmt.Errorf("engines.%s: %w", id, err)
-		}
-		resolved[id] = options
-	}
-	config.Engines = resolved
-	return nil
-}
-
-func localEngines(ctx context.Context, configs startup.EngineConfigs) (*engine.Registry, []p.EngineRegistration, error) {
-	if err := checkEngineIDs(configs); err != nil {
-		return nil, nil, err
 	}
 	registry := &engine.Registry{}
 	builtin := fake.NewScripted()
@@ -64,9 +35,8 @@ func localEngines(ctx context.Context, configs startup.EngineConfigs) (*engine.R
 		return nil, nil, err
 	}
 	reports := []p.EngineRegistration{probeEngine(ctx, builtin)}
-	checkIdentity := false
 	for _, id := range slices.Sorted(maps.Keys(localEngineFactories)) {
-		driver, err := localEngineFactories[id].create(configs[id])
+		driver, err := localEngineFactories[id](configs[id], source)
 		if err != nil {
 			return nil, nil, fmt.Errorf("engines.%s: %w", id, err)
 		}
@@ -76,30 +46,23 @@ func localEngines(ctx context.Context, configs startup.EngineConfigs) (*engine.R
 		if err := registry.Register(driver); err != nil {
 			return nil, nil, err
 		}
-		report := probeEngine(ctx, driver)
-		reports = append(reports, report)
-		checkIdentity = checkIdentity || report.Available
+		reports = append(reports, probeEngine(ctx, driver))
 	}
-	if checkIdentity {
-		if err := process.CheckExecutionIdentity(); err != nil {
-			return nil, nil, err
+	var discoveries sync.WaitGroup
+	for _, report := range reports {
+		if !report.Available {
+			continue
 		}
-		var discoveries sync.WaitGroup
-		for _, report := range reports {
-			if !report.Available {
-				continue
-			}
-			registration, _ := registry.Registration(report.ID)
-			if discovery, ok := registration.(engine.RegistrationDiscovery); ok {
-				discoveries.Go(func() {
-					if err := discovery.DiscoverRegistration(ctx); err != nil {
-						log.Printf("read %s registration choices: %v", report.ID, err)
-					}
-				})
-			}
+		registration, _ := registry.Registration(report.ID)
+		if discovery, ok := registration.(engine.RegistrationDiscovery); ok {
+			discoveries.Go(func() {
+				if err := discovery.DiscoverRegistration(ctx); err != nil {
+					log.Printf("read %s registration choices: %v", report.ID, err)
+				}
+			})
 		}
-		discoveries.Wait()
 	}
+	discoveries.Wait()
 	return registry, reports, nil
 }
 

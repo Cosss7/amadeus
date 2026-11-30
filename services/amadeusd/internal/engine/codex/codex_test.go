@@ -7,13 +7,54 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	p "github.com/Cosss7/amadeus/packages/protocol"
+	"github.com/Cosss7/amadeus/packages/startup"
 	"github.com/Cosss7/amadeus/services/amadeusd/internal/engine"
 )
+
+func TestNewPrefersFirstCodexEntryUnlessExplicitlyConfigured(t *testing.T) {
+	name := "codex"
+	if os.PathSeparator == '\\' {
+		name = "codex.cmd"
+		t.Setenv("PATHEXT", ".COM;.EXE;.BAT;.CMD")
+	}
+	first, second := t.TempDir(), t.TempDir()
+	for _, dir := range []string{first, second} {
+		if err := os.WriteFile(filepath.Join(dir, name), nil, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("PATH", first+string(os.PathListSeparator)+second)
+	t.Setenv("CODEX_HOME", "")
+	source := startup.EngineSource{FileDir: second}
+	command := func(raw json.RawMessage) []string {
+		t.Helper()
+		driver, err := New(raw, source)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return driver.(*Driver).options.Command
+	}
+	if got := command(nil); !slices.Equal(got, []string{filepath.Join(first, name), "app-server"}) {
+		t.Fatalf("discovered command: %q", got)
+	}
+	raw, err := json.Marshal(Options{Command: []string{"./" + name, "custom-argument"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := command(raw); !slices.Equal(got, []string{filepath.Join(second, name), "custom-argument"}) {
+		t.Fatalf("explicit command: %q", got)
+	}
+	source.DisableDiscovery = true
+	if got := command(nil); len(got) != 0 {
+		t.Fatalf("offline command: %q", got)
+	}
+}
 
 func TestDisconnectedTurnKeepsItsAdmissionEvidence(t *testing.T) {
 	for _, check := range []struct {

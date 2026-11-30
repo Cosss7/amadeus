@@ -15,12 +15,9 @@ import (
 )
 
 func TestLocalStartupRejectsUnknownEngine(t *testing.T) {
-	config := startup.Config{Engines: startup.EngineConfigs{"unknown": json.RawMessage(`{}`)}}
-	if err := resolveLocalEngines(&config); err == nil || !strings.Contains(err.Error(), "engines.unknown") {
-		t.Fatalf("resolve engine configuration: %v", err)
-	}
-	if _, _, err := localEngines(t.Context(), config.Engines); err == nil || !strings.Contains(err.Error(), "engines.unknown") {
-		t.Fatalf("assemble managed engine configuration: %v", err)
+	configs := startup.EngineConfigs{"unknown": json.RawMessage(`{}`)}
+	if _, _, err := localEngines(t.Context(), configs, startup.EngineSource{}); err == nil || !strings.Contains(err.Error(), "engines.unknown") {
+		t.Fatalf("assemble engine configuration: %v", err)
 	}
 }
 

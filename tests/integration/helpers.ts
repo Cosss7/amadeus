@@ -4,7 +4,8 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import type { TestContext } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { checkRuntimeNode, runtimeExecutables } from '../../apps/cli/src/runtime.ts';
+import { runtimeExecutables } from '../../apps/cli/src/runtime.ts';
+import { offlineEnvironment } from '../../scripts/offline-environment.ts';
 import { gitExecutable } from './git.ts';
 
 export { freePort } from '../../scripts/loopback-port.ts';
@@ -17,7 +18,6 @@ function binary(name: string): string {
   let executable = runtimeBinaries.get(name);
   if (!executable) {
     executable = runtimeExecutables(ROOT, [path.join(ROOT, '.build', name + EXE)])[0]!;
-    if (name === 'amadeusd') checkRuntimeNode(executable);
     runtimeBinaries.set(name, executable);
   }
   return executable;
@@ -30,11 +30,11 @@ export interface RunningProcess {
   closed: Promise<void>;
 }
 
-export async function writeManagedConfig(process: RunningProcess, config: object): Promise<void> {
+async function acknowledgeManagedStartup(process: RunningProcess): Promise<void> {
   const input = process.child.stdin;
   assert.ok(input && !input.destroyed && !input.writableEnded, 'The managed service input pipe is closed');
   await new Promise<void>((resolve, reject) => {
-    input.write(JSON.stringify(config) + '\n', (error) => (error ? reject(error) : resolve()));
+    input.write('\n', (error) => (error ? reject(error) : resolve()));
   });
 }
 
@@ -138,7 +138,7 @@ export function dshRegistrationFixture(directory: string) {
   const entry = path.join(directory, 'dsh-registration.mjs');
   mkdirSync(home, { recursive: true });
   writeFileSync(entry, "throw new Error('This fixture registers dsh without running any work.');\n");
-  return { command: [process.execPath, entry], entryScript: entry, home };
+  return { command: [process.execPath, entry] as [string, string], home };
 }
 
 export function fixture(t: TestContext, label: string) {
@@ -197,8 +197,7 @@ export function fixture(t: TestContext, label: string) {
   ) => {
     const addr = `127.0.0.1:${port}`;
     const base = `http://${addr}`;
-    const process = launch(binary('amadeusd'), ['-managed'], { controlPipe: true, env: options.env });
-    await writeManagedConfig(process, {
+    const settings = {
       addr,
       database: filename,
       execution: {
@@ -207,7 +206,14 @@ export function fixture(t: TestContext, label: string) {
         gitBin: gitExecutable(),
       },
       engines: options.engines,
+    };
+    const configFile = path.join(directory, `amadeusd-${processes.length}.yaml`);
+    writeFileSync(configFile, JSON.stringify(settings) + '\n', { mode: 0o600 });
+    const process = launch(binary('amadeusd'), ['-managed', '--config', configFile], {
+      controlPipe: true,
+      env: options.env ?? offlineEnvironment(),
     });
+    await acknowledgeManagedStartup(process);
     await waitForApp(base, process);
     return { ...process, base };
   };

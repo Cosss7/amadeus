@@ -1,8 +1,8 @@
 # 本机实例
 
-一个 `amadeusd` 实例在同一进程内提供 Web 页面、本机 HTTP 接口、协作服务与执行器。CLI 将解析后的配置作为一个 JSON 对象写入托管子进程的 stdin，并保持管道开启。子进程读到 EOF 后进入正常停机流程。[服务组装](../../services/amadeusd/local_daemon.go) · [托管入口](../../services/amadeusd/main.go) · [启动器](../../apps/cli/src/main.ts)
+一个 `amadeusd` 实例在同一进程内提供 Web 页面、本机 HTTP 接口、协作服务与执行器。服务在启动时读取部署配置，处理默认值、环境变量覆盖和路径解析，再把各引擎的配置交给对应适配器。CLI 可将 `--config FILE` 传给服务。[服务入口](../../services/amadeusd/main.go) · [启动配置](../../packages/startup/config.go) · [引擎适配器](engines.md)
 
-托管 JSON 的 `execution` 携带授权目录、Git 程序和并发上限，`engines` 按引擎 ID 携带已解析的启动配置。配置解析阶段处理默认值、环境变量覆盖和路径解析，托管进程使用解析结果启动。[启动配置](../../packages/startup/config.go) · [引擎适配器](engines.md)
+托管启动时，服务将配置中的监听地址报告给启动器，收到登记确认后继续初始化。启动器通过关闭 stdin 管道发起正常停机。登记完成前管道关闭时，服务直接退出。[托管入口](../../services/amadeusd/main.go) · [启动器](../../apps/cli/src/main.ts)
 
 ## 实例归属
 
@@ -14,7 +14,7 @@
 
 同一数据库路径一次只由一个服务实例占用。协作服务维护讨论和工作记录，执行器维护执行账本。两者共用本机数据库。协作服务接收执行结果时，应用结果和确认接收必须一起成功，失败时原结果仍可重新交付。工作区文件与引擎进程的变化在这次提交之外。[数据库独占](../../services/amadeusd/internal/localdb/database.go) · [结果接收事务](../../services/amadeusd/internal/app/project/pending_result.go)
 
-服务拒绝打开带旧本机身份表（`local_identity`）或旧节点记录的开发库。切换时用 `database` 或 `--db` 指定新的数据库文件，原开发库可保存在原路径。[结构检查](../../services/amadeusd/internal/app/project/store.go) · [开发期数据库版本](../../.agents/notes/implemented/architecture/2026-11-23-pre-release-database-version.md)
+服务拒绝打开带旧本机身份表（`local_identity`）或旧节点记录的开发库。切换时用 `database` 指定新的数据库文件，原开发库可保存在原路径。[结构检查](../../services/amadeusd/internal/app/project/store.go) · [开发期数据库版本](../../.agents/notes/implemented/architecture/2026-11-23-pre-release-database-version.md)
 
 服务关闭时先暂停派发，再让执行器收尾。已经保存、来不及交付的执行事实可以在重启后补传。若已观察到的终态始终无法保存，服务以失败退出，下次启动依据账本核实原执行。[服务关闭](../../services/amadeusd/local_daemon.go) · [终态保存失败与重启用例](../../tests/integration/fact-persistence.e2e.test.ts)
 

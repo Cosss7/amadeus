@@ -21,10 +21,10 @@ type Options struct {
 	Home        string   `json:"home"`
 }
 
-// ResolveOptions applies defaults, file-relative paths and environment overrides.
-func ResolveOptions(raw json.RawMessage, source startup.EngineSource) (json.RawMessage, error) {
+// New applies deployment settings and constructs the driver.
+func New(raw json.RawMessage, source startup.EngineSource) (engine.Driver, error) {
 	options := defaultOptions()
-	// EntryScript is derived from the launch command, then carried to the daemon.
+	// EntryScript is derived from the launch command.
 	input := struct {
 		*Options
 		EntryScript json.RawMessage `json:"entryScript"`
@@ -45,7 +45,7 @@ func ResolveOptions(raw json.RawMessage, source startup.EngineSource) (json.RawM
 	if err := options.validate(); err != nil {
 		return nil, err
 	}
-	return json.Marshal(options)
+	return &Driver{Options: options}, nil
 }
 
 func discoverExecutable() string {
@@ -68,18 +68,6 @@ func discoverExecutable() string {
 		}
 	}
 	return ""
-}
-
-// New constructs a driver using options already resolved by the launcher.
-func New(raw json.RawMessage) (engine.Driver, error) {
-	options := defaultOptions()
-	if err := startup.DecodeEngine(raw, &options); err != nil {
-		return nil, err
-	}
-	if err := options.validate(); err != nil {
-		return nil, err
-	}
-	return &Driver{Options: options}, nil
 }
 
 const officialProvider = "deepseek-official"
@@ -120,12 +108,9 @@ func (o *Options) applyEnvironment(source startup.EngineSource) {
 		}
 	}
 	if value := os.Getenv("AMADEUS_DSH_BIN"); value != "" {
-		launcher := source.NodeExecutable
-		if launcher == "" {
-			launcher = "node"
-			if binary, err := exec.LookPath(launcher); err == nil {
-				launcher = binary
-			}
+		launcher := "node"
+		if binary, err := exec.LookPath(launcher); err == nil {
+			launcher = binary
 		}
 		o.EntryScript = startup.ResolvePath(source.WorkingDir, value)
 		o.Command = []string{startup.ResolveExecutable(source.WorkingDir, launcher), o.EntryScript}
