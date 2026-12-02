@@ -86,6 +86,7 @@ export class Executor extends Context.Service<
     readonly executeRun: (request: ExecuteRunRequest) => Effect.Effect<ExecuteRunOutcome>;
     readonly stopRun: (runId: string) => Effect.Effect<boolean>;
     readonly activeRunCount: Effect.Effect<number>;
+    readonly maxConcurrent: number;
   }
 >()('@amadeus/execution/Executor') {
   static readonly layer = Layer.effect(
@@ -500,6 +501,7 @@ export class Executor extends Context.Service<
         executeRun,
         stopRun,
         activeRunCount: Ref.get(runningCount),
+        maxConcurrent,
       });
     }),
   );

@@ -1,0 +1,1700 @@
+import {
+  DriverError,
+  DriverRegistry,
+  Executor,
+  WorkspaceError,
+  WorkspaceManager,
+  type RouterToolInvoker,
+  type ToolTokenGrant,
+} from '@amadeus/execution';
+import { Cause, Context, DateTime, Effect, Exit, Fiber, Layer, Option, Ref, Result, Scope, Semaphore } from 'effect';
+import { makeSchedulerSignal, SchedulerConfig, SchedulerWakeup } from './config.ts';
+import { AmadeusDb } from './db/transactor.ts';
+import { newRunId, nowIso } from './ids.ts';
+import {
+  getCurrentPostRevisionNumberTx,
+  getPostRevisionSnapshotTx,
+  isTerminalWorkState,
+  loadCurrentProjectDirectoryRowTx,
+  loadMentionableTargetsTx,
+  loadProjectDirectoryBindingByIdTx,
+  loadProjectRowTx,
+  loadThreadRowTx,
+  parseExecutionConfigJson,
+  parseWorkerContextSelectionJson,
+  publishRunTerminalReplyTx,
+  type PostRow,
+  type ProjectDirectoryBindingRow,
+  type RunRow,
+  type RunStatus,
+  type SessionRow,
+  type ThreadAgentRow,
+  type ThreadWorkspaceRow,
+  type WorkerInitialContextRow,
+  type WorkRow,
+} from './internal/store.ts';
+import type { MentionableTargets } from './mentions.ts';
+import {
+  renderRouterTurnPrompt,
+  renderWorkerCorrectionPrompt,
+  renderWorkerFirstTurnPrompt,
+  renderWorkerFollowUpTurnPrompt,
+  renderWorkerPreparationPrompt,
+  type PromptPostData,
+} from './prompts.ts';
+import { RunMentionTargets } from './run-targets.ts';
+import { makeToolsOperations } from './tools.ts';
+
+export interface SchedulerInterface {
+  readonly notify: Effect.Effect<void>;
+  readonly start: Effect.Effect<void, never, Scope.Scope>;
+  readonly drain: Effect.Effect<void>;
+  readonly tickOnce: Effect.Effect<void>;
+}
+
+interface ClaimedRunPayload {
+  readonly runId: string;
+  readonly work: WorkRow;
+  readonly projectId: string;
+  readonly session: SessionRow;
+  readonly workspace?: {
+    readonly id: string;
+    readonly kind: 'git_worktree' | 'directory';
+    readonly cwd: string;
+    readonly baseCommit?: string | undefined;
+    readonly projectResolvedPath: string;
+  };
+  readonly prompt: string;
+  readonly deliveredPostIds: ReadonlyArray<string>;
+  readonly mentionableTargets: MentionableTargets;
+}
+
+function interruptCauseOf(cause: Cause.Cause<unknown>): Cause.Cause<never> {
+  const found = Cause.findInterrupt(cause);
+  return found._tag === 'Success' ? Cause.interrupt(found.success.fiberId) : Cause.interrupt();
+}
+
+export class Scheduler extends Context.Service<Scheduler, SchedulerInterface>()('@amadeus/domain/Scheduler') {
+  static readonly layer = Layer.effect(
+    Scheduler,
+    Effect.gen(function* () {
+      const db = yield* AmadeusDb;
+      const driverRegistry = yield* DriverRegistry;
+      const executor = yield* Executor;
+      const workspaceManager = yield* WorkspaceManager;
+      const config = yield* SchedulerConfig;
+      const runTargets = yield* RunMentionTargets;
+
+      const signal = yield* makeSchedulerSignal;
+      const tickMutex = yield* Semaphore.make(1);
+      const drainingRef = yield* Ref.make(false);
+
+      // Internal Scope owned by this Scheduler layer to host forked background work fibers.
+      const parentScope = yield* Scope.Scope;
+      const fiberScope = yield* Scope.fork(parentScope);
+      const inFlightFibers = new Set<Fiber.Fiber<void, never>>();
+
+      const tools = makeToolsOperations(db, {
+        wakeup: { notify: signal.notify },
+        runTargets,
+        workerPrepTimeoutMs: config.workerPrepTimeoutMs,
+      });
+
+      const trackFiber = (effect: Effect.Effect<void>): Effect.Effect<void> =>
+        Effect.gen(function* () {
+          let fiberRef: Fiber.Fiber<void, never> | undefined;
+          let finished = false;
+          const wrapped = effect.pipe(
+            Effect.catchCause((cause) =>
+              Cause.hasInterrupts(cause) ? Effect.void : Effect.logError('Scheduler background fiber failed', cause),
+            ),
+            Effect.ensuring(
+              Effect.sync(() => {
+                finished = true;
+                if (fiberRef !== undefined) {
+                  inFlightFibers.delete(fiberRef);
+                }
+              }),
+            ),
+          );
+          const fiber = yield* Effect.forkIn(wrapped, fiberScope);
+          fiberRef = fiber;
+          if (!finished) {
+            inFlightFibers.add(fiber);
+          }
+        });
+
+      // ---------------------------------------------------------------------
+      // Phase 1: Project Directory Verification
+      // ---------------------------------------------------------------------
+
+      const processQueuedProjectDirectories = Effect.gen(function* () {
+        if (yield* Ref.get(drainingRef)) {
+          return;
+        }
+
+        const queuedBindings = yield* db.sql<ProjectDirectoryBindingRow>`
+          SELECT id, project_id, requested_path, resolved_path, is_git, state,
+                 failure_code, failure_message, is_current, created_at, updated_at
+          FROM project_directory_bindings
+          WHERE state = 'queued' AND is_current = 1
+          ORDER BY created_at ASC, rowid ASC
+        `.pipe(Effect.catchTag('SqlError', (e) => Effect.die(e)));
+
+        for (const binding of queuedBindings) {
+          if (yield* Ref.get(drainingRef)) {
+            break;
+          }
+
+          const now = yield* nowIso;
+          const claimed = yield* db
+            .transact((tx) =>
+              Effect.gen(function* () {
+                const check = yield* tx.sql<{ readonly id: string }>`
+                  SELECT id FROM project_directory_bindings
+                  WHERE id = ${binding.id} AND state = 'queued' AND is_current = 1
+                `;
+                if (check[0] === undefined) {
+                  return false;
+                }
+                yield* tx.sql`
+                  UPDATE project_directory_bindings
+                  SET state = 'preparing', updated_at = ${now}
+                  WHERE id = ${binding.id}
+                `;
+                yield* tx.notify({ directory: true });
+                return true;
+              }),
+            )
+            .pipe(Effect.catchTag('SqlError', (e) => Effect.die(e)));
+
+          if (!claimed) {
+            continue;
+          }
+
+          yield* trackFiber(
+            Effect.gen(function* () {
+              const verifyExit = yield* Effect.exit(workspaceManager.verifyAuthorizedDirectory(binding.requested_path));
+              const finishedAt = yield* nowIso;
+
+              if (Exit.isSuccess(verifyExit)) {
+                const verified = verifyExit.value;
+                yield* db
+                  .transact((tx) =>
+                    Effect.gen(function* () {
+                      // Re-check whether this binding is still the current binding for the project.
+                      // A stale superseded binding must never mutate project_directory_ownership or
+                      // notify unfixed queued workspaces.
+                      const currentRows = yield* tx.sql<{ readonly is_current: number }>`
+                        SELECT is_current FROM project_directory_bindings WHERE id = ${binding.id}
+                      `;
+                      const isStillCurrent = currentRows[0]?.is_current === 1;
+
+                      if (!isStillCurrent) {
+                        yield* tx.sql`
+                          UPDATE project_directory_bindings
+                          SET state = 'ready',
+                              resolved_path = ${verified.resolvedPath},
+                              is_git = ${verified.isGit ? 1 : 0},
+                              failure_code = ${null},
+                              failure_message = ${null},
+                              updated_at = ${finishedAt}
+                          WHERE id = ${binding.id}
+                        `;
+                        return;
+                      }
+
+                      // Enforce unique resolved directory ownership across projects
+                      // (case-insensitive on Windows).
+                      const existingOwners =
+                        process.platform === 'win32'
+                          ? yield* tx.sql<{ readonly project_id: string; readonly resolved_path: string }>`
+                              SELECT project_id, resolved_path
+                              FROM project_directory_ownership
+                              WHERE LOWER(resolved_path) = LOWER(${verified.resolvedPath})
+                            `
+                          : yield* tx.sql<{ readonly project_id: string; readonly resolved_path: string }>`
+                              SELECT project_id, resolved_path
+                              FROM project_directory_ownership
+                              WHERE resolved_path = ${verified.resolvedPath}
+                            `;
+
+                      const conflictingOwner = existingOwners.find((o) => o.project_id !== binding.project_id);
+                      const unfixedThreads = yield* tx.sql<{ readonly thread_id: string }>`
+                        SELECT thread_id FROM thread_workspaces
+                        WHERE project_id = ${binding.project_id}
+                          AND state = 'queued'
+                          AND directory_binding_id IS NULL
+                      `;
+                      const affectedThreadIds = unfixedThreads.map((t) => t.thread_id);
+
+                      if (conflictingOwner !== undefined) {
+                        yield* tx.sql`
+                          UPDATE project_directory_bindings
+                          SET state = 'failed',
+                              resolved_path = ${null},
+                              is_git = ${null},
+                              failure_code = 'directory_already_owned',
+                              failure_message = ${`Directory "${verified.resolvedPath}" is already bound to another project (${conflictingOwner.project_id})`},
+                              updated_at = ${finishedAt}
+                          WHERE id = ${binding.id}
+                        `;
+                        yield* tx.notify({
+                          directory: true,
+                          ...(affectedThreadIds.length > 0 ? { threads: true, threadIds: affectedThreadIds } : {}),
+                        });
+                        return;
+                      }
+
+                      // Free any previous ownership rows for this project that are no longer referenced
+                      // by any fixed thread_workspaces binding.
+                      yield* tx.sql`
+                        DELETE FROM project_directory_ownership
+                        WHERE project_id = ${binding.project_id}
+                          AND resolved_path != ${verified.resolvedPath}
+                          AND resolved_path NOT IN (
+                            SELECT pdb.resolved_path
+                            FROM thread_workspaces tw
+                            JOIN project_directory_bindings pdb ON pdb.id = tw.directory_binding_id
+                            WHERE tw.project_id = ${binding.project_id}
+                              AND pdb.resolved_path IS NOT NULL
+                          )
+                      `;
+
+                      if (existingOwners.length === 0) {
+                        yield* tx.sql`
+                          INSERT INTO project_directory_ownership (resolved_path, project_id, created_at)
+                          VALUES (${verified.resolvedPath}, ${binding.project_id}, ${finishedAt})
+                        `;
+                      }
+
+                      yield* tx.sql`
+                        UPDATE project_directory_bindings
+                        SET state = 'ready',
+                            resolved_path = ${verified.resolvedPath},
+                            is_git = ${verified.isGit ? 1 : 0},
+                            failure_code = ${null},
+                            failure_message = ${null},
+                            updated_at = ${finishedAt}
+                        WHERE id = ${binding.id}
+                      `;
+
+                      yield* tx.notify({
+                        directory: true,
+                        ...(affectedThreadIds.length > 0 ? { threads: true, threadIds: affectedThreadIds } : {}),
+                      });
+                    }),
+                  )
+                  .pipe(Effect.catchTag('SqlError', (e) => Effect.die(e)));
+              } else {
+                if (Cause.hasInterrupts(verifyExit.cause)) {
+                  return yield* Effect.failCause(interruptCauseOf(verifyExit.cause));
+                }
+                const squashed = Cause.squash(verifyExit.cause);
+                const code = squashed instanceof WorkspaceError ? squashed.code : 'io_failed';
+                const message = squashed instanceof Error ? squashed.message : String(squashed);
+
+                yield* db
+                  .transact((tx) =>
+                    Effect.gen(function* () {
+                      const currentRows = yield* tx.sql<{ readonly is_current: number }>`
+                        SELECT is_current FROM project_directory_bindings WHERE id = ${binding.id}
+                      `;
+                      const isStillCurrent = currentRows[0]?.is_current === 1;
+
+                      yield* tx.sql`
+                        UPDATE project_directory_bindings
+                        SET state = 'failed',
+                            failure_code = ${code},
+                            failure_message = ${message},
+                            updated_at = ${finishedAt}
+                        WHERE id = ${binding.id}
+                      `;
+
+                      if (!isStillCurrent) {
+                        return;
+                      }
+
+                      const unfixedThreads = yield* tx.sql<{ readonly thread_id: string }>`
+                        SELECT thread_id FROM thread_workspaces
+                        WHERE project_id = ${binding.project_id}
+                          AND state = 'queued'
+                          AND directory_binding_id IS NULL
+                      `;
+                      const affectedThreadIds = unfixedThreads.map((t) => t.thread_id);
+
+                      yield* tx.notify({
+                        directory: true,
+                        ...(affectedThreadIds.length > 0 ? { threads: true, threadIds: affectedThreadIds } : {}),
+                      });
+                    }),
+                  )
+                  .pipe(Effect.catchTag('SqlError', (e) => Effect.die(e)));
+              }
+
+              yield* signal.notify;
+            }),
+          );
+        }
+      });
+
+      // ---------------------------------------------------------------------
+      // Phase 2: Thread Workspace Preparation (independent of Executor semaphore)
+      // ---------------------------------------------------------------------
+
+      const processQueuedThreadWorkspaces = Effect.gen(function* () {
+        if (yield* Ref.get(drainingRef)) {
+          return;
+        }
+
+        const queuedWorkspaces = yield* db.sql<ThreadWorkspaceRow>`
+          SELECT id, thread_id, project_id, directory_binding_id, command_id, state,
+                 kind, cwd, base_commit, failure_code, failure_message, created_at, updated_at
+          FROM thread_workspaces
+          WHERE state = 'queued'
+          ORDER BY created_at ASC, rowid ASC
+        `.pipe(Effect.catchTag('SqlError', (e) => Effect.die(e)));
+
+        for (const ws of queuedWorkspaces) {
+          if (yield* Ref.get(drainingRef)) {
+            break;
+          }
+
+          const now = yield* nowIso;
+          const claimed = yield* db
+            .transact((tx) =>
+              Effect.gen(function* () {
+                const freshRows = yield* tx.sql<ThreadWorkspaceRow>`
+                  SELECT id, thread_id, project_id, directory_binding_id, command_id, state,
+                         kind, cwd, base_commit, failure_code, failure_message, created_at, updated_at
+                  FROM thread_workspaces
+                  WHERE id = ${ws.id} AND state = 'queued'
+                `;
+                const fresh = freshRows[0];
+                if (fresh === undefined) {
+                  return undefined;
+                }
+
+                const binding =
+                  fresh.directory_binding_id !== null
+                    ? yield* loadProjectDirectoryBindingByIdTx(tx.sql, fresh.directory_binding_id)
+                    : yield* loadCurrentProjectDirectoryRowTx(tx.sql, fresh.project_id);
+
+                if (binding === undefined || binding.state !== 'ready' || binding.resolved_path === null) {
+                  return undefined;
+                }
+
+                // Fix directory_binding_id once dispatched against a verified project directory.
+                yield* tx.sql`
+                  UPDATE thread_workspaces
+                  SET state = 'preparing',
+                      directory_binding_id = ${binding.id},
+                      updated_at = ${now}
+                  WHERE id = ${fresh.id}
+                `;
+                yield* tx.notify({ threads: true, threadIds: [fresh.thread_id] });
+
+                return { workspace: fresh, binding };
+              }),
+            )
+            .pipe(Effect.catchTag('SqlError', (e) => Effect.die(e)));
+
+          if (claimed === undefined) {
+            continue;
+          }
+
+          yield* trackFiber(
+            Effect.gen(function* () {
+              const { workspace, binding } = claimed;
+              const resolvedPath = binding.resolved_path!;
+              const prepareExit = yield* Effect.exit(
+                workspaceManager.prepareThreadWorkspace({
+                  threadId: workspace.thread_id,
+                  projectResolvedPath: resolvedPath,
+                  isGit: binding.is_git === 1,
+                  ...(workspace.kind !== null && workspace.cwd !== null
+                    ? {
+                        existing: {
+                          kind: workspace.kind,
+                          cwd: workspace.cwd,
+                          ...(workspace.base_commit !== null ? { baseCommit: workspace.base_commit } : {}),
+                          projectResolvedPath: resolvedPath,
+                        },
+                      }
+                    : {}),
+                }),
+              );
+
+              const finishedAt = yield* nowIso;
+              if (Exit.isSuccess(prepareExit)) {
+                const prepared = prepareExit.value;
+                yield* db
+                  .transact((tx) =>
+                    Effect.gen(function* () {
+                      yield* tx.sql`
+                        UPDATE thread_workspaces
+                        SET state = 'ready',
+                            kind = ${prepared.kind},
+                            cwd = ${prepared.cwd},
+                            base_commit = ${prepared.baseCommit ?? null},
+                            failure_code = ${null},
+                            failure_message = ${null},
+                            updated_at = ${finishedAt}
+                        WHERE id = ${workspace.id}
+                      `;
+                      yield* tx.notify({ threads: true, threadIds: [workspace.thread_id] });
+                    }),
+                  )
+                  .pipe(Effect.catchTag('SqlError', (e) => Effect.die(e)));
+              } else {
+                if (Cause.hasInterrupts(prepareExit.cause)) {
+                  return yield* Effect.failCause(interruptCauseOf(prepareExit.cause));
+                }
+                const squashed = Cause.squash(prepareExit.cause);
+                const code = squashed instanceof WorkspaceError ? squashed.code : 'io_failed';
+                const message = squashed instanceof Error ? squashed.message : String(squashed);
+
+                yield* db
+                  .transact((tx) =>
+                    Effect.gen(function* () {
+                      yield* tx.sql`
+                        UPDATE thread_workspaces
+                        SET state = 'failed',
+                            failure_code = ${code},
+                            failure_message = ${message},
+                            updated_at = ${finishedAt}
+                        WHERE id = ${workspace.id}
+                      `;
+                      yield* tx.notify({ threads: true, threadIds: [workspace.thread_id] });
+                    }),
+                  )
+                  .pipe(Effect.catchTag('SqlError', (e) => Effect.die(e)));
+              }
+
+              yield* signal.notify;
+            }),
+          );
+        }
+      });
+
+      // ---------------------------------------------------------------------
+      // Phase 3: Worker Initial Context Resolution & Timeout Fallback
+      // ---------------------------------------------------------------------
+
+      const processWorkerInitialContexts = Effect.gen(function* () {
+        const nowInstant = yield* DateTime.now;
+        const now = DateTime.formatIso(nowInstant);
+
+        const runIdsToStop = yield* db
+          .transact((tx) =>
+            Effect.gen(function* () {
+              const stopRunIds: Array<string> = [];
+              const unresolved = yield* tx.sql<WorkerInitialContextRow>`
+                SELECT work_id, preparation_work_id, deadline_at, selection_json, resolved_at
+                FROM worker_initial_contexts
+                WHERE resolved_at IS NULL
+              `;
+
+              for (const ctx of unresolved) {
+                const primaryRows = yield* tx.sql<WorkRow>`
+                  SELECT id, thread_id, post_id, kind, thread_agent_id, session_id, sequence, state,
+                         stop_requested_at, diagnostic_phase, diagnostic_message, created_at, updated_at
+                  FROM works
+                  WHERE id = ${ctx.work_id}
+                `;
+                const primary = primaryRows[0];
+                if (primary === undefined || isTerminalWorkState(primary.state)) {
+                  yield* tx.sql`
+                    UPDATE worker_initial_contexts
+                    SET resolved_at = ${now}, selection_json = COALESCE(selection_json, '{}')
+                    WHERE work_id = ${ctx.work_id} AND resolved_at IS NULL
+                  `;
+                  continue;
+                }
+
+                if (ctx.preparation_work_id === null) {
+                  yield* tx.sql`
+                    UPDATE worker_initial_contexts
+                    SET resolved_at = ${now}, selection_json = COALESCE(selection_json, '{}')
+                    WHERE work_id = ${ctx.work_id} AND resolved_at IS NULL
+                  `;
+                  continue;
+                }
+
+                const prepRows = yield* tx.sql<WorkRow>`
+                  SELECT id, thread_id, post_id, kind, thread_agent_id, session_id, sequence, state,
+                         stop_requested_at, diagnostic_phase, diagnostic_message, created_at, updated_at
+                  FROM works
+                  WHERE id = ${ctx.preparation_work_id}
+                `;
+                const prep = prepRows[0];
+                if (prep === undefined) {
+                  yield* tx.sql`
+                    UPDATE worker_initial_contexts
+                    SET resolved_at = ${now}, selection_json = COALESCE(selection_json, '{}')
+                    WHERE work_id = ${ctx.work_id} AND resolved_at IS NULL
+                  `;
+                  continue;
+                }
+
+                const activePrepRuns = yield* tx.sql<{ readonly id: string }>`
+                  SELECT id FROM runs WHERE work_id = ${prep.id} AND released_at IS NULL
+                `;
+                const activePrepRun = activePrepRuns[0];
+
+                // Case 1: Preparation work is terminal and has no unreleased run.
+                if (isTerminalWorkState(prep.state) && activePrepRun === undefined) {
+                  yield* tx.sql`
+                    UPDATE worker_initial_contexts
+                    SET resolved_at = ${now}, selection_json = COALESCE(selection_json, '{}')
+                    WHERE work_id = ${ctx.work_id} AND resolved_at IS NULL
+                  `;
+                  continue;
+                }
+
+                // Case 2: Preparation work is still queued, but Christina's driver is unavailable.
+                if (prep.state === 'queued' && activePrepRun === undefined) {
+                  const prepSessions = yield* tx.sql<{ readonly driver_id: string }>`
+                    SELECT driver_id FROM sessions WHERE id = ${prep.session_id}
+                  `;
+                  const driverId = prepSessions[0]?.driver_id;
+                  if (driverId !== undefined && !driverRegistry.isAvailable(driverId, 'router')) {
+                    yield* tx.sql`
+                      UPDATE works
+                      SET state = 'failed',
+                          diagnostic_phase = 'prepare',
+                          diagnostic_message = ${`Router driver "${driverId}" is unavailable; falling back to triggering post`},
+                          updated_at = ${now}
+                      WHERE id = ${prep.id}
+                    `;
+                    yield* tx.sql`
+                      UPDATE worker_initial_contexts
+                      SET resolved_at = ${now}, selection_json = COALESCE(selection_json, '{}')
+                      WHERE work_id = ${ctx.work_id} AND resolved_at IS NULL
+                    `;
+                    yield* tx.notify({ threads: true, threadIds: [primary.thread_id] });
+                    continue;
+                  }
+                }
+
+                // Case 3: Deadline reached! Stop running preparation (if any) and fall back to triggering post.
+                if (ctx.deadline_at !== null) {
+                  const deadlineOption = DateTime.make(ctx.deadline_at);
+                  if (
+                    Option.isSome(deadlineOption) &&
+                    DateTime.isGreaterThanOrEqualTo(nowInstant, deadlineOption.value)
+                  ) {
+                    if (activePrepRun !== undefined) {
+                      yield* tx.sql`
+                        UPDATE works
+                        SET state = 'stopping',
+                            stop_requested_at = COALESCE(stop_requested_at, ${now}),
+                            diagnostic_phase = 'prepare',
+                            diagnostic_message = 'Worker context preparation timed out; falling back to triggering post',
+                            updated_at = ${now}
+                        WHERE id = ${prep.id}
+                      `;
+                      stopRunIds.push(activePrepRun.id);
+                    } else {
+                      yield* tx.sql`
+                        UPDATE works
+                        SET state = 'cancelled',
+                            stop_requested_at = COALESCE(stop_requested_at, ${now}),
+                            diagnostic_phase = 'prepare',
+                            diagnostic_message = 'Worker context preparation timed out; falling back to triggering post',
+                            updated_at = ${now}
+                        WHERE id = ${prep.id} AND state = 'queued'
+                      `;
+                    }
+
+                    yield* tx.sql`
+                      UPDATE worker_initial_contexts
+                      SET resolved_at = ${now}, selection_json = COALESCE(selection_json, '{}')
+                      WHERE work_id = ${ctx.work_id} AND resolved_at IS NULL
+                    `;
+                    yield* tx.notify({ threads: true, threadIds: [primary.thread_id] });
+                  }
+                }
+              }
+
+              return stopRunIds;
+            }),
+          )
+          .pipe(Effect.catchTag('SqlError', (e) => Effect.die(e)));
+
+        for (const runId of runIdsToStop) {
+          yield* executor.stopRun(runId);
+        }
+      });
+
+      // ---------------------------------------------------------------------
+      // Phase 4: Claim & Execute Eligible Works
+      // ---------------------------------------------------------------------
+
+      const executeClaimedRun = (claimed: ClaimedRunPayload): Effect.Effect<void> =>
+        Effect.gen(function* () {
+          const { runId, work, projectId, session, workspace, prompt, deliveredPostIds, mentionableTargets } = claimed;
+          const role = work.kind === 'worker' ? 'worker' : 'router';
+          const execConfig = parseExecutionConfigJson(session.config_json);
+
+          runTargets.set(runId, mentionableTargets);
+
+          const releaseFailureBeforeExecute = (phase: 'prepare' | 'execute', code: string, message: string) =>
+            Effect.gen(function* () {
+              const failedAt = yield* nowIso;
+              yield* db
+                .transact((tx) =>
+                  Effect.gen(function* () {
+                    yield* tx.sql`
+                      UPDATE runs
+                      SET status = 'failed',
+                          failure_code = ${code},
+                          failure_message = ${message},
+                          released_at = ${failedAt},
+                          updated_at = ${failedAt}
+                      WHERE id = ${runId} AND released_at IS NULL
+                    `;
+                    yield* tx.sql`
+                      UPDATE works
+                      SET state = 'failed',
+                          diagnostic_phase = ${phase},
+                          diagnostic_message = ${message},
+                          updated_at = ${failedAt}
+                      WHERE id = ${work.id}
+                    `;
+                    if (work.kind === 'worker_preparation') {
+                      yield* tx.sql`
+                        UPDATE worker_initial_contexts
+                        SET resolved_at = COALESCE(resolved_at, ${failedAt}),
+                            selection_json = COALESCE(selection_json, '{}')
+                        WHERE preparation_work_id = ${work.id}
+                      `;
+                    }
+                    yield* tx.notify({ threads: true, threadIds: [work.thread_id] });
+                  }),
+                )
+                .pipe(Effect.catchTag('SqlError', (e) => Effect.die(e)));
+            });
+
+          const settleIfStoppedBeforeExecute = (): Effect.Effect<boolean> =>
+            Effect.gen(function* () {
+              const stoppedAt = yield* nowIso;
+              return yield* db
+                .transact((tx) =>
+                  Effect.gen(function* () {
+                    const workRows = yield* tx.sql<{
+                      readonly state: WorkRow['state'];
+                      readonly stop_requested_at: string | null;
+                    }>`
+                      SELECT state, stop_requested_at FROM works WHERE id = ${work.id}
+                    `;
+                    const currentWork = workRows[0];
+                    if (
+                      currentWork === undefined ||
+                      (currentWork.stop_requested_at === null && currentWork.state !== 'stopping')
+                    ) {
+                      return false;
+                    }
+
+                    yield* tx.sql`
+                      UPDATE runs
+                      SET status = 'stopped',
+                          failure_code = 'stopped',
+                          failure_message = 'Stopped by user before run execution',
+                          released_at = ${stoppedAt},
+                          updated_at = ${stoppedAt}
+                      WHERE id = ${runId} AND released_at IS NULL
+                    `;
+                    yield* tx.sql`
+                      UPDATE works
+                      SET state = 'cancelled',
+                          diagnostic_phase = 'stop',
+                          diagnostic_message = 'Stopped by user before run execution',
+                          updated_at = ${stoppedAt}
+                      WHERE id = ${work.id}
+                    `;
+                    if (work.kind === 'worker_preparation') {
+                      yield* tx.sql`
+                        UPDATE worker_initial_contexts
+                        SET resolved_at = COALESCE(resolved_at, ${stoppedAt}),
+                            selection_json = COALESCE(selection_json, '{}')
+                        WHERE preparation_work_id = ${work.id}
+                      `;
+                    }
+                    yield* tx.notify({ threads: true, threadIds: [work.thread_id] });
+                    return true;
+                  }),
+                )
+                .pipe(Effect.catchTag('SqlError', (e) => Effect.die(e)));
+            });
+
+          return yield* Effect.gen(function* () {
+            if (yield* settleIfStoppedBeforeExecute()) {
+              return;
+            }
+
+            let executeWorkspace:
+              | {
+                  readonly kind: 'git_worktree' | 'directory';
+                  readonly cwd: string;
+                  readonly baseCommit?: string | undefined;
+                  readonly projectResolvedPath: string;
+                  readonly deliveryDir: string;
+                }
+              | undefined;
+
+            if (role === 'worker' && workspace !== undefined) {
+              const deliveryDirExit = yield* Effect.exit(workspaceManager.prepareRunDeliveryDir(work.thread_id, runId));
+              if (Exit.isFailure(deliveryDirExit)) {
+                if (Cause.hasInterrupts(deliveryDirExit.cause)) {
+                  return yield* Effect.failCause(interruptCauseOf(deliveryDirExit.cause));
+                }
+                const squashed = Cause.squash(deliveryDirExit.cause);
+                const code = squashed instanceof WorkspaceError ? squashed.code : 'io_failed';
+                const message = squashed instanceof Error ? squashed.message : String(squashed);
+                yield* releaseFailureBeforeExecute('prepare', code, message);
+                return;
+              }
+              executeWorkspace = {
+                kind: workspace.kind,
+                cwd: workspace.cwd,
+                ...(workspace.baseCommit !== undefined ? { baseCommit: workspace.baseCommit } : {}),
+                projectResolvedPath: workspace.projectResolvedPath,
+                deliveryDir: deliveryDirExit.value,
+              };
+            }
+
+            if (yield* settleIfStoppedBeforeExecute()) {
+              return;
+            }
+
+            let validationErrorMessage: string | undefined;
+
+            const routerToolInvoker: RouterToolInvoker | undefined =
+              role === 'router'
+                ? (input, _operationId) => {
+                    const grant: ToolTokenGrant = {
+                      token: '',
+                      runId,
+                      role: 'router',
+                      projectId,
+                      threadId: work.thread_id,
+                      sessionId: session.id,
+                    };
+                    return tools.invokeRouterTool(grant, input).pipe(
+                      Effect.mapError(
+                        (err) =>
+                          new DriverError({
+                            code: err._tag === 'BadRequestError' ? 'invalid_config' : 'turn_failed',
+                            phase: 'execute',
+                            message: err.message,
+                            cause: err,
+                          }),
+                      ),
+                    );
+                  }
+                : undefined;
+
+            const outcome = yield* executor.executeRun({
+              runId,
+              workId: work.id,
+              projectId,
+              threadId: work.thread_id,
+              sessionId: session.id,
+              role,
+              ...(work.thread_agent_id !== null ? { threadAgentId: work.thread_agent_id } : {}),
+              executionConfig: execConfig,
+              ...(session.native_session_id !== null ? { nativeSessionId: session.native_session_id } : {}),
+              prompt,
+              ...(executeWorkspace !== undefined ? { workspace: executeWorkspace } : {}),
+              ...(routerToolInvoker !== undefined ? { routerToolInvoker } : {}),
+              callbacks: {
+                onSessionOpened: (info) =>
+                  Effect.gen(function* () {
+                    const openedAt = yield* nowIso;
+                    yield* db
+                      .transact((tx) =>
+                        Effect.gen(function* () {
+                          yield* tx.sql`
+                            UPDATE runs
+                            SET status = CASE WHEN status = 'claimed' THEN 'session_ready' ELSE status END,
+                                native_session_id = ${info.nativeSessionId},
+                                os_pgid = ${info.osPgid},
+                                updated_at = ${openedAt}
+                            WHERE id = ${runId}
+                          `;
+                          yield* tx.sql`
+                            UPDATE sessions
+                            SET native_session_id = ${info.nativeSessionId},
+                                updated_at = ${openedAt}
+                            WHERE id = ${session.id}
+                          `;
+                        }),
+                      )
+                      .pipe(Effect.catchTag('SqlError', (e) => Effect.die(e)));
+                  }),
+
+                onInputAccepted: () =>
+                  Effect.gen(function* () {
+                    const acceptedAt = yield* nowIso;
+                    yield* db
+                      .transact((tx) =>
+                        Effect.gen(function* () {
+                          yield* tx.sql`
+                            UPDATE runs
+                            SET status = CASE WHEN status IN ('claimed', 'session_ready') THEN 'running' ELSE status END,
+                                updated_at = ${acceptedAt}
+                            WHERE id = ${runId}
+                          `;
+                          for (const postId of deliveredPostIds) {
+                            yield* tx.sql`
+                              INSERT OR IGNORE INTO session_delivered_posts (session_id, post_id, run_id, delivered_at)
+                              VALUES (${session.id}, ${postId}, ${runId}, ${acceptedAt})
+                            `;
+                          }
+                          yield* tx.notify({ threads: true, threadIds: [work.thread_id] });
+                        }),
+                      )
+                      .pipe(Effect.catchTag('SqlError', (e) => Effect.die(e)));
+                  }),
+
+                onTerminalOutput: (output) =>
+                  Effect.gen(function* () {
+                    const outputAt = yield* nowIso;
+                    yield* db
+                      .transact((tx) =>
+                        Effect.gen(function* () {
+                          yield* tx.sql`
+                            UPDATE runs
+                            SET terminal_output = ${output}, updated_at = ${outputAt}
+                            WHERE id = ${runId}
+                          `;
+
+                          const pubResult = yield* publishRunTerminalReplyTx(tx, {
+                            runId,
+                            output,
+                            targets: mentionableTargets,
+                            now: outputAt,
+                          });
+
+                          if (pubResult.status === 'validation_failed') {
+                            validationErrorMessage = pubResult.message;
+                            yield* tx.sql`
+                              UPDATE runs
+                              SET failure_code = 'publish_validation_failed',
+                                  failure_message = ${pubResult.message},
+                                  updated_at = ${outputAt}
+                              WHERE id = ${runId}
+                            `;
+                          } else {
+                            yield* tx.notify({ threads: true, threadIds: [work.thread_id] });
+                          }
+                        }),
+                      )
+                      .pipe(Effect.catchTag('SqlError', (e) => Effect.die(e)));
+                  }),
+              },
+            });
+
+            // Finalize Run (save delivery snapshot, set released_at, transition Work state).
+            const finishedAt = yield* nowIso;
+            yield* db
+              .transact((tx) =>
+                Effect.gen(function* () {
+                  const runRows = yield* tx.sql<RunRow>`
+                    SELECT id, work_id, thread_id, session_id, workspace_id, status, os_pgid,
+                           native_session_id, terminal_output, failure_code, failure_message,
+                           delivery_snapshot_json, published_post_id, released_at, created_at, updated_at
+                    FROM runs
+                    WHERE id = ${runId}
+                  `;
+                  let currentRun = runRows[0];
+                  if (currentRun === undefined || currentRun.released_at !== null) {
+                    return;
+                  }
+
+                  const workRows = yield* tx.sql<WorkRow>`
+                    SELECT id, thread_id, post_id, kind, thread_agent_id, session_id, sequence, state,
+                           stop_requested_at, diagnostic_phase, diagnostic_message, created_at, updated_at
+                    FROM works
+                    WHERE id = ${work.id}
+                  `;
+                  const currentWork = workRows[0];
+                  if (currentWork === undefined) {
+                    return;
+                  }
+
+                  if (outcome.nativeSessionId !== undefined) {
+                    yield* tx.sql`
+                      UPDATE sessions
+                      SET native_session_id = COALESCE(native_session_id, ${outcome.nativeSessionId}),
+                          updated_at = ${finishedAt}
+                      WHERE id = ${session.id}
+                    `;
+                    yield* tx.sql`
+                      UPDATE runs
+                      SET native_session_id = COALESCE(native_session_id, ${outcome.nativeSessionId}),
+                          updated_at = ${finishedAt}
+                      WHERE id = ${runId}
+                    `;
+                  }
+
+                  // Safety net: if driver returned output without calling onTerminalOutput, publish now.
+                  if (outcome.output !== undefined && currentRun.terminal_output === null) {
+                    yield* tx.sql`
+                      UPDATE runs
+                      SET terminal_output = ${outcome.output}, updated_at = ${finishedAt}
+                      WHERE id = ${runId}
+                    `;
+                    const pubResult = yield* publishRunTerminalReplyTx(tx, {
+                      runId,
+                      output: outcome.output,
+                      targets: mentionableTargets,
+                      now: finishedAt,
+                    });
+                    if (pubResult.status === 'validation_failed') {
+                      validationErrorMessage = pubResult.message;
+                      yield* tx.sql`
+                        UPDATE runs
+                        SET failure_code = 'publish_validation_failed',
+                            failure_message = ${pubResult.message},
+                            updated_at = ${finishedAt}
+                        WHERE id = ${runId}
+                      `;
+                    }
+                    const refreshed = yield* tx.sql<RunRow>`
+                      SELECT id, work_id, thread_id, session_id, workspace_id, status, os_pgid,
+                             native_session_id, terminal_output, failure_code, failure_message,
+                             delivery_snapshot_json, published_post_id, released_at, created_at, updated_at
+                      FROM runs
+                      WHERE id = ${runId}
+                    `;
+                    currentRun = refreshed[0] ?? currentRun;
+                  }
+
+                  const snapshotJson =
+                    outcome.deliverySnapshot !== undefined
+                      ? JSON.stringify(outcome.deliverySnapshot)
+                      : currentRun.delivery_snapshot_json;
+
+                  const effectiveValidationError =
+                    validationErrorMessage ??
+                    (currentRun.failure_code === 'publish_validation_failed'
+                      ? (currentRun.failure_message ?? 'Final reply failed validation')
+                      : undefined);
+
+                  let finalRunStatus: RunStatus;
+                  let finalWorkState: WorkRow['state'];
+                  let diagPhase: WorkRow['diagnostic_phase'] = null;
+                  let diagMessage: string | null = null;
+                  let runFailureCode: string | null = currentRun.failure_code;
+                  let runFailureMessage: string | null = currentRun.failure_message;
+
+                  if (currentWork.kind === 'worker_preparation') {
+                    if (outcome.status === 'completed') {
+                      finalRunStatus = 'completed';
+                      finalWorkState = 'completed';
+                    } else if (outcome.status === 'stopped') {
+                      finalRunStatus = 'stopped';
+                      finalWorkState = 'cancelled';
+                      diagPhase = currentWork.diagnostic_phase ?? 'stop';
+                      diagMessage = currentWork.diagnostic_message ?? 'Stopped';
+                    } else {
+                      finalRunStatus = 'failed';
+                      finalWorkState = 'failed';
+                      diagPhase = outcome.failure?.phase ?? 'execute';
+                      diagMessage = outcome.failure?.message ?? 'Preparation failed';
+                      runFailureCode = outcome.failure?.code ?? 'turn_failed';
+                      runFailureMessage = diagMessage;
+                    }
+
+                    // Resolve worker_initial_contexts so the Worker can proceed (using selection if submitted, else {}).
+                    yield* tx.sql`
+                      UPDATE worker_initial_contexts
+                      SET resolved_at = COALESCE(resolved_at, ${finishedAt}),
+                          selection_json = COALESCE(selection_json, '{}')
+                      WHERE preparation_work_id = ${currentWork.id}
+                    `;
+                  } else if (currentRun.published_post_id !== null) {
+                    // Reply was validly published (even if a stop raced right after output landed).
+                    finalRunStatus = 'completed';
+                    finalWorkState = 'completed';
+                    runFailureCode = null;
+                    runFailureMessage = null;
+                  } else if (effectiveValidationError !== undefined) {
+                    const failedValidationRows = yield* tx.sql<{ readonly count: number }>`
+                      SELECT COUNT(*) AS count
+                      FROM runs
+                      WHERE work_id = ${currentWork.id}
+                        AND failure_code = 'publish_validation_failed'
+                    `;
+                    const failedCount = failedValidationRows[0]?.count ?? 1;
+
+                    if (currentWork.stop_requested_at !== null) {
+                      finalRunStatus = 'stopped';
+                      finalWorkState = 'cancelled';
+                      diagPhase = 'stop';
+                      diagMessage = 'Stopped by user before reply correction';
+                    } else if (currentWork.kind === 'worker' && failedCount <= config.maxPublishRetries) {
+                      finalRunStatus = 'failed';
+                      finalWorkState = 'correcting';
+                      diagPhase = 'publish';
+                      diagMessage = effectiveValidationError;
+                      runFailureCode = 'publish_validation_failed';
+                      runFailureMessage = effectiveValidationError;
+                    } else {
+                      finalRunStatus = 'failed';
+                      finalWorkState = 'failed';
+                      diagPhase = 'publish';
+                      diagMessage = effectiveValidationError;
+                      runFailureCode = 'publish_validation_failed';
+                      runFailureMessage = effectiveValidationError;
+                    }
+                  } else if (outcome.status === 'stopped') {
+                    finalRunStatus = 'stopped';
+                    finalWorkState = 'cancelled';
+                    diagPhase = 'stop';
+                    diagMessage = 'Stopped by user';
+                  } else if (outcome.status === 'failed') {
+                    finalRunStatus = 'failed';
+                    finalWorkState = 'failed';
+                    diagPhase = outcome.failure?.phase ?? 'execute';
+                    diagMessage = outcome.failure?.message ?? 'Execution failed';
+                    runFailureCode = outcome.failure?.code ?? 'turn_failed';
+                    runFailureMessage = diagMessage;
+                  } else {
+                    // Completed with empty/no output when a public reply was expected.
+                    finalRunStatus = 'failed';
+                    finalWorkState = 'failed';
+                    diagPhase = 'publish';
+                    diagMessage = 'Agent completed without producing a publishable reply';
+                    runFailureCode = 'publish_validation_failed';
+                    runFailureMessage = diagMessage;
+                  }
+
+                  yield* tx.sql`
+                    UPDATE runs
+                    SET status = ${finalRunStatus},
+                        failure_code = ${runFailureCode},
+                        failure_message = ${runFailureMessage},
+                        delivery_snapshot_json = ${snapshotJson},
+                        released_at = ${finishedAt},
+                        updated_at = ${finishedAt}
+                    WHERE id = ${runId}
+                  `;
+
+                  yield* tx.sql`
+                    UPDATE works
+                    SET state = ${finalWorkState},
+                        diagnostic_phase = ${diagPhase},
+                        diagnostic_message = ${diagMessage},
+                        updated_at = ${finishedAt}
+                    WHERE id = ${currentWork.id}
+                  `;
+
+                  yield* tx.notify({ threads: true, threadIds: [currentWork.thread_id] });
+                }),
+              )
+              .pipe(Effect.catchTag('SqlError', (e) => Effect.die(e)));
+          }).pipe(
+            Effect.ensuring(
+              Effect.sync(() => {
+                runTargets.delete(runId);
+              }).pipe(Effect.andThen(signal.notify)),
+            ),
+          );
+        });
+
+      const claimEligibleWorks = Effect.gen(function* () {
+        if (yield* Ref.get(drainingRef)) {
+          return;
+        }
+
+        const candidateRows = yield* db.sql<WorkRow & { readonly publication_order: number }>`
+          SELECT w.id, w.thread_id, w.post_id, w.kind, w.thread_agent_id, w.session_id,
+                 w.sequence, w.state, w.stop_requested_at, w.diagnostic_phase, w.diagnostic_message,
+                 w.created_at, w.updated_at, p.publication_order
+          FROM works w
+          JOIN posts p ON p.id = w.post_id
+          WHERE w.state IN ('correcting', 'queued')
+            AND w.stop_requested_at IS NULL
+          ORDER BY
+            CASE WHEN w.state = 'correcting' THEN 0 ELSE 1 END ASC,
+            p.publication_order ASC,
+            CASE WHEN w.kind = 'worker_preparation' THEN 0 ELSE 1 END ASC,
+            w.sequence ASC,
+            w.created_at ASC,
+            w.rowid ASC
+        `.pipe(Effect.catchTag('SqlError', (e) => Effect.die(e)));
+
+        for (const candidate of candidateRows) {
+          if (yield* Ref.get(drainingRef)) {
+            break;
+          }
+
+          const now = yield* nowIso;
+
+          const claimOutcome = yield* db
+            .transact((tx) =>
+              Effect.gen(function* () {
+                // 0. Gate claims on Executor.maxConcurrent so excess Works stay queued & cancellable.
+                const activeCountRows = yield* tx.sql<{ readonly count: number }>`
+                  SELECT COUNT(*) AS count FROM runs WHERE released_at IS NULL
+                `;
+                if ((activeCountRows[0]?.count ?? 0) >= executor.maxConcurrent) {
+                  return undefined;
+                }
+
+                const freshRows = yield* tx.sql<WorkRow>`
+                  SELECT id, thread_id, post_id, kind, thread_agent_id, session_id, sequence, state,
+                         stop_requested_at, diagnostic_phase, diagnostic_message, created_at, updated_at
+                  FROM works
+                  WHERE id = ${candidate.id}
+                `;
+                const work = freshRows[0];
+                if (
+                  work === undefined ||
+                  (work.state !== 'queued' && work.state !== 'correcting') ||
+                  work.stop_requested_at !== null
+                ) {
+                  return undefined;
+                }
+
+                // 1. Check active unreleased runs on thread or session.
+                const blockingRuns = yield* tx.sql<{ readonly id: string }>`
+                  SELECT id FROM runs
+                  WHERE released_at IS NULL
+                    AND (thread_id = ${work.thread_id} OR session_id = ${work.session_id})
+                  LIMIT 1
+                `;
+                if (blockingRuns[0] !== undefined) {
+                  return undefined;
+                }
+
+                // 2. Priority check: correcting work on same thread or session preempts queued work.
+                if (work.state === 'queued') {
+                  const correctingWorks = yield* tx.sql<{ readonly id: string }>`
+                    SELECT id FROM works
+                    WHERE state = 'correcting'
+                      AND stop_requested_at IS NULL
+                      AND (thread_id = ${work.thread_id} OR session_id = ${work.session_id})
+                    LIMIT 1
+                  `;
+                  if (correctingWorks[0] !== undefined) {
+                    return undefined;
+                  }
+
+                  // 3. Session FIFO: no earlier non-terminal work in this session.
+                  const earlierInSession = yield* tx.sql<{ readonly id: string }>`
+                    SELECT id FROM works
+                    WHERE session_id = ${work.session_id}
+                      AND sequence < ${work.sequence}
+                      AND state IN ('queued', 'running', 'correcting', 'stopping')
+                    LIMIT 1
+                  `;
+                  if (earlierInSession[0] !== undefined) {
+                    return undefined;
+                  }
+
+                  // 4. Thread FIFO: no earlier non-terminal work on this thread (by trigger post publication_order).
+                  const earlierInThread = yield* tx.sql<{ readonly id: string }>`
+                    SELECT w2.id
+                    FROM works w2
+                    JOIN posts p2 ON p2.id = w2.post_id
+                    WHERE w2.thread_id = ${work.thread_id}
+                      AND w2.id != ${work.id}
+                      AND w2.state IN ('queued', 'running', 'correcting', 'stopping')
+                      AND (
+                        p2.publication_order < ${candidate.publication_order}
+                        OR (
+                          p2.publication_order = ${candidate.publication_order}
+                          AND w2.kind = 'worker_preparation'
+                          AND ${work.kind} = 'worker'
+                        )
+                      )
+                    LIMIT 1
+                  `;
+                  if (earlierInThread[0] !== undefined) {
+                    return undefined;
+                  }
+                }
+
+                // 5. Load Session & verify driver availability.
+                const sessionRows = yield* tx.sql<SessionRow>`
+                  SELECT id, kind, project_id, thread_id, registered_agent_id,
+                         driver_id, config_json, native_session_id, created_at, updated_at
+                  FROM sessions
+                  WHERE id = ${work.session_id}
+                `;
+                const session = sessionRows[0];
+                if (session === undefined) {
+                  return undefined;
+                }
+
+                const role = work.kind === 'worker' ? 'worker' : 'router';
+                if (!driverRegistry.isAvailable(session.driver_id, role)) {
+                  return undefined;
+                }
+
+                // 6. Worker-specific prerequisites: initial context resolved, workspace ready, native handle integrity.
+                let workspacePayload: ClaimedRunPayload['workspace'];
+                let initialContextRow: WorkerInitialContextRow | undefined;
+
+                if (work.kind === 'worker') {
+                  const ctxRows = yield* tx.sql<WorkerInitialContextRow>`
+                    SELECT work_id, preparation_work_id, deadline_at, selection_json, resolved_at
+                    FROM worker_initial_contexts
+                    WHERE work_id = ${work.id}
+                  `;
+                  initialContextRow = ctxRows[0];
+                  if (initialContextRow !== undefined) {
+                    if (initialContextRow.resolved_at === null) {
+                      return undefined;
+                    }
+                    if (initialContextRow.preparation_work_id !== null) {
+                      const prepActive = yield* tx.sql<{ readonly id: string }>`
+                        SELECT id FROM runs
+                        WHERE work_id = ${initialContextRow.preparation_work_id} AND released_at IS NULL
+                        LIMIT 1
+                      `;
+                      if (prepActive[0] !== undefined) {
+                        return undefined;
+                      }
+                    }
+                  }
+
+                  const wsRows = yield* tx.sql<ThreadWorkspaceRow>`
+                    SELECT id, thread_id, project_id, directory_binding_id, command_id, state,
+                           kind, cwd, base_commit, failure_code, failure_message, created_at, updated_at
+                    FROM thread_workspaces
+                    WHERE thread_id = ${work.thread_id}
+                  `;
+                  const ws = wsRows[0];
+                  if (
+                    ws === undefined ||
+                    ws.state !== 'ready' ||
+                    ws.kind === null ||
+                    ws.cwd === null ||
+                    ws.directory_binding_id === null
+                  ) {
+                    return undefined;
+                  }
+
+                  const wsBusy = yield* tx.sql<{ readonly id: string }>`
+                    SELECT id FROM runs
+                    WHERE workspace_id = ${ws.id} AND released_at IS NULL
+                    LIMIT 1
+                  `;
+                  if (wsBusy[0] !== undefined) {
+                    return undefined;
+                  }
+
+                  const dirBinding = yield* loadProjectDirectoryBindingByIdTx(tx.sql, ws.directory_binding_id);
+                  if (dirBinding === undefined || dirBinding.resolved_path === null) {
+                    return undefined;
+                  }
+
+                  workspacePayload = {
+                    id: ws.id,
+                    kind: ws.kind,
+                    cwd: ws.cwd,
+                    ...(ws.base_commit !== null ? { baseCommit: ws.base_commit } : {}),
+                    projectResolvedPath: dirBinding.resolved_path,
+                  };
+
+                  // If this Worker session previously ran (delivered posts or past session_ready)
+                  // yet native_session_id is missing, fail cleanly instead of creating a broken session.
+                  const deliveredRows = yield* tx.sql<{ readonly count: number }>`
+                    SELECT COUNT(*) AS count FROM session_delivered_posts WHERE session_id = ${session.id}
+                  `;
+                  const priorOpenedRuns = yield* tx.sql<{ readonly count: number }>`
+                    SELECT COUNT(*) AS count
+                    FROM runs
+                    WHERE session_id = ${session.id}
+                      AND status != 'claimed'
+                  `;
+                  const previouslyRan = (deliveredRows[0]?.count ?? 0) > 0 || (priorOpenedRuns[0]?.count ?? 0) > 0;
+
+                  if (previouslyRan && session.native_session_id === null) {
+                    yield* tx.sql`
+                      UPDATE works
+                      SET state = 'failed',
+                          diagnostic_phase = 'prepare',
+                          diagnostic_message = 'missing_native_session_handle: Cannot resume Worker session without native_session_id',
+                          updated_at = ${now}
+                      WHERE id = ${work.id}
+                    `;
+                    yield* tx.notify({ threads: true, threadIds: [work.thread_id] });
+                    return undefined;
+                  }
+                }
+
+                // 7. Build rendered prompt (enforcing 4 MiB budget) and capture fixed mentionable targets.
+                const thread = yield* loadThreadRowTx(tx.sql, work.thread_id).pipe(
+                  Effect.catchTag('NotFoundError', () => Effect.succeed(undefined)),
+                );
+                if (thread === undefined) {
+                  return undefined;
+                }
+                const project = yield* loadProjectRowTx(tx.sql, thread.project_id).pipe(
+                  Effect.catchTag('NotFoundError', () => Effect.succeed(undefined)),
+                );
+                if (project === undefined) {
+                  return undefined;
+                }
+
+                const triggerPostRows = yield* tx.sql<PostRow>`
+                  SELECT publication_order, id, thread_id, sequence, author_kind, author_id, author_name,
+                         client_id, initial_body, current_body, mention_kind, mention_id, mention_name,
+                         reply_to_post_id, edited_at, edited_by_kind, edited_by_id, edited_by_name, created_at
+                  FROM posts
+                  WHERE id = ${work.post_id}
+                `;
+                const triggerPost = triggerPostRows[0];
+                if (triggerPost === undefined) {
+                  return undefined;
+                }
+
+                const triggerPromptPost: PromptPostData = {
+                  id: triggerPost.id,
+                  sequence: triggerPost.sequence,
+                  revision: 1,
+                  author: {
+                    kind: triggerPost.author_kind,
+                    id: triggerPost.author_id,
+                    name: triggerPost.author_name,
+                  },
+                  body: triggerPost.initial_body,
+                };
+
+                const mentionableTargets = yield* loadMentionableTargetsTx(tx.sql, work.thread_id);
+                const deliveredPostIds = new Set<string>();
+                let promptResult: Result.Result<string, import('./prompts.ts').PromptBudgetError>;
+
+                if (work.kind === 'worker_preparation') {
+                  const ctxRows = yield* tx.sql<{ readonly work_id: string }>`
+                    SELECT work_id FROM worker_initial_contexts WHERE preparation_work_id = ${work.id}
+                  `;
+                  let registeredAgentName = 'Worker';
+                  let threadAgentName = 'Worker';
+                  if (ctxRows[0] !== undefined) {
+                    const targetInfoRows = yield* tx.sql<{
+                      readonly ta_name: string;
+                      readonly ra_name: string;
+                    }>`
+                      SELECT ta.name AS ta_name, ra.name AS ra_name
+                      FROM works w
+                      JOIN thread_agents ta ON ta.id = w.thread_agent_id
+                      JOIN registered_agents ra ON ra.id = ta.registered_agent_id
+                      WHERE w.id = ${ctxRows[0].work_id}
+                    `;
+                    if (targetInfoRows[0] !== undefined) {
+                      threadAgentName = targetInfoRows[0].ta_name;
+                      registeredAgentName = targetInfoRows[0].ra_name;
+                    }
+                  }
+
+                  promptResult = yield* Effect.result(
+                    renderWorkerPreparationPrompt({
+                      projectId: project.id,
+                      projectName: project.name,
+                      threadId: thread.id,
+                      threadTitle: thread.title,
+                      registeredAgentName,
+                      threadAgentName,
+                      triggeringPost: triggerPromptPost,
+                    }),
+                  );
+                } else if (work.kind === 'router') {
+                  promptResult = yield* Effect.result(
+                    renderRouterTurnPrompt({
+                      projectId: project.id,
+                      projectName: project.name,
+                      threadId: thread.id,
+                      threadTitle: thread.title,
+                      triggeringPost: triggerPromptPost,
+                    }),
+                  );
+                } else {
+                  const taRows = yield* tx.sql<ThreadAgentRow>`
+                    SELECT id, thread_id, registered_agent_id, name, session_id, created_at
+                    FROM thread_agents
+                    WHERE id = ${work.thread_agent_id}
+                  `;
+                  const taName = taRows[0]?.name ?? work.thread_agent_id ?? 'Worker';
+
+                  if (work.state === 'correcting') {
+                    const prevFailedRuns = yield* tx.sql<RunRow>`
+                      SELECT id, work_id, thread_id, session_id, workspace_id, status, os_pgid,
+                             native_session_id, terminal_output, failure_code, failure_message,
+                             delivery_snapshot_json, published_post_id, released_at, created_at, updated_at
+                      FROM runs
+                      WHERE work_id = ${work.id}
+                      ORDER BY created_at DESC, rowid DESC
+                      LIMIT 1
+                    `;
+                    const prevRun = prevFailedRuns[0];
+                    promptResult = yield* Effect.result(
+                      renderWorkerCorrectionPrompt({
+                        threadAgentName: taName,
+                        validationError:
+                          prevRun?.failure_message ??
+                          work.diagnostic_message ??
+                          'Previous final reply failed validation',
+                        previousOutput: prevRun?.terminal_output ?? '',
+                        mentionableTargets,
+                      }),
+                    );
+                  } else {
+                    const deliveredExisting = yield* tx.sql<{ readonly post_id: string }>`
+                      SELECT post_id FROM session_delivered_posts WHERE session_id = ${session.id}
+                    `;
+                    const isFirstTurn = session.native_session_id === null && deliveredExisting.length === 0;
+
+                    if (isFirstTurn) {
+                      deliveredPostIds.add(triggerPost.id);
+                      const selection = parseWorkerContextSelectionJson(initialContextRow?.selection_json ?? null);
+                      const contextPosts: Array<PromptPostData> = [];
+
+                      if (selection.posts !== undefined) {
+                        for (const ref of selection.posts) {
+                          if (ref.postId === triggerPost.id) {
+                            continue;
+                          }
+                          const refPostRows = yield* tx.sql<PostRow>`
+                            SELECT publication_order, id, thread_id, sequence, author_kind, author_id, author_name,
+                                   client_id, initial_body, current_body, mention_kind, mention_id, mention_name,
+                                   reply_to_post_id, edited_at, edited_by_kind, edited_by_id, edited_by_name, created_at
+                            FROM posts
+                            WHERE id = ${ref.postId} AND thread_id = ${work.thread_id}
+                          `;
+                          const refPost = refPostRows[0];
+                          if (refPost === undefined) {
+                            continue;
+                          }
+                          const snapResult = yield* Effect.result(
+                            getPostRevisionSnapshotTx(tx.sql, refPost, ref.revision),
+                          );
+                          if (Result.isFailure(snapResult)) {
+                            if (snapResult.failure._tag === 'SqlError') {
+                              return yield* Effect.fail(snapResult.failure);
+                            }
+                            continue;
+                          }
+                          const snap = snapResult.success;
+                          contextPosts.push({
+                            id: refPost.id,
+                            sequence: refPost.sequence,
+                            revision: snap.revision,
+                            author: {
+                              kind: refPost.author_kind,
+                              id: refPost.author_id,
+                              name: refPost.author_name,
+                            },
+                            body: snap.body,
+                            ...(snap.editedBy !== undefined ? { editedBy: snap.editedBy } : {}),
+                          });
+                          deliveredPostIds.add(refPost.id);
+                        }
+                      }
+
+                      contextPosts.sort((a, b) => a.sequence - b.sequence);
+
+                      promptResult = yield* Effect.result(
+                        renderWorkerFirstTurnPrompt({
+                          projectName: project.name,
+                          threadId: thread.id,
+                          threadTitle: thread.title,
+                          threadAgentName: taName,
+                          triggeringPost: triggerPromptPost,
+                          ...(contextPosts.length > 0 ? { contextPosts } : {}),
+                          ...(selection.note !== undefined ? { christinaNote: selection.note } : {}),
+                          mentionableTargets,
+                        }),
+                      );
+                    } else {
+                      // Subsequent turn: all Thread Posts NOT yet in session_delivered_posts
+                      // (excluding trigger post, which is presented separately in initial published form).
+                      const undeliveredRows = yield* tx.sql<PostRow>`
+                        SELECT p.publication_order, p.id, p.thread_id, p.sequence, p.author_kind, p.author_id, p.author_name,
+                               p.client_id, p.initial_body, p.current_body, p.mention_kind, p.mention_id, p.mention_name,
+                               p.reply_to_post_id, p.edited_at, p.edited_by_kind, p.edited_by_id, p.edited_by_name, p.created_at
+                        FROM posts p
+                        WHERE p.thread_id = ${work.thread_id}
+                          AND p.id != ${triggerPost.id}
+                          AND NOT EXISTS (
+                            SELECT 1 FROM session_delivered_posts sdp
+                            WHERE sdp.session_id = ${session.id} AND sdp.post_id = p.id
+                          )
+                        ORDER BY p.sequence ASC
+                      `;
+
+                      const undeliveredPosts: Array<PromptPostData> = [];
+                      for (const postRow of undeliveredRows) {
+                        const rev = yield* getCurrentPostRevisionNumberTx(tx.sql, postRow.id);
+                        undeliveredPosts.push({
+                          id: postRow.id,
+                          sequence: postRow.sequence,
+                          revision: rev,
+                          author: {
+                            kind: postRow.author_kind,
+                            id: postRow.author_id,
+                            name: postRow.author_name,
+                          },
+                          body: postRow.current_body,
+                          ...(postRow.edited_by_kind !== null && postRow.edited_by_name !== null
+                            ? { editedBy: { kind: postRow.edited_by_kind, name: postRow.edited_by_name } }
+                            : {}),
+                        });
+                        deliveredPostIds.add(postRow.id);
+                      }
+                      deliveredPostIds.add(triggerPost.id);
+
+                      promptResult = yield* Effect.result(
+                        renderWorkerFollowUpTurnPrompt({
+                          projectName: project.name,
+                          threadId: thread.id,
+                          threadTitle: thread.title,
+                          threadAgentName: taName,
+                          undeliveredPosts,
+                          triggeringPost: triggerPromptPost,
+                          mentionableTargets,
+                        }),
+                      );
+                    }
+                  }
+                }
+
+                if (Result.isFailure(promptResult)) {
+                  const err = promptResult.failure;
+                  yield* tx.sql`
+                    UPDATE works
+                    SET state = 'failed',
+                        diagnostic_phase = 'prepare',
+                        diagnostic_message = ${err.message},
+                        updated_at = ${now}
+                    WHERE id = ${work.id}
+                  `;
+                  if (work.kind === 'worker_preparation') {
+                    yield* tx.sql`
+                      UPDATE worker_initial_contexts
+                      SET resolved_at = COALESCE(resolved_at, ${now}),
+                          selection_json = COALESCE(selection_json, '{}')
+                      WHERE preparation_work_id = ${work.id}
+                    `;
+                  }
+                  yield* tx.notify({ threads: true, threadIds: [work.thread_id] });
+                  return undefined;
+                }
+
+                // 8. Atomically insert claimed Run and mark Work running.
+                // Leave runs.native_session_id NULL until onSessionOpened confirms the driver opened/resumed a session.
+                const runId = newRunId();
+                yield* tx.sql`
+                  INSERT INTO runs (
+                    id, work_id, thread_id, session_id, workspace_id, status,
+                    os_pgid, native_session_id, terminal_output, failure_code, failure_message,
+                    delivery_snapshot_json, published_post_id, released_at, created_at, updated_at
+                  ) VALUES (
+                    ${runId}, ${work.id}, ${work.thread_id}, ${work.session_id}, ${workspacePayload?.id ?? null}, 'claimed',
+                    ${null}, ${null}, ${null}, ${null}, ${null},
+                    ${null}, ${null}, ${null}, ${now}, ${now}
+                  )
+                `;
+
+                yield* tx.sql`
+                  UPDATE works
+                  SET state = 'running', updated_at = ${now}
+                  WHERE id = ${work.id}
+                `;
+
+                yield* tx.notify({ threads: true, threadIds: [work.thread_id] });
+
+                return {
+                  runId,
+                  work,
+                  projectId: thread.project_id,
+                  session,
+                  ...(workspacePayload !== undefined ? { workspace: workspacePayload } : {}),
+                  prompt: promptResult.success,
+                  deliveredPostIds: [...deliveredPostIds],
+                  mentionableTargets,
+                } satisfies ClaimedRunPayload;
+              }),
+            )
+            .pipe(Effect.catchTag('SqlError', (e) => Effect.die(e)));
+
+          if (claimOutcome !== undefined) {
+            yield* trackFiber(executeClaimedRun(claimOutcome));
+          }
+        }
+      });
+
+      // Sweep any stopping works with unreleased runs so stopRun signals always converge
+      // even across tight interleavings between run claim commit and Executor.executeRun.
+      const reconcileStoppingRuns = Effect.gen(function* () {
+        const stoppingRuns = yield* db.sql<{ readonly id: string }>`
+          SELECT r.id
+          FROM runs r
+          JOIN works w ON w.id = r.work_id
+          WHERE r.released_at IS NULL
+            AND (w.state = 'stopping' OR w.stop_requested_at IS NOT NULL)
+        `.pipe(Effect.catchTag('SqlError', (e) => Effect.die(e)));
+
+        for (const row of stoppingRuns) {
+          yield* executor.stopRun(row.id);
+        }
+      });
+
+      const tickOnce: Effect.Effect<void> = tickMutex.withPermits(1)(
+        Effect.gen(function* () {
+          yield* reconcileStoppingRuns;
+          if (yield* Ref.get(drainingRef)) {
+            return;
+          }
+          yield* processQueuedProjectDirectories;
+          yield* processQueuedThreadWorkspaces;
+          yield* processWorkerInitialContexts;
+          yield* claimEligibleWorks;
+        }),
+      );
+
+      const start: Effect.Effect<void, never, Scope.Scope> = Effect.gen(function* () {
+        const pollMs = Math.max(10, Math.round(config.pollIntervalMs));
+        const loop = Effect.gen(function* () {
+          while (!(yield* Ref.get(drainingRef))) {
+            yield* tickOnce;
+            if (yield* Ref.get(drainingRef)) {
+              break;
+            }
+            yield* Effect.raceFirst(signal.awaitSignal, Effect.sleep(`${pollMs} millis`));
+          }
+        });
+        yield* Effect.forkScoped(loop);
+      });
+
+      const drain: Effect.Effect<void> = Effect.gen(function* () {
+        yield* Ref.set(drainingRef, true);
+        yield* signal.notify;
+        // Wait for any in-flight tick to finish before joining all forked execution/prep fibers.
+        yield* tickMutex.withPermits(1)(Effect.void);
+        while (inFlightFibers.size > 0) {
+          const snapshot = [...inFlightFibers];
+          yield* Effect.forEach(snapshot, (fiber) => Fiber.await(fiber), { concurrency: 'unbounded' });
+        }
+      });
+
+      return Scheduler.of({
+        notify: signal.notify,
+        start,
+        drain,
+        tickOnce,
+      });
+    }),
+  );
+}
+
+export const SchedulerWakeupLive = Layer.effect(
+  SchedulerWakeup,
+  Effect.map(Scheduler, (scheduler) => ({ notify: scheduler.notify })),
+);

@@ -236,9 +236,19 @@ importers:
       '@amadeus/contract':
         specifier: workspace:*
         version: link:../contract
+      '@amadeus/execution':
+        specifier: workspace:*
+        version: link:../execution
       effect:
         specifier: 4.2.0
         version: 4.2.0
+    devDependencies:
+      '@amadeus/drivers':
+        specifier: workspace:*
+        version: link:../drivers
+      '@effect/sql-sqlite-node':
+        specifier: 4.2.0
+        version: 4.2.0(effect@4.2.0)
 
   packages/drivers:
     dependencies:

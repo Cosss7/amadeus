@@ -8,6 +8,11 @@
   },
   "dependencies": {
     "@amadeus/contract": "workspace:*",
+    "@amadeus/execution": "workspace:*",
     "effect": "4.2.0"
+  },
+  "devDependencies": {
+    "@amadeus/drivers": "workspace:*",
+    "@effect/sql-sqlite-node": "4.2.0"
   }
 }
