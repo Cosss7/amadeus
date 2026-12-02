@@ -1,0 +1,15 @@
+{
+  "name": "@amadeus/execution",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@amadeus/contract": "workspace:*",
+    "@effect/platform-node": "4.2.0",
+    "effect": "4.2.0",
+    "koffi": "^3.4.0"
+  }
+}

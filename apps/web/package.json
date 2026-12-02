@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "build": "node ../../scripts/tasks.mjs build:web"
+    "build": "node ../../scripts/build-web.ts"
   },
   "dependencies": {
     "react": "^19.2.0",

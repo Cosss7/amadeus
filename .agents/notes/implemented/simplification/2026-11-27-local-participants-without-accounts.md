@@ -6,7 +6,7 @@
 
 ## 决定
 
-本机实例直接持有项目、Thread、Agent 注册和一份 Christina 的执行配置。删除固定账号表、请求身份和所有者过滤。用户发帖时，协作服务记录固定的人类作者 `local-user`，显示名为「你」。Agent 署名由原 Run 确定。Thread 的创建者仍根据首帖作者记录，交办人也可以从触发 Post 确定。待答记录指向具体的发问 Post，在对应 Thread 回答后接续原会话。 [协作存储](../../../../services/amadeusd/internal/app/project/store.go) · [作者与提交](../../../../docs/domain/collaboration/threads.md)
+本机实例直接持有项目、Thread、Agent 注册和一份 Christina 的执行配置。删除固定账号表、请求身份和所有者过滤。用户发帖时，协作服务记录固定的人类作者 `local-user`，显示名为「你」。Agent 署名由原 Run 确定。Thread 的创建者仍根据首帖作者记录，交办人也可以从触发 Post 确定。待答记录指向具体的发问 Post，在对应 Thread 回答后接续原会话。 [协作领域入口](../../../../packages/domain/src/index.ts) · [作者与提交](../../../../docs/domain/collaboration/threads.md)
 
 Worker 提示词沿用现有 XML 区块，以 `author_kind` 区分人类和 Agent。引用已编辑的 Post 版本时，另外标记编辑者类型和显示名。协作服务依据原 Run、Project、Thread 和 Session 校验 Agent 工具操作。 [Worker 提示词](../../../../docs/reference/execution-protocol.md#命令与执行身份) · [Agent 协作权限](../../../../docs/domain/collaboration/agents.md#协作权限)
 

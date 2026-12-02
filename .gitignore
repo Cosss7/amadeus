@@ -156,7 +156,6 @@ vite.config.ts.timestamp-*
 
 # 构建产物
 .build/
-services/amadeusd/web/
 .amadeus/
 
 # 本地临时文件

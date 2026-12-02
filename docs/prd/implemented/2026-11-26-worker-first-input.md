@@ -19,7 +19,7 @@ Christina 为新 Worker 的交办准备上下文。她收到原触发 Post 和�
 
 ### 读取讨论与 Post 格式
 
-ThreadAgent 可通过已有的 `read-thread --thread-id <id>` 按需读取本 Thread 的讨论。工具按发表顺序分页，返回读取时的最新正文。[读取工具的权限与分页](../../../services/amadeusd/internal/app/project/thread_tool.go#L56)
+ThreadAgent 可通过已有的 `read-thread --thread-id <id>` 按需读取本 Thread 的讨论。工具按发表顺序分页，返回读取时的最新正文。[协作领域入口](../../../packages/domain/src/index.ts)
 
 读取结果增加正文版本号，供 Christina 引用。Amadeus 在 Work 中记录所选版本，用于固定正文。
 

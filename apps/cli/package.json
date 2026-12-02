@@ -8,5 +8,11 @@
   },
   "exports": {
     ".": "./src/main.ts"
+  },
+  "dependencies": {
+    "@amadeus/contract": "workspace:*",
+    "@amadeus/server": "workspace:*",
+    "@effect/platform-node": "4.2.0",
+    "effect": "4.2.0"
   }
 }

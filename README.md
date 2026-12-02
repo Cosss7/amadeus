@@ -47,9 +47,7 @@ pnpm clean     # 清理构建产物
 
 演示使用独立的环回端口、Git 仓库和数据库，通过正式启动和停止流程，用离线 fake 驱动发布回复并接续同一个 Agent 的会话。演示数据保存在 `.build/demo-*`。
 
-Windows 启动器将构建产物复制到 `%LOCALAPPDATA%/Amadeus/runtime/`，按仓库和二进制内容保存运行镜像。启动器和 amadeusd 都检查实际执行身份，低完整性启动者会收到诊断。可以使用 `amadeusd.exe -check-environment` 单独检查。 [Windows 运行镜像的实现](apps/cli/src/runtime.ts)
-
-前端先构建到 `.build` 下的临时目录，完成后替换 `services/amadeusd/web` 中的嵌入资源。构建失败时仍可使用上一次成功构建的资源。
+CLI 入口位于 [apps/cli/src/main.ts](apps/cli/src/main.ts)。前端先构建到 `.build` 下的临时目录，完成后替换 `.build/web` 中的静态资源。构建失败时仍可使用上一次成功构建的资源。
 
 ## 使用真实 dsh
 

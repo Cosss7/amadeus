@@ -20,4 +20,4 @@
 3. 服务重启后，提及同一参与者会接续原生会话和工作区，保留上轮工作内容。
 4. 提交后的传输中断保留已取得的接收证据，无法确认接收时不自动重发。工作区在原执行实例及其进程释放后才可交接。
 
-[适配器实现参考](../../reference/drivers.md) · [离线执行和续接回归](../../../tests/integration/codex.e2e.test.ts)
+[适配器实现参考](../../reference/drivers.md) · [驱动包入口](../../../packages/drivers/src/index.ts)
