@@ -222,7 +222,7 @@ func TestPreconstructionRetryStillRequiresNativeHistoryOrUncertaintyToBeRespecte
 				t.Fatal(err)
 			}
 			failed := waitCommand(t, r, original.CommandID, func(rec record) bool { return rec.Receipt.Failure != nil })
-			if failed.Receipt.Failure.Code != "engine_open" || driver.creates.Load() != 1 {
+			if failed.Receipt.Failure.Code != "session_open" || driver.creates.Load() != 1 {
 				t.Fatal("factory failure did not preserve the original attempt", failed, driver.creates.Load())
 			}
 			if failed.Receipt.Admission != p.Rejected || failed.Receipt.Phase != p.PhasePrepare || failed.Receipt.SessionNotCreated {
@@ -276,7 +276,7 @@ func TestPreconstructionProbeFailureDoesNotPreventFirstNativeStart(t *testing.T)
 	}
 	failed := waitCommand(t, r, original.CommandID, func(rec record) bool { return rec.Receipt.Failure != nil })
 	code := failed.Receipt.Failure.Code
-	if code != "engine_open" && code != "engine_not_opened" {
+	if code != "session_open" && code != "session_not_opened" {
 		t.Fatal("probe failure did not use the native-open refusal path", failed)
 	}
 	requirePreconstructionRefusal(t, r, original.CommandID, code)
@@ -285,7 +285,7 @@ func TestPreconstructionProbeFailureDoesNotPreventFirstNativeStart(t *testing.T)
 	}
 	driver.unavailable.Store(false)
 	requireFirstNativeStart(t, r, driver, nextPreconstructionDispatch(original, "retry-probe"), 1)
-	if code != "engine_not_opened" {
+	if code != "session_not_opened" {
 		t.Fatal("explicit BeforeOpen failure was not distinguished from a possibly opened factory", failed)
 	}
 }
@@ -343,7 +343,7 @@ func TestPreconstructionProbeErrorCanRetryWithoutLosingItsCause(t *testing.T) {
 				r = preconstructionRuntime(t, config, driver)
 			}
 			requireFirstNativeStart(t, r, driver, nextPreconstructionDispatch(original, "retry-probe-error"), 1)
-			if !beforeConstruction || failed.Receipt.Admission != p.Rejected || failed.Receipt.Failure.Code != "engine_not_opened" {
+			if !beforeConstruction || failed.Receipt.Admission != p.Rejected || failed.Receipt.Failure.Code != "session_not_opened" {
 				t.Fatal("probe error was not explicitly classified as before native construction", failed, openErr)
 			}
 		})
@@ -361,7 +361,7 @@ func TestPreconstructionCancelledResolveDoesNotInventNativeHistoryAcrossRestart(
 	}
 	failed := waitCommand(t, r, original.CommandID, func(rec record) bool { return rec.Receipt.Failure != nil })
 	code := failed.Receipt.Failure.Code
-	if code != "engine_open" && code != "engine_not_opened" {
+	if code != "session_open" && code != "session_not_opened" {
 		t.Fatal("cancelled resolve did not report the native-open failure", failed)
 	}
 	requirePreconstructionRefusal(t, r, original.CommandID, code)
@@ -374,7 +374,7 @@ func TestPreconstructionCancelledResolveDoesNotInventNativeHistoryAcrossRestart(
 	r = preconstructionRuntime(t, config, driver)
 	defer r.Close()
 	requireFirstNativeStart(t, r, driver, nextPreconstructionDispatch(original, "retry-cancelled-resolve"), 1)
-	if code != "engine_not_opened" {
+	if code != "session_not_opened" {
 		t.Fatal("cancelled BeforeOpen resolve was not distinguished from uncertain creation", failed)
 	}
 }

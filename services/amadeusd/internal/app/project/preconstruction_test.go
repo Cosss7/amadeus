@@ -7,7 +7,7 @@ import (
 )
 
 func TestBeforeConstructionRefusalsReleaseReservationAndPermitFirstNativeStart(t *testing.T) {
-	for _, code := range []string{"capacity", "executor_shutdown", "workspace_unavailable", "local_policy", "tool_environment", "engine_not_opened"} {
+	for _, code := range []string{"capacity", "executor_shutdown", "workspace_unavailable", "local_policy", "tool_environment", "session_not_opened"} {
 		t.Run(code, func(t *testing.T) {
 			ctx := t.Context()
 			s := testStore(t, ":memory:")
@@ -46,7 +46,7 @@ func TestBeforeConstructionRefusalsReleaseReservationAndPermitFirstNativeStart(t
 }
 
 func TestBeforeConstructionRefusalReleasesOnlyThisAttemptWhenNativeHistoryExists(t *testing.T) {
-	for _, code := range []string{"tool_environment", "engine_not_opened"} {
+	for _, code := range []string{"tool_environment", "session_not_opened"} {
 		t.Run(code, func(t *testing.T) {
 			ctx := t.Context()
 			s := testStore(t, ":memory:")
@@ -55,7 +55,7 @@ func TestBeforeConstructionRefusalReleasesOnlyThisAttemptWhenNativeHistoryExists
 			first := claim(t, s, maxConcurrent)
 			sent(t, s, first)
 			result := terminal(first, 1, p.Completed)
-			result.Handle = &p.SessionHandle{EngineID: "fake", SessionID: first.Dispatch.Execution.SessionID, NativeID: "original-native"}
+			result.Handle = &p.SessionHandle{DriverID: "fake", SessionID: first.Dispatch.Execution.SessionID, NativeID: "original-native"}
 			result.Stop = provenStop()
 			accept(t, s, "first-completed", result)
 			_, err := s.CreatePost(ctx, detail.Thread.ID, CreatePostInput{ClientID: "resume", Mention: threadAgentMention(detail.ThreadAgents[0].ID), Body: "继续原会话。"})
@@ -133,7 +133,7 @@ func TestBeforeConstructionFailureCodesDoNotOverrideUncertaintyOrNativeEvidence(
 				accept(t, s, "opened-without-handle", event(run, 1, p.SessionOpened))
 				admission = p.Rejected
 			}
-			accept(t, s, "unproven-before-open", p.Receipt{Execution: run.Dispatch.Execution, CommandID: run.Dispatch.CommandID, Admission: admission, Failure: &p.Failure{Code: "engine_not_opened", Message: "the code alone is not absence evidence"}})
+			accept(t, s, "unproven-before-open", p.Receipt{Execution: run.Dispatch.Execution, CommandID: run.Dispatch.CommandID, Admission: admission, Failure: &p.Failure{Code: "session_not_opened", Message: "the code alone is not absence evidence"}})
 			stored, _ := s.Run(ctx, run.ID)
 			session, _ := s.Session(ctx, run.Dispatch.Execution.SessionID)
 			if !stored.CapacityHeld || !stored.ThreadHeld || !session.MayExist || session.Handle != nil {
@@ -152,7 +152,7 @@ func TestRejectedFactoryWithStopProofStillRequiresNativeAbsenceEvidence(t *testi
 	sent(t, s, run)
 	accept(t, s, "factory-failure-without-identity", p.Receipt{
 		Execution: run.Dispatch.Execution, CommandID: run.Dispatch.CommandID, Admission: p.Rejected,
-		Failure: &p.Failure{Code: "engine_open", Message: "factory entered without reporting native identity"},
+		Failure: &p.Failure{Code: "session_open", Message: "factory entered without reporting native identity"},
 		Stop:    &p.StopEvidence{Mode: p.InterruptNone, ActivityStopped: true, Root: p.ExitNotApplicable, Workload: p.ExitNotApplicable},
 	})
 	stored, _ := s.Run(ctx, run.ID)

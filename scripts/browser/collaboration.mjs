@@ -157,7 +157,7 @@ export async function collaborationRegression(browser) {
   const original = detail.threadAgents[0];
   const originalRun = runs(thread.id).find((run) => run.workId === detail.posts[0].work.id);
   assert.equal(detail.posts[1].author.name, original.name);
-  const sameName = await request('/api/agents', { name: original.name, engineId: 'fake' });
+  const sameName = await request('/api/agents', { name: original.name, driverId: 'fake' });
   detail = await chooseAndFinish(thread, { kind: 'registered_agent', id: sameName.id }, '请选择同名注册以创建新会话。');
   const invited = detail.threadAgents.find((threadAgent) => threadAgent.id !== original.id);
   assert.ok(invited);
@@ -420,7 +420,7 @@ export async function collaborationRegression(browser) {
     return value.posts.length === beforeRestart.posts.length + 1 && value.posts.at(-1).work?.state === 'failed'
       ? value
       : undefined;
-  }, 'restarting an in-memory engine reports that its original session cannot be resumed');
+  }, 'restarting an in-memory driver reports that its original session cannot be resumed');
   const attempt = afterRestart.posts.at(-1).work;
   const restartRun = runs(thread.id).find((run) => run.workId === attempt.id);
   assert.equal(attempt.sessionId, original.sessionId);

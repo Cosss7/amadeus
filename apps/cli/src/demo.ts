@@ -111,10 +111,10 @@ let evidence: object | undefined;
 try {
   await wait('owned service startup', async () => log.includes(`Amadeus: ${base}\n`) || undefined);
   const state = await request('/api/state');
-  if (state.engines.some((engine: { id: string; available: boolean }) => engine.id === 'dsh' && engine.available))
+  if (state.drivers.some((driver: { id: string; available: boolean }) => driver.id === 'dsh' && driver.available))
     throw new Error('The demo requires dsh to be unavailable');
-  await request('/api/router-agent', { engineId: 'fake' }, 'PUT');
-  const agent = await request('/api/agents', { name: 'fake', engineId: 'fake' });
+  await request('/api/router-agent', { driverId: 'fake' }, 'PUT');
+  const agent = await request('/api/agents', { name: 'fake', driverId: 'fake' });
   const project = await request('/api/projects', {
     name: 'Amadeus 演示项目',
     path: repository,

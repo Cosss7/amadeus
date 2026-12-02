@@ -411,11 +411,11 @@ func TestExplicitUncreatedSessionProofAllowsOriginalThreadAgentFirstUse(t *testi
 	}
 	contradictory := observationFor(run, "unknown", result.Seq)
 	contradictory.InstanceID = result.InstanceID
-	contradictory.Handle = &p.SessionHandle{EngineID: "fake", SessionID: run.Dispatch.Execution.SessionID, NativeID: "old-impossible-native"}
+	contradictory.Handle = &p.SessionHandle{DriverID: "fake", SessionID: run.Dispatch.Execution.SessionID, NativeID: "old-impossible-native"}
 	requireCode(t, s.ApplyObservations(ctx, []p.Observation{contradictory}), "conflict")
 	sent(t, s, next)
 	opened := event(next, 1, p.SessionOpened)
-	opened.Handle = &p.SessionHandle{EngineID: "fake", SessionID: next.Dispatch.Execution.SessionID, NativeID: "first-actual-native"}
+	opened.Handle = &p.SessionHandle{DriverID: "fake", SessionID: next.Dispatch.Execution.SessionID, NativeID: "first-actual-native"}
 	accept(t, s, "first-native", opened)
 	session, _ = s.Session(ctx, run.Dispatch.Execution.SessionID)
 	if session.Handle == nil || session.Handle.NativeID != opened.Handle.NativeID {

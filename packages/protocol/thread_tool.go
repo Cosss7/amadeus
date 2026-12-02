@@ -159,7 +159,7 @@ func (wire ThreadToolWire) Decode() (ThreadToolInput, error) {
 	return input, nil
 }
 
-// DecodeThreadToolArguments parses arguments from engines that send threadId in
+// DecodeThreadToolArguments parses arguments from drivers that send threadId in
 // the same JSON object as the tool's parameters.
 func DecodeThreadToolArguments(action string, data json.RawMessage, scoped bool) (ThreadToolInput, error) {
 	input, err := decodeThreadToolArguments(action, data, true)

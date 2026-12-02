@@ -67,7 +67,7 @@ func TestStopConfirmsRootAndChildWorkloadExit(t *testing.T) {
 }
 
 func TestStartFailureBeforeProcessCreationIsClassified(t *testing.T) {
-	cmd := exec.Command(filepath.Join(t.TempDir(), "missing-engine"))
+	cmd := exec.Command(filepath.Join(t.TempDir(), "missing-driver"))
 	_, err := Start(cmd)
 	var start *StartError
 	if !errors.As(err, &start) || !start.BeforeStart || start.Stop != nil {

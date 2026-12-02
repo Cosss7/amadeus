@@ -1,4 +1,4 @@
-// Package fake provides a controlled, in-memory engine for offline contract tests.
+// Package fake provides a controlled, in-memory driver for offline contract tests.
 package fake
 
 import (
@@ -47,9 +47,9 @@ func (*Driver) RegistrationChoices() backend.RegistrationChoices {
 	return backend.RegistrationChoices{}
 }
 
-func (*Driver) ValidateRegistration(_ string, options protocol.EngineOptions) error {
-	if options != (protocol.EngineOptions{}) {
-		return errors.New("fake 不支持额外引擎选项")
+func (*Driver) ValidateRegistration(_ string, options protocol.DriverOptions) error {
+	if options != (protocol.DriverOptions{}) {
+		return errors.New("fake 不支持额外驱动选项")
 	}
 	return nil
 }
@@ -58,7 +58,7 @@ func (d *Driver) RouterRegistrationChoices() backend.RegistrationChoices {
 	return d.RegistrationChoices()
 }
 
-func (d *Driver) ValidateRouterRegistration(model string, options protocol.EngineOptions) error {
+func (d *Driver) ValidateRouterRegistration(model string, options protocol.DriverOptions) error {
 	return d.ValidateRegistration(model, options)
 }
 
@@ -76,7 +76,7 @@ func (d *Driver) Create(ctx context.Context, options backend.OpenOptions) (backe
 	if err := options.Validate(); err != nil {
 		return nil, backend.BeforeOpen(err)
 	}
-	if options.Config.EngineID != "fake" {
+	if options.Config.DriverID != "fake" {
 		return nil, backend.BeforeOpen(backend.ErrUnavailable)
 	}
 	d.mu.Lock()
@@ -103,7 +103,7 @@ func (d *Driver) Resume(ctx context.Context, handle protocol.SessionHandle, opti
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	stored := d.histories[handle.NativeID]
-	if options.Config.EngineID != "fake" || handle.EngineID != "fake" || handle.SessionID != options.SessionID || stored == nil ||
+	if options.Config.DriverID != "fake" || handle.DriverID != "fake" || handle.SessionID != options.SessionID || stored == nil ||
 		stored.sessionID != options.SessionID || stored.cwd != options.Config.Cwd {
 		return nil, backend.BeforeOpen(backend.ErrResumeRejected)
 	}
@@ -121,7 +121,7 @@ func (d *Driver) openLocked(options backend.OpenOptions, nativeID string) *Sessi
 		info: backend.SessionInfo{
 			SessionID: options.SessionID, InstanceID: fmt.Sprintf("fake-instance-%s-%d", d.identity, d.nextID),
 			Capabilities: capabilities,
-			Handle:       &protocol.SessionHandle{EngineID: "fake", SessionID: options.SessionID, NativeID: nativeID},
+			Handle:       &protocol.SessionHandle{DriverID: "fake", SessionID: options.SessionID, NativeID: nativeID},
 		},
 		updates: make(chan backend.Update, 64), commands: make(map[string]command),
 		activities: make(map[string]bool), done: make(chan struct{}),

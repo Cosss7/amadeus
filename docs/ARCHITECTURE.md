@@ -12,13 +12,13 @@ flowchart TB
         control["实例控制"]
         collaboration["Thread 协作"]
         executor["执行器"]
-        adapter["agent 适配器"]
-        fake["内置 fake 引擎"]
+        adapter["执行适配器"]
+        fake["内置 fake 驱动"]
 
         http --> collaboration
         collaboration <-->|"进程内命令与执行事实"| executor
         executor --> adapter
-        executor --> fake
+        adapter --> fake
     end
 
     subgraph agent["agent 子进程"]

@@ -31,7 +31,7 @@ func TestObservedTerminalSurvivesRestartDuringDeliveryCollection(t *testing.T) {
 	r := testExecutor(t, config)
 	d := testDispatch(config)
 	d.Workspace = &p.WorkspaceRequest{ID: "task"}
-	result := &p.Result{Execution: d.Execution, InstanceID: "observed-instance", CommandID: d.CommandID, Seq: 2, OccurredAt: time.Now().UTC(), State: p.Completed, Output: "actual engine result before snapshot"}
+	result := &p.Result{Execution: d.Execution, InstanceID: "observed-instance", CommandID: d.CommandID, Seq: 2, OccurredAt: time.Now().UTC(), State: p.Completed, Output: "actual driver result before snapshot"}
 	resource := &workspace.Resource{ID: "task", ProjectID: d.Execution.ProjectID, Key: workspace.Key(d.Execution.ProjectID, "task"), Repository: config.Roots[0], Cwd: filepath.Join(config.Roots[0], "task-worktree"), BaseRevision: "recorded-initial-head", Ready: true}
 	receipt := p.Receipt{CommandID: d.CommandID, Execution: d.Execution, InstanceID: result.InstanceID, Admission: p.Accepted}
 	rec := record{Kind: "dispatch", Stage: "collecting_delivery", CommandID: d.CommandID, Execution: d.Execution, Dispatch: &d, Receipt: receipt, Started: true, LastSeq: 1, ObservedResult: result, Workspace: resource}
@@ -307,7 +307,7 @@ func TestDeliveryWorktreeAndSnapshotsSurviveRestartAndRework(t *testing.T) {
 		t.Fatalf("bad delivery: %+v", first.Result)
 	}
 	if driver.History(first.Result.Handle.NativeID)[0] != d.Input {
-		t.Fatal("workspace setup changed the frozen engine input")
+		t.Fatal("workspace setup changed the frozen driver input")
 	}
 	if err := r.Handle(context.Background(), &d); err != nil {
 		t.Fatal(err)

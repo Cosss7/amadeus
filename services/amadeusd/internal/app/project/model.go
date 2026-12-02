@@ -11,17 +11,17 @@ type Project struct {
 type RegisteredAgent struct {
 	ID        string          `json:"id"`
 	Name      string          `json:"name"`
-	EngineID  string          `json:"engineId"`
+	DriverID  string          `json:"driverId"`
 	Model     string          `json:"model,omitempty"`
-	Options   p.EngineOptions `json:"options,omitzero"`
+	Options   p.DriverOptions `json:"options,omitzero"`
 	CreatedAt string          `json:"createdAt"`
 }
 
 type AgentInput struct {
 	Name     string          `json:"name"`
-	EngineID string          `json:"engineId"`
+	DriverID string          `json:"driverId"`
 	Model    string          `json:"model,omitempty"`
-	Options  p.EngineOptions `json:"options,omitzero"`
+	Options  p.DriverOptions `json:"options,omitzero"`
 }
 
 type ProjectInput struct {

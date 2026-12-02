@@ -14,7 +14,7 @@ func TestAgentPostDecisionSurvivesLostResponseAndActivityEnd(t *testing.T) {
 	store := fixture.projects
 	ctx, cancel := context.WithTimeout(t.Context(), 12*time.Second)
 	defer cancel()
-	helper, err := store.CreateAgent(ctx, project.AgentInput{Name: "helper", EngineID: "fake"})
+	helper, err := store.CreateAgent(ctx, project.AgentInput{Name: "helper", DriverID: "fake"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -33,7 +33,7 @@ func TestAgentPostDecisionSurvivesLostResponseAndActivityEnd(t *testing.T) {
 	wire := connect()
 	dispatch := wire.readNewWorkerDispatch(store)
 	wire.persistDispatch(dispatch)
-	handle := &p.SessionHandle{EngineID: "fake", SessionID: dispatch.Execution.SessionID, NativeID: "native"}
+	handle := &p.SessionHandle{DriverID: "fake", SessionID: dispatch.Execution.SessionID, NativeID: "native"}
 	wire.publishFact("accepted", p.Receipt{Execution: dispatch.Execution, CommandID: dispatch.CommandID, InstanceID: "instance", Admission: p.Accepted, Handle: handle})
 	postRequest := p.AgentPostRequest{RequestID: "progress-1", CommandID: dispatch.CommandID, Execution: dispatch.Execution, InstanceID: "instance", Body: "已开始处理。"}
 	wire.persistFact("request-first", postRequest)
@@ -86,7 +86,7 @@ func TestAgentPostDecisionSurvivesLostResponseAndActivityEnd(t *testing.T) {
 	if rejected.Failure == nil || rejected.PostID != "" {
 		t.Fatal(rejected)
 	}
-	if _, err := store.CreateAgent(ctx, project.AgentInput{Name: "missing", EngineID: "fake"}); err != nil {
+	if _, err := store.CreateAgent(ctx, project.AgentInput{Name: "missing", DriverID: "fake"}); err != nil {
 		t.Fatal(err)
 	}
 	wire.send("replayed-rejection", bad)

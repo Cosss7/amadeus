@@ -1,12 +1,12 @@
 # 本机执行协议
 
-服务启动时将同一份引擎探测结果和并发上限交给执行器与协作服务。两者通过进程内链路提交派发、停止、执行证据与工具请求。业务语义和双方的决定权见[协作与执行的交接](../domain/execution-handoff.md)。[服务组装](../../services/amadeusd/daemon.go) · [消息定义](../../packages/protocol/messages.go) · [证据类型](../../packages/protocol/types.go)
+服务启动时将同一份驱动探测结果和并发上限交给执行器与协作服务。两者通过进程内链路提交派发、停止、执行证据与工具请求。业务语义和双方的决定权见[协作与执行的交接](../domain/execution-handoff.md)。[服务组装](../../services/amadeusd/daemon.go) · [消息定义](../../packages/protocol/messages.go) · [证据类型](../../packages/protocol/types.go)
 
 ## 命令与执行身份
 
-执行器登记派发身份和请求内容，再打开引擎。重复收到相同派发时重发已记录的回执；身份相同而内容不同则拒绝。停止命令有独立身份，目标包含原 Run 及已知实例。匹配执行事实时，协作侧核对派发及实例身份。[命令接纳](../../services/amadeusd/internal/executor/executor.go) · [停止目标校验](../../services/amadeusd/internal/executor/cancellation.go) · [执行事实核对](../../services/amadeusd/internal/app/project/execution.go)
+执行器登记派发身份和请求内容，再通过适配器打开原生会话。重复收到相同派发时重发已记录的回执。身份相同而内容不同则拒绝。停止命令有独立身份，目标包含原 Run 及已知实例。匹配执行事实时，协作侧核对派发及实例身份。[命令接纳](../../services/amadeusd/internal/executor/executor.go) · [停止目标校验](../../services/amadeusd/internal/executor/cancellation.go) · [执行事实核对](../../services/amadeusd/internal/app/project/execution.go)
 
-协作服务将 Worker 输入渲染为自然语言说明和 XML Post 区块。触发帖和上下文帖使用 `author_kind` 标记原作者是用户（`user`）还是 Agent（`agent`），使用 `author` 提供显示名。如果正文是已编辑的版本，区块还提供 `edited_by_kind` 和 `edited_by`。协作服务在派发前按最终文本检查 4 MiB 输入预算，执行器将冻结文本直接提交给引擎。Christina 在准备首轮上下文时，可根据 Thread 读取返回的 `revision`，使用 `prepare_worker_context` 为原交办提交选择。[输入预算](../../services/amadeusd/internal/app/project/execution.go) · [Worker 提示词](../../services/amadeusd/internal/app/project/worker_prompt.go) · [提交上下文选择](../../services/amadeusd/internal/app/project/router_thread_tools.go)
+协作服务将 Worker 输入渲染为自然语言说明和 XML Post 区块。触发帖和上下文帖使用 `author_kind` 标记原作者是用户（`user`）还是 Agent（`agent`），使用 `author` 提供显示名。如果正文是已编辑的版本，区块还提供 `edited_by_kind` 和 `edited_by`。协作服务在派发前按最终文本检查 4 MiB 输入预算，执行器将冻结文本直接提交给驱动。Christina 在准备首轮上下文时，可根据 Thread 读取返回的 `revision`，使用 `prepare_worker_context` 为原交办提交选择。[输入预算](../../services/amadeusd/internal/app/project/execution.go) · [Worker 提示词](../../services/amadeusd/internal/app/project/worker_prompt.go) · [提交上下文选择](../../services/amadeusd/internal/app/project/router_thread_tools.go)
 
 ## 接纳、结果与资源释放
 

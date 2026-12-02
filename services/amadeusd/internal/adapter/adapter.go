@@ -16,7 +16,7 @@ import (
 	backend "github.com/Cosss7/amadeus/services/amadeusd/internal/adapter/internal/driver"
 )
 
-// Adapter discovers and opens the engines configured at startup.
+// Adapter discovers and opens the drivers configured at startup.
 type Adapter struct {
 	drivers map[string]configuredDriver
 	ids     []string
@@ -25,7 +25,7 @@ type Adapter struct {
 type configuredDriver struct {
 	backend.Driver
 	definition backend.Definition
-	status     protocol.EngineRegistration
+	status     protocol.DriverStatus
 }
 
 // NewWithDrivers registers and probes a supplied set of backends.
@@ -37,17 +37,17 @@ func NewWithDrivers(ctx context.Context, drivers ...backend.Driver) (*Adapter, e
 		}
 		definition := driver.Definition()
 		if strings.TrimSpace(definition.ID) == "" {
-			return nil, fmt.Errorf("engine id is required")
+			return nil, fmt.Errorf("driver id is required")
 		}
 		if _, exists := adapter.drivers[definition.ID]; exists {
-			return nil, fmt.Errorf("engine %q is already registered", definition.ID)
+			return nil, fmt.Errorf("driver %q is already registered", definition.ID)
 		}
 		if err := definition.Capabilities.Validate(); err != nil {
 			return nil, err
 		}
 		if definition.Capabilities.Resume {
 			if _, ok := driver.(backend.Resumer); !ok {
-				return nil, fmt.Errorf("engine %q declares resume without an implementation", definition.ID)
+				return nil, fmt.Errorf("driver %q declares resume without an implementation", definition.ID)
 			}
 		}
 		adapter.drivers[definition.ID] = configuredDriver{Driver: driver, definition: definition}
@@ -56,16 +56,16 @@ func NewWithDrivers(ctx context.Context, drivers ...backend.Driver) (*Adapter, e
 	adapter.ids = slices.Sorted(maps.Keys(adapter.drivers))
 	for _, id := range adapter.ids {
 		driver := adapter.drivers[id]
-		probe, err := driver.Probe(ctx, protocol.SessionConfig{EngineID: id, Cwd: "."})
+		probe, err := driver.Probe(ctx, protocol.SessionConfig{DriverID: id, Cwd: "."})
 		if err != nil {
 			probe.Available = false
 			probe.Diagnostic = err.Error()
 			probe.Capabilities = driver.definition.Capabilities
 		}
 		if err := probe.Capabilities.Validate(); err != nil {
-			return nil, fmt.Errorf("engine %q startup probe: %w", id, err)
+			return nil, fmt.Errorf("driver %q startup probe: %w", id, err)
 		}
-		driver.status = protocol.EngineRegistration{
+		driver.status = protocol.DriverStatus{
 			ID: id, Version: probe.Version, Capabilities: probe.Capabilities,
 			Available: probe.Available, Diagnostic: probe.Diagnostic,
 		}
@@ -87,13 +87,13 @@ func NewWithDrivers(ctx context.Context, drivers ...backend.Driver) (*Adapter, e
 	return adapter, nil
 }
 
-func (a *Adapter) Status(id string) (protocol.EngineRegistration, bool) {
+func (a *Adapter) Status(id string) (protocol.DriverStatus, bool) {
 	driver, ok := a.drivers[id]
 	return driver.status, ok
 }
 
-func (a *Adapter) Statuses() []protocol.EngineRegistration {
-	statuses := make([]protocol.EngineRegistration, 0, len(a.ids))
+func (a *Adapter) Statuses() []protocol.DriverStatus {
+	statuses := make([]protocol.DriverStatus, 0, len(a.ids))
 	for _, id := range a.ids {
 		statuses = append(statuses, a.drivers[id].status)
 	}
@@ -116,7 +116,7 @@ func (a *Adapter) Resume(ctx context.Context, handle protocol.SessionHandle, opt
 	if err := handle.Validate(); err != nil {
 		return nil, BeforeOpen(err)
 	}
-	if handle.EngineID != options.Config.EngineID || handle.SessionID != options.SessionID {
+	if handle.DriverID != options.Config.DriverID || handle.SessionID != options.SessionID {
 		return nil, BeforeOpen(fmt.Errorf("%w: handle does not match requested session", ErrResumeRejected))
 	}
 	driver, caps, err := a.resolve(ctx, options)
@@ -141,9 +141,9 @@ func (a *Adapter) resolve(ctx context.Context, options OpenOptions) (backend.Dri
 	if err := options.Validate(); err != nil {
 		return nil, protocol.Capabilities{}, BeforeOpen(err)
 	}
-	driver, ok := a.drivers[options.Config.EngineID]
+	driver, ok := a.drivers[options.Config.DriverID]
 	if !ok {
-		return nil, protocol.Capabilities{}, BeforeOpen(fmt.Errorf("%w: %s", ErrUnavailable, options.Config.EngineID))
+		return nil, protocol.Capabilities{}, BeforeOpen(fmt.Errorf("%w: %s", ErrUnavailable, options.Config.DriverID))
 	}
 	probe, err := driver.Probe(ctx, options.Config)
 	if err != nil {
@@ -179,7 +179,7 @@ func checkedSession(session backend.Session, options OpenOptions, caps protocol.
 		info := session.Info()
 		if resumed != nil {
 			info.Handle = resumed
-		} else if info.Handle != nil && (info.Handle.Validate() != nil || info.Handle.SessionID != options.SessionID || info.Handle.EngineID != options.Config.EngineID) {
+		} else if info.Handle != nil && (info.Handle.Validate() != nil || info.Handle.SessionID != options.SessionID || info.Handle.DriverID != options.Config.DriverID) {
 			info.Handle = nil
 		}
 		return nil, failedOpen(errors.Join(err, closeErr), info, stop)
@@ -202,7 +202,7 @@ func validateSession(session backend.Session, options OpenOptions, caps protocol
 		if err := info.Handle.Validate(); err != nil {
 			return err
 		}
-		if info.Handle.SessionID != options.SessionID || info.Handle.EngineID != options.Config.EngineID {
+		if info.Handle.SessionID != options.SessionID || info.Handle.DriverID != options.Config.DriverID {
 			return fmt.Errorf("driver returned an unrelated native handle")
 		}
 	} else if info.Capabilities.Resume {

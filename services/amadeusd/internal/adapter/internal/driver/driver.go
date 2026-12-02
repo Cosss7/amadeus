@@ -11,8 +11,8 @@ import (
 )
 
 var (
-	ErrUnsupported    = errors.New("engine capability is unsupported")
-	ErrUnavailable    = errors.New("engine is unavailable")
+	ErrUnsupported    = errors.New("driver capability is unsupported")
+	ErrUnavailable    = errors.New("driver is unavailable")
 	ErrResumeRejected = errors.New("native session resume was rejected")
 	ErrClosed         = errors.New("execution is closed")
 	ErrConflict       = errors.New("command or session identity conflict")

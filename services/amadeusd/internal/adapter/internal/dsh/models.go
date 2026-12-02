@@ -36,7 +36,7 @@ func (d *Driver) RouterRegistrationChoices() backend.RegistrationChoices {
 	}
 }
 
-func (d *Driver) ValidateRegistration(model string, options p.EngineOptions) error {
+func (d *Driver) ValidateRegistration(model string, options p.DriverOptions) error {
 	if err := options.Validate(); err != nil {
 		return err
 	}
@@ -51,7 +51,7 @@ func (d *Driver) ValidateRegistration(model string, options p.EngineOptions) err
 	return d.catalogFor(profile, false).validateReasoningEffort(model, string(options.ReasoningEffort))
 }
 
-func (d *Driver) ValidateRouterRegistration(model string, options p.EngineOptions) error {
+func (d *Driver) ValidateRouterRegistration(model string, options p.DriverOptions) error {
 	if options.Profile != "" {
 		return errors.New("不支持的 Christina dsh 选项：profile")
 	}

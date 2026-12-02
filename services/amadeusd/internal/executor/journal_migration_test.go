@@ -50,9 +50,9 @@ func TestLegacyCommandsMigrateBeforeRecovery(t *testing.T) {
 	}
 	defer old.Close()
 	d := testDispatch(config)
-	d.Config.EngineID = "dsh"
+	d.Config.DriverID = "dsh"
 	d.Config.Options.ReasoningEffort = "high"
-	d.Resume = &p.SessionHandle{EngineID: "dsh", SessionID: d.Execution.SessionID, NativeID: "existing-native",
+	d.Resume = &p.SessionHandle{DriverID: "dsh", SessionID: d.Execution.SessionID, NativeID: "existing-native",
 		Binding: p.SessionBinding{Cwd: "/repo", Home: "/history"}}
 	encodedDispatch, err := json.Marshal(d)
 	if err != nil {

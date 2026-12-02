@@ -35,7 +35,7 @@ func TestRouterPostEditPreservesOriginalWorkInput(t *testing.T) {
 		t.Fatal(versions, err)
 	}
 	result := terminal(router, 1, p.Completed)
-	result.Handle = &p.SessionHandle{EngineID: "fake", SessionID: router.Dispatch.Execution.SessionID, NativeID: "router-history"}
+	result.Handle = &p.SessionHandle{DriverID: "fake", SessionID: router.Dispatch.Execution.SessionID, NativeID: "router-history"}
 	result.Stop = provenStop()
 	accept(t, s, "router-done", &result)
 	maxConcurrent := 1

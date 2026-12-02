@@ -140,7 +140,7 @@ export function PostComposerField({
                         data-mention-id={agent.id}
                         onClick={() => choose({ kind: 'registered_agent', id: agent.id, name: agent.name })}
                       >
-                        @{agent.name} <span className="status">{agent.engineId}</span>
+                        @{agent.name} <span className="status">{agent.driverId}</span>
                       </button>
                     ))}
                   </div>

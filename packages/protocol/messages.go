@@ -6,7 +6,7 @@ import (
 	"time"
 )
 
-type EngineRegistration struct {
+type DriverStatus struct {
 	ID           string       `json:"id"`
 	Version      string       `json:"version,omitempty"`
 	Capabilities Capabilities `json:"capabilities"`
@@ -45,7 +45,7 @@ func (m Dispatch) Validate() error {
 		if err := m.Resume.Validate(); err != nil {
 			return err
 		}
-		if m.Resume.SessionID != m.Execution.SessionID || m.Resume.EngineID != m.Config.EngineID {
+		if m.Resume.SessionID != m.Execution.SessionID || m.Resume.DriverID != m.Config.DriverID {
 			return fmt.Errorf("resume handle does not match dispatch")
 		}
 	}
@@ -148,7 +148,7 @@ func (m Receipt) Validate() error {
 }
 
 // ExecutionIssue describes an observation or cleanup failure. It has its own
-// identity and does not amend the input receipt or the engine's event sequence.
+// identity and does not amend the input receipt or the driver's event sequence.
 type ExecutionIssue struct {
 	CommandID  string         `json:"commandId"`
 	Execution  Execution      `json:"execution"`
@@ -235,7 +235,7 @@ func (m Event) Validate() error {
 		return nil
 	}
 	if m.Kind == SessionOpened && count == 0 {
-		return nil // Engines without durable history need not invent a native ID.
+		return nil // Drivers without durable history need not invent a native ID.
 	}
 	if count != 1 {
 		return fmt.Errorf("event %q requires exactly its own payload", m.Kind)

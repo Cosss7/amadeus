@@ -62,13 +62,13 @@ func TestWorkspaceConnectionCommitsResultsWithOutboxDeletion(t *testing.T) {
 		t.Fatal(err)
 	}
 	var agent project.RegisteredAgent
-	call(t, server, "POST", "/api/agents", `{"name":"helper","engineId":"fake"}`, 201, &agent)
+	call(t, server, "POST", "/api/agents", `{"name":"helper","driverId":"fake"}`, 201, &agent)
 	var detail project.ThreadDetail
 	call(t, server, "POST", "/api/threads", `{"clientId":"create","title":"标题","projectId":"`+created.ID+`","body":"准备执行","mention":{"kind":"registered_agent","id":"`+agent.ID+`"}}`, 201, &detail)
 	if detail.Workspace == nil || detail.Workspace.State != "queued" {
 		t.Fatal(detail.Workspace)
 	}
-	fixture = fixture.withoutEngines(t)
+	fixture = fixture.withoutDrivers(t)
 	wire := fixture.connect(t, ctx, 1)
 	location, ok := wire.readFrame().Message.(*p.PrepareProject)
 	if !ok || location.ProjectID != created.ID || location.Directory != "/repo" {

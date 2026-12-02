@@ -12,7 +12,7 @@
         "sessionId": "session-anna",
         "activityId": "activity-anna-1"
       },
-      "config": { "engineId": "fake", "cwd": "/work/amadeus" },
+      "config": { "driverId": "fake", "cwd": "/work/amadeus" },
       "workspace": { "id": "thread-1" },
       "input": "阅读这条 Thread 的需求，在共享工作区完成修改并回复。"
     }
@@ -50,7 +50,7 @@
         "sessionId": "session-bruce",
         "activityId": "activity-bruce-1"
       },
-      "config": { "engineId": "fake", "cwd": "/work/amadeus" },
+      "config": { "driverId": "fake", "cwd": "/work/amadeus" },
       "workspace": { "id": "thread-1" },
       "input": "阅读这条 Thread 的 Post，在同一工作区检查上一位 Agent 留下的修改。"
     }

@@ -198,7 +198,7 @@ func (d *Driver) open(ctx context.Context, o backend.OpenOptions, resume *p.Sess
 		if !s.resumeSupported {
 			return cleanup(backend.ErrUnsupported)
 		}
-		if resume.EngineID != "dsh" || resume.SessionID != o.SessionID {
+		if resume.DriverID != "dsh" || resume.SessionID != o.SessionID {
 			return cleanup(backend.ErrResumeRejected)
 		}
 		if resume.Binding.Home != home || resume.Binding.Cwd != o.Config.Cwd {
@@ -265,7 +265,7 @@ func (s *Session) setHandle(home string) {
 	s.infoMu.Lock()
 	defer s.infoMu.Unlock()
 	s.info.Handle = &p.SessionHandle{
-		EngineID: "dsh", SessionID: s.info.SessionID, NativeID: s.nativeID,
+		DriverID: "dsh", SessionID: s.info.SessionID, NativeID: s.nativeID,
 		Binding: p.SessionBinding{Home: home, Cwd: s.cwd},
 	}
 	s.info.Capabilities.Resume = s.resumeSupported
@@ -319,7 +319,7 @@ func (s *Session) Submit(ctx context.Context, in p.Input) (p.Receipt, error) {
 	callCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	if err := s.prepare(callCtx, &in); err != nil {
-		return s.reject(&in, p.PhasePrepare, "native_session_prepare_failed", "dsh 无法准备会话，请检查引擎和会话存储配置。", err), nil
+		return s.reject(&in, p.PhasePrepare, "native_session_prepare_failed", "dsh 无法准备会话，请检查驱动和会话存储配置。", err), nil
 	}
 	s.mu.Lock()
 	canSubmit := s.active == &in && !s.stopping && !s.streamClosed
@@ -630,7 +630,7 @@ func (s *Session) watch() {
 	}
 	proof := s.scope.Evidence()
 	if s.active != nil {
-		failure := p.Failure{Code: "engine_exited", Message: "dsh exited before a native terminal result", UserMessage: "dsh 已退出，本轮没有可确认的执行结果。"}
+		failure := p.Failure{Code: "driver_exited", Message: "dsh exited before a native terminal result", UserMessage: "dsh 已退出，本轮没有可确认的执行结果。"}
 		if err := s.scope.WaitError(); err != nil {
 			failure.Message += ": " + err.Error()
 			failure.UserMessage = "dsh 意外退出，本轮没有可确认的执行结果。"

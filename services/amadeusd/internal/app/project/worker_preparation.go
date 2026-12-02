@@ -133,15 +133,15 @@ func cancelWorkerPreparation(ctx context.Context, tx *sql.Tx, workID string) err
 
 // Expire queued preparations or request an ordinary scoped stop for an active one.
 // The worker still waits for the original preparation run to release the Thread.
-func expireWorkerPreparations(ctx context.Context, tx *sql.Tx, engines []p.EngineRegistration) error {
+func expireWorkerPreparations(ctx context.Context, tx *sql.Tx, statuses []p.DriverStatus) error {
 	now := time.Now().UnixMilli()
-	available := make([]string, 0, len(engines))
-	for _, engine := range engines {
-		if engine.Available {
-			available = append(available, engine.ID)
+	available := make([]string, 0, len(statuses))
+	for _, status := range statuses {
+		if status.Available {
+			available = append(available, status.ID)
 		}
 	}
-	engineIDs, err := json.Marshal(available)
+	driverIDs, err := json.Marshal(available)
 	if err != nil {
 		return err
 	}
@@ -150,8 +150,8 @@ func expireWorkerPreparations(ctx context.Context, tx *sql.Tx, engines []p.Engin
  join session on session.id=preparation.session_id
  where preparation.stop_id='' and (
    initial.deadline<=? and preparation.state in ('queued','dispatching','running','unknown','awaiting_post')
-   or preparation.state='queued' and json_extract(session.body,'$.routerConfig.engineId') not in
-     (select value from json_each(?)))`, now, string(engineIDs))
+   or preparation.state='queued' and json_extract(session.body,'$.routerConfig.driverId') not in
+     (select value from json_each(?)))`, now, string(driverIDs))
 	if err != nil {
 		return err
 	}
@@ -159,7 +159,7 @@ func expireWorkerPreparations(ctx context.Context, tx *sql.Tx, engines []p.Engin
 		if err := finishWorkerPreparation(ctx, tx, preparation.ID); err != nil {
 			return err
 		}
-		if err := stopWorkerPreparation(ctx, tx, preparation, "上下文准备超时或执行引擎不可用"); err != nil {
+		if err := stopWorkerPreparation(ctx, tx, preparation, "上下文准备超时或执行驱动不可用"); err != nil {
 			return err
 		}
 	}

@@ -48,7 +48,7 @@ test('离线演示启动独立项目，发布回复，接续本 Thread 中原 Ag
   const output = JSON.parse(result.stdout.trim().split('\n')[0]!);
   assert.equal(output.base, 'http://127.0.0.1:' + port);
   assert.ok(output.agent.id);
-  assert.equal(output.agent.engineId, 'fake');
+  assert.equal(output.agent.driverId, 'fake');
   assert.equal(output.thread.thread.projectId, output.project.id);
   assert.equal(output.thread.threadAgents.length, 1);
   const [threadAgent] = output.thread.threadAgents;

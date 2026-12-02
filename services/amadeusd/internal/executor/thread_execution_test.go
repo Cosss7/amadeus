@@ -56,7 +56,7 @@ func TestFrozenInputAndNativeIdentitySurviveAReleasedInstance(t *testing.T) {
 	select {
 	case <-driver.submitting:
 	case <-time.After(4 * time.Second):
-		t.Fatal("engine never reached submission")
+		t.Fatal("driver never reached submission")
 	}
 	opened, exists, err := r.journal.get(d.CommandID)
 	if err != nil || !exists || opened.Handle == nil || opened.Receipt.InstanceID == "" || opened.Stage != "submitting" || len(driver.History(opened.Handle.NativeID)) != 0 {

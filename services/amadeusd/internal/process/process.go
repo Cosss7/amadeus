@@ -1,4 +1,4 @@
-// Package process starts engines in an owned OS workload scope. Signals and
+// Package process starts drivers in an owned OS workload scope. Signals and
 // observed root/workload exits are separate; a timeout never proves cleanup.
 package process
 

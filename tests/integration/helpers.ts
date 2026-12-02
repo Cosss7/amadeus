@@ -113,7 +113,7 @@ export async function json<T>(base: string, endpoint: string, body?: unknown, me
 }
 
 export interface RouterExecutionConfig {
-  engineId: string;
+  driverId: string;
   model?: string;
   options?: Record<string, unknown>;
 }
@@ -128,7 +128,7 @@ export async function configureRouterAgent(base: string, config?: RouterExecutio
   if (config === undefined) {
     const { routerAgent } = await json<{ routerAgent: RouterAgent }>(base, '/api/state');
     if (routerAgent.config) return routerAgent;
-    config = { engineId: 'fake' };
+    config = { driverId: 'fake' };
   }
   return json<RouterAgent>(base, '/api/router-agent', config, 'PUT');
 }
@@ -192,7 +192,7 @@ export function fixture(t: TestContext, label: string) {
       maxConcurrent?: number;
       roots?: string[];
       env?: NodeJS.ProcessEnv | undefined;
-      engines?: Record<string, object>;
+      drivers?: Record<string, object>;
     } = {},
   ) => {
     const addr = `127.0.0.1:${port}`;
@@ -205,7 +205,7 @@ export function fixture(t: TestContext, label: string) {
         roots: options.roots ?? [directory],
         gitBin: gitExecutable(),
       },
-      engines: options.engines,
+      drivers: options.drivers,
     };
     const configFile = path.join(directory, `amadeusd-${processes.length}.yaml`);
     writeFileSync(configFile, JSON.stringify(settings) + '\n', { mode: 0o600 });

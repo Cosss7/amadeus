@@ -18,7 +18,7 @@ import (
 	"github.com/Cosss7/amadeus/services/amadeusd/internal/workspace"
 )
 
-func noEngineExecutor(t *testing.T, config executorFixtureConfig) *executorFixture {
+func executorWithoutDrivers(t *testing.T, config executorFixtureConfig) *executorFixture {
 	t.Helper()
 	r, err := newExecutorFixture(config, testAdapter(t))
 	if err != nil {
@@ -52,10 +52,10 @@ func waitWorkspaceCommand(t *testing.T, r *executorFixture, id string) workspace
 	}
 }
 
-func TestWorkspacePreparationReplayUsesStableResultWithoutEngine(t *testing.T) {
+func TestWorkspacePreparationReplayUsesStableResultWithoutDriver(t *testing.T) {
 	config := testConfig(t)
 	gitFixture(t, config.Roots[0])
-	r := noEngineExecutor(t, config)
+	r := executorWithoutDrivers(t, config)
 	request := workspaceRequest(config, "thread")
 	if err := r.Handle(context.Background(), &request); err != nil {
 		t.Fatal(err)
@@ -109,7 +109,7 @@ func TestWorkspacePreparationReplayUsesStableResultWithoutEngine(t *testing.T) {
 	if err := r.Close(); err != nil {
 		t.Fatal(err)
 	}
-	r = noEngineExecutor(t, config)
+	r = executorWithoutDrivers(t, config)
 	if err := r.Handle(context.Background(), &request); err != nil {
 		t.Fatal(err)
 	}
@@ -125,7 +125,7 @@ func TestWorkspacePreparationReplayUsesStableResultWithoutEngine(t *testing.T) {
 func TestWorkspacePreparationFailureCanBeRetriedWithNewCommand(t *testing.T) {
 	config := testConfig(t)
 	initUnbornGitFixture(t, config.Roots[0])
-	r := noEngineExecutor(t, config)
+	r := executorWithoutDrivers(t, config)
 	request := workspaceRequest(config, "thread")
 	if err := r.Handle(context.Background(), &request); err != nil {
 		t.Fatal(err)
@@ -154,7 +154,7 @@ func TestWorkspacePreparationFailureCanBeRetriedWithNewCommand(t *testing.T) {
 func TestPendingWorkspacePreparationRecoversReservedResource(t *testing.T) {
 	config := testConfig(t)
 	gitFixture(t, config.Roots[0])
-	r := noEngineExecutor(t, config)
+	r := executorWithoutDrivers(t, config)
 	request := workspaceRequest(config, "thread")
 	command := workspaceCommand{Request: request, MessageID: "interrupted-workspace-result"}
 	if err := r.journal.putWorkspaceCommand(command, false); err != nil {
@@ -180,7 +180,7 @@ func TestPendingWorkspacePreparationRecoversReservedResource(t *testing.T) {
 	if err := r.Close(); err != nil {
 		t.Fatal(err)
 	}
-	r = noEngineExecutor(t, config)
+	r = executorWithoutDrivers(t, config)
 	if current, _, err := r.journal.getWorkspaceCommand(request.CommandID); err != nil || current.Result != nil {
 		t.Fatal("startup invented a workspace outcome", current, err)
 	}
@@ -213,14 +213,14 @@ func TestWorkspacePreparationRequiresExactRepositoryAuthorization(t *testing.T) 
 				config.projectDirectory = filepath.Join(config.Roots[0], "authorized")
 				request.Repository = filepath.Join(config.Roots[0], "sibling")
 			case "outside roots":
-				previous := noEngineExecutor(t, config)
+				previous := executorWithoutDrivers(t, config)
 				if err := previous.Close(); err != nil {
 					t.Fatal(err)
 				}
 				config.Roots = []string{t.TempDir()}
 				config.projectDirectory = ""
 			}
-			r := noEngineExecutor(t, config)
+			r := executorWithoutDrivers(t, config)
 			err := r.Handle(context.Background(), &request)
 			if err != nil {
 				t.Fatal(err)
@@ -254,7 +254,7 @@ func initUnbornGitFixture(t *testing.T, root string) {
 func TestUnbornRepositoryHasActionableReasonAndDurableDiagnostic(t *testing.T) {
 	config := testConfig(t)
 	initUnbornGitFixture(t, config.Roots[0])
-	r := noEngineExecutor(t, config)
+	r := executorWithoutDrivers(t, config)
 	request := workspaceRequest(config, "no-first-commit")
 	if err := r.Handle(context.Background(), &request); err != nil {
 		t.Fatal(err)
@@ -285,7 +285,7 @@ func TestUnbornRepositoryHasActionableReasonAndDurableDiagnostic(t *testing.T) {
 	if err := r.Close(); err != nil {
 		t.Fatal(err)
 	}
-	r = noEngineExecutor(t, config)
+	r = executorWithoutDrivers(t, config)
 	saved, _, err := r.journal.getWorkspaceCommand(request.CommandID)
 	if err != nil || !reflect.DeepEqual(saved, command) {
 		t.Fatal("restart lost the failure reason or original diagnostic", saved, err)
@@ -295,7 +295,7 @@ func TestUnbornRepositoryHasActionableReasonAndDurableDiagnostic(t *testing.T) {
 func TestIndependentWorkspacesAndShutdownDoNotLeakPreparationTasks(t *testing.T) {
 	config := testConfig(t)
 	gitFixture(t, config.Roots[0])
-	r := noEngineExecutor(t, config)
+	r := executorWithoutDrivers(t, config)
 	blocked := workspaceRequest(config, "blocked")
 	lock := &sync.Mutex{}
 	lock.Lock()
@@ -348,7 +348,7 @@ func TestIndependentWorkspacesAndShutdownDoNotLeakPreparationTasks(t *testing.T)
 func TestConcurrentWorkspacePreparationsReuseOneResource(t *testing.T) {
 	config := testConfig(t)
 	gitFixture(t, config.Roots[0])
-	r := noEngineExecutor(t, config)
+	r := executorWithoutDrivers(t, config)
 	const commands = 6
 	var wg sync.WaitGroup
 	failures := make(chan error, commands*2)
@@ -426,7 +426,7 @@ func TestWorkspacePreparationDoesNotConsumeModelCapacity(t *testing.T) {
 
 func TestWorkspaceResultAndOutboxCommitTogether(t *testing.T) {
 	config := testConfig(t)
-	r := noEngineExecutor(t, config)
+	r := executorWithoutDrivers(t, config)
 	request := workspaceRequest(config, "thread")
 	command := workspaceCommand{Request: request, MessageID: "stable-workspace-result"}
 	if err := r.journal.putWorkspaceCommand(command, false); err != nil {

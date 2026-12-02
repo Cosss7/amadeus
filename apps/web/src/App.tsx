@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import type { AgentExecutionConfig, AgentView, EngineView, RouterAgentView, WorkspaceAPI } from './api.ts';
+import type { AgentExecutionConfig, AgentView, DriverView, RouterAgentView, WorkspaceAPI } from './api.ts';
 import { ProjectForm, Projects } from './Projects.tsx';
 import { ThreadPages } from './Threads.tsx';
 import { currentRoute, type Route } from './thread-route.ts';
@@ -8,16 +8,16 @@ import { useWorkspaceChanges } from './workspace-changes.ts';
 
 const errorMessage = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
-function EngineStatus({ engine }: { engine: EngineView | undefined }) {
+function DriverStatus({ driver }: { driver: DriverView | undefined }) {
   return (
-    <span className={`status ${engine?.available ? 'available' : ''}`}>
-      {engine?.available ? '可用' : engine?.reason || '引擎不可用'}
+    <span className={`status ${driver?.available ? 'available' : ''}`}>
+      {driver?.available ? '可用' : driver?.reason || '驱动不可用'}
     </span>
   );
 }
 
 type AgentFormDraft = {
-  engineId: string;
+  driverId: string;
   profile?: string | undefined;
   modelName: string;
   customModel?: boolean | undefined;
@@ -26,25 +26,25 @@ type AgentFormDraft = {
 
 function AgentForm({
   api,
-  engines,
+  drivers,
   routerAgent,
   refresh,
 }: {
   api: WorkspaceAPI;
-  engines: EngineView[];
+  drivers: DriverView[];
   routerAgent?: RouterAgentView;
   refresh: () => Promise<boolean>;
 }) {
-  const selectableEngines = engines.filter((engine) => engine.available);
-  const initialEngine = selectableEngines[0];
+  const selectableDrivers = drivers.filter((driver) => driver.available);
+  const initialDriver = selectableDrivers[0];
   const savedConfig = routerAgent?.config;
   const savedEffort = savedConfig?.options?.reasoningEffort;
   const initialValues: AgentFormDraft = {
-    engineId: savedConfig?.engineId ?? initialEngine?.id ?? '',
+    driverId: savedConfig?.driverId ?? initialDriver?.id ?? '',
     modelName: savedConfig?.model ?? '',
     reasoningEffort: savedEffort ?? '',
   };
-  const [name, setName] = useState(initialEngine?.defaultName ?? '');
+  const [name, setName] = useState(initialDriver?.defaultName ?? '');
   const [draft, setDraft] = useState<AgentFormDraft | null>(routerAgent ? null : initialValues);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
@@ -52,29 +52,29 @@ function AgentForm({
   const submitting = useRef(false);
   const fieldId = routerAgent ? 'router-agent' : 'agent';
   const values = draft ?? initialValues;
-  const { engineId, modelName, reasoningEffort } = values;
-  const engine = engines.find((item) => item.id === engineId);
-  const canConfigure = Boolean(engine?.available);
-  const profiles = engine?.profiles ?? [];
+  const { driverId, modelName, reasoningEffort } = values;
+  const driver = drivers.find((item) => item.id === driverId);
+  const canConfigure = Boolean(driver?.available);
+  const profiles = driver?.profiles ?? [];
   const hasProfiles = profiles.length > 0;
-  const defaultProfile = profiles.find((item) => item === engine?.defaultProfile) ?? profiles[0] ?? '';
+  const defaultProfile = profiles.find((item) => item === driver?.defaultProfile) ?? profiles[0] ?? '';
   const profile = values.profile ?? defaultProfile;
   const profileAvailable = profiles.includes(profile);
-  const models = engine?.modelsByProfile?.[profile] ?? engine?.models ?? [];
+  const models = driver?.modelsByProfile?.[profile] ?? driver?.models ?? [];
   const defaultModel =
-    engine?.defaultModelsByProfile?.[profile] ?? (profile === defaultProfile ? engine?.defaultModel : undefined);
+    driver?.defaultModelsByProfile?.[profile] ?? (profile === defaultProfile ? driver?.defaultModel : undefined);
   const showModelList = models.length > 0;
   const model = modelName.trim();
   const customModel = values.customModel ?? Boolean(model && !models.some((item) => item.id === model));
   const useModelName = !showModelList || customModel;
   const modelInfo = models.find((item) => item.id === (model || defaultModel));
-  const supportsReasoningEffort = engine?.supportsReasoningEffort;
+  const supportsReasoningEffort = driver?.supportsReasoningEffort;
   const effort = reasoningEffort.trim();
   const selectedEffort =
     supportsReasoningEffort && (!modelInfo || modelInfo.reasoningEfforts.includes(effort)) ? effort : '';
   const changed =
     !savedConfig ||
-    savedConfig.engineId !== engineId ||
+    savedConfig.driverId !== driverId ||
     (savedConfig.model ?? '') !== model ||
     (savedEffort ?? '') !== selectedEffort;
   const canSave = Boolean(
@@ -100,7 +100,7 @@ function AgentForm({
         ...(selectedEffort ? { reasoningEffort: selectedEffort } : {}),
       };
       const config: AgentExecutionConfig = {
-        engineId,
+        driverId,
         ...(model ? { model } : {}),
         ...(hasProfiles || selectedEffort ? { options } : {}),
       };
@@ -112,7 +112,7 @@ function AgentForm({
         const agent = await api.createAgent({ name: name.trim(), ...config });
         void refresh();
         setName('');
-        setDraft({ engineId, modelName: '', reasoningEffort: '' });
+        setDraft({ driverId, modelName: '', reasoningEffort: '' });
         setNotice(`已注册 ${agent.name}`);
       }
     } catch (cause) {
@@ -130,34 +130,34 @@ function AgentForm({
     >
       <h2>{routerAgent?.name ?? '注册 Agent'}</h2>
       <fieldset disabled={saving}>
-        <label htmlFor={`${fieldId}-engine`}>引擎</label>
+        <label htmlFor={`${fieldId}-driver`}>驱动</label>
         <select
-          id={`${fieldId}-engine`}
-          name="engineId"
-          value={engineId}
+          id={`${fieldId}-driver`}
+          name="driverId"
+          value={driverId}
           required
           onChange={(event) => {
             const nextId = event.target.value;
-            if (!routerAgent && (!name || name === engine?.defaultName)) {
-              setName(engines.find((item) => item.id === nextId)?.defaultName ?? '');
+            if (!routerAgent && (!name || name === driver?.defaultName)) {
+              setName(drivers.find((item) => item.id === nextId)?.defaultName ?? '');
             }
-            edit({ engineId: nextId, profile: undefined, modelName: '', customModel: undefined, reasoningEffort: '' });
+            edit({ driverId: nextId, profile: undefined, modelName: '', customModel: undefined, reasoningEffort: '' });
           }}
         >
           {!canConfigure && (
-            <option value={engineId} disabled>
-              {engineId || '暂无可选引擎'}
+            <option value={driverId} disabled>
+              {driverId || '暂无可选驱动'}
             </option>
           )}
-          {selectableEngines.map((item) => (
+          {selectableDrivers.map((item) => (
             <option key={item.id} value={item.id}>
               {item.id}
             </option>
           ))}
         </select>
-        {engineId && (
+        {driverId && (
           <div className="field-status">
-            <EngineStatus engine={engine} />
+            <DriverStatus driver={driver} />
           </div>
         )}
         {hasProfiles && (
@@ -217,7 +217,7 @@ function AgentForm({
                 });
               }}
             >
-              <option value="">{defaultModel ? `默认（${defaultModel}）` : '引擎默认'}</option>
+              <option value="">{defaultModel ? `默认（${defaultModel}）` : '驱动默认'}</option>
               {models.map((item) => (
                 <option key={item.id} value={`model:${item.id}`}>
                   {item.id}
@@ -234,7 +234,7 @@ function AgentForm({
               id={`${fieldId}-model-name`}
               name="model"
               value={modelName}
-              placeholder={showModelList ? undefined : defaultModel || '引擎默认'}
+              placeholder={showModelList ? undefined : defaultModel || '驱动默认'}
               required={showModelList}
               disabled={!canConfigure}
               autoComplete="off"
@@ -252,7 +252,7 @@ function AgentForm({
               disabled={!canConfigure}
               onChange={(event) => edit({ reasoningEffort: event.target.value })}
             >
-              <option value="">引擎默认</option>
+              <option value="">驱动默认</option>
               {modelInfo.reasoningEfforts.map((value) => (
                 <option key={value} value={value}>
                   {value}
@@ -269,7 +269,7 @@ function AgentForm({
               name="reasoningEffort"
               value={reasoningEffort}
               disabled={!canConfigure}
-              placeholder="引擎默认"
+              placeholder="驱动默认"
               autoComplete="off"
               onChange={(event) => edit({ reasoningEffort: event.target.value })}
             />
@@ -293,7 +293,7 @@ function AgentForm({
   );
 }
 
-function Agents({ agents, engines }: { agents: AgentView[]; engines: EngineView[] }) {
+function Agents({ agents, drivers }: { agents: AgentView[]; drivers: DriverView[] }) {
   if (!agents.length) return <p className="empty">还没有注册 Agent</p>;
   return (
     <div className="table-scroll">
@@ -301,20 +301,20 @@ function Agents({ agents, engines }: { agents: AgentView[]; engines: EngineView[
         <thead>
           <tr>
             <th>注册名</th>
-            <th>引擎</th>
+            <th>驱动</th>
             <th>配置</th>
             <th>状态</th>
           </tr>
         </thead>
         <tbody>
           {agents.map((agent) => {
-            const engine = engines.find((item) => item.id === agent.engineId);
+            const driver = drivers.find((item) => item.id === agent.driverId);
             return (
               <tr key={agent.id}>
                 <td className="name-cell">{agent.name}</td>
-                <td>{agent.engineId}</td>
+                <td>{agent.driverId}</td>
                 <td>
-                  <span>{agent.model || '引擎默认'}</span>
+                  <span>{agent.model || '驱动默认'}</span>
                   {Object.entries(agent.options ?? {}).map(([key, value]) => (
                     <span className="option-value" key={key}>
                       {key}: {String(value)}
@@ -322,7 +322,7 @@ function Agents({ agents, engines }: { agents: AgentView[]; engines: EngineView[
                   ))}
                 </td>
                 <td>
-                  <EngineStatus engine={engine} />
+                  <DriverStatus driver={driver} />
                 </td>
               </tr>
             );
@@ -416,15 +416,15 @@ export function App({ api }: { api: WorkspaceAPI }) {
                         <AgentForm
                           api={api}
                           routerAgent={routerAgent}
-                          engines={directory.routerEngines}
+                          drivers={directory.routerDrivers}
                           refresh={refresh}
                         />
                       )}
                       <section aria-label="已注册 Agent">
-                        <Agents agents={directory.agents} engines={directory.engines} />
+                        <Agents agents={directory.agents} drivers={directory.drivers} />
                       </section>
                     </div>
-                    <AgentForm api={api} engines={directory.engines} refresh={refresh} />
+                    <AgentForm api={api} drivers={directory.drivers} refresh={refresh} />
                   </>
                 )}
               </div>

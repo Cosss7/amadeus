@@ -105,7 +105,7 @@ func TestJSONBodyStrictFields(t *testing.T) {
 	_, server := testAPI(t)
 	var accepted project.Project
 	call(t, server, http.MethodPost, "/api/projects", `{"name":"验收","path":"/project"}`, http.StatusCreated, &accepted)
-	agent := `{"name":"Assistant","engineId":"dsh"`
+	agent := `{"name":"Assistant","driverId":"dsh"`
 	thread := `{"clientId":"first","title":"Discussion","projectId":"` + accepted.ID + `","body":"Hello"`
 	tests := []struct {
 		name string

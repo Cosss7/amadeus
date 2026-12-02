@@ -16,7 +16,7 @@ func TestExecutionConnectionPublishesOnceAndAdvancesFIFOAfterStop(t *testing.T) 
 	store, server := fixture.projects, fixture.server
 	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
 	defer cancel()
-	configuration, err := store.CreateAgent(ctx, project.AgentInput{Name: "helper", EngineID: "fake", Model: "test/slow"})
+	configuration, err := store.CreateAgent(ctx, project.AgentInput{Name: "helper", DriverID: "fake", Model: "test/slow"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -45,7 +45,7 @@ func TestExecutionConnectionPublishesOnceAndAdvancesFIFOAfterStop(t *testing.T) 
 	if _, err := store.CreatePost(ctx, thread.Thread.ID, project.CreatePostInput{ClientID: "next", Body: "第二项", Mention: threadAgentTarget(thread.ThreadAgents[0].ID)}); err != nil {
 		t.Fatal(err)
 	}
-	result := p.Result{Execution: dispatch.Execution, CommandID: dispatch.CommandID, InstanceID: "instance", Seq: 3, OccurredAt: time.Now().UTC(), State: p.Completed, Output: "分析结果", Handle: &p.SessionHandle{EngineID: "fake", SessionID: dispatch.Execution.SessionID, NativeID: "native"}}
+	result := p.Result{Execution: dispatch.Execution, CommandID: dispatch.CommandID, InstanceID: "instance", Seq: 3, OccurredAt: time.Now().UTC(), State: p.Completed, Output: "分析结果", Handle: &p.SessionHandle{DriverID: "fake", SessionID: dispatch.Execution.SessionID, NativeID: "native"}}
 	wire.publishResult("result", result)
 	saved, err := store.Run(ctx, dispatch.Execution.RunID)
 	if err != nil || saved.Result == nil || saved.State != "awaiting_post" || !saved.ThreadHeld || !saved.CapacityHeld {

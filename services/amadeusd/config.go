@@ -25,7 +25,7 @@ type daemonConfig struct {
 	Addr      string          `yaml:"addr"`
 	Database  string          `yaml:"database"`
 	Execution executionConfig `yaml:"execution"`
-	Adapter   adapter.Config  `yaml:"engines"`
+	Adapter   adapter.Config  `yaml:"drivers"`
 	launch    adapter.LaunchContext
 }
 
@@ -61,7 +61,7 @@ func loadConfig(file string) (daemonConfig, error) {
 	config.launch = adapter.LaunchContext{
 		WorkingDir:       cwd,
 		FileDir:          fileDir,
-		DisableDiscovery: os.Getenv("AMADEUS_DISABLE_ENGINE_DISCOVERY") == "1",
+		DisableDiscovery: os.Getenv("AMADEUS_DISABLE_DRIVER_DISCOVERY") == "1",
 	}
 	if value := os.Getenv("AMADEUS_ADDR"); value != "" {
 		config.Addr = value

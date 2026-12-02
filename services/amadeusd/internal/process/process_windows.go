@@ -61,7 +61,7 @@ func (s *platformScope) attach(cmd *exec.Cmd) error {
 		windows.CloseHandle(thread)
 		return err
 	}
-	return fmt.Errorf("suspended engine thread was not found: %w", err)
+	return fmt.Errorf("suspended driver thread was not found: %w", err)
 }
 func (s *platformScope) empty(_ *exec.Cmd) (bool, error) {
 	s.mu.Lock()

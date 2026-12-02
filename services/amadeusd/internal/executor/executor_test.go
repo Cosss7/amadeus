@@ -38,9 +38,9 @@ type resumableFixtureDriver interface {
 	testkit.Driver
 	testkit.Resumer
 	RegistrationChoices() adapter.RegistrationChoices
-	ValidateRegistration(string, p.EngineOptions) error
+	ValidateRegistration(string, p.DriverOptions) error
 	RouterRegistrationChoices() adapter.RegistrationChoices
-	ValidateRouterRegistration(string, p.EngineOptions) error
+	ValidateRouterRegistration(string, p.DriverOptions) error
 }
 
 type trackedSessionDriver struct {
@@ -137,7 +137,7 @@ func testExecutorWithTrackedDriver(t *testing.T, config executorFixtureConfig, d
 	return r
 }
 func testDispatch(config executorFixtureConfig) p.Dispatch {
-	return p.Dispatch{CommandID: "command", Execution: p.Execution{ProjectID: "project", RunID: "run", AgentID: "agent", SessionID: "session", ActivityID: "activity"}, Config: p.SessionConfig{EngineID: "fake", Cwd: config.Roots[0]}, Input: "[AMADEUS:REPORT]"}
+	return p.Dispatch{CommandID: "command", Execution: p.Execution{ProjectID: "project", RunID: "run", AgentID: "agent", SessionID: "session", ActivityID: "activity"}, Config: p.SessionConfig{DriverID: "fake", Cwd: config.Roots[0]}, Input: "[AMADEUS:REPORT]"}
 }
 func waitRecord(t *testing.T, r *executorFixture, predicate func(record) bool) record {
 	return waitCommand(t, r, "command", predicate)
@@ -353,7 +353,7 @@ func TestDurableReplayAndRequestContextDoNotRepeatExecution(t *testing.T) {
 		t.Fatal("expected one durable terminal notification", frames)
 	}
 }
-func TestRestartBeforeEngineOpenConfirmsNoInputAndReleasesReservation(t *testing.T) {
+func TestRestartBeforeSessionOpenConfirmsNoInputAndReleasesReservation(t *testing.T) {
 	config := testConfig(t)
 	r := testExecutor(t, config)
 	d := testDispatch(config)
@@ -375,8 +375,8 @@ func TestRestartBeforeEngineOpenConfirmsNoInputAndReleasesReservation(t *testing
 		t.Fatal("original command ran again or kept a reservation")
 	}
 }
-func TestLocalPolicyRequiresAuthorizedProjectRepositoryAndEngine(t *testing.T) {
-	for _, kind := range []string{"project", "sibling repository", "outside roots", "engine"} {
+func TestLocalPolicyRequiresAuthorizedProjectRepositoryAndDriver(t *testing.T) {
+	for _, kind := range []string{"project", "sibling repository", "outside roots", "driver"} {
 		t.Run(kind, func(t *testing.T) {
 			config := testConfig(t)
 			d := testDispatch(config)
@@ -398,8 +398,8 @@ func TestLocalPolicyRequiresAuthorizedProjectRepositoryAndEngine(t *testing.T) {
 				}
 				config.Roots = []string{t.TempDir()}
 				config.projectDirectory = ""
-			case "engine":
-				d.Config.EngineID = "not-registered"
+			case "driver":
+				d.Config.DriverID = "not-registered"
 			}
 			r := testExecutor(t, config)
 			defer r.Close()

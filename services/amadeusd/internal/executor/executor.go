@@ -28,7 +28,7 @@ type Config struct {
 }
 
 type sessionAdapter interface {
-	Status(string) (p.EngineRegistration, bool)
+	Status(string) (p.DriverStatus, bool)
 	Open(context.Context, adapter.OpenOptions) (*adapter.AgentSession, error)
 	Resume(context.Context, p.SessionHandle, adapter.OpenOptions) (*adapter.AgentSession, error)
 }
@@ -144,12 +144,12 @@ func (r *Executor) allow(d p.Dispatch) error {
 	} else if err := r.allowRepository(d.Execution.ProjectID, d.Config.Cwd); err != nil {
 		return err
 	}
-	status, ok := r.adapter.Status(d.Config.EngineID)
+	status, ok := r.adapter.Status(d.Config.DriverID)
 	if !ok {
-		return fmt.Errorf("engine %q is not configured for the executor", d.Config.EngineID)
+		return fmt.Errorf("driver %q is not configured for the executor", d.Config.DriverID)
 	}
 	if !status.Available {
-		return fmt.Errorf("engine %q is unavailable: %s", status.ID, status.Diagnostic)
+		return fmt.Errorf("driver %q is unavailable: %s", status.ID, status.Diagnostic)
 	}
 	return nil
 }
@@ -255,7 +255,7 @@ func (r *Executor) dispatch(ctx context.Context, d p.Dispatch) error {
 	if d.Workspace != nil {
 		rec.Workspace = &workspace.Resource{ID: d.Workspace.ID, ProjectID: d.Execution.ProjectID, Key: workspace.Key(d.Execution.ProjectID, d.Workspace.ID), Repository: d.Config.Cwd}
 	}
-	// Durably register command identity before engine construction or submission.
+	// Durably register command identity before driver construction or submission.
 	if err := r.journal.put(rec, rec.Receipt); err != nil {
 		return err
 	}
@@ -355,7 +355,7 @@ func (r *Executor) execute(ctx context.Context, d p.Dispatch) {
 		}
 	}
 	if err != nil {
-		r.refuse(d.CommandID, "engine_open", err)
+		r.refuse(d.CommandID, "session_open", err)
 		return
 	}
 	r.mu.Lock()
@@ -364,7 +364,7 @@ func (r *Executor) execute(ctx context.Context, d p.Dispatch) {
 		cleanup, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 		proof, closeErr := session.Close(cleanup)
 		cancel()
-		r.refuse(d.CommandID, "engine_open_interrupted", session.FailedOpen(errors.Join(errors.New("engine became unavailable before input submission"), closeErr), proof))
+		r.refuse(d.CommandID, "session_open_interrupted", session.FailedOpen(errors.Join(errors.New("driver became unavailable before input submission"), closeErr), proof))
 		return
 	}
 	r.sessions[d.Execution.SessionID] = session
@@ -397,12 +397,12 @@ func (r *Executor) execute(ctx context.Context, d p.Dispatch) {
 	}
 	receipt, submitErr := session.Submit(ctx, p.Input{CommandID: d.CommandID, Execution: d.Execution, InstanceID: session.Info().InstanceID, Text: d.Input})
 	if submitErr != nil {
-		receipt = p.Receipt{CommandID: d.CommandID, Execution: d.Execution, InstanceID: session.Info().InstanceID, Admission: p.Unknown, Phase: p.PhaseSubmit, Failure: &p.Failure{Code: "submission_unknown", Message: submitErr.Error(), UserMessage: "无法确认引擎是否收到本轮输入"}}
+		receipt = p.Receipt{CommandID: d.CommandID, Execution: d.Execution, InstanceID: session.Info().InstanceID, Admission: p.Unknown, Phase: p.PhaseSubmit, Failure: &p.Failure{Code: "submission_unknown", Message: submitErr.Error(), UserMessage: "无法确认驱动是否收到本轮输入"}}
 		var unsubmitted *adapter.UnsubmittedError
 		if errors.As(submitErr, &unsubmitted) {
 			receipt.Admission = p.Rejected
 			receipt.Failure.Code = "input_not_submitted"
-			receipt.Failure.UserMessage = "本轮输入未提交给引擎"
+			receipt.Failure.UserMessage = "本轮输入未提交给驱动"
 		}
 	}
 	var saved bool
@@ -462,8 +462,8 @@ func (r *Executor) refuse(commandID, code string, cause error) {
 	if errors.As(cause, &opened) {
 		if opened.BeforeConstruction {
 			rec.Receipt.SessionNotCreated = rec.requestedFirstSession()
-			if code == "engine_open" {
-				code = "engine_not_opened"
+			if code == "session_open" {
+				code = "session_not_opened"
 			}
 		}
 		if opened.Stop != nil && opened.Stop.Validate() == nil {
@@ -492,7 +492,7 @@ func (r *Executor) collect(session *liveSession) {
 	for update := range session.Updates() {
 		if update.Result != nil {
 			if err := r.collectTerminal(session, update.Result); err != nil {
-				// Shutdown must still consume final engine notifications: Close may
+				// Shutdown must still consume final driver notifications: Close may
 				// be waiting for space in the bounded Updates channel.
 				timer := time.NewTimer(time.Second)
 				defer timer.Stop()
@@ -511,14 +511,14 @@ func (r *Executor) collect(session *liveSession) {
 		}
 		message, err := update.Message()
 		if err != nil {
-			log.Printf("invalid engine update: %v", err)
+			log.Printf("invalid driver update: %v", err)
 			continue
 		}
 		if update.Issue != nil || update.Receipt != nil {
 			r.collectEvidence(session, update)
 			continue
 		}
-		_ = r.persistTerminal("engine event", func() error {
+		_ = r.persistTerminal("driver event", func() error {
 			r.mu.Lock()
 			defer r.mu.Unlock()
 			rec, exists, err := r.journal.get(update.Event.CommandID)
@@ -551,7 +551,7 @@ func (r *Executor) collect(session *liveSession) {
 	}
 	for _, rec := range records {
 		if rec.Kind == "dispatch" && rec.Execution.SessionID == session.Info().SessionID && rec.Receipt.InstanceID == session.Info().InstanceID && rec.Result == nil && rec.ObservedResult == nil && rec.Receipt.Admission != p.Rejected && !rec.hasIssue(p.PhaseObserve) && releaseProof(rec, nil) == nil {
-			issue := executionIssue(rec, p.PhaseObserve, "stream_closed", "engine stream closed without a proven terminal result", "执行连接已关闭，结果需要核实", nil)
+			issue := executionIssue(rec, p.PhaseObserve, "stream_closed", "driver stream closed without a proven terminal result", "执行连接已关闭，结果需要核实", nil)
 			if err := r.journal.saveIssue(rec, issue); err != nil {
 				log.Printf("persist unknown execution: %v", err)
 			}
@@ -684,9 +684,9 @@ func (r *Executor) publishReleaseLocked(session *liveSession, proof p.StopEviden
 		return nil
 	}
 	if latest.Result == nil && latest.Receipt.Admission != p.Rejected {
-		issue := executionIssue(*latest, p.PhaseCleanup, "result_unconfirmed", "engine closed without a confirmed result", "执行已中断，结果未确认", &proof)
+		issue := executionIssue(*latest, p.PhaseCleanup, "result_unconfirmed", "driver closed without a confirmed result", "执行已中断，结果未确认", &proof)
 		if !proof.ConfirmsRelease(latest.Workspace != nil) {
-			issue = executionIssue(*latest, p.PhaseCleanup, "cleanup_unproven", "engine shutdown did not prove resource release", "执行资源尚未确认释放", &proof)
+			issue = executionIssue(*latest, p.PhaseCleanup, "cleanup_unproven", "driver shutdown did not prove resource release", "执行资源尚未确认释放", &proof)
 		}
 		if err := r.journal.saveIssue(*latest, issue); err != nil {
 			return err

@@ -109,7 +109,7 @@ func (s *session) openThread(ctx context.Context, environment map[string]string,
 		return backend.ErrResumeRejected
 	}
 	s.mu.Lock()
-	s.info.Handle = &p.SessionHandle{EngineID: "codex", SessionID: s.info.SessionID, NativeID: result.Thread.ID,
+	s.info.Handle = &p.SessionHandle{DriverID: "codex", SessionID: s.info.SessionID, NativeID: result.Thread.ID,
 		Binding: binding}
 	s.mu.Unlock()
 	return nil

@@ -30,8 +30,8 @@ type registrationCatalog interface {
 
 func NewHandler(static fs.FS, projects *project.Service, catalog registrationCatalog, events *EventStream) http.Handler {
 	mux := http.NewServeMux()
-	engines := engineViews(catalog.RegistrationOptions(adapter.WorkerRegistration))
-	routerEngines := engineViews(catalog.RegistrationOptions(adapter.RouterRegistrationRole))
+	drivers := driverViews(catalog.RegistrationOptions(adapter.WorkerRegistration))
+	routerDrivers := driverViews(catalog.RegistrationOptions(adapter.RouterRegistrationRole))
 	mux.HandleFunc("GET /health", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, map[string]any{"ok": true, "version": version, "pid": os.Getpid()})
 	})
@@ -49,7 +49,7 @@ func NewHandler(static fs.FS, projects *project.Service, catalog registrationCat
 	}
 	mux.HandleFunc("GET /api/events", events.serve)
 	mux.HandleFunc("GET /api/state", func(w http.ResponseWriter, r *http.Request) {
-		writeState(w, r, projects, engines, routerEngines)
+		writeState(w, r, projects, drivers, routerDrivers)
 	})
 	mux.HandleFunc("GET /api/agents", func(w http.ResponseWriter, r *http.Request) {
 		v, err := projects.Agents(r.Context())
@@ -57,7 +57,7 @@ func NewHandler(static fs.FS, projects *project.Service, catalog registrationCat
 	})
 	jsonRoute("POST /api/agents", func(w http.ResponseWriter, r *http.Request) {
 		var input project.AgentInput
-		if !decodeBody(w, r, &input, "name", "engineId") {
+		if !decodeBody(w, r, &input, "name", "driverId") {
 			return
 		}
 		v, err := projects.CreateAgent(r.Context(), input)
@@ -65,7 +65,7 @@ func NewHandler(static fs.FS, projects *project.Service, catalog registrationCat
 	})
 	jsonRoute("PUT /api/router-agent", func(w http.ResponseWriter, r *http.Request) {
 		var input project.RouterExecutionConfig
-		if !decodeBody(w, r, &input, "engineId") {
+		if !decodeBody(w, r, &input, "driverId") {
 			return
 		}
 		router, err := projects.SetRouterAgent(r.Context(), input)
@@ -193,7 +193,7 @@ func NewHandler(static fs.FS, projects *project.Service, catalog registrationCat
 	return localOnly(mux)
 }
 
-func writeState(w http.ResponseWriter, r *http.Request, projects *project.Service, engines, routerEngines []engineView) {
+func writeState(w http.ResponseWriter, r *http.Request, projects *project.Service, drivers, routerDrivers []driverView) {
 	directory, err := projects.Directory(r.Context())
 	if err != nil {
 		reply(w, nil, err, 200)
@@ -205,28 +205,28 @@ func writeState(w http.ResponseWriter, r *http.Request, projects *project.Servic
 		Projects      []project.ProjectWithDirectory `json:"projects"`
 		Agents        []project.RegisteredAgent      `json:"agents"`
 		RouterAgent   project.RouterAgent            `json:"routerAgent"`
-		Engines       []engineView                   `json:"engines"`
-		RouterEngines []engineView                   `json:"routerEngines"`
+		Drivers       []driverView                   `json:"drivers"`
+		RouterDrivers []driverView                   `json:"routerDrivers"`
 	}{
 		Version:       version,
 		Now:           time.Now(),
 		Projects:      directory.Projects,
 		Agents:        directory.Agents,
 		RouterAgent:   directory.Router,
-		Engines:       engines,
-		RouterEngines: routerEngines,
+		Drivers:       drivers,
+		RouterDrivers: routerDrivers,
 	}, nil, 200)
 }
 
-type engineView struct {
+type driverView struct {
 	DefaultName string `json:"defaultName"`
 	adapter.RegistrationOption
 }
 
-func engineViews(options []adapter.RegistrationOption) []engineView {
-	views := make([]engineView, 0, len(options))
+func driverViews(options []adapter.RegistrationOption) []driverView {
+	views := make([]driverView, 0, len(options))
 	for _, option := range options {
-		views = append(views, engineView{DefaultName: option.ID, RegistrationOption: option})
+		views = append(views, driverView{DefaultName: option.ID, RegistrationOption: option})
 	}
 	return views
 }
@@ -241,7 +241,7 @@ func reply(w http.ResponseWriter, value any, err error, status int) {
 				status = 403
 			case "not_found":
 				status = 404
-			case "conflict", "engine_unavailable":
+			case "conflict", "driver_unavailable":
 				status = 409
 			}
 			writeError(w, status, business.Code, business.Message)

@@ -67,7 +67,7 @@ func bindFixtureProject(r *executorFixture, projectID, directory string) error {
 func TestPersonalDirectoryBindingAndExistingThreadAfterChange(t *testing.T) {
 	config := testConfig(t)
 	config.projectDirectory = ""
-	r := noEngineExecutor(t, config)
+	r := executorWithoutDrivers(t, config)
 	alice := p.PrepareProject{CommandID: "alice-dir", ProjectID: "alice", Directory: filepath.Join(config.Roots[0], "Alice")}
 	bob := p.PrepareProject{CommandID: "bob-dir", ProjectID: "bob", Directory: filepath.Join(config.Roots[0], "Bob")}
 	for _, directory := range []string{alice.Directory, bob.Directory} {
@@ -146,7 +146,7 @@ func TestPersonalDirectoryBindingAndExistingThreadAfterChange(t *testing.T) {
 func TestLocalDirectoryPreparationReplaysPendingCommandAndRejectsChanges(t *testing.T) {
 	config := testConfig(t)
 	config.projectDirectory = ""
-	r := noEngineExecutor(t, config)
+	r := executorWithoutDrivers(t, config)
 	target := filepath.Join(config.Roots[0], "repository")
 	request := p.PrepareProject{CommandID: "check-local-directory", ProjectID: "project", Directory: target}
 
@@ -169,7 +169,7 @@ func TestLocalDirectoryPreparationReplaysPendingCommandAndRejectsChanges(t *test
 	if err := r.Close(); err != nil {
 		t.Fatal(err)
 	}
-	r = noEngineExecutor(t, config)
+	r = executorWithoutDrivers(t, config)
 	got := waitProjectDirectory(t, r, request)
 	if got.Result.State != "ready" || !got.Result.Git || got.Result.Directory != target || got.MessageID != reserved.MessageID {
 		t.Fatal(got)

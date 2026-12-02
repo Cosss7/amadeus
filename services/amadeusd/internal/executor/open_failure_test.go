@@ -29,13 +29,13 @@ func TestDshLaunchFailureRejectsWithoutHoldingCapacity(t *testing.T) {
 	defer r.Close()
 
 	d := testDispatch(config)
-	d.Config.EngineID = "dsh"
+	d.Config.DriverID = "dsh"
 	d.Input = "ordinary work"
 	if err := r.Handle(context.Background(), &d); err != nil {
 		t.Fatal(err)
 	}
 	failed := waitRecord(t, r, func(rec record) bool { return rec.Receipt.Failure != nil })
-	if failed.Receipt.Admission != p.Rejected || failed.Receipt.Failure.Code != "engine_not_opened" || failed.Receipt.Stop == nil || !failed.Receipt.Stop.ConfirmsStop() {
+	if failed.Receipt.Admission != p.Rejected || failed.Receipt.Failure.Code != "session_not_opened" || failed.Receipt.Stop == nil || !failed.Receipt.Stop.ConfirmsStop() {
 		t.Fatalf("known launch failure was not rejected with cleanup evidence: %+v", failed.Receipt)
 	}
 	r.mu.Lock()
@@ -57,7 +57,7 @@ func TestDshLaunchFailureRejectsWithoutHoldingCapacity(t *testing.T) {
 	if blocked.Receipt.Failure.Code == "capacity" {
 		t.Fatalf("another Thread was rejected by capacity after a known launch failure: %+v", blocked.Receipt)
 	}
-	if blocked.Receipt.Failure.Code != "engine_not_opened" {
+	if blocked.Receipt.Failure.Code != "session_not_opened" {
 		t.Fatalf("later launch failure changed classification: %+v", blocked.Receipt)
 	}
 

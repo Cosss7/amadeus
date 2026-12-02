@@ -75,7 +75,7 @@ func (d *Driver) open(ctx context.Context, options backend.OpenOptions, resume *
 		return nil, backend.BeforeOpen(err)
 	}
 	binding := p.SessionBinding{Cwd: cwd, Home: d.options.Home, Role: options.Config.Role}
-	if resume != nil && (resume.EngineID != d.Definition().ID || resume.SessionID != options.SessionID ||
+	if resume != nil && (resume.DriverID != d.Definition().ID || resume.SessionID != options.SessionID ||
 		resume.NativeID == "" || resume.Binding != binding) {
 		return nil, backend.BeforeOpen(fmt.Errorf("%w: Codex thread identity, role, working directory or home changed", backend.ErrResumeRejected))
 	}

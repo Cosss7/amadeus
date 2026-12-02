@@ -9,7 +9,7 @@ import (
 func TestQueuedCancellationAPIKeepsPostAndThreadAgentAddress(t *testing.T) {
 	store, server := testAPI(t)
 	ctx := t.Context()
-	agent, err := store.CreateAgent(ctx, project.AgentInput{Name: "dsh", EngineID: "dsh"})
+	agent, err := store.CreateAgent(ctx, project.AgentInput{Name: "dsh", DriverID: "dsh"})
 	if err != nil {
 		t.Fatal(err)
 	}

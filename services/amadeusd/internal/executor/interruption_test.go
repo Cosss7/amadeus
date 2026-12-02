@@ -42,7 +42,7 @@ func TestLateOriginalDispatchInheritsExactCancellationBeforeAnyFactoryCall(t *te
 	}
 	ended := waitRecord(t, r, func(rec record) bool { return rec.Result != nil })
 	if !ended.Result.SessionNotCreated || ended.Result.State != p.Cancelled || ended.Result.Handle != nil || driver.creates.Load() != 0 {
-		t.Fatal("cancelled admission constructed an engine", ended, driver.creates.Load())
+		t.Fatal("cancelled admission constructed an driver", ended, driver.creates.Load())
 	}
 	stop := waitCommand(t, r, cancel.CommandID, func(rec record) bool { return rec.Receipt.Admission == p.Accepted })
 	if stop.Receipt.Stop == nil || !stop.Receipt.Stop.ConfirmsStop() {
@@ -256,7 +256,7 @@ func TestPreconstructionCancellationWithResumeDoesNotDenyExistingNativeSession(t
 	r := testExecutor(t, config)
 	defer r.Close()
 	d := testDispatch(config)
-	d.Resume = &p.SessionHandle{EngineID: "fake", SessionID: d.Execution.SessionID, NativeID: "existing-native"}
+	d.Resume = &p.SessionHandle{DriverID: "fake", SessionID: d.Execution.SessionID, NativeID: "existing-native"}
 	rec := record{Kind: "dispatch", Stage: "admitted", CommandID: d.CommandID, Execution: d.Execution, Dispatch: &d, Receipt: p.Receipt{CommandID: d.CommandID, Execution: d.Execution, Admission: p.Admitted}}
 	r.mu.Lock()
 	err := r.journal.put(rec, rec.Receipt)

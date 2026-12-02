@@ -459,7 +459,7 @@ func (s *pressuredTerminalSession) Close(ctx context.Context) (p.StopEvidence, e
 	return s.Session.Close(ctx)
 }
 
-func TestTerminalDrainTimeoutConsumesNotificationsNeededByEngineClose(t *testing.T) {
+func TestTerminalDrainTimeoutConsumesNotificationsNeededBySessionClose(t *testing.T) {
 	config := testConfig(t)
 	driver := &pressuredTerminalDriver{Driver: testkit.NewFake()}
 	adapter := testAdapter(t, driver)
@@ -487,7 +487,7 @@ func TestTerminalDrainTimeoutConsumesNotificationsNeededByEngineClose(t *testing
 			t.Fatal("shutdown lost its unsaved-fact error", err)
 		}
 	case <-time.After(2 * time.Second):
-		t.Fatal("engine Close deadlocked on its bounded Updates channel")
+		t.Fatal("driver Close deadlocked on its bounded Updates channel")
 	}
 }
 

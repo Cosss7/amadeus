@@ -18,19 +18,19 @@ func agentRegistrationError(err error, unsupported string) error {
 	case errors.Is(err, adapter.ErrUnsupported):
 		return problem("invalid_argument", unsupported)
 	case errors.Is(err, adapter.ErrUnavailable):
-		return problem("engine_unavailable", err.Error())
+		return problem("driver_unavailable", err.Error())
 	default:
 		return problem("invalid_argument", err.Error())
 	}
 }
 
 func (s *Service) CreateAgent(ctx context.Context, input AgentInput) (RegisteredAgent, error) {
-	a := RegisteredAgent{ID: id("agent"), Name: strings.TrimSpace(input.Name), EngineID: strings.TrimSpace(input.EngineID), Model: strings.TrimSpace(input.Model), Options: input.Options, CreatedAt: now()}
+	a := RegisteredAgent{ID: id("agent"), Name: strings.TrimSpace(input.Name), DriverID: strings.TrimSpace(input.DriverID), Model: strings.TrimSpace(input.Model), Options: input.Options, CreatedAt: now()}
 	if a.Name == "" || !agentName.MatchString(a.Name) || utf8.RuneCountInString(a.Name) > 64 {
 		return a, problem("invalid_argument", "注册名须为 1～64 个字母、数字、下划线或连字符")
 	}
-	if err := s.catalog.ValidateRegistration(a.EngineID, adapter.WorkerRegistration, a.Model, a.Options); err != nil {
-		return a, agentRegistrationError(err, "不支持的引擎")
+	if err := s.catalog.ValidateRegistration(a.DriverID, adapter.WorkerRegistration, a.Model, a.Options); err != nil {
+		return a, agentRegistrationError(err, "不支持的驱动")
 	}
 	err := s.change(ctx, func(tx *sql.Tx) error {
 		var count int

@@ -16,7 +16,7 @@ func executionProject(t *testing.T, s *projectFixture) (Project, int) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = s.CreateAgent(t.Context(), AgentInput{Name: "helper", EngineID: "fake", Model: "model-one"})
+	_, err = s.CreateAgent(t.Context(), AgentInput{Name: "helper", DriverID: "fake", Model: "model-one"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -146,12 +146,12 @@ func TestClaimIsAtomicAcrossProjectsAndRespectsExecutionCapacity(t *testing.T) {
 	}
 }
 
-type unavailableEngine struct {
+type catalogWithUnavailableDriver struct {
 	executionCatalog
 	id string
 }
 
-func (e unavailableEngine) Statuses() []p.EngineRegistration {
+func (e catalogWithUnavailableDriver) Statuses() []p.DriverStatus {
 	statuses := e.executionCatalog.Statuses()
 	for i := range statuses {
 		if statuses[i].ID == e.id {
@@ -161,7 +161,7 @@ func (e unavailableEngine) Statuses() []p.EngineRegistration {
 	return statuses
 }
 
-func TestClaimRequiresReadyWorkspaceAndRegisteredEngine(t *testing.T) {
+func TestClaimRequiresReadyWorkspaceAndAvailableDriver(t *testing.T) {
 	s := testStore(t, ":memory:")
 	project, maxConcurrent := executionProject(t, s)
 	detail, err := s.CreateThread(t.Context(), CreateThreadInput{ClientID: "not-ready", Title: "title", ProjectID: project.ID, Mention: registeredMention(t, s, "helper"), Body: "work"})
@@ -177,9 +177,9 @@ func TestClaimRequiresReadyWorkspaceAndRegisteredEngine(t *testing.T) {
 		t.Fatal(err)
 	}
 	catalog := s.catalog
-	s.catalog = unavailableEngine{catalog, "fake"}
+	s.catalog = catalogWithUnavailableDriver{executionCatalog: catalog, id: "fake"}
 	if run, err := s.ClaimNextRun(t.Context(), maxConcurrent); err != nil || run != nil {
-		t.Fatal("engine unavailable", run, err)
+		t.Fatal("driver unavailable", run, err)
 	}
 	s.catalog = catalog
 	run := claim(t, s, maxConcurrent)
@@ -212,7 +212,7 @@ func TestFrozenBackgroundAndNativeSessionBindingSurviveRestart(t *testing.T) {
 	}
 	sent(t, s, run)
 	opened := event(run, 1, p.SessionOpened)
-	opened.Handle = &p.SessionHandle{EngineID: "fake", SessionID: run.Dispatch.Execution.SessionID, NativeID: "native-one", Binding: p.SessionBinding{Cwd: "original"}}
+	opened.Handle = &p.SessionHandle{DriverID: "fake", SessionID: run.Dispatch.Execution.SessionID, NativeID: "native-one", Binding: p.SessionBinding{Cwd: "original"}}
 	accept(t, s, "opened", opened)
 	started := event(run, 2, p.ActivityStarted)
 	accept(t, s, "started", started)
@@ -323,7 +323,7 @@ func TestResultBeforeOldEventsKeepsCursorAndCleanupEvidence(t *testing.T) {
 	result := terminal(run, 4, p.Completed)
 	accept(t, s, "result", result)
 	opened := event(run, 1, p.SessionOpened)
-	opened.Handle = &p.SessionHandle{EngineID: "fake", SessionID: run.Dispatch.Execution.SessionID, NativeID: "native"}
+	opened.Handle = &p.SessionHandle{DriverID: "fake", SessionID: run.Dispatch.Execution.SessionID, NativeID: "native"}
 	accept(t, s, "old-open", opened)
 	message := event(run, 2, p.MessageText)
 	message.Text = "older text"
@@ -337,7 +337,7 @@ func TestResultBeforeOldEventsKeepsCursorAndCleanupEvidence(t *testing.T) {
 		t.Fatal(loaded, session)
 	}
 	opened.Seq = 6
-	opened.Handle = &p.SessionHandle{EngineID: "fake", SessionID: session.ID, NativeID: "other"}
+	opened.Handle = &p.SessionHandle{DriverID: "fake", SessionID: session.ID, NativeID: "other"}
 	requireCode(t, s.AcceptExecutionFact(t.Context(), "replacement", opened), "conflict")
 }
 
@@ -415,7 +415,7 @@ func TestHugeInputFailsBeforeDispatchAndDoesNotConsumeCapacity(t *testing.T) {
 	}
 }
 
-func TestClaimMeasuresEngineInputBeforeJSONEncoding(t *testing.T) {
+func TestClaimMeasuresExecutionInputBeforeJSONEncoding(t *testing.T) {
 	s := testStore(t, ":memory:")
 	project, maxConcurrent := executionProject(t, s)
 	body := strings.Repeat("\\", 3<<20)
@@ -468,11 +468,11 @@ func TestNativeHandleBindingCannotChangeAndLowSequenceCanAddHandle(t *testing.T)
 	run := claim(t, s, maxConcurrent)
 	sent(t, s, run)
 	opened := event(run, 1, p.SessionOpened)
-	opened.Handle = &p.SessionHandle{EngineID: "fake", SessionID: run.Dispatch.Execution.SessionID, NativeID: "native", Binding: p.SessionBinding{Cwd: "recorded"}}
+	opened.Handle = &p.SessionHandle{DriverID: "fake", SessionID: run.Dispatch.Execution.SessionID, NativeID: "native", Binding: p.SessionBinding{Cwd: "recorded"}}
 	accept(t, s, "handle", opened)
 	changed := opened
 	changed.Seq = 2
-	changed.Handle = &p.SessionHandle{EngineID: "fake", SessionID: run.Dispatch.Execution.SessionID, NativeID: "native", Binding: p.SessionBinding{Cwd: "redirected"}}
+	changed.Handle = &p.SessionHandle{DriverID: "fake", SessionID: run.Dispatch.Execution.SessionID, NativeID: "native", Binding: p.SessionBinding{Cwd: "redirected"}}
 	requireCode(t, s.AcceptExecutionFact(t.Context(), "redirect", changed), "conflict")
 }
 
@@ -506,7 +506,7 @@ func TestRejectedOpeningWithUnprovenCleanupDoesNotReleaseResources(t *testing.T)
 	executionThread(t, s, project, "first")
 	run := claim(t, s, maxConcurrent)
 	sent(t, s, run)
-	failed := p.Receipt{Execution: run.Dispatch.Execution, CommandID: run.Dispatch.CommandID, Admission: p.Rejected, Failure: &p.Failure{Code: "engine_open", Message: "open failed"}}
+	failed := p.Receipt{Execution: run.Dispatch.Execution, CommandID: run.Dispatch.CommandID, Admission: p.Rejected, Failure: &p.Failure{Code: "session_open", Message: "open failed"}}
 	accept(t, s, "rejected", failed)
 	loaded, _ := s.Run(t.Context(), run.ID)
 	session, _ := s.Session(t.Context(), run.Dispatch.Execution.SessionID)

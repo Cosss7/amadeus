@@ -58,7 +58,7 @@ func publishFinalResult(ctx context.Context, tx *sql.Tx, run *Run) error {
 		return nil
 	}
 	if strings.TrimSpace(run.Result.Output) == "" {
-		run.Failure = &p.Failure{Code: "missing_final_reply", Message: "引擎已结束，但没有完整最终回复"}
+		run.Failure = &p.Failure{Code: "missing_final_reply", Message: "驱动已结束，但没有完整最终回复"}
 		return nil
 	}
 	author, err := runAuthor(ctx, tx, *run)

@@ -6,7 +6,7 @@ import (
 	"strings"
 )
 
-type EngineOptions struct {
+type DriverOptions struct {
 	Profile         OptionText `json:"profile,omitempty"`
 	ReasoningEffort OptionText `json:"reasoningEffort,omitempty"`
 }
@@ -17,13 +17,13 @@ type OptionText string
 func (value *OptionText) UnmarshalJSON(data []byte) error {
 	var text string
 	if err := json.Unmarshal(data, &text); err != nil || text == "" || text != strings.TrimSpace(text) {
-		return errors.New("引擎选项必须是首尾无空白的非空字符串")
+		return errors.New("驱动选项必须是首尾无空白的非空字符串")
 	}
 	*value = OptionText(text)
 	return nil
 }
 
-func (options EngineOptions) Validate() error {
+func (options DriverOptions) Validate() error {
 	if profile := string(options.Profile); profile != strings.TrimSpace(profile) {
 		return errors.New("profile 必须是首尾无空白的非空字符串")
 	}

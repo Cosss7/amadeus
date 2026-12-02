@@ -29,7 +29,7 @@ function fixture(t) {
   const home = path.join(directory, 'native');
   mkdirSync(home);
   const program = path.join(directory, 'must-not-start.mjs');
-  const marker = path.join(directory, 'engine-started');
+  const marker = path.join(directory, 'driver-started');
   writeFileSync(
     program,
     `import{writeFileSync}from'node:fs';if(!process.env.AMADEUS_DSH_CATALOG_FILE)writeFileSync(${JSON.stringify(marker)},'started');`,
@@ -59,7 +59,7 @@ test('real entry requires explicit configuration even with inherited legacy opt-
   });
   assert.equal(result.status, 2);
   const output = JSON.parse(result.stdout);
-  assert.equal(output.engineStarted, false);
+  assert.equal(output.driverStarted, false);
   assert.match(output.error, /explicit --config/);
   assert.doesNotMatch(result.stdout, /ENOENT|must-not-read-private-config/);
 });
@@ -69,7 +69,7 @@ test('listing has no live dependency and describes Amadeus input counts', () => 
   assert.equal(result.status, 0, result.stderr);
   const output = JSON.parse(result.stdout);
   assert.deepEqual(
-    output.scenarios.map((item) => [item.name, item.expectedEngineInputs]),
+    output.scenarios.map((item) => [item.name, item.expectedDriverInputs]),
     [
       ['collaboration', 8],
       ['posting', 3],
@@ -133,7 +133,7 @@ test('acceptance configuration rejects the retired output limit', (t) => {
   assert.throws(() => validateConfiguration(env.config), /agent.options has unsupported fields/);
 });
 
-test('independent configuration comparison distinguishes explicit effort from the engine default', (t) => {
+test('independent configuration comparison distinguishes explicit effort from the driver default', (t) => {
   const env = fixture(t);
   delete env.config.agents[0].options;
   env.config.agents[1].options = {};
@@ -168,7 +168,7 @@ test('preflight checks files without launching the configured program or reading
     windowsHide: true,
   });
   assert.ok([0, 2].includes(checked.status), checked.stderr);
-  assert.equal(JSON.parse(checked.stdout).engineStarted, false);
+  assert.equal(JSON.parse(checked.stdout).driverStarted, false);
   assert.equal(existsSync(env.marker), false);
 });
 
@@ -282,7 +282,7 @@ test('graceful node shutdown requires exit zero and cleanup failure stops remain
         await stopProcess(this.node, async () => {});
       },
       counts() {
-        return { actualEngineInputs: 0 };
+        return { actualDriverInputs: 0 };
       },
     }),
     runScenario: { async first() {} },
@@ -382,7 +382,7 @@ test('native evidence reads the final on-disk history after graceful shutdown', 
   writeFileSync(env.historyFile, '{"incomplete"');
   env.run.result.handle = { nativeId: env.nativeId };
   env.run.finalPostId = 'final-post';
-  const harness = new Harness(root, path.join(env.directory, 'harness'), env.config, { expectedEngineInputs: 1 });
+  const harness = new Harness(root, path.join(env.directory, 'harness'), env.config, { expectedDriverInputs: 1 });
   harness.runs = () => [env.run];
   harness.bodies = (table) => {
     assert.equal(table, 'post');
@@ -394,7 +394,7 @@ test('native evidence reads the final on-disk history after graceful shutdown', 
   };
   const spans = await harness.verifyNative();
   assert.equal(spans.get(env.run.id).at(-1).type, 'turn/end');
-  assert.equal(harness.counts().actualEngineInputs, 1);
+  assert.equal(harness.counts().actualDriverInputs, 1);
 });
 
 test('posting evidence requires the actual tool error before the next correction call', () => {
@@ -429,17 +429,17 @@ test('posting evidence requires the actual tool error before the next correction
 
 test('counts distinguish verified native inputs from observations and model API calls', () => {
   const fixture = {
-    scenario: { expectedEngineInputs: 2 },
+    scenario: { expectedDriverInputs: 2 },
     runs: () => [
       { inputAccepted: true, result: { state: 'cancelled' } },
       { started: true, result: { state: 'completed' } },
     ],
   };
   const unverified = Harness.prototype.counts.call(fixture);
-  assert.equal(unverified.actualEngineInputs, null);
+  assert.equal(unverified.actualDriverInputs, null);
   assert.equal(unverified.confirmedSubmittedInputs, 2);
   assert.equal(unverified.completedInputs, 1);
-  assert.equal(Harness.prototype.counts.call({ ...fixture, nativeInputs: 2 }).actualEngineInputs, 2);
+  assert.equal(Harness.prototype.counts.call({ ...fixture, nativeInputs: 2 }).actualDriverInputs, 2);
 });
 
 test('native tool command keeps executable and program quoted for either shell', () => {
@@ -471,10 +471,10 @@ test('the native Windows command passes JavaScript quotes through one PowerShell
   assert.equal(readFileSync(path.join(env.directory, 'retained.txt'), 'utf8'), "a 'quoted' value");
 });
 
-test('each real scenario first Post passes actual publication rules with its engine disabled', async (t) => {
+test('each real scenario first Post passes actual publication rules with its driver disabled', async (t) => {
   const extension = process.platform === 'win32' ? '.exe' : '';
   if (!existsSync(path.join(root, '.build', 'amadeusd' + extension))) {
-    t.skip('build amadeusd to check real API publication without the configured engine');
+    t.skip('build amadeusd to check real API publication without the configured driver');
     return;
   }
   const env = fixture(t);
@@ -484,7 +484,7 @@ test('each real scenario first Post passes actual publication rules with its eng
   const harness = new Harness(root, path.join(env.directory, 'harness'), config, scenarios[0], checked.git);
   await withHarness(harness, async () => {
     // Complete registration with the local fixture, then disable execution before posting.
-    harness.localConfig.engines.dsh.command = [];
+    harness.localConfig.drivers.dsh.command = [];
     await harness.restart();
     const create = harness.create.bind(harness);
     for (const scenario of scenarios) {

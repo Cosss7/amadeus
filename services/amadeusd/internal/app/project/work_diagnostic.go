@@ -21,9 +21,9 @@ func publicExecutionFailure(phase p.ExecutionPhase, failure *p.Failure) *p.Failu
 		case p.PhasePrepare:
 			message = "无法准备本轮执行环境"
 		case p.PhaseSubmit:
-			message = "引擎拒绝了本轮输入"
+			message = "驱动拒绝了本轮输入"
 		default:
-			message = "引擎执行失败"
+			message = "驱动执行失败"
 		}
 	}
 	return &p.Failure{Code: failure.Code, Message: message}
@@ -59,11 +59,11 @@ func projectWorkDiagnostic(run Run, work *Work) {
 		}
 	case "unknown", "interrupted":
 		if !run.InputAccepted && run.Issues[p.PhaseSubmit].Code != "" {
-			work.Diagnostic = issueDiagnostic(run, p.PhaseSubmit, "未能确认引擎是否接收了本轮输入")
+			work.Diagnostic = issueDiagnostic(run, p.PhaseSubmit, "未能确认驱动是否接收了本轮输入")
 		} else if work.State == "interrupted" && run.Issues[p.PhaseObserve].Code == "" {
 			work.Diagnostic = issueDiagnostic(run, p.PhaseCleanup, "执行资源已释放，缺少可确认的执行结果")
 		} else {
-			work.Diagnostic = issueDiagnostic(run, p.PhaseObserve, "未能确认引擎的当前执行状态")
+			work.Diagnostic = issueDiagnostic(run, p.PhaseObserve, "未能确认驱动的当前执行状态")
 		}
 	case "stopping":
 		if run.Issues[p.PhaseStop].Code != "" {

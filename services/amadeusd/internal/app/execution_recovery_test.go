@@ -42,7 +42,7 @@ func testExecutionAPI(t *testing.T) executionFixture {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { db.Close() })
-	adapter := testEngineAdapter(t)
+	adapter := testAdapter(t)
 	events := NewEventStream()
 	projects := project.New(db.DB, adapter, events.Publish)
 	static := fstest.MapFS{"index.html": {Data: []byte("test")}}
@@ -52,7 +52,7 @@ func testExecutionAPI(t *testing.T) executionFixture {
 	return executionFixture{projects: projects, events: events, server: server, db: db.DB}
 }
 
-func (f executionFixture) withoutEngines(t *testing.T) executionFixture {
+func (f executionFixture) withoutDrivers(t *testing.T) executionFixture {
 	t.Helper()
 	adapter, err := testkit.NewAdapter(t.Context())
 	if err != nil {
@@ -231,7 +231,7 @@ func (wire *recoveryWire) readNewWorkerDispatch(store *project.Service) *p.Dispa
 	}
 	handle := preparation.Resume
 	if handle == nil {
-		handle = &p.SessionHandle{EngineID: preparation.Config.EngineID, SessionID: preparation.Execution.SessionID, NativeID: "router-native"}
+		handle = &p.SessionHandle{DriverID: preparation.Config.DriverID, SessionID: preparation.Execution.SessionID, NativeID: "router-native"}
 	}
 	wire.publishResult("prepared-"+preparation.CommandID, p.Result{
 		Execution: preparation.Execution, CommandID: preparation.CommandID, InstanceID: instance,
@@ -263,7 +263,7 @@ func TestConnectionRecoveryAppliesOnlyCurrentObservationsAndReplaysCommittedResu
 	if err != nil {
 		t.Fatal(err)
 	}
-	helper, err := store.CreateAgent(ctx, project.AgentInput{Name: "helper", EngineID: "fake"})
+	helper, err := store.CreateAgent(ctx, project.AgentInput{Name: "helper", DriverID: "fake"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -306,7 +306,7 @@ func TestConnectionRecoveryAppliesOnlyCurrentObservationsAndReplaysCommittedResu
 	}
 	awaitQuery()
 	// The fact reader can commit newer evidence while the observation is in flight.
-	handle := &p.SessionHandle{EngineID: "fake", SessionID: dispatch.Execution.SessionID, NativeID: "original-native"}
+	handle := &p.SessionHandle{DriverID: "fake", SessionID: dispatch.Execution.SessionID, NativeID: "original-native"}
 	wire.publishFact("accepted", p.Receipt{Execution: dispatch.Execution, CommandID: dispatch.CommandID, InstanceID: "instance", Admission: p.Accepted, Handle: handle})
 	started := p.Event{Execution: dispatch.Execution, CommandID: dispatch.CommandID, InstanceID: "instance", Seq: 2, OccurredAt: time.Now().UTC(), Kind: p.ActivityStarted}
 	wire.publishFact("started", started)

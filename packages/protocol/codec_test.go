@@ -25,11 +25,11 @@ func result() p.Result {
 func TestMessageRoundTrips(t *testing.T) {
 	r := result()
 	messages := []p.Message{
-		p.Dispatch{CommandID: "command-1", Execution: execution(), Config: p.SessionConfig{EngineID: "fake", Cwd: "/work"}, Input: "work"},
+		p.Dispatch{CommandID: "command-1", Execution: execution(), Config: p.SessionConfig{DriverID: "fake", Cwd: "/work"}, Input: "work"},
 		p.Cancel{CommandID: "cancel-1", Execution: execution(), Reason: "user requested"},
 		p.Receipt{CommandID: "command-1", Execution: execution(), Admission: p.Unknown, Failure: &p.Failure{Code: "transport_lost", Message: "acceptance is unproven"}},
 		p.Receipt{CommandID: "command-1", Execution: execution(), InstanceID: "instance-1", Admission: p.Admitted,
-			Handle: &p.SessionHandle{EngineID: "fake", SessionID: execution().SessionID, NativeID: "confirmed-native"}},
+			Handle: &p.SessionHandle{DriverID: "fake", SessionID: execution().SessionID, NativeID: "confirmed-native"}},
 		p.Event{Execution: execution(), InstanceID: "instance-1", CommandID: "command-1", Seq: 1, OccurredAt: r.OccurredAt,
 			Kind: p.ToolCall, Tool: &p.Tool{CallID: "tool-1", Name: "read", Input: json.RawMessage(`{"path":"a.txt"}`)}},
 		r,
@@ -61,7 +61,7 @@ func TestMessageRoundTrips(t *testing.T) {
 func TestDecodeSavedDshSessionBinding(t *testing.T) {
 	receipt := p.Receipt{
 		CommandID: "command-1", Execution: execution(), InstanceID: "instance-1", Admission: p.Admitted,
-		Handle: &p.SessionHandle{EngineID: "dsh", SessionID: execution().SessionID, NativeID: "native",
+		Handle: &p.SessionHandle{DriverID: "dsh", SessionID: execution().SessionID, NativeID: "native",
 			Binding: p.SessionBinding{Cwd: "/work", Home: "/history"}},
 	}
 	encoded, err := p.Encode("frame-1", receipt)
@@ -177,9 +177,9 @@ func TestCrossIdentityAndStateValidation(t *testing.T) {
 		"accepted without instance": p.Receipt{CommandID: "c", Execution: execution(), Admission: p.Accepted},
 		"unknown without reason":    p.Receipt{CommandID: "c", Execution: execution(), Admission: p.Unknown},
 		"receipt handle for another session": p.Receipt{CommandID: "c", Execution: execution(), Admission: p.Admitted,
-			Handle: &p.SessionHandle{EngineID: "fake", SessionID: "another-session", NativeID: "native"}},
-		"resume another session": p.Dispatch{CommandID: "c", Execution: execution(), Config: p.SessionConfig{EngineID: "fake", Cwd: "/work"}, Input: "work",
-			Resume: &p.SessionHandle{EngineID: "fake", SessionID: "another", NativeID: "native"}},
+			Handle: &p.SessionHandle{DriverID: "fake", SessionID: "another-session", NativeID: "native"}},
+		"resume another session": p.Dispatch{CommandID: "c", Execution: execution(), Config: p.SessionConfig{DriverID: "fake", Cwd: "/work"}, Input: "work",
+			Resume: &p.SessionHandle{DriverID: "fake", SessionID: "another", NativeID: "native"}},
 		"event with mixed payloads": p.Event{Execution: execution(), InstanceID: "i", CommandID: "c", Seq: 1, OccurredAt: r.OccurredAt, Kind: p.MessageText, Text: "hi", Usage: &p.Usage{}},
 	}
 	for name, message := range cases {

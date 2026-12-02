@@ -23,7 +23,7 @@ func TestNativeExitProvesReleaseWithoutInventingResult(t *testing.T) {
 			driver := &Driver{Options: Options{Command: []string{os.Args[0], "-test.run=TestSDKFixture", "--", "--sdk-fixture", directory}, Home: directory}}
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
-			session, err := driver.Create(ctx, backend.OpenOptions{SessionID: "logical", Config: p.SessionConfig{EngineID: "dsh", Cwd: directory}})
+			session, err := driver.Create(ctx, backend.OpenOptions{SessionID: "logical", Config: p.SessionConfig{DriverID: "dsh", Cwd: directory}})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -40,7 +40,7 @@ func TestNativeExitProvesReleaseWithoutInventingResult(t *testing.T) {
 						t.Fatalf("exit discarded release or invented a model result: %+v", update)
 					}
 					if update.Issue != nil && update.Issue.Stop.ConfirmsRelease(true) {
-						if update.Issue.CommandID != input.CommandID || update.Issue.Failure.Code != "engine_exited" {
+						if update.Issue.CommandID != input.CommandID || update.Issue.Failure.Code != "driver_exited" {
 							t.Fatal(update.Issue)
 						}
 						return

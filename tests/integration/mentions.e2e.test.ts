@@ -9,7 +9,7 @@ import { configureRouterAgent, dshRegistrationFixture, fixture, freePort, json, 
 interface Agent {
   id: string;
   name: string;
-  engineId: string;
+  driverId: string;
   model?: string;
   options?: Record<string, unknown>;
 }
@@ -48,21 +48,21 @@ interface Detail {
 }
 
 async function setup(env: ReturnType<typeof fixture>, port: number) {
-  const initial = await env.startApp(port, undefined, { engines: { dsh: dshRegistrationFixture(env.directory) } });
+  const initial = await env.startApp(port, undefined, { drivers: { dsh: dshRegistrationFixture(env.directory) } });
   const { base } = initial;
   const primary = await json<Agent>(base, '/api/agents', {
     name: 'dsh',
-    engineId: 'dsh',
+    driverId: 'dsh',
     model: 'primary-model',
     options: { reasoningEffort: 'off' },
   });
   const helper = await json<Agent>(base, '/api/agents', {
     name: 'helper',
-    engineId: 'dsh',
+    driverId: 'dsh',
     model: 'review-model',
     options: { reasoningEffort: 'high' },
   });
-  await configureRouterAgent(base, { engineId: 'dsh', model: 'router-model' });
+  await configureRouterAgent(base, { driverId: 'dsh', model: 'router-model' });
   await stop(initial);
   const control = await env.startApp(port);
   const project = await json<{ id: string }>(control.base, '/api/projects', {
@@ -261,7 +261,7 @@ test('拒绝无效目标及其他 Thread 的 Agent，区分同名的注册 Agent
     work: 6,
     registered_agent: 2,
   });
-  const collision = await json<Agent>(control.base, '/api/agents', { name: foreign.name, engineId: 'fake' });
+  const collision = await json<Agent>(control.base, '/api/agents', { name: foreign.name, driverId: 'fake' });
   const sourceEndpoint = `/api/threads/${source.thread.id}/posts`;
   const sameBody = '选择同一个显示名称。';
   const [newInvitation, continuation] = await Promise.all([

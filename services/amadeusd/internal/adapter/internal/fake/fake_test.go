@@ -32,7 +32,7 @@ func open(t *testing.T, d *fake.Driver, sessionID string) *fake.Session {
 }
 
 func options(id string) adapter.OpenOptions {
-	return adapter.OpenOptions{SessionID: id, Config: p.SessionConfig{EngineID: "fake", Cwd: "/work"}}
+	return adapter.OpenOptions{SessionID: id, Config: p.SessionConfig{DriverID: "fake", Cwd: "/work"}}
 }
 func input(s backend.Session, id string) p.Input {
 	return p.Input{CommandID: "command-" + id, InstanceID: s.Info().InstanceID, Text: "prompt-" + id,
@@ -236,11 +236,11 @@ func TestClosePreservesHistoryAndResumeRejectsMissingHistory(t *testing.T) {
 	if stop, err := s.Close(ctx); err != nil || !stop.ConfirmsStop() || stop.SessionUsable {
 		t.Fatalf("close: %+v %v", stop, err)
 	}
-	engines, err := adapter.NewWithDrivers(t.Context(), d)
+	agentAdapter, err := adapter.NewWithDrivers(t.Context(), d)
 	if err != nil {
 		t.Fatal(err)
 	}
-	resumed, err := engines.Resume(ctx, handle, options("s"))
+	resumed, err := agentAdapter.Resume(ctx, handle, options("s"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -260,7 +260,7 @@ func TestClosePreservesHistoryAndResumeRejectsMissingHistory(t *testing.T) {
 	update(t, resumed)
 	missing := handle
 	missing.NativeID = "missing"
-	if _, err := engines.Resume(ctx, missing, options("s")); !errors.Is(err, adapter.ErrResumeRejected) {
+	if _, err := agentAdapter.Resume(ctx, missing, options("s")); !errors.Is(err, adapter.ErrResumeRejected) {
 		t.Fatal(err)
 	}
 	restarted, err := adapter.NewWithDrivers(t.Context(), fake.New())

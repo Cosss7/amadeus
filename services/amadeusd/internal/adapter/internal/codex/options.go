@@ -56,7 +56,7 @@ func (d *Driver) RegistrationChoices() backend.RegistrationChoices {
 	return choices
 }
 
-func (d *Driver) ValidateRegistration(model string, options p.EngineOptions) error {
+func (d *Driver) ValidateRegistration(model string, options p.DriverOptions) error {
 	if model == "" {
 		model = d.registration.DefaultModel
 	}
@@ -72,7 +72,7 @@ func (d *Driver) ValidateRegistration(model string, options p.EngineOptions) err
 	return nil
 }
 
-func validateSessionOptions(options p.EngineOptions) error {
+func validateSessionOptions(options p.DriverOptions) error {
 	if options.Profile != "" {
 		return errors.New("不支持的 Codex 选项：profile")
 	}
@@ -83,6 +83,6 @@ func (d *Driver) RouterRegistrationChoices() backend.RegistrationChoices {
 	return d.RegistrationChoices()
 }
 
-func (d *Driver) ValidateRouterRegistration(model string, options p.EngineOptions) error {
+func (d *Driver) ValidateRouterRegistration(model string, options p.DriverOptions) error {
 	return d.ValidateRegistration(model, options)
 }

@@ -32,7 +32,7 @@ func TestRouterRegistrationUsesDedicatedProfile(t *testing.T) {
 		choices.Models[0].ID != "shared-model" || !slices.Equal(choices.Models[0].ReasoningEfforts, []string{"low"}) {
 		t.Fatalf("unexpected Router choices: %+v", choices)
 	}
-	options := p.EngineOptions{ReasoningEffort: "low"}
+	options := p.DriverOptions{ReasoningEffort: "low"}
 	if err := driver.ValidateRouterRegistration("", options); err != nil {
 		t.Fatalf("cannot set Router effort for default model: %v", err)
 	}
@@ -52,7 +52,7 @@ func TestRouterRegistrationUsesDedicatedProfile(t *testing.T) {
 func TestRouterRequiresThreadToolEndpoint(t *testing.T) {
 	dir := t.TempDir()
 	driver := &Driver{Options: Options{Command: []string{os.Args[0]}, Home: dir}}
-	_, err := driver.Create(context.Background(), backend.OpenOptions{SessionID: "router", Config: p.SessionConfig{EngineID: "dsh", Cwd: dir, Role: "router"}})
+	_, err := driver.Create(context.Background(), backend.OpenOptions{SessionID: "router", Config: p.SessionConfig{DriverID: "dsh", Cwd: dir, Role: "router"}})
 	if err == nil || !strings.Contains(err.Error(), "activity-scoped Thread tool endpoint") {
 		t.Fatalf("expected the router launch to reject missing tool credentials, got %v", err)
 	}
@@ -177,7 +177,7 @@ func TestRouterDSHOffline(t *testing.T) {
 		}
 		options := backend.OpenOptions{
 			SessionID:       "router-session",
-			Config:          p.SessionConfig{EngineID: "dsh", Cwd: cwd, Role: "router", Model: model},
+			Config:          p.SessionConfig{DriverID: "dsh", Cwd: cwd, Role: "router", Model: model},
 			ToolEnvironment: map[string]string{"AMADEUS_THREAD_TOOL_ENDPOINT": server.URL + "/thread-tool", "AMADEUS_INVOCATION_FILE": invocation},
 		}
 		var session backend.Session

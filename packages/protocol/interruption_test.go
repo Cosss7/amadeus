@@ -14,7 +14,7 @@ func TestSessionNotCreatedRequiresExplicitContradictionFreeEvidence(t *testing.T
 	}
 	for name, change := range map[string]func(*p.Result){
 		"completed":         func(r *p.Result) { r.State = p.Completed },
-		"handle":            func(r *p.Result) { r.Handle = &p.SessionHandle{EngineID: "fake", SessionID: "s", NativeID: "native"} },
+		"handle":            func(r *p.Result) { r.Handle = &p.SessionHandle{DriverID: "fake", SessionID: "s", NativeID: "native"} },
 		"output":            func(r *p.Result) { r.Output = "model replied" },
 		"missing proof":     func(r *p.Result) { r.Stop = nil },
 		"unproven workload": func(r *p.Result) { r.Stop.Workload = p.ExitUnproven },

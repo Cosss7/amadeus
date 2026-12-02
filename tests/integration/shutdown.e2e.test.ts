@@ -217,7 +217,7 @@ test(
     await Promise.all([ready(a), ready(b)]);
     const agent = await request(a.base, '/api/agents', {
       name: 'worker',
-      engineId: 'fake',
+      driverId: 'fake',
       model: 'preserved-model',
     });
     await configureRouterAgent(a.base);

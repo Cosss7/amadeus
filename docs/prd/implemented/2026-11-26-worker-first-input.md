@@ -15,7 +15,7 @@
 
 Christina 为新 Worker 的交办准备上下文。她收到原触发 Post 和提及指定的目标，可以按需读取讨论。她可以选择本 Thread 的相关 Post、附一段简短说明、两者都加，或者明确选择什么都不加。每条引用指定 Post ID 和正文版本。Amadeus 校验引用，将选中的正文版本和说明固定到原 Work，再派发给原提及所选的 Worker。Christina 自己发帖交办时，可随发帖提交同样的选择。
 
-上下文准备是原 Work 的派发前置条件。Christina 为准备工作使用项目 Session，Worker 等准备工作释放执行权且工作区可用后领取。Amadeus 从交办发布起为准备工作保留两分钟。准备超时会停止该活动。Christina 不可用，或准备失败、超时且尚无有效选择时，Worker 依据触发 Post 开始。迟到的选择不得改变已确定的输入。同一 Work 在输入尚未被引擎接收时重试，沿用已确定的选择和版本。Session 仅在引擎确认接收后登记实际收到的 Post，后续补充讨论时据此判断，避免把选中 Post 之前的未读内容视为已经交付。
+上下文准备是原 Work 的派发前置条件。Christina 为准备工作使用项目 Session，Worker 等准备工作释放执行权且工作区可用后领取。Amadeus 从交办发布起为准备工作保留两分钟。准备超时会停止该活动。Christina 不可用，或准备失败、超时且尚无有效选择时，Worker 依据触发 Post 开始。迟到的选择不得改变已确定的输入。同一 Work 在输入尚未被驱动接收时重试，沿用已确定的选择和版本。Session 仅在驱动确认接收后登记实际收到的 Post，后续补充讨论时据此判断，避免把选中 Post 之前的未读内容视为已经交付。
 
 ### 读取讨论与 Post 格式
 
@@ -43,4 +43,4 @@ Worker 收到的提示词用自然语言说明如何处理本轮交办，用 XML
 2. Christina 为评审选择一条已编辑的交接 Post 并附上说明。Worker 实际收到原触发 Post、指定版本的交接 Post 和可辨认的 Christina 说明。交接 Post 同时标记原作者和所选版本的编辑者。选择后再编辑交接 Post，已确定的输入使用原选择的版本。Worker 按需读取讨论时得到最新正文，包括未选中的发言。
 3. Christina 先于 Worker 完成上下文准备。选择为空、准备失败或超时时，Worker 在资源可用后按触发 Post 开始。重复交付或迟到的结果不会创建第二个 Worker 或修改本次输入。Christina 直接发帖交办时，可以同时提交选择。
 4. 用户通过 `@ThreadAgent` 接续原 Session。即使首轮选中的背景包含较晚的 Post，下一轮仍能补充此前未送达的较早 Post。
-5. 核对引擎实际收到的提示词，触发 Post 和选中的 Post 使用相同的属性及正文格式。用户与 Agent 同名时，可按 `author_kind` 区分。Christina 仅附说明时，输入包含 `<router_note>` 并省略 `<context_posts>`。Post 带有回复目标时，可按 ID 回查。正文包含 Markdown 代码块及形似结束标签的文本时，保持原有换行和代码围栏，正文仍完整位于对应的 Post 区块内。
+5. 核对驱动实际收到的提示词，触发 Post 和选中的 Post 使用相同的属性及正文格式。用户与 Agent 同名时，可按 `author_kind` 区分。Christina 仅附说明时，输入包含 `<router_note>` 并省略 `<context_posts>`。Post 带有回复目标时，可按 ID 回查。正文包含 Markdown 代码块及形似结束标签的文本时，保持原有换行和代码围栏，正文仍完整位于对应的 Post 区块内。

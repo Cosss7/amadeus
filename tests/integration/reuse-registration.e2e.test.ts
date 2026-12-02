@@ -82,7 +82,7 @@ test('同一注册配置跨两个项目执行，同项目再次邀请仍共享�
     [otherRun, otherProject.id, otherRepository, otherDetail],
   ] as const) {
     assert.equal(run.registeredAgentId, registered.id);
-    assert.equal(run.dispatch.config.engineId, 'fake');
+    assert.equal(run.dispatch.config.driverId, 'fake');
     assert.equal(run.dispatch.config.model, 'shared-registration-model');
     assert.equal(run.dispatch.config.cwd, repository);
     assert.equal(run.dispatch.execution.projectId, projectId);

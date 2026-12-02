@@ -12,7 +12,7 @@ import (
 	p "github.com/Cosss7/amadeus/packages/protocol"
 )
 
-const maxEngineInputBytes = 4 << 20
+const maxExecutionInputBytes = 4 << 20
 
 func (s *Service) Run(ctx context.Context, runID string) (Run, error) {
 	return one[Run](ctx, s.db, "select body from execution_run where id=?", runID)
@@ -124,16 +124,16 @@ func (s *Service) ClaimNextRun(ctx context.Context, maxConcurrent int) (*Run, er
 				if session.RouterConfig == nil {
 					return problem("conflict", "Christina 的项目会话缺少执行配置")
 				}
-				config = p.SessionConfig{EngineID: session.RouterConfig.EngineID, Model: session.RouterConfig.Model, Options: session.RouterConfig.Options}
+				config = p.SessionConfig{DriverID: session.RouterConfig.DriverID, Model: session.RouterConfig.Model, Options: session.RouterConfig.Options}
 			} else {
 				agent, err = one[RegisteredAgent](ctx, tx, "select body from registered_agent where id=?", session.RegisteredAgentID)
 				if err != nil {
 					return err
 				}
-				config = p.SessionConfig{EngineID: agent.EngineID, Model: agent.Model, Options: agent.Options}
+				config = p.SessionConfig{DriverID: agent.DriverID, Model: agent.Model, Options: agent.Options}
 			}
-			if !slices.ContainsFunc(statuses, func(status p.EngineRegistration) bool {
-				return status.ID == config.EngineID && status.Available
+			if !slices.ContainsFunc(statuses, func(status p.DriverStatus) bool {
+				return status.ID == config.DriverID && status.Available
 			}) {
 				continue
 			}
@@ -186,9 +186,9 @@ func (s *Service) ClaimNextRun(ctx context.Context, maxConcurrent int) (*Run, er
 			if err := run.Dispatch.Validate(); err != nil {
 				return err
 			}
-			if len(run.Dispatch.Input) > maxEngineInputBytes {
+			if len(run.Dispatch.Input) > maxExecutionInputBytes {
 				run.State, run.CapacityHeld, run.ThreadHeld = "failed", false, false
-				run.Failure = &p.Failure{Code: "input_too_large", Message: "本次执行输入超过 4 MiB，未提交给引擎"}
+				run.Failure = &p.Failure{Code: "input_too_large", Message: "本次执行输入超过 4 MiB，未提交给驱动"}
 			}
 			if run.FeedbackFor != "" {
 				if err := releaseThreadOwner(ctx, tx, run.ThreadID); err != nil {
@@ -365,7 +365,7 @@ func bindHandle(session *Session, run Run, handle *p.SessionHandle) error {
 	if sessionNotCreated(run) {
 		return problem("conflict", "已确认未创建的会话不能出现原生句柄")
 	}
-	if handle.SessionID != session.ID || handle.EngineID != run.Dispatch.Config.EngineID {
+	if handle.SessionID != session.ID || handle.DriverID != run.Dispatch.Config.DriverID {
 		return problem("conflict", "原生会话与执行关联不匹配")
 	}
 	if session.Handle != nil && *session.Handle != *handle {

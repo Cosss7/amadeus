@@ -33,7 +33,7 @@ func testAPIUnconfigured(t *testing.T, drivers ...testkit.Driver) (*project.Serv
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { database.Close() })
-	adapter := testEngineAdapter(t, drivers...)
+	adapter := testAdapter(t, drivers...)
 	events := NewEventStream()
 	projects := project.New(database.DB, adapter, events.Publish)
 	static := fstest.MapFS{"index.html": {Data: []byte("test")}}
@@ -42,7 +42,7 @@ func testAPIUnconfigured(t *testing.T, drivers ...testkit.Driver) (*project.Serv
 	return projects, server
 }
 
-func testEngineAdapter(t *testing.T, drivers ...testkit.Driver) *adapter.Adapter {
+func testAdapter(t *testing.T, drivers ...testkit.Driver) *adapter.Adapter {
 	t.Helper()
 	adapter, err := testkit.NewAdapter(t.Context(), append([]testkit.Driver{testkit.NewFake(), availableDSH{&testkit.DSHDriver{}}}, drivers...)...)
 	if err != nil {
@@ -59,50 +59,50 @@ func (d availableDSH) Probe(context.Context, p.SessionConfig) (testkit.Probe, er
 
 func (availableDSH) DiscoverRegistration(context.Context) error { return nil }
 
-type reviewEngine struct{ *testkit.FakeDriver }
+type reviewDriver struct{ *testkit.FakeDriver }
 
-func (d reviewEngine) Definition() testkit.Definition {
+func (d reviewDriver) Definition() testkit.Definition {
 	definition := d.FakeDriver.Definition()
 	definition.ID = "review"
 	return definition
 }
 
-func (reviewEngine) RegistrationChoices() adapter.RegistrationChoices {
+func (reviewDriver) RegistrationChoices() adapter.RegistrationChoices {
 	return adapter.RegistrationChoices{
 		Models:                  []adapter.Model{{ID: "review-model", ReasoningEfforts: []string{"high"}}},
 		SupportsReasoningEffort: true,
 	}
 }
 
-func (reviewEngine) ValidateRegistration(model string, options p.EngineOptions) error {
+func (reviewDriver) ValidateRegistration(model string, options p.DriverOptions) error {
 	if model != "review-model" || options.ReasoningEffort != "high" {
 		return errors.New("review requires review-model and high reasoning effort")
 	}
 	return nil
 }
 
-func TestAgentRegistrationUsesEachEngineCatalogAndValidation(t *testing.T) {
-	_, server := testAPIUnconfigured(t, reviewEngine{testkit.NewFake()})
+func TestAgentRegistrationUsesEachDriverCatalogAndValidation(t *testing.T) {
+	_, server := testAPIUnconfigured(t, reviewDriver{testkit.NewFake()})
 	var state struct {
-		Engines []engineView
+		Drivers []driverView
 	}
 	call(t, server, "GET", "/api/state", "", 200, &state)
-	index := slices.IndexFunc(state.Engines, func(view engineView) bool { return view.ID == "review" })
+	index := slices.IndexFunc(state.Drivers, func(view driverView) bool { return view.ID == "review" })
 	if index == -1 {
-		t.Fatal("review engine missing from catalog")
+		t.Fatal("review driver missing from catalog")
 	}
-	view := state.Engines[index]
+	view := state.Drivers[index]
 	if !view.Available || !view.SupportsReasoningEffort || len(view.Models) != 1 ||
 		view.Models[0].ID != "review-model" || !slices.Equal(view.Models[0].ReasoningEfforts, []string{"high"}) {
-		t.Fatalf("unexpected engine catalog: %+v", view)
+		t.Fatalf("unexpected driver catalog: %+v", view)
 	}
 
-	call(t, server, "POST", "/api/agents", `{"name":"reviewer","engineId":"review","model":"review-model","options":{"reasoningEffort":"low"}}`, 400, nil)
-	call(t, server, "POST", "/api/agents", `{"name":"reviewer","engineId":"review","model":"review-model","options":{"reasoningEffort":"high","unsupported":true}}`, 400, nil)
-	call(t, server, "POST", "/api/agents", `{"name":"reviewer","engineId":" review ","model":" review-model ","options":{"reasoningEffort":"high"}}`, 201, nil)
+	call(t, server, "POST", "/api/agents", `{"name":"reviewer","driverId":"review","model":"review-model","options":{"reasoningEffort":"low"}}`, 400, nil)
+	call(t, server, "POST", "/api/agents", `{"name":"reviewer","driverId":"review","model":"review-model","options":{"reasoningEffort":"high","unsupported":true}}`, 400, nil)
+	call(t, server, "POST", "/api/agents", `{"name":"reviewer","driverId":" review ","model":" review-model ","options":{"reasoningEffort":"high"}}`, 201, nil)
 	var agents []project.RegisteredAgent
 	call(t, server, "GET", "/api/agents", "", 200, &agents)
-	if len(agents) != 1 || agents[0].EngineID != "review" || agents[0].Model != "review-model" || agents[0].Options.ReasoningEffort != "high" {
+	if len(agents) != 1 || agents[0].DriverID != "review" || agents[0].Model != "review-model" || agents[0].Options.ReasoningEffort != "high" {
 		t.Fatalf("unexpected registered agents: %+v", agents)
 	}
 }
@@ -110,7 +110,7 @@ func TestAgentRegistrationUsesEachEngineCatalogAndValidation(t *testing.T) {
 func configureTestRouter(t *testing.T, server *httptest.Server) project.RouterAgent {
 	t.Helper()
 	var router project.RouterAgent
-	call(t, server, "PUT", "/api/router-agent", `{"engineId":"fake"}`, 200, &router)
+	call(t, server, "PUT", "/api/router-agent", `{"driverId":"fake"}`, 200, &router)
 	return router
 }
 
@@ -143,20 +143,20 @@ func call(t *testing.T, server *httptest.Server, method, path, body string, stat
 func TestRegistryAPIRejectsInvalidWritesWithoutChangingRecords(t *testing.T) {
 	_, server := testAPIUnconfigured(t)
 	var agent project.RegisteredAgent
-	call(t, server, "POST", "/api/agents", `{"name":"dsh","engineId":"dsh","model":"model-a"}`, 201, &agent)
+	call(t, server, "POST", "/api/agents", `{"name":"dsh","driverId":"dsh","model":"model-a"}`, 201, &agent)
 	for _, body := range []string{
-		`{"name":"helper","engineId":"dsh","nodeId":"local-node"}`,
-		`{"name":"helper","engineId":"dsh","ownerId":"other"}`,
-		`{"name":"helper","engineId":"dsh","options":{"maxTokens":4096}}`,
-		`{"name":"helper","engineId":"dsh"} {}`,
-		`{"name":"helper","engineId":"dsh","options":[]}`,
+		`{"name":"helper","driverId":"dsh","nodeId":"local-node"}`,
+		`{"name":"helper","driverId":"dsh","ownerId":"other"}`,
+		`{"name":"helper","driverId":"dsh","options":{"maxTokens":4096}}`,
+		`{"name":"helper","driverId":"dsh"} {}`,
+		`{"name":"helper","driverId":"dsh","options":[]}`,
 	} {
 		call(t, server, "POST", "/api/agents", body, 400, nil)
 	}
 	var errorBody struct {
 		Error struct{ Code, Message string }
 	}
-	call(t, server, "POST", "/api/agents", `{"name":"dsh","engineId":"fake"}`, 409, &errorBody)
+	call(t, server, "POST", "/api/agents", `{"name":"dsh","driverId":"fake"}`, 409, &errorBody)
 	if errorBody.Error.Message == "" || errorBody.Error.Code != "conflict" {
 		t.Fatal(errorBody)
 	}

@@ -67,7 +67,7 @@ execution:
 
 func TestLoadDecodesAdapterSettings(t *testing.T) {
 	isolateEnvironment(t)
-	filename := writeConfiguration(t, `engines:
+	filename := writeConfiguration(t, `drivers:
   codex:
     command: ['./tools/codex', app-server, '']
     home: codex home
@@ -156,14 +156,14 @@ func TestConfigErrorsDoNotExposeInputValues(t *testing.T) {
 		{"execution:\n  " + secret + ": 25\n", "unknown configuration field"},
 		{"database: " + secret + "\ndatabase: duplicate\n", "duplicate configuration field"},
 		{"database: " + secret + "\n---\nexecution: {}\n", "one YAML document"},
-		{"engines: [" + secret + "]\n", "wrong type"},
-		{"engines:\n  " + secret + ": {}\n", "line 2: unknown configuration field"},
-		{"engines:\n  " + secret + ": {}\n  " + secret + ": {}\n", "duplicate configuration field"},
-		{"engines:\n  codex:\n    networkAccess: " + secret + "\n", "wrong type"},
-		{"engines:\n  codex:\n    networkAccess: 'on'\n", "line 3: configuration value has the wrong type"},
-		{"engines:\n  codex:\n    command: [null, " + secret + "]\n", "line 3: configuration value has the wrong type"},
-		{"engines:\n  dsh:\n    command: [node, true, " + secret + "]\n", "line 3: configuration value has the wrong type"},
-		{"engines:\n  dsh:\n    profile: " + secret + "\n    profile: sdk\n", "duplicate configuration field"},
+		{"drivers: [" + secret + "]\n", "wrong type"},
+		{"drivers:\n  " + secret + ": {}\n", "line 2: unknown configuration field"},
+		{"drivers:\n  " + secret + ": {}\n  " + secret + ": {}\n", "duplicate configuration field"},
+		{"drivers:\n  codex:\n    networkAccess: " + secret + "\n", "wrong type"},
+		{"drivers:\n  codex:\n    networkAccess: 'on'\n", "line 3: configuration value has the wrong type"},
+		{"drivers:\n  codex:\n    command: [null, " + secret + "]\n", "line 3: configuration value has the wrong type"},
+		{"drivers:\n  dsh:\n    command: [node, true, " + secret + "]\n", "line 3: configuration value has the wrong type"},
+		{"drivers:\n  dsh:\n    profile: " + secret + "\n    profile: sdk\n", "duplicate configuration field"},
 	} {
 		_, err := loadConfig(writeConfiguration(t, test.yaml))
 		if err == nil || !strings.Contains(err.Error(), test.want) || strings.Contains(err.Error(), secret) {

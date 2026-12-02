@@ -14,7 +14,7 @@ func TestStopReceiptNeedsProofAndSurvivesReplayWithoutInventingResult(t *testing
 	store, server := fixture.projects, fixture.server
 	ctx, cancel := context.WithTimeout(t.Context(), 12*time.Second)
 	defer cancel()
-	helper, err := store.CreateAgent(ctx, project.AgentInput{Name: "helper", EngineID: "fake"})
+	helper, err := store.CreateAgent(ctx, project.AgentInput{Name: "helper", DriverID: "fake"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -33,7 +33,7 @@ func TestStopReceiptNeedsProofAndSurvivesReplayWithoutInventingResult(t *testing
 	wire := connect()
 	dispatch := wire.readNewWorkerDispatch(store)
 	wire.persistDispatch(dispatch)
-	handle := &p.SessionHandle{EngineID: "fake", SessionID: dispatch.Execution.SessionID, NativeID: "native"}
+	handle := &p.SessionHandle{DriverID: "fake", SessionID: dispatch.Execution.SessionID, NativeID: "native"}
 	wire.publishFact("opened", p.Event{Execution: dispatch.Execution, CommandID: dispatch.CommandID, InstanceID: "instance", Seq: 1, OccurredAt: time.Now().UTC(), Kind: p.SessionOpened, Handle: handle})
 	queued, err := store.CreatePost(ctx, thread.Thread.ID, project.CreatePostInput{ClientID: "queued", Body: "后面的工作", Mention: registeredAgentTarget(helper.ID)})
 	if err != nil {
@@ -70,7 +70,7 @@ func TestStopReceiptNeedsProofAndSurvivesReplayWithoutInventingResult(t *testing
 	wire.publishFact("stop-proof", receipt)
 	run, err = store.Run(ctx, dispatch.Execution.RunID)
 	if err != nil || run.CapacityHeld || run.ThreadHeld || run.Result != nil {
-		t.Fatal("independent stop proof did not release work or invented an engine result", run, err)
+		t.Fatal("independent stop proof did not release work or invented an driver result", run, err)
 	}
 	wire.close()
 	wire = connect()

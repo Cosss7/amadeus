@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 
 export async function pendingQuestionRegression(browser) {
   const { click, evaluate, fill, layout, project, record, request, route, runs, submit, wait } = browser;
-  const agent = await request('/api/agents', { name: 'asker', engineId: 'fake', model: 'test/handoff/你' });
+  const agent = await request('/api/agents', { name: 'asker', driverId: 'fake', model: 'test/handoff/你' });
   const create = (title, mention) =>
     request('/api/threads', {
       clientId: randomUUID(),

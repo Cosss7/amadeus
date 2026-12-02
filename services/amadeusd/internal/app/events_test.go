@@ -49,7 +49,7 @@ func TestEventsReportCommittedViewChanges(t *testing.T) {
 	}
 
 	var agent project.RegisteredAgent
-	call(t, server, "POST", "/api/agents", `{"name":"helper","engineId":"fake"}`, 201, &agent)
+	call(t, server, "POST", "/api/agents", `{"name":"helper","driverId":"fake"}`, 201, &agent)
 	check(receivedChange{State: true})
 	var created project.Project
 	call(t, server, "POST", "/api/projects", `{"name":"Project","path":"/repo"}`, 201, &created)
@@ -63,7 +63,7 @@ func TestEventsReportCommittedViewChanges(t *testing.T) {
 	call(t, server, "POST", "/api/threads", input, 201, nil) // An idempotent replay must remain silent.
 
 	ctx := t.Context()
-	if run, err := fixture.withoutEngines(t).projects.ClaimNextRun(ctx, 1); err != nil || run != nil {
+	if run, err := fixture.withoutDrivers(t).projects.ClaimNextRun(ctx, 1); err != nil || run != nil {
 		t.Fatalf("expected an empty scheduling pass, got %v, %v", run, err)
 	}
 	requests, err := fixture.projects.PendingProjectLocations(ctx)

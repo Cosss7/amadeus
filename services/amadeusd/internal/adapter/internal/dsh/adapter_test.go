@@ -20,21 +20,21 @@ func sdkExecutionAdapter(t *testing.T, driver *dsh.Driver) *adapter.Adapter {
 		backend.Driver
 		backend.Resumer
 	}{Driver: driver, Resumer: driver}
-	engines, err := adapter.NewWithDrivers(t.Context(), executionDriver)
+	agentAdapter, err := adapter.NewWithDrivers(t.Context(), executionDriver)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return engines
+	return agentAdapter
 }
 
 func TestLegacySDKResumeIsNarrowedWithoutCreatingReplacement(t *testing.T) {
 	directory := t.TempDir()
 	driver := &dsh.Driver{Options: dsh.Options{Command: []string{os.Args[0], "-test.run=TestSDKFixture", "--", "--sdk-fixture", directory, "--old-sdk"}, Home: directory}}
-	engines := sdkExecutionAdapter(t, driver)
+	agentAdapter := sdkExecutionAdapter(t, driver)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	options := adapter.OpenOptions{SessionID: "old", Config: p.SessionConfig{EngineID: "dsh", Cwd: directory}}
-	session, err := engines.Open(ctx, options)
+	options := adapter.OpenOptions{SessionID: "old", Config: p.SessionConfig{DriverID: "dsh", Cwd: directory}}
+	session, err := agentAdapter.Open(ctx, options)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -59,18 +59,18 @@ func TestLegacySDKResumeIsNarrowedWithoutCreatingReplacement(t *testing.T) {
 		t.Fatalf("native history has incorrect binding: %+v", result.Handle)
 	}
 	session.Close(ctx)
-	if _, err := engines.Resume(ctx, *result.Handle, options); !errors.Is(err, adapter.ErrUnsupported) {
+	if _, err := agentAdapter.Resume(ctx, *result.Handle, options); !errors.Is(err, adapter.ErrUnsupported) {
 		t.Fatal(err)
 	}
 }
 func TestNativeSessionIdentityResumeAndProcessCancel(t *testing.T) {
 	directory := t.TempDir()
 	driver := &dsh.Driver{Options: dsh.Options{Command: []string{os.Args[0], "-test.run=TestSDKFixture", "--", "--sdk-fixture", directory}, Home: directory}}
-	engines := sdkExecutionAdapter(t, driver)
-	options := adapter.OpenOptions{SessionID: "logical-session", Config: p.SessionConfig{EngineID: "dsh", Cwd: directory}}
+	agentAdapter := sdkExecutionAdapter(t, driver)
+	options := adapter.OpenOptions{SessionID: "logical-session", Config: p.SessionConfig{DriverID: "dsh", Cwd: directory}}
 	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 	defer cancel()
-	session, err := engines.Open(ctx, options)
+	session, err := agentAdapter.Open(ctx, options)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -106,7 +106,7 @@ func TestNativeSessionIdentityResumeAndProcessCancel(t *testing.T) {
 	if _, err := session.Close(ctx); err != nil {
 		t.Fatal(err)
 	}
-	resumed, err := engines.Resume(ctx, handle, options)
+	resumed, err := agentAdapter.Resume(ctx, handle, options)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -139,7 +139,7 @@ func TestNativeSessionIdentityResumeAndProcessCancel(t *testing.T) {
 	}
 	missing := handle
 	missing.NativeID = "missing-history"
-	if _, err := engines.Resume(ctx, missing, options); err == nil {
+	if _, err := agentAdapter.Resume(ctx, missing, options); err == nil {
 		t.Fatal("missing history silently became a new session")
 	}
 }
@@ -147,10 +147,10 @@ func TestNativeSessionIdentityResumeAndProcessCancel(t *testing.T) {
 func TestConstructorFailureRetainsActualProcessStopEvidence(t *testing.T) {
 	directory := t.TempDir()
 	driver := &dsh.Driver{Options: dsh.Options{Command: []string{os.Args[0], "-test.run=TestSDKFixture", "--", "--sdk-fixture", directory, "--initialize-fails"}, Home: directory}}
-	engines := sdkExecutionAdapter(t, driver)
+	agentAdapter := sdkExecutionAdapter(t, driver)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	_, err := engines.Open(ctx, adapter.OpenOptions{SessionID: "failed-open", Config: p.SessionConfig{EngineID: "dsh", Cwd: directory}})
+	_, err := agentAdapter.Open(ctx, adapter.OpenOptions{SessionID: "failed-open", Config: p.SessionConfig{DriverID: "dsh", Cwd: directory}})
 	var opened *adapter.OpenError
 	if !errors.As(err, &opened) || opened.Stop == nil || !opened.Stop.ConfirmsStop() || opened.InstanceID == "" || opened.Handle != nil || opened.Stop.Root != p.ExitExited || opened.Stop.Workload != p.ExitExited {
 		t.Fatal("initialization failure discarded observed subprocess cleanup", opened, err)

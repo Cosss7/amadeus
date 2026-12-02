@@ -26,7 +26,7 @@ test('Christina 从不同 Thread 接续同项目会话，只接收触发帖并�
   assert.equal((await rejected.json()).error.code, 'router_agent_required');
   assert.deepEqual(await json(initial.base, '/api/projects'), []);
 
-  const config = { engineId: 'fake', model: 'test/slow' };
+  const config = { driverId: 'fake', model: 'test/slow' };
   assert.deepEqual(await configureRouterAgent(initial.base, config), { ...routerAgent, config });
   assert.deepEqual(await json(initial.base, '/api/agents'), []);
   await stop(initial);
@@ -76,7 +76,7 @@ test('Christina 从不同 Thread 接续同项目会话，只接收触发帖并�
       assert.ok(run);
       assert.equal(run.threadId, thread.id);
       assert.equal(run.registeredAgentId, undefined);
-      assert.equal(run.dispatch.config.engineId, config.engineId);
+      assert.equal(run.dispatch.config.driverId, config.driverId);
       assert.equal(run.dispatch.config.model, config.model);
       assert.equal(run.dispatch.workspace, undefined);
       const input = JSON.parse(run.dispatch.input);
@@ -107,7 +107,7 @@ test('Christina 仅在自身有未结算工作时阻止更换执行配置', asyn
   assert.ok(oldRouter);
   assert.equal(oldRouter.dispatch.config.model, 'old-router');
 
-  const offlineConfig = { engineId: 'dsh', model: 'offline-model', options: { reasoningEffort: 'high' } };
+  const offlineConfig = { driverId: 'dsh', model: 'offline-model', options: { reasoningEffort: 'high' } };
   const invalid = await response(
     env.app.base,
     '/api/router-agent',
@@ -131,21 +131,21 @@ test('Christina 仅在自身有未结算工作时阻止更换执行配置', asyn
       .filter((run) => run.threadId === fallback.thread.id)
       .map((run) => run.id),
     [fallbackWork.id],
-    'Router 引擎不可用时跳过首轮准备，Worker 仍可执行',
+    'Router 驱动不可用时跳过首轮准备，Worker 仍可执行',
   );
 
   const mention = { kind: 'router_agent', id: env.routerAgent.id } as const;
-  const waiting = await env.createThread('等待 Christina 的引擎', '请处理', mention);
+  const waiting = await env.createThread('等待 Christina 的驱动', '请处理', mention);
   const waitingWork = work(waiting.posts[0]!);
   assert.equal(waitingWork.state, 'queued');
 
-  const newConfig = { engineId: 'fake', model: 'new-router' };
+  const newConfig = { driverId: 'fake', model: 'new-router' };
   const conflict = await response(base, '/api/router-agent', newConfig, 'PUT');
   assert.equal(conflict.status, 409);
   const unchanged = await fetch(`${base}/api/router-agent`, {
     method: 'PUT',
     headers: { 'Content-Type': 'application/json' },
-    body: String.raw`{"engineId":"dsh","model":"offline-model","options":{"reasoningEffort":"\u0068igh"}}`,
+    body: String.raw`{"driverId":"dsh","model":"offline-model","options":{"reasoningEffort":"\u0068igh"}}`,
   });
   assert.equal(unchanged.status, 200);
   assert.deepEqual(((await unchanged.json()) as RouterAgent).config, offlineConfig);

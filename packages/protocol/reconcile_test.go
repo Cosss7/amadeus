@@ -8,7 +8,7 @@ import (
 
 func TestObservationValidatesExecutionEvidence(t *testing.T) {
 	execution := execution()
-	handle := &p.SessionHandle{EngineID: "fake", SessionID: execution.SessionID, NativeID: "confirmed-native"}
+	handle := &p.SessionHandle{DriverID: "fake", SessionID: execution.SessionID, NativeID: "confirmed-native"}
 	for _, observation := range []p.Observation{
 		{Execution: execution, State: "unknown"},
 		{Execution: execution, InstanceID: "instance", State: "unknown", Handle: handle},
@@ -28,7 +28,7 @@ func TestObservationValidatesExecutionEvidence(t *testing.T) {
 		"state differs from result":       {Execution: execution, InstanceID: terminal.InstanceID, LastSeq: terminal.Seq, State: "cancelled", Result: &terminal},
 		"result identifies another Run":   {Execution: otherRun, InstanceID: terminal.InstanceID, LastSeq: terminal.Seq, State: string(terminal.State), Result: &terminal},
 		"handle for another session": {Execution: execution, InstanceID: "instance", State: "unknown",
-			Handle: &p.SessionHandle{EngineID: "fake", SessionID: "another-session", NativeID: "confirmed-native"}},
+			Handle: &p.SessionHandle{DriverID: "fake", SessionID: "another-session", NativeID: "confirmed-native"}},
 	}
 	for name, observation := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -41,7 +41,7 @@ func TestObservationValidatesExecutionEvidence(t *testing.T) {
 
 func TestObservationCannotClaimTwoNativeHistories(t *testing.T) {
 	terminal := result()
-	handle := &p.SessionHandle{EngineID: "fake", SessionID: terminal.Execution.SessionID, NativeID: "native", Binding: p.SessionBinding{Home: "/original-history"}}
+	handle := &p.SessionHandle{DriverID: "fake", SessionID: terminal.Execution.SessionID, NativeID: "native", Binding: p.SessionBinding{Home: "/original-history"}}
 	terminal.Handle = handle
 	observation := p.Observation{
 		Execution: terminal.Execution, InstanceID: terminal.InstanceID, LastSeq: terminal.Seq,

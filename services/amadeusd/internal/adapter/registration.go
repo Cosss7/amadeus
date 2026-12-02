@@ -15,12 +15,12 @@ type registrationDiscovery interface {
 
 type workerRegistration interface {
 	RegistrationChoices() RegistrationChoices
-	ValidateRegistration(model string, options p.EngineOptions) error
+	ValidateRegistration(model string, options p.DriverOptions) error
 }
 
 type routerRegistration interface {
 	RouterRegistrationChoices() RegistrationChoices
-	ValidateRouterRegistration(model string, options p.EngineOptions) error
+	ValidateRouterRegistration(model string, options p.DriverOptions) error
 }
 
 type RegistrationChoices = backend.RegistrationChoices
@@ -57,7 +57,7 @@ func (a *Adapter) RegistrationOptions(role RegistrationRole) []RegistrationOptio
 	return options
 }
 
-func (a *Adapter) ValidateRegistration(id string, role RegistrationRole, model string, options p.EngineOptions) error {
+func (a *Adapter) ValidateRegistration(id string, role RegistrationRole, model string, options p.DriverOptions) error {
 	driver := a.drivers[id]
 	_, validate := registrationFor(driver.Driver, role)
 	if validate == nil {
@@ -69,7 +69,7 @@ func (a *Adapter) ValidateRegistration(id string, role RegistrationRole, model s
 	return validate(model, options)
 }
 
-func registrationFor(driver backend.Driver, role RegistrationRole) (func() RegistrationChoices, func(string, p.EngineOptions) error) {
+func registrationFor(driver backend.Driver, role RegistrationRole) (func() RegistrationChoices, func(string, p.DriverOptions) error) {
 	switch role {
 	case WorkerRegistration:
 		if registration, ok := driver.(workerRegistration); ok {
@@ -83,14 +83,14 @@ func registrationFor(driver backend.Driver, role RegistrationRole) (func() Regis
 	return nil, nil
 }
 
-func registrationUnavailableReason(status p.EngineRegistration) string {
+func registrationUnavailableReason(status p.DriverStatus) string {
 	if status.Available {
 		return ""
 	}
 	if status.Diagnostic != "" {
 		return status.Diagnostic
 	}
-	return "引擎当前不可用"
+	return "驱动当前不可用"
 }
 
 type unavailableRegistration string

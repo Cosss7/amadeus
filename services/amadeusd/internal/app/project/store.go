@@ -100,8 +100,8 @@ create table if not exists work_stop (
 `
 
 type executionCatalog interface {
-	ValidateRegistration(string, adapter.RegistrationRole, string, p.EngineOptions) error
-	Statuses() []p.EngineRegistration
+	ValidateRegistration(string, adapter.RegistrationRole, string, p.DriverOptions) error
+	Statuses() []p.DriverStatus
 }
 
 type Service struct {

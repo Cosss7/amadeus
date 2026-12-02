@@ -43,11 +43,11 @@ func New(ctx context.Context, config Config, launch LaunchContext) (*Adapter, er
 		Command: config.Codex.Command, Home: config.Codex.Home, NetworkAccess: bool(config.Codex.NetworkAccess),
 	}, launch)
 	if err != nil {
-		return nil, fmt.Errorf("engines.codex: %w", err)
+		return nil, fmt.Errorf("drivers.codex: %w", err)
 	}
 	dshDriver, err := dsh.New(dsh.Config(config.DSH), launch)
 	if err != nil {
-		return nil, fmt.Errorf("engines.dsh: %w", err)
+		return nil, fmt.Errorf("drivers.dsh: %w", err)
 	}
 	return NewWithDrivers(ctx, fake.NewScripted(), codexDriver, dshDriver)
 }

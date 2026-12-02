@@ -104,7 +104,7 @@ func (e Execution) Validate() error {
 }
 
 type SessionHandle struct {
-	EngineID  string         `json:"engineId"`
+	DriverID  string         `json:"driverId"`
 	SessionID string         `json:"sessionId"`
 	NativeID  string         `json:"nativeId"`
 	Binding   SessionBinding `json:"metadata,omitzero"`
@@ -119,26 +119,26 @@ type SessionBinding struct {
 
 func (b *SessionBinding) UnmarshalJSON(data []byte) error {
 	// Persisted handles can include the former dsh resume hint. Resume is
-	// determined by probing the active engine.
+	// determined by probing the active driver.
 	type fields SessionBinding
 	return json.Unmarshal(data, (*fields)(b))
 }
 
 func (h SessionHandle) Validate() error {
-	return required("engineId", h.EngineID, "sessionId", h.SessionID, "nativeId", h.NativeID)
+	return required("driverId", h.DriverID, "sessionId", h.SessionID, "nativeId", h.NativeID)
 }
 
 type SessionConfig struct {
-	EngineID     string        `json:"engineId"`
+	DriverID     string        `json:"driverId"`
 	Role         string        `json:"role,omitempty"`
 	Cwd          string        `json:"cwd"`
 	Model        string        `json:"model,omitempty"`
 	SystemPrompt string        `json:"systemPrompt,omitempty"`
-	Options      EngineOptions `json:"options,omitzero"`
+	Options      DriverOptions `json:"options,omitzero"`
 }
 
 func (c SessionConfig) Validate() error {
-	if err := required("engineId", c.EngineID, "cwd", c.Cwd); err != nil {
+	if err := required("driverId", c.DriverID, "cwd", c.Cwd); err != nil {
 		return err
 	}
 	if c.Role != "" && c.Role != "router" {

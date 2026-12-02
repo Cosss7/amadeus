@@ -59,7 +59,7 @@ database: projects.db
 execution:
   maxConcurrent: 1
   roots: ['.']
-engines:
+drivers:
   dsh:
     command: ${JSON.stringify([process.execPath, path.basename(dshEntry)])}
     home: dsh-home
@@ -153,7 +153,7 @@ engines:
     app = launch('amadeus-up-' + ++appStarts, process.execPath, [cli, 'up', '--config', config]);
     await wait(() => app.log.includes(`Amadeus: ${base}\n`), 'owned Amadeus startup');
     const state = await request('/api/state');
-    assert.equal(state.engines.find((engine) => engine.id === 'dsh')?.available, existsSync(dshEntry));
+    assert.equal(state.drivers.find((driver) => driver.id === 'dsh')?.available, existsSync(dshEntry));
   };
   const stopApp = async () => {
     if (!app || hasExited(app)) return;
@@ -311,11 +311,11 @@ engines:
     await evaluate(`document.querySelector('.configuration-required a').click()`);
     await wait(() => evaluate(`Boolean(document.querySelector('#agent-name'))`), 'local Agent form');
     assert.deepEqual(await request('/api/agents'), []);
-    const engineOptions = (selector) =>
+    const driverOptions = (selector) =>
       evaluate(`[...document.querySelector(${JSON.stringify(selector)}).options].map(option => option.value).sort()`);
-    assert.deepEqual(await engineOptions('#router-agent-engine'), ['fake']);
-    assert.deepEqual(await engineOptions('#agent-engine'), ['fake']);
-    record('only-discovered-engines-are-selectable');
+    assert.deepEqual(await driverOptions('#router-agent-driver'), ['fake']);
+    assert.deepEqual(await driverOptions('#agent-driver'), ['fake']);
+    record('only-discovered-drivers-are-selectable');
 
     writeFileSync(
       dshEntry,
@@ -337,13 +337,13 @@ renameSync(file + '.tmp', file);
     await wait(
       () =>
         evaluate(
-          `Boolean(document.querySelector('#router-agent-engine option[value="dsh"]') && document.querySelector('#agent-engine option[value="dsh"]'))`,
+          `Boolean(document.querySelector('#router-agent-driver option[value="dsh"]') && document.querySelector('#agent-driver option[value="dsh"]'))`,
         ),
       'dsh appears in both Agent forms after restart',
     );
-    assert.deepEqual(await engineOptions('#router-agent-engine'), ['dsh', 'fake']);
-    assert.deepEqual(await engineOptions('#agent-engine'), ['dsh', 'fake']);
-    await primary.select('#router-agent-engine', 'dsh');
+    assert.deepEqual(await driverOptions('#router-agent-driver'), ['dsh', 'fake']);
+    assert.deepEqual(await driverOptions('#agent-driver'), ['dsh', 'fake']);
+    await primary.select('#router-agent-driver', 'dsh');
     assert.equal(await evaluate(`Boolean(document.querySelector('#router-agent-profile'))`), false);
     assert.equal(await evaluate(`Boolean(document.querySelector('.router-agent-settings [name="name"]'))`), false);
     await primary.select('#router-agent-model', 'model:router-model');
@@ -359,24 +359,24 @@ renameSync(file + '.tmp', file);
     };
     const dshRouter = await saveRouter();
     assert.deepEqual(dshRouter.config, {
-      engineId: 'dsh',
+      driverId: 'dsh',
       model: 'router-model',
       options: { reasoningEffort: 'high' },
     });
-    await primary.select('#router-agent-engine', 'fake');
+    await primary.select('#router-agent-driver', 'fake');
     await primary.fill('#router-agent-model-name', 'test/router');
     const routerAgent = await saveRouter();
     assert.equal(routerAgent.id, dshRouter.id);
     assert.equal(routerAgent.name, 'Christina');
-    assert.deepEqual(routerAgent.config, { engineId: 'fake', model: 'test/router' });
+    assert.deepEqual(routerAgent.config, { driverId: 'fake', model: 'test/router' });
     assert.deepEqual(await request('/api/agents'), []);
     record('configure-christina-before-project-and-thread-writes', { routerAgentId: routerAgent.id });
 
-    await primary.select('#agent-engine', 'fake');
+    await primary.select('#agent-driver', 'fake');
     assert.equal(await evaluate(`Boolean(document.querySelector('#agent-profile'))`), false);
-    await primary.select('#agent-engine', 'dsh');
+    await primary.select('#agent-driver', 'dsh');
     await wait(() => evaluate(`Boolean(document.querySelector('#agent-profile option[value="sdk"]'))`), 'dsh profiles');
-    assert.deepEqual(await engineOptions('#agent-profile'), ['review-sdk', 'sdk']);
+    assert.deepEqual(await driverOptions('#agent-profile'), ['review-sdk', 'sdk']);
     assert.equal(await evaluate(`document.querySelector('#agent-profile').value`), 'sdk');
     const effortOptions = () =>
       evaluate(`[...document.querySelector('#agent-reasoning').options].map(option => option.value)`);
@@ -410,14 +410,14 @@ renameSync(file + '.tmp', file);
     const dshAgent = (await request('/api/agents')).find((agent) => agent.name === 'sdk-agent');
     assert.equal(dshAgent?.model, 'review-model');
     assert.deepEqual(dshAgent.options, { profile: 'review-sdk', reasoningEffort: 'low' });
-    await primary.select('#agent-engine', 'fake');
+    await primary.select('#agent-driver', 'fake');
     assert.equal(await evaluate(`Boolean(document.querySelector('#agent-profile'))`), false);
     record('dsh-model-registration');
 
     unlinkSync(dshEntry);
     await restart();
-    const { engines } = await request('/api/state');
-    const reason = engines.find((engine) => engine.id === 'dsh')?.reason;
+    const { drivers } = await request('/api/state');
+    const reason = drivers.find((driver) => driver.id === 'dsh')?.reason;
     assert.match(reason ?? '', /dsh entry script/);
     await wait(
       () =>
@@ -426,9 +426,9 @@ renameSync(file + '.tmp', file);
         ),
       'the saved dsh Agent displays the missing entry script diagnostic',
     );
-    assert.deepEqual(await engineOptions('#router-agent-engine'), ['fake']);
-    assert.deepEqual(await engineOptions('#agent-engine'), ['fake']);
-    record('registered-agent-displays-unavailable-engine');
+    assert.deepEqual(await driverOptions('#router-agent-driver'), ['fake']);
+    assert.deepEqual(await driverOptions('#agent-driver'), ['fake']);
+    record('registered-agent-displays-unavailable-driver');
 
     await primary.fill('#agent-name', 'helper');
     await evaluate(`document.querySelector('#agent-name').form.requestSubmit()`);
@@ -436,7 +436,7 @@ renameSync(file + '.tmp', file);
       const agents = await request('/api/agents');
       return agents.find((agent) => agent.name === 'helper');
     }, 'fake Agent registered');
-    assert.equal(helper.engineId, 'fake');
+    assert.equal(helper.driverId, 'fake');
     assert.equal(helper.options?.profile, undefined);
     await evaluate(`location.hash = 'projects'`);
     await wait(() => evaluate(`Boolean(document.querySelector('#project-name'))`), 'local project form');
@@ -468,7 +468,7 @@ renameSync(file + '.tmp', file);
       ['failer', 'test/fail-once'],
       ['waiting', 'test/wait'],
     ]) {
-      agents[name] = await request('/api/agents', { name, engineId: 'fake', model });
+      agents[name] = await request('/api/agents', { name, driverId: 'fake', model });
     }
     record('local-project-and-agent-without-sign-in');
     const browser = {

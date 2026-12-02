@@ -12,7 +12,7 @@ import (
 func final(run Run, body string) p.Result {
 	result := terminal(run, 3, p.Completed)
 	result.Output = body
-	result.Handle = &p.SessionHandle{EngineID: run.Dispatch.Config.EngineID, SessionID: run.Dispatch.Execution.SessionID, NativeID: "native-" + run.Dispatch.Execution.SessionID}
+	result.Handle = &p.SessionHandle{DriverID: run.Dispatch.Config.DriverID, SessionID: run.Dispatch.Execution.SessionID, NativeID: "native-" + run.Dispatch.Execution.SessionID}
 	return result
 }
 

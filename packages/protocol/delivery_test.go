@@ -21,7 +21,7 @@ func TestDeliveryAndWorkspaceRoundTrip(t *testing.T) {
 	if string(frame.Message.(*p.Result).Delivery.Artifacts[0].Data) != "ok" {
 		t.Fatal("delivery bytes changed")
 	}
-	dispatch := p.Dispatch{CommandID: "cmd", Execution: execution(), Config: p.SessionConfig{EngineID: "fake", Cwd: "/repo"}, Input: "work", Workspace: &p.WorkspaceRequest{ID: "task"}}
+	dispatch := p.Dispatch{CommandID: "cmd", Execution: execution(), Config: p.SessionConfig{DriverID: "fake", Cwd: "/repo"}, Input: "work", Workspace: &p.WorkspaceRequest{ID: "task"}}
 	encoded, err = p.Encode("dispatch", dispatch)
 	if err != nil {
 		t.Fatal(err)

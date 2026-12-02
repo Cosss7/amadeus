@@ -106,7 +106,7 @@ func (r *Executor) closeTerminal(ctx context.Context, session *liveSession, prog
 
 func (r *Executor) collectTerminal(session *liveSession, result *p.Result) error {
 	if err := result.Validate(); err != nil {
-		log.Printf("invalid engine terminal: %v", err)
+		log.Printf("invalid driver terminal: %v", err)
 		return nil
 	}
 	progress := &terminalProgress{result: result}

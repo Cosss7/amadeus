@@ -37,13 +37,13 @@ export async function main(argv, output = console.log) {
     }
     if (options.mode === 'list') {
       output(
-        JSON.stringify({ scenarios, unit: 'Amadeus engine inputs; tool loops can make additional model API requests' }),
+        JSON.stringify({ scenarios, unit: 'Amadeus driver inputs; tool loops can make additional model API requests' }),
       );
       return 0;
     }
     const config = loadConfiguration(options.config);
     const selected = selectedScenarios(options.scenario);
-    const expectedEngineInputs = selected.reduce((total, item) => total + item.expectedEngineInputs, 0);
+    const expectedDriverInputs = selected.reduce((total, item) => total + item.expectedDriverInputs, 0);
     if (options.mode === 'run') {
       const build = spawnSync(process.execPath, ['scripts/tasks.mjs', 'build'], {
         cwd: root,
@@ -56,7 +56,7 @@ export async function main(argv, output = console.log) {
     const ready = preflight(config, root);
     if (options.mode === 'check' || ready.status !== 'ready') {
       output(
-        JSON.stringify({ ...ready, engineStarted: false, expectedEngineInputs, credentialOrModelAccessChecked: false }),
+        JSON.stringify({ ...ready, driverStarted: false, expectedDriverInputs, credentialOrModelAccessChecked: false }),
       );
       return ready.status === 'ready' ? 0 : 2;
     }
@@ -74,7 +74,7 @@ export async function main(argv, output = console.log) {
       JSON.stringify({
         status: 'starting',
         directory,
-        expectedEngineInputs,
+        expectedDriverInputs,
         scenarios: selected.map((item) => item.name),
         automaticScenarioRetries: 0,
       }),
@@ -99,7 +99,7 @@ export async function main(argv, output = console.log) {
         path.join(directory, 'result.json'),
         JSON.stringify(
           {
-            expectedEngineInputs,
+            expectedDriverInputs,
             results,
             status:
               results.length === selected.length && results.every((result) => result.status === 'passed')
@@ -117,7 +117,7 @@ export async function main(argv, output = console.log) {
     output(
       JSON.stringify({
         status: started ? 'failed' : 'not-started',
-        ...(started ? {} : { engineStarted: false }),
+        ...(started ? {} : { driverStarted: false }),
         error: error.message,
       }),
     );

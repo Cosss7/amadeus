@@ -15,7 +15,7 @@ import {
 } from './helpers.ts';
 
 export interface NativeHandle {
-  engineId: string;
+  driverId: string;
   sessionId: string;
   nativeId: string;
   metadata?: Record<string, string>;
@@ -30,7 +30,7 @@ export interface Execution {
 export interface Dispatch {
   commandId: string;
   execution: Execution;
-  config: { engineId: string; cwd: string; role?: string; model?: string; options?: Record<string, unknown> };
+  config: { driverId: string; cwd: string; role?: string; model?: string; options?: Record<string, unknown> };
   input: string;
   resume?: NativeHandle;
   workspace: { id: string };
@@ -250,7 +250,7 @@ export async function executionFixture(
   const port = await freePort();
   const database = path.join(env.directory, 'projects.db');
   const startApp = (dsh?: ReturnType<typeof dshRegistrationFixture>) =>
-    env.startApp(port, database, { maxConcurrent, ...(dsh ? { engines: { dsh } } : {}) });
+    env.startApp(port, database, { maxConcurrent, ...(dsh ? { drivers: { dsh } } : {}) });
   const app = await startApp(registerDsh ? dshRegistrationFixture(env.directory) : undefined);
   const { base } = app;
   const allRuns = () => readBodies<Run>(database, 'execution_run');
@@ -260,10 +260,10 @@ export async function executionFixture(
   const nodePosts = () => readBodies<NodeAgentPost>(database, 'agent_post');
   const stops = () => readBodies<WorkStop>(database, 'work_stop');
   const registrations = new Map<string, { id: string; name: string }>();
-  const agent = async (name: string, model?: string, engineId = 'fake') => {
+  const agent = async (name: string, model?: string, driverId = 'fake') => {
     const registration = await json<{ id: string; name: string }>(base, '/api/agents', {
       name,
-      engineId,
+      driverId,
       ...(model ? { model } : {}),
     });
     registrations.set(name, registration);
@@ -271,7 +271,7 @@ export async function executionFixture(
   };
   const routerAgent = await configureRouterAgent(
     base,
-    routerModel ? { engineId: 'fake', model: routerModel } : undefined,
+    routerModel ? { driverId: 'fake', model: routerModel } : undefined,
   );
   const commands = () =>
     readBodies<NodeCommand>(database, 'command').filter((command) => command.execution.agentId !== routerAgent.id);

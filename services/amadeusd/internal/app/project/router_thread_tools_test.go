@@ -13,7 +13,7 @@ func activeRouter(t *testing.T, s *projectFixture) (Project, Run, ThreadDetail) 
 	t.Helper()
 	ctx := t.Context()
 	project, maxConcurrent := executionProject(t, s)
-	router, err := s.SetRouterAgent(ctx, RouterExecutionConfig{EngineID: "fake", Model: "router-model"})
+	router, err := s.SetRouterAgent(ctx, RouterExecutionConfig{DriverID: "fake", Model: "router-model"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -30,7 +30,7 @@ func TestRouterConfigurationChangeWaitsForResourceRelease(t *testing.T) {
 	s := testStore(t, ":memory:")
 	ctx := t.Context()
 	_, run, _ := activeRouter(t, s)
-	config := RouterExecutionConfig{EngineID: "fake", Model: "another-model"}
+	config := RouterExecutionConfig{DriverID: "fake", Model: "another-model"}
 	accept(t, s, "result", terminal(run, 4, p.Completed))
 	loaded, err := s.Run(ctx, run.ID)
 	if err != nil || loaded.FinalPostID == "" || !loaded.CapacityHeld || !loaded.ThreadHeld {

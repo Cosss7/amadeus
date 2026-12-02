@@ -121,15 +121,15 @@ func TestNewRejectsInvalidDeploymentSettings(t *testing.T) {
 func TestRetiredProfileRemainsValidForExistingDispatch(t *testing.T) {
 	isolateLaunchEnvironment(t)
 	source := backend.LaunchContext{DisableDiscovery: true}
-	engineDriver, err := New(Config{}, source)
+	configuredDriver, err := New(Config{}, source)
 	if err != nil {
 		t.Fatal(err)
 	}
-	driver := engineDriver.(*Driver)
+	driver := configuredDriver.(*Driver)
 	if driver.Options.Profile != "sdk" {
 		t.Fatalf("unexpected default profile %q", driver.Options.Profile)
 	}
-	options := p.EngineOptions{Profile: "sdk-minimal"}
+	options := p.DriverOptions{Profile: "sdk-minimal"}
 	if err := driver.ValidateRegistration("", options); err == nil {
 		t.Fatal("accepted sdk-minimal as a new Worker profile")
 	}

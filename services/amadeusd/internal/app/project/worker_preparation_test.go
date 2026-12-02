@@ -14,7 +14,7 @@ func TestInitialWorkerInputUsesOnlyChristinasSelectionAndResumesWithUnseenPosts(
 	ctx := t.Context()
 	project, maxConcurrent := executionProject(t, s)
 	maxConcurrent = 2
-	router, err := s.SetRouterAgent(ctx, RouterExecutionConfig{EngineID: "fake"})
+	router, err := s.SetRouterAgent(ctx, RouterExecutionConfig{DriverID: "fake"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -103,7 +103,7 @@ func TestInitialWorkerInputUsesOnlyChristinasSelectionAndResumesWithUnseenPosts(
 		}
 	}
 	sent(t, s, worker)
-	refusal := refusedBeforeConstruction(worker, "engine_not_opened", "retry", true)
+	refusal := refusedBeforeConstruction(worker, "session_not_opened", "retry", true)
 	accept(t, s, "refusal", &refusal)
 	retry := claim(t, s, maxConcurrent)
 	if retry.WorkID != worker.WorkID || retry.ID == worker.ID || retry.Dispatch.Input != worker.Dispatch.Input {
@@ -111,7 +111,7 @@ func TestInitialWorkerInputUsesOnlyChristinasSelectionAndResumesWithUnseenPosts(
 	}
 	sent(t, s, retry)
 	done := terminal(retry, 1, p.Completed)
-	done.Handle = &p.SessionHandle{EngineID: "fake", SessionID: retry.Dispatch.Execution.SessionID, NativeID: "original-history"}
+	done.Handle = &p.SessionHandle{DriverID: "fake", SessionID: retry.Dispatch.Execution.SessionID, NativeID: "original-history"}
 	done.Stop = provenStop()
 	accept(t, s, "worker-done", &done)
 	session, err := s.Session(ctx, done.Handle.SessionID)
@@ -127,13 +127,30 @@ func TestInitialWorkerInputUsesOnlyChristinasSelectionAndResumesWithUnseenPosts(
 	}
 }
 
+func TestWorkerCanStartWhenQueuedPreparationDriverBecomesUnavailable(t *testing.T) {
+	s := testStore(t, ":memory:")
+	ctx := t.Context()
+	project, maxConcurrent := executionProject(t, s)
+	if _, err := s.SetRouterAgent(ctx, RouterExecutionConfig{DriverID: "dsh"}); err != nil {
+		t.Fatal(err)
+	}
+	detail := executionThread(t, s, project, "unavailable-preparation")
+	trigger := detail.Posts[0]
+
+	s.catalog = catalogWithUnavailableDriver{executionCatalog: s.catalog, id: "dsh"}
+	worker := claim(t, s, maxConcurrent)
+	if worker.WorkID != trigger.Work.ID || worker.Dispatch.Config.DriverID != "fake" {
+		t.Fatalf("expected the original Worker to run without preparation, got %+v", worker)
+	}
+}
+
 func TestWorkerPreparationFallbackAndCancellation(t *testing.T) {
 	for _, name := range []string{"empty", "failed", "timeout", "cancelled"} {
 		t.Run(name, func(t *testing.T) {
 			s := testStore(t, ":memory:")
 			ctx := t.Context()
 			project, maxConcurrent := executionProject(t, s)
-			if _, err := s.SetRouterAgent(ctx, RouterExecutionConfig{EngineID: "fake"}); err != nil {
+			if _, err := s.SetRouterAgent(ctx, RouterExecutionConfig{DriverID: "fake"}); err != nil {
 				t.Fatal(err)
 			}
 			detail := executionThread(t, s, project, name)

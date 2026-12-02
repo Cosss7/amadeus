@@ -23,9 +23,9 @@ type RouterAgent struct {
 }
 
 type RouterExecutionConfig struct {
-	EngineID string          `json:"engineId"`
+	DriverID string          `json:"driverId"`
 	Model    string          `json:"model,omitempty"`
-	Options  p.EngineOptions `json:"options,omitzero"`
+	Options  p.DriverOptions `json:"options,omitzero"`
 }
 
 func routerAgent(ctx context.Context, q queryer) (RouterAgent, error) {
@@ -53,7 +53,7 @@ func (s *Service) RequireRouterAgent(ctx context.Context) error {
 }
 
 func (s *Service) SetRouterAgent(ctx context.Context, config RouterExecutionConfig) (RouterAgent, error) {
-	config.EngineID = strings.TrimSpace(config.EngineID)
+	config.DriverID = strings.TrimSpace(config.DriverID)
 	config.Model = strings.TrimSpace(config.Model)
 	var router RouterAgent
 	err := s.change(ctx, func(tx *sql.Tx) error {
@@ -65,8 +65,8 @@ func (s *Service) SetRouterAgent(ctx context.Context, config RouterExecutionConf
 		if router.Config != nil && *router.Config == config {
 			return nil
 		}
-		if err := s.catalog.ValidateRegistration(config.EngineID, adapter.RouterRegistrationRole, config.Model, config.Options); err != nil {
-			return agentRegistrationError(err, "Christina 不支持此引擎")
+		if err := s.catalog.ValidateRegistration(config.DriverID, adapter.RouterRegistrationRole, config.Model, config.Options); err != nil {
+			return agentRegistrationError(err, "Christina 不支持此驱动")
 		}
 		var busy bool
 		if err := tx.QueryRowContext(ctx, `select exists(select 1 from work

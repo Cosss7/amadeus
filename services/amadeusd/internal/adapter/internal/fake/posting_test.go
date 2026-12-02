@@ -35,7 +35,7 @@ func TestScriptedPostHelperExitsBeforeTurnStopAndSessionCanContinue(t *testing.T
 			driver := fake.NewScripted()
 			ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 			defer cancel()
-			session, err := driver.Create(ctx, adapter.OpenOptions{SessionID: "scripted", Config: p.SessionConfig{EngineID: "fake", Cwd: directory, Model: model}, ToolEnvironment: map[string]string{"AMADEUS_POST_COMMAND": os.Args[0], "AMADEUS_TEST_PENDING_POST": marker}})
+			session, err := driver.Create(ctx, adapter.OpenOptions{SessionID: "scripted", Config: p.SessionConfig{DriverID: "fake", Cwd: directory, Model: model}, ToolEnvironment: map[string]string{"AMADEUS_POST_COMMAND": os.Args[0], "AMADEUS_TEST_PENDING_POST": marker}})
 			if err != nil {
 				t.Fatal(err)
 			}

@@ -3,9 +3,9 @@ import path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 
 export const scenarios = [
-  { name: 'collaboration', expectedEngineInputs: 8, description: '独立注册、重复邀请、共享文件与应用重启后的原生历史' },
-  { name: 'posting', expectedEngineInputs: 3, description: '真实发帖 CLI、工具结果错误反馈与提问接续' },
-  { name: 'stop-resume', expectedEngineInputs: 3, description: '受管工具退出、文件保留与停止后的原生恢复' },
+  { name: 'collaboration', expectedDriverInputs: 8, description: '独立注册、重复邀请、共享文件与应用重启后的原生历史' },
+  { name: 'posting', expectedDriverInputs: 3, description: '真实发帖 CLI、工具结果错误反馈与提问接续' },
+  { name: 'stop-resume', expectedDriverInputs: 3, description: '受管工具退出、文件保留与停止后的原生恢复' },
 ];
 
 function object(value, label, keys) {
@@ -48,7 +48,7 @@ export function selectedScenarios(name) {
 }
 
 // Values supplied by dsh.Driver.open to the native initialize request.
-export function effectiveEngineConfiguration(agent) {
+export function effectiveDriverConfiguration(agent) {
   return { model: agent.model.trim(), options: { ...agent.options } };
 }
 
@@ -79,7 +79,7 @@ export function validateConfiguration(value) {
     }
   }
   if (value.agents[0].name === value.agents[1].name) throw new Error('Registration names must differ');
-  if (isDeepStrictEqual(effectiveEngineConfiguration(value.agents[0]), effectiveEngineConfiguration(value.agents[1])))
+  if (isDeepStrictEqual(effectiveDriverConfiguration(value.agents[0]), effectiveDriverConfiguration(value.agents[1])))
     throw new Error('Use different model/options values to verify independent configuration');
   if (value.timeoutMs !== undefined && (!Number.isSafeInteger(value.timeoutMs) || value.timeoutMs < 1000))
     throw new Error('timeoutMs must be an integer of at least 1000');
@@ -114,7 +114,7 @@ export function resolveExecutable(executable, environment = process.env) {
   });
 }
 
-// Filesystem checks only. No child process, engine, profile or credential file is opened.
+// Filesystem checks only. No child process, driver, profile or credential file is opened.
 export function preflight(config, root) {
   const issues = [];
   if (!resolveExecutable(config.dsh.command[0])) issues.push('dsh.command executable was not found');

@@ -46,18 +46,18 @@ func TestRegistrationsAndProjectDirectoryAreIndependentAcrossRestart(t *testing.
 	ctx := t.Context()
 	filename := filepath.Join(t.TempDir(), "config.db")
 	s := testStore(t, filename)
-	first, err := s.CreateAgent(ctx, AgentInput{Name: "dsh", EngineID: "dsh", Model: "first-model", Options: p.EngineOptions{ReasoningEffort: "off"}})
+	first, err := s.CreateAgent(ctx, AgentInput{Name: "dsh", DriverID: "dsh", Model: "first-model", Options: p.DriverOptions{ReasoningEffort: "off"}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	second, err := s.CreateAgent(ctx, AgentInput{Name: "helper", EngineID: "dsh", Model: "second-model", Options: p.EngineOptions{ReasoningEffort: "high"}})
+	second, err := s.CreateAgent(ctx, AgentInput{Name: "helper", DriverID: "dsh", Model: "second-model", Options: p.DriverOptions{ReasoningEffort: "high"}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if first.ID == second.ID {
 		t.Fatal(first, second)
 	}
-	if _, err := s.CreateAgent(ctx, AgentInput{Name: "dsh", EngineID: "fake"}); err == nil {
+	if _, err := s.CreateAgent(ctx, AgentInput{Name: "dsh", DriverID: "fake"}); err == nil {
 		t.Fatal("duplicate name overwrote registration")
 	}
 	project, err := s.CreateProject(ctx, ProjectInput{Name: "A", Path: "C:/code/repo"})
@@ -91,11 +91,11 @@ func TestInvalidRegistrationLeavesNoRecords(t *testing.T) {
 	s := testStore(t, ":memory:")
 	ctx := t.Context()
 	cases := []AgentInput{
-		{Name: " ", EngineID: "dsh"}, {Name: "with space", EngineID: "dsh"}, {Name: "@dsh", EngineID: "dsh"},
-		{Name: "x", EngineID: "unsupported"},
-		{Name: "x", EngineID: "dsh", Options: p.EngineOptions{ReasoningEffort: " "}},
-		{Name: "x", EngineID: "dsh", Options: p.EngineOptions{Profile: "../sdk"}},
-		{Name: "x", EngineID: "fake", Options: p.EngineOptions{ReasoningEffort: "off"}},
+		{Name: " ", DriverID: "dsh"}, {Name: "with space", DriverID: "dsh"}, {Name: "@dsh", DriverID: "dsh"},
+		{Name: "x", DriverID: "unsupported"},
+		{Name: "x", DriverID: "dsh", Options: p.DriverOptions{ReasoningEffort: " "}},
+		{Name: "x", DriverID: "dsh", Options: p.DriverOptions{Profile: "../sdk"}},
+		{Name: "x", DriverID: "fake", Options: p.DriverOptions{ReasoningEffort: "off"}},
 	}
 	for _, input := range cases {
 		if _, err := s.CreateAgent(ctx, input); err == nil {
@@ -107,7 +107,7 @@ func TestInvalidRegistrationLeavesNoRecords(t *testing.T) {
 		t.Fatal(agents, err)
 	}
 	for _, name := range []string{"dsh-custom", "助手_2"} {
-		if _, err := s.CreateAgent(ctx, AgentInput{Name: name, EngineID: "dsh"}); err != nil {
+		if _, err := s.CreateAgent(ctx, AgentInput{Name: name, DriverID: "dsh"}); err != nil {
 			t.Fatal(name, err)
 		}
 	}

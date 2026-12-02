@@ -15,13 +15,13 @@ export interface ProjectDirectoryView {
 
 export interface StateView {
   projects: ProjectView[];
-  engines: EngineView[];
-  routerEngines: EngineView[];
+  drivers: DriverView[];
+  routerDrivers: DriverView[];
   agents: AgentView[];
   routerAgent: RouterAgentView;
 }
 
-export interface EngineView {
+export interface DriverView {
   id: string;
   defaultName: string;
   available: boolean;
@@ -41,7 +41,7 @@ interface ModelView {
 }
 
 export interface AgentExecutionConfig {
-  engineId: string;
+  driverId: string;
   model?: string;
   options?: AgentOptions;
 }

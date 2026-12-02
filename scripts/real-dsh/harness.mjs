@@ -156,12 +156,12 @@ export class Harness {
     if (this.project) {
       const runs = this.runs();
       assert.ok(
-        runs.length <= this.scenario.expectedEngineInputs,
-        'unexpected extra engine input; this runner does not rerun failed scenarios',
+        runs.length <= this.scenario.expectedDriverInputs,
+        'unexpected extra driver input; this runner does not rerun failed scenarios',
       );
       assert.ok(
         runs.every((run) => !run.feedbackFor && !run.publicationFailure),
-        'unexpected product correction would issue an additional engine input',
+        'unexpected product correction would issue an additional driver input',
       );
     }
   }
@@ -270,7 +270,7 @@ export class Harness {
         roots: [this.directory],
         gitBin: this.git,
       },
-      engines: {
+      drivers: {
         dsh: {
           ...this.config.dsh,
           command: [path.resolve(executable), ...args],
@@ -279,10 +279,10 @@ export class Harness {
     };
     await this.startApp();
     const { model, options } = this.config.agents[0];
-    await this.api('/api/router-agent', { engineId: 'dsh', model, options }, 'PUT');
+    await this.api('/api/router-agent', { driverId: 'dsh', model, options }, 'PUT');
     this.agents = [];
     for (const agent of this.config.agents)
-      this.agents.push(await this.api('/api/agents', { ...agent, engineId: 'dsh' }));
+      this.agents.push(await this.api('/api/agents', { ...agent, driverId: 'dsh' }));
     this.project = await this.api('/api/projects', {
       name: this.scenario.name,
       path: this.repository,
@@ -310,7 +310,7 @@ export class Harness {
   async complete(work) {
     const run = await this.wait(() => {
       const run = this.runs().find((item) => item.workId === work.id);
-      if (run?.state === 'failed') throw new Error(`Engine work failed (${run.failure?.code ?? 'unknown'})`);
+      if (run?.state === 'failed') throw new Error(`Driver work failed (${run.failure?.code ?? 'unknown'})`);
       return run?.result?.state === 'completed' && run.finalPostId && !run.capacityHeld && !run.threadHeld
         ? run
         : undefined;
@@ -343,7 +343,7 @@ export class Harness {
       ),
     ];
     const spans = new Map();
-    let actualEngineInputs = 0;
+    let actualDriverInputs = 0;
     for (const nativeId of ids) {
       assert.ok(nativeId, 'all executed work must retain a native handle');
       const group = runs.filter(
@@ -357,7 +357,7 @@ export class Harness {
           ? path.join(this.config.dsh.home, 'amadeus-router')
           : this.config.dsh.home;
       const records = readNativeHistory(home, nativeId);
-      actualEngineInputs += verifyNativeInputs(records, group);
+      actualDriverInputs += verifyNativeInputs(records, group);
       for (const run of group)
         spans.set(
           run.id,
@@ -369,10 +369,10 @@ export class Harness {
           ),
         );
     }
-    assert.equal(actualEngineInputs, this.scenario.expectedEngineInputs);
-    this.nativeInputs = actualEngineInputs;
+    assert.equal(actualDriverInputs, this.scenario.expectedDriverInputs);
+    this.nativeInputs = actualDriverInputs;
     this.write('native-evidence.json', {
-      actualEngineInputs,
+      actualDriverInputs,
       nativeSessions: ids.length,
       verifiedRunIds: [...spans.keys()],
       finalTextAndConfigurationVerified: true,
@@ -395,14 +395,14 @@ export class Harness {
     try {
       const runs = this.runs();
       return {
-        expectedEngineInputs: this.scenario.expectedEngineInputs,
-        actualEngineInputs: this.nativeInputs ?? null,
+        expectedDriverInputs: this.scenario.expectedDriverInputs,
+        actualDriverInputs: this.nativeInputs ?? null,
         confirmedSubmittedInputs: runs.filter((run) => run.inputAccepted || run.started).length,
         completedInputs: runs.filter((run) => run.result?.state === 'completed').length,
         dispatches: runs.length,
       };
     } catch {
-      return { expectedEngineInputs: this.scenario.expectedEngineInputs, actualEngineInputs: null };
+      return { expectedDriverInputs: this.scenario.expectedDriverInputs, actualDriverInputs: null };
     }
   }
 

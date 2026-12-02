@@ -233,7 +233,7 @@ func TestTerminalSnapshotCanSupplyHandleWithoutChangingResult(t *testing.T) {
 	result.Stop = provenStop()
 	response := observationFor(run, "completed", 2)
 	response.Result = &result
-	response.Handle = &p.SessionHandle{EngineID: "fake", SessionID: run.Dispatch.Execution.SessionID, NativeID: "snapshot-native", Binding: p.SessionBinding{Home: "original"}}
+	response.Handle = &p.SessionHandle{DriverID: "fake", SessionID: run.Dispatch.Execution.SessionID, NativeID: "snapshot-native", Binding: p.SessionBinding{Home: "original"}}
 	if err := s.ApplyObservations(ctx, []p.Observation{response}); err != nil {
 		t.Fatal(err)
 	}
@@ -252,10 +252,10 @@ func TestSnapshotAndResultHandleConflictDoesNotCommit(t *testing.T) {
 	run := claim(t, s, maxConcurrent)
 	sent(t, s, run)
 	result := terminal(run, 2, p.Completed)
-	result.Handle = &p.SessionHandle{EngineID: "fake", SessionID: run.Dispatch.Execution.SessionID, NativeID: "result-native"}
+	result.Handle = &p.SessionHandle{DriverID: "fake", SessionID: run.Dispatch.Execution.SessionID, NativeID: "result-native"}
 	response := observationFor(run, "completed", 2)
 	response.Result = &result
-	response.Handle = &p.SessionHandle{EngineID: "fake", SessionID: run.Dispatch.Execution.SessionID, NativeID: "snapshot-native"}
+	response.Handle = &p.SessionHandle{DriverID: "fake", SessionID: run.Dispatch.Execution.SessionID, NativeID: "snapshot-native"}
 	if err := s.ApplyObservations(ctx, []p.Observation{response}); err == nil {
 		t.Fatal("different native handles accepted")
 	}
@@ -273,10 +273,10 @@ func TestRejectedRunCanLearnHandleWithoutChangingWork(t *testing.T) {
 	executionThread(t, s, project, "first")
 	run := claim(t, s, maxConcurrent)
 	sent(t, s, run)
-	rejected := p.Receipt{Execution: run.Dispatch.Execution, CommandID: run.Dispatch.CommandID, Admission: p.Rejected, Failure: &p.Failure{Code: "engine_open", Message: "open failed"}, Stop: provenStop()}
+	rejected := p.Receipt{Execution: run.Dispatch.Execution, CommandID: run.Dispatch.CommandID, Admission: p.Rejected, Failure: &p.Failure{Code: "session_open", Message: "open failed"}, Stop: provenStop()}
 	accept(t, s, "rejected", rejected)
 	response := observationFor(run, "unknown", 0)
-	response.Handle = &p.SessionHandle{EngineID: "fake", SessionID: run.Dispatch.Execution.SessionID, NativeID: "native-opened"}
+	response.Handle = &p.SessionHandle{DriverID: "fake", SessionID: run.Dispatch.Execution.SessionID, NativeID: "native-opened"}
 	if err := s.ApplyObservations(ctx, []p.Observation{response}); err != nil {
 		t.Fatal(err)
 	}
@@ -313,7 +313,7 @@ func TestReceiptAndObservationPersistTheFirstNativeHandle(t *testing.T) {
 	executionThread(t, s, project, "first")
 	run := claim(t, s, maxConcurrent)
 	sent(t, s, run)
-	handle := &p.SessionHandle{EngineID: "fake", SessionID: run.Dispatch.Execution.SessionID, NativeID: "native", Binding: p.SessionBinding{Cwd: "original"}}
+	handle := &p.SessionHandle{DriverID: "fake", SessionID: run.Dispatch.Execution.SessionID, NativeID: "native", Binding: p.SessionBinding{Cwd: "original"}}
 	receipt := p.Receipt{CommandID: run.Dispatch.CommandID, Execution: run.Dispatch.Execution, Admission: p.Admitted, InstanceID: "instance-" + run.ID, Handle: handle}
 	accept(t, s, "receipt", receipt)
 	session, _ := s.Session(ctx, run.Dispatch.Execution.SessionID)

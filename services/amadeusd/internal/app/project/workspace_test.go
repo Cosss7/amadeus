@@ -62,7 +62,7 @@ func TestWorkspacePreparationStartsOnFirstWorkAndIsDurable(t *testing.T) {
 	filename := filepath.Join(t.TempDir(), "workspace.db")
 	s := testStore(t, filename)
 	project := threadProject(t, s)
-	if _, err := s.CreateAgent(ctx, AgentInput{Name: "helper", EngineID: "fake"}); err != nil {
+	if _, err := s.CreateAgent(ctx, AgentInput{Name: "helper", DriverID: "fake"}); err != nil {
 		t.Fatal(err)
 	}
 	input := threadInput(project, "ordinary-thread")
@@ -144,7 +144,7 @@ func TestFailedWorkspaceRetryIsIdempotentAndPreservesCollaboration(t *testing.T)
 	ctx := t.Context()
 	s := testStore(t, ":memory:")
 	project := threadProject(t, s)
-	if _, err := s.CreateAgent(ctx, AgentInput{Name: "helper", EngineID: "fake"}); err != nil {
+	if _, err := s.CreateAgent(ctx, AgentInput{Name: "helper", DriverID: "fake"}); err != nil {
 		t.Fatal(err)
 	}
 	input := threadInput(project, "invite")
@@ -219,7 +219,7 @@ func TestWorkspaceWritesAreAtomicWithCreationAndResult(t *testing.T) {
 	ctx := t.Context()
 	s := testStore(t, ":memory:")
 	project := threadProject(t, s)
-	if _, err := s.CreateAgent(ctx, AgentInput{Name: "helper", EngineID: "fake"}); err != nil {
+	if _, err := s.CreateAgent(ctx, AgentInput{Name: "helper", DriverID: "fake"}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.db.Exec("create trigger reject_workspace before insert on workspace begin select raise(abort,'injected preparation failure'); end"); err != nil {
@@ -271,7 +271,7 @@ func TestFirstReplyWorkAndPreparationCommitTogether(t *testing.T) {
 	ctx := t.Context()
 	s := testStore(t, ":memory:")
 	project := threadProject(t, s)
-	if _, err := s.CreateAgent(ctx, AgentInput{Name: "helper", EngineID: "fake"}); err != nil {
+	if _, err := s.CreateAgent(ctx, AgentInput{Name: "helper", DriverID: "fake"}); err != nil {
 		t.Fatal(err)
 	}
 	detail, err := s.CreateThread(ctx, threadInput(project, "ordinary"))

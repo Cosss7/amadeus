@@ -145,7 +145,7 @@ func openTestSession(t *testing.T, mode string, env map[string]string) (backend.
 	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 	t.Cleanup(cancel)
 	s, err := d.Create(ctx, backend.OpenOptions{
-		SessionID: "logical", Config: p.SessionConfig{EngineID: "codex", Cwd: dir}, ToolEnvironment: env,
+		SessionID: "logical", Config: p.SessionConfig{DriverID: "codex", Cwd: dir}, ToolEnvironment: env,
 	})
 	if err != nil {
 		t.Fatal(err)

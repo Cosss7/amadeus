@@ -1,18 +1,18 @@
-# 引擎适配器
+# 执行适配器
 
 执行器通过适配器打开或接续会话，并通过适配器的会话对象提交输入、读取运行结果、更新下一轮的工具凭证和请求停止。适配器选择对应驱动的操作，并协调针对同一实例的停止与关闭请求。执行器根据收到的证据更新执行账本和工作区占用。[适配器会话](../../services/amadeusd/internal/adapter/session.go) · [执行契约](execution-protocol.md)
 
 ## 驱动装配与可用性
 
-服务启动时将引擎配置交给适配器，由适配器创建 Codex、dsh 和 fake 驱动。适配器探测本机启动入口和必要配置，并向注册目录、协作调度和执行器提供同一份启动探测结果。打开或接续会话时，适配器按引擎 ID 选择驱动，依据本轮配置再次探测，并校验原生会话身份和能力。[驱动装配](../../services/amadeusd/internal/adapter/config.go) · [能力校验](../../services/amadeusd/internal/adapter/adapter.go) · [能力与实际操作不一致的用例](../../services/amadeusd/internal/adapter/adapter_test.go)
+服务启动时将驱动配置交给适配器，由适配器创建 Codex、dsh 和 fake 驱动。适配器探测本机启动入口和必要配置，并向注册目录、协作调度和执行器提供同一份启动探测结果。打开或接续会话时，适配器按驱动 ID 选择驱动，依据本轮配置再次探测，并校验原生会话身份和能力。[驱动装配](../../services/amadeusd/internal/adapter/config.go) · [能力校验](../../services/amadeusd/internal/adapter/adapter.go) · [能力与实际操作不一致的用例](../../services/amadeusd/internal/adapter/adapter_test.go)
 
-部署文件在 `engines.codex` 和 `engines.dsh` 下存放各驱动的启动配置。`execution` 存放执行器共用的 `roots`、`gitBin` 和 `maxConcurrent`。服务按固定字段读取 YAML，遇到未知字段时报告行号。各驱动依据自己的命令和目录约定处理默认值、文件路径、环境变量和合法性校验。例如，dsh 在解析 Node.js 启动命令和 `AMADEUS_DSH_BIN` 时记录要探测的脚本入口。[启动配置](../../services/amadeusd/config.go) · [dsh 配置解析](../../services/amadeusd/internal/adapter/internal/dsh/config.go)
+部署文件在 `drivers.codex` 和 `drivers.dsh` 下存放各驱动的启动配置。`execution` 存放执行器共用的 `roots`、`gitBin` 和 `maxConcurrent`。服务按固定字段读取 YAML，遇到未知字段时报告行号。各驱动依据自己的命令和目录约定处理默认值、文件路径、环境变量和合法性校验。例如，dsh 在解析 Node.js 启动命令和 `AMADEUS_DSH_BIN` 时记录要探测的脚本入口。[启动配置](../../services/amadeusd/config.go) · [dsh 配置解析](../../services/amadeusd/internal/adapter/internal/dsh/config.go)
 
 没有显式启动命令时，驱动按 `PATH` 顺序选择第一个匹配的入口。dsh 在 Windows 查找 `dsh.exe`，在 macOS 和 Linux 查找 `dsh`。启动探测只检查本机入口与必要配置，网络、认证和模型访问在实际执行时确认。[dsh 探测](../../services/amadeusd/internal/adapter/internal/dsh/dsh.go)
 
-适配器按角色返回模型、推理强度和启动探测结果。新增 Worker 或新增、变更 Christina 配置时，适配器检查启动可用性，再委托驱动按角色校验所选配置。协作服务保存和查询用户注册。引擎不可用时，仍可查询已有注册，目录提供相应的引擎诊断。重送 Christina 当前配置时，服务直接返回已保存配置。[注册接口](../../services/amadeusd/internal/adapter/registration.go) · [创建 Agent](../../services/amadeusd/internal/app/project/service.go) · [Router 配置](../../services/amadeusd/internal/app/project/router_agent.go) · [注册表单](../../apps/web/src/App.tsx)
+适配器按角色返回模型、推理强度和启动探测结果。新增 Worker 或新增、变更 Christina 配置时，适配器检查启动可用性，再委托驱动按角色校验所选配置。协作服务保存和查询用户注册。驱动不可用时，仍可查询已有注册，目录提供相应的驱动诊断。重送 Christina 当前配置时，服务直接返回已保存配置。[注册接口](../../services/amadeusd/internal/adapter/registration.go) · [创建 Agent](../../services/amadeusd/internal/app/project/service.go) · [Router 配置](../../services/amadeusd/internal/app/project/router_agent.go) · [注册表单](../../apps/web/src/App.tsx)
 
-内置 fake 引擎用于离线验证，无需配置。离线演示和常规测试关闭引擎自动发现。[fake 驱动](../../services/amadeusd/internal/adapter/internal/fake/fake.go)
+内置 fake 驱动用于离线验证，无需配置。离线演示和常规测试关闭驱动自动发现。[fake 驱动](../../services/amadeusd/internal/adapter/internal/fake/fake.go)
 
 dsh 自行决定最大输出 Token 数。Agent 注册和执行初始化均无此设置。[注册校验](../../services/amadeusd/internal/adapter/internal/dsh/models.go) · [dsh 初始化](../../services/amadeusd/internal/adapter/internal/dsh/dsh.go)
 
@@ -30,13 +30,13 @@ dsh 在提交 prompt 前准备原生会话。准备调用失败时，本轮输�
 
 ## Codex
 
-默认从 `PATH` 查找 `codex` 并附加 `app-server` 参数。可通过 `engines.codex.command` 指定 Codex App Server 的 stdio 启动命令。认证由 Codex 处理，`home` 可指向已登录的 Codex 目录，省略时使用 `CODEX_HOME` 或 `~/.codex`。[Codex 部署配置](../../services/amadeusd/internal/adapter/internal/codex/options.go)
+默认从 `PATH` 查找 `codex` 并附加 `app-server` 参数。可通过 `drivers.codex.command` 指定 Codex App Server 的 stdio 启动命令。认证由 Codex 处理，`home` 可指向已登录的 Codex 目录，省略时使用 `CODEX_HOME` 或 `~/.codex`。[Codex 部署配置](../../services/amadeusd/internal/adapter/internal/codex/options.go)
 
 启动探测通过后，Codex 驱动从 App Server 读取可用模型和各自支持的推理强度，供 Worker 与 Christina 注册使用。未选模型时使用 Codex 的原生配置。查询失败时仍可手动填写模型和推理强度，实际可用性由 Codex 在执行时确认。[Codex 目录查询](../../services/amadeusd/internal/adapter/internal/codex/models.go) · [注册与校验](../../services/amadeusd/internal/adapter/internal/codex/options.go)
 
 每次执行打开独立的 App Server 实例。Amadeus 保存 Codex 原生 thread ID，后续通过原 ID 接续。Codex 驱动按本轮 turn ID 收取回执和最终回答。Codex 的终态和进程树释放分别核对。[Codex 执行实现](../../services/amadeusd/internal/adapter/internal/codex/session.go) · [离线续接回归](../../tests/integration/codex.e2e.test.ts)
 
-Codex Worker 在 Thread 工作区内以非交互方式执行。`engines.codex.networkAccess` 是 YAML 布尔值，默认关闭命令网络。若要在系统限制命令网络时使用通过回环 HTTP 访问 Amadeus 的协作命令，可在部署配置显式将它设为 `true`，允许 Codex 引擎中的命令访问网络。[Codex App Server](https://learn.chatgpt.com/docs/app-server)
+Codex Worker 在 Thread 工作区内以非交互方式执行。`drivers.codex.networkAccess` 是 YAML 布尔值，默认关闭命令网络。若要在系统限制命令网络时使用通过回环 HTTP 访问 Amadeus 的协作命令，可在部署配置显式将它设为 `true`，允许 Codex 驱动中的命令访问网络。[Codex App Server](https://learn.chatgpt.com/docs/app-server)
 
 Christina 选用 Codex 时，Codex 驱动在建立原生 thread 时提供项目讨论和 Thread 管理的动态工具。接续时，App Server 从原生会话恢复工具目录，执行器为本次 Run 提供新的调用回调。dsh 的专用 profile 和 Codex 的动态工具使用同一套协作规则。[Codex 原生会话](../../services/amadeusd/internal/adapter/internal/codex/session.go) · [协作工具协议](execution-protocol.md#执行期间的协作工具)
 
@@ -44,6 +44,6 @@ Christina 的 Codex 回合采用只读沙箱并关闭命令网络。Codex 驱动
 
 ## 原生历史与实例
 
-协作服务保存逻辑 Session，引擎保存原生会话历史，执行器持有适配器会话来操作当前实例。接续可以打开新实例，但必须核对句柄确实属于原引擎、逻辑 Session 和原生历史。fake 的历史随服务进程存续。dsh 可以在进程重启后接续，前提是驱动支持恢复，原历史和工作目录仍可用。[历史身份校验](../../services/amadeusd/internal/adapter/adapter.go) · [fake 的历史保存](../../services/amadeusd/internal/adapter/internal/fake/fake.go) · [dsh 的恢复判断](../../services/amadeusd/internal/adapter/internal/dsh/dsh.go)
+协作服务保存逻辑 Session，驱动保存原生会话历史，执行器持有适配器会话来操作当前实例。接续可以打开新实例，但必须核对句柄确实属于原驱动、逻辑 Session 和原生历史。fake 的历史随服务进程存续。dsh 可以在进程重启后接续，前提是驱动支持恢复，原历史和工作目录仍可用。[历史身份校验](../../services/amadeusd/internal/adapter/adapter.go) · [fake 的历史保存](../../services/amadeusd/internal/adapter/internal/fake/fake.go) · [dsh 的恢复判断](../../services/amadeusd/internal/adapter/internal/dsh/dsh.go)
 
 打开实例失败时，驱动应说明失败发生时是否可能已有原生资源，交回已知的实例身份、历史句柄和清理证据。执行器据此区分可以直接归还名额的失败和仍须核实的执行。只有能够确认此前从未建成原生会话时，才可以为同一个逻辑 Session 重新尝试首次创建。[打开失败的处理](../../services/amadeusd/internal/executor/executor.go) · [首次创建失败后的重试条件](../../services/amadeusd/internal/executor/preconstruction_test.go)

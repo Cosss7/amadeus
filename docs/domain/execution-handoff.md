@@ -7,7 +7,7 @@ Thread 协作把 Work 的一次 Run 交给 Agent 执行，并据执行方提供�
 | Agent 执行提供的事实 | Thread 协作可以作出的判断 |
 | --- | --- |
 | 已接纳派发 | 执行器已为原尝试预留名额。 |
-| 引擎已接收输入、已开始运行或成功完成 | 可以登记 Worker Session 本轮实际收到的 Post。 |
+| 驱动已接收输入、已开始运行或成功完成 | 可以登记 Worker Session 本轮实际收到的 Post。 |
 | 本次尝试的执行结果 | 协作据此核对是否能以原 Agent 的身份发表最终回复。 |
 | 原活动已停止、该 Run 所需资源已释放 | 可以解除原 Run 的资源占用，再按协作的派发顺序决定下一项工作。 |
 | 执行情况或资源清理仍待核实 | 保留原尝试的身份及已有事实，等待能回答对应问题的证据。 |
@@ -22,7 +22,7 @@ Thread 协作把 Work 的一次 Run 交给 Agent 执行，并据执行方提供�
 
 ## 判例
 
-- 引擎已接收输入，随后协作服务失去对原执行的观察。原 Session 的接收进度保留，结果和释放情况仍按原 Run 核实。[进度与结果核对](../../services/amadeusd/internal/app/project/execution_issue_test.go)
+- 驱动已接收输入，随后协作服务失去对原执行的观察。原 Session 的接收进度保留，结果和释放情况仍按原 Run 核实。[进度与结果核对](../../services/amadeusd/internal/app/project/execution_issue_test.go)
 - 原 Run 的完整回复已经发表，工作区清理尚待确认。用户可以读到回复，下一项工作继续等待释放。[发表与交接用例](../../services/amadeusd/internal/app/project/execution_test.go)
 - 结果应用过程中提交失败。重送原结果仍可完成发表，重复送达时最多产生一条最终回复。[结果应用](../../services/amadeusd/internal/app/project/pending_result.go) · [结果结算用例](../../services/amadeusd/internal/app/project/publication_test.go)
 

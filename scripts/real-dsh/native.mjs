@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 import path from 'node:path';
-import { effectiveEngineConfiguration } from './config.mjs';
+import { effectiveDriverConfiguration } from './config.mjs';
 
 export function nativeText(record) {
   const blocks = record.type === 'user/message' ? record.data?.content : record.data?.message?.content;
@@ -65,7 +65,7 @@ export function verifyNativeRun(records, run, post, provider) {
   assert.ok(header, 'native request configuration must be observable');
   assert.equal(header.provider, provider);
   assert.equal(header.model, run.dispatch.config.model);
-  const effective = effectiveEngineConfiguration(run.dispatch.config);
+  const effective = effectiveDriverConfiguration(run.dispatch.config);
   if (effective.options.reasoningEffort !== undefined)
     assert.equal(header.reasoningEffort, effective.options.reasoningEffort);
   if (run.result?.state === 'completed') {
@@ -111,7 +111,7 @@ export function verifyPostingFeedback(span, operations, rejectedBody) {
   const correctedCall = span.find(
     (record) => record.type === 'tool/call' && callArguments(record).includes('corrected-op'),
   );
-  assert.ok(rejectedCall && correctedCall, 'separate original CLI calls must be recorded by the native engine');
+  assert.ok(rejectedCall && correctedCall, 'separate original CLI calls must be recorded by the native driver');
   const rejectedIndex = span.indexOf(rejectedCall);
   const correctedIndex = span.indexOf(correctedCall);
   const resultIndex = span.findIndex(

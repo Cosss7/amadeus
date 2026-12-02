@@ -170,7 +170,7 @@ func TestFailedProcessLaunchIsExplicitlyUnconstructed(t *testing.T) {
 	driver := &Driver{Options: Options{Command: []string{launcher}, Home: directory}}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	_, err := driver.Create(ctx, backend.OpenOptions{SessionID: "launch-failed", Config: p.SessionConfig{EngineID: "dsh", Cwd: directory}})
+	_, err := driver.Create(ctx, backend.OpenOptions{SessionID: "launch-failed", Config: p.SessionConfig{DriverID: "dsh", Cwd: directory}})
 	var opened *backend.OpenError
 	if !errors.As(err, &opened) || !opened.BeforeConstruction || opened.Stop == nil || !opened.Stop.ConfirmsStop() || opened.InstanceID != "" || opened.Handle != nil {
 		t.Fatalf("failed process launch lost its not-created evidence: %T %v", err, err)
@@ -182,7 +182,7 @@ func TestPreparationFailureNeverSendsPrompt(t *testing.T) {
 	driver := &Driver{Options: Options{Command: []string{os.Args[0], "-test.run=TestSDKFixture", "--", "--sdk-fixture", directory, "--prepare-fails"}, Home: directory}}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	opened, err := driver.Create(ctx, backend.OpenOptions{SessionID: "prepare-failed", Config: p.SessionConfig{EngineID: "dsh", Cwd: directory}})
+	opened, err := driver.Create(ctx, backend.OpenOptions{SessionID: "prepare-failed", Config: p.SessionConfig{DriverID: "dsh", Cwd: directory}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -203,7 +203,7 @@ func TestGenericRemotePromptErrorCannotProveRejection(t *testing.T) {
 	driver := &Driver{Options: Options{Command: []string{os.Args[0], "-test.run=TestSDKFixture", "--", "--sdk-fixture", directory}, Home: directory}}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	session, err := driver.Create(ctx, backend.OpenOptions{SessionID: "logical", Config: p.SessionConfig{EngineID: "dsh", Cwd: directory}})
+	session, err := driver.Create(ctx, backend.OpenOptions{SessionID: "logical", Config: p.SessionConfig{DriverID: "dsh", Cwd: directory}})
 	if err != nil {
 		t.Fatal(err)
 	}

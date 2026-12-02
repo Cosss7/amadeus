@@ -9,7 +9,7 @@ import (
 
 func TestThreadToolArgumentsDecodeToTheSameOperationAcrossBoundaries(t *testing.T) {
 	flat := json.RawMessage(`{"threadId":"t1","tags":[]}`)
-	fromEngine, err := DecodeThreadToolArguments("update_thread", flat, true)
+	fromDriver, err := DecodeThreadToolArguments("update_thread", flat, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -17,11 +17,11 @@ func TestThreadToolArgumentsDecodeToTheSameOperationAcrossBoundaries(t *testing.
 	if err := json.Unmarshal([]byte(`{"action":"update_thread","threadId":"t1","params":{"tags":[]}}`), &fromHTTP); err != nil {
 		t.Fatal(err)
 	}
-	update, ok := fromEngine.Operation.(*UpdateThread)
-	if !ok || fromEngine.ThreadID != "t1" || update.Tags == nil || len(*update.Tags) != 0 || !reflect.DeepEqual(fromHTTP, fromEngine) {
-		t.Fatalf("engine: %+v, HTTP: %+v", fromEngine, fromHTTP)
+	update, ok := fromDriver.Operation.(*UpdateThread)
+	if !ok || fromDriver.ThreadID != "t1" || update.Tags == nil || len(*update.Tags) != 0 || !reflect.DeepEqual(fromHTTP, fromDriver) {
+		t.Fatalf("driver: %+v, HTTP: %+v", fromDriver, fromHTTP)
 	}
-	encoded, err := json.Marshal(fromEngine)
+	encoded, err := json.Marshal(fromDriver)
 	if err != nil {
 		t.Fatal(err)
 	}

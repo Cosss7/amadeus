@@ -227,7 +227,7 @@ func outputFixture(t *testing.T, ctx context.Context, text string) (*Session, p.
 	t.Helper()
 	directory := t.TempDir()
 	driver := &Driver{Options: Options{Command: []string{os.Args[0], "-test.run=TestSDKFixture", "--", "--sdk-fixture", directory}, Home: directory}}
-	opened, err := driver.Create(ctx, backend.OpenOptions{SessionID: "output", Config: p.SessionConfig{EngineID: "dsh", Cwd: directory}})
+	opened, err := driver.Create(ctx, backend.OpenOptions{SessionID: "output", Config: p.SessionConfig{DriverID: "dsh", Cwd: directory}})
 	if err != nil {
 		t.Fatal(err)
 	}

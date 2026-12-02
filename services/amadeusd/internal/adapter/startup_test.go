@@ -19,7 +19,7 @@ type startupProbeDriver struct {
 	backend.Resumer
 }
 
-func startupStatus(t *testing.T, ctx context.Context, driver backend.Driver) p.EngineRegistration {
+func startupStatus(t *testing.T, ctx context.Context, driver backend.Driver) p.DriverStatus {
 	t.Helper()
 	// Exercise the startup probe without running the driver's model discovery.
 	resumer, _ := driver.(backend.Resumer)
@@ -34,7 +34,7 @@ func startupStatus(t *testing.T, ctx context.Context, driver backend.Driver) p.E
 	return status
 }
 
-func TestEngineRegistrationReportsProbeAvailability(t *testing.T) {
+func TestDriverStatusReportsProbeAvailability(t *testing.T) {
 	executable, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
@@ -68,7 +68,7 @@ func TestEngineRegistrationReportsProbeAvailability(t *testing.T) {
 				t.Fatal(registration)
 			}
 			if !registration.Available && registration.Diagnostic == "" {
-				t.Fatal("unavailable engine lost the probe failure reason")
+				t.Fatal("unavailable driver lost the probe failure reason")
 			}
 			if err := registration.Capabilities.Validate(); err != nil {
 				t.Fatal(err)
@@ -77,7 +77,7 @@ func TestEngineRegistrationReportsProbeAvailability(t *testing.T) {
 	}
 }
 
-func TestEngineRegistrationRetainsProbeError(t *testing.T) {
+func TestDriverStatusRetainsProbeError(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	registration := startupStatus(t, ctx, fake.New())

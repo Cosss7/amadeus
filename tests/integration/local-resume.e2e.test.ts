@@ -81,13 +81,13 @@ test('重启单机应用后，回答待处理问题可用本机历史和原工�
   const start = () =>
     env.startApp(port, undefined, {
       roots: [repository],
-      engines: { dsh: { command: [process.execPath, sdkFile], home } },
+      drivers: { dsh: { command: [process.execPath, sdkFile], home } },
     });
   const initial = await start();
   const { base } = initial;
   const agent = await json<{ id: string }>(base, '/api/agents', {
     name: 'worker',
-    engineId: 'dsh',
+    driverId: 'dsh',
   });
   await configureRouterAgent(base);
   const project = await json<{ id: string }>(base, '/api/projects', {

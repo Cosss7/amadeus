@@ -16,7 +16,7 @@ func TestThreadToolAllowsProjectReadsForEitherRole(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	router, err := s.SetRouterAgent(ctx, RouterExecutionConfig{EngineID: "fake"})
+	router, err := s.SetRouterAgent(ctx, RouterExecutionConfig{DriverID: "fake"})
 	if err != nil {
 		t.Fatal(err)
 	}

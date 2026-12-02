@@ -2,7 +2,7 @@
 
 | 概念 | 所属范围 | 再次提及时的含义 |
 | --- | --- | --- |
-| RegisteredAgent | 本机实例的 Worker 注册 | 按注册的引擎与配置创建一个新的 Worker 会话。 |
+| RegisteredAgent | 本机实例的 Worker 注册 | 按注册的驱动与配置创建一个新的 Worker 会话。 |
 | ThreadAgent | 一条 Thread 中有唯一名字的 Worker | 将工作交回这个参与者，沿用它的逻辑 Session。 |
 | RouterAgent（Christina） | 本机实例的项目协调 Agent | 在触发 Thread 所属 Project 中建立或接续当前的 Router Session。 |
 
@@ -10,11 +10,11 @@
 
 ## 注册与本机准备
 
-本机实例保存一份适用于各项目的 Christina 执行配置，并可保存多份 Worker 注册。Worker 的注册名在本实例内唯一。新注册的 Worker 及新建或变更的 Christina 配置，须选择本次启动时探测通过、支持相应角色的引擎，再按该角色的规则选择模型和选项。引擎失去本机可用性后，已有配置仍可查看，并显示对应诊断。工作在执行器报告对应引擎可用后才具备派发条件。[本机探测与注册](../../reference/engines.md) · [Worker 注册校验](../../../services/amadeusd/internal/app/project/service.go) · [工作领取](../../../services/amadeusd/internal/app/project/execution.go)
+本机实例保存一份适用于各项目的 Christina 执行配置，并可保存多份 Worker 注册。Worker 的注册名在本实例内唯一。新注册的 Worker 及新建或变更的 Christina 配置，须选择本次启动时探测通过、支持相应角色的驱动，再按该角色的规则选择模型和选项。驱动失去本机可用性后，已有配置仍可查看，并显示对应诊断。工作在执行器报告对应驱动可用后才具备派发条件。[本机探测与注册](../../reference/drivers.md) · [Worker 注册校验](../../../services/amadeusd/internal/app/project/service.go) · [工作领取](../../../services/amadeusd/internal/app/project/execution.go)
 
 先完成 Christina 的注册，才能创建项目、变更项目目录、管理 Thread、发帖、重试工作区或取消和停止工作。已有项目与讨论可以预先查看，Worker 也可以先注册。[本机写入的准备条件](../../../services/amadeusd/internal/app/api.go)
 
-每个 Router Session 在建立时绑定当时的执行配置。更改 Christina 的配置，要等各项目的 Router Work 都已结算并释放资源，包括为 Worker 准备首轮上下文的工作。普通 Worker 的工作可以继续。更改后，下一次工作在对应项目建立新的当前 Session，既有 Post、Work 和 Session 保留原有归属。重送当前已保存的配置仍可取得原配置，后续工作继续接续当前 Session。该重送在原引擎当前不可用时也成立。[Router 配置与会话](../../../services/amadeusd/internal/app/project/router_agent.go) · [独立注册与更换的场景](../../prd/implemented/2026-12-02-christina-execution-registration.md)
+每个 Router Session 在建立时绑定当时的执行配置。更改 Christina 的配置，要等各项目的 Router Work 都已结算并释放资源，包括为 Worker 准备首轮上下文的工作。普通 Worker 的工作可以继续。更改后，下一次工作在对应项目建立新的当前 Session，既有 Post、Work 和 Session 保留原有归属。重送当前已保存的配置仍可取得原配置，后续工作继续接续当前 Session。该重送在原驱动当前不可用时也成立。[Router 配置与会话](../../../services/amadeusd/internal/app/project/router_agent.go) · [独立注册与更换的场景](../../prd/implemented/2026-12-02-christina-execution-registration.md)
 
 ## 协作权限
 

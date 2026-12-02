@@ -32,9 +32,9 @@ execution:
     - 'C:/code'
 ```
 
-默认只监听本机环回地址，允许使用启动目录或当前系统用户主目录下的项目。用 `execution.roots` 配置允许范围。配置在启动时读取，修改后重启生效。服务只读配置文件。引擎和工具以运行 `amadeusd` 的系统用户权限执行。
+默认只监听本机环回地址，允许使用启动目录或当前系统用户主目录下的项目。用 `execution.roots` 配置允许范围。配置在启动时读取，修改后重启生效。服务只读配置文件。驱动和工具以运行 `amadeusd` 的系统用户权限执行。
 
-本机执行器通过 `execution` 设置授权目录、并发上限和 Git 程序。各引擎的启动配置按引擎 ID 放在顶层 `engines` 下。[引擎配置参考](docs/reference/engines.md)
+本机执行器通过 `execution` 设置授权目录、并发上限和 Git 程序。各驱动的启动配置按驱动 ID 放在顶层 `drivers` 下。[驱动配置参考](docs/reference/drivers.md)
 
 从保存节点记录的开发库更新时，用 `database` 指定新的开发库文件。
 
@@ -45,7 +45,7 @@ pnpm demo      # 使用 .build 下的独立仓库和数据进行离线演示
 pnpm clean     # 清理构建产物
 ```
 
-演示使用独立的环回端口、Git 仓库和数据库，通过正式启动和停止流程，用离线 fake 引擎发布回复并接续同一个 Agent 的会话。演示数据保存在 `.build/demo-*`。
+演示使用独立的环回端口、Git 仓库和数据库，通过正式启动和停止流程，用离线 fake 驱动发布回复并接续同一个 Agent 的会话。演示数据保存在 `.build/demo-*`。
 
 Windows 启动器将构建产物复制到 `%LOCALAPPDATA%/Amadeus/runtime/`，按仓库和二进制内容保存运行镜像。启动器和 amadeusd 都检查实际执行身份，低完整性启动者会收到诊断。可以使用 `amadeusd.exe -check-environment` 单独检查。 [Windows 运行镜像的实现](apps/cli/src/runtime.ts)
 
@@ -53,12 +53,12 @@ Windows 启动器将构建产物复制到 `%LOCALAPPDATA%/Amadeus/runtime/`，�
 
 ## 使用真实 dsh
 
-`pnpm start` 默认使用 `PATH` 中第一个匹配的 dsh 启动入口，Windows 查找 `dsh.exe`，macOS 和 Linux 查找 `dsh`。启动探测通过后，可在 Agent 设置中选择 dsh。Worker 默认使用 `sdk`，也可在注册时选择已发现的自定义 SDK profile。注册界面按实际使用的 dsh profile 提供模型和推理强度。实际执行需要可用的 profile 和认证。 [dsh 引擎配置](docs/reference/engines.md)
+`pnpm start` 默认使用 `PATH` 中第一个匹配的 dsh 启动入口，Windows 查找 `dsh.exe`，macOS 和 Linux 查找 `dsh`。启动探测通过后，可在 Agent 设置中选择 dsh。Worker 默认使用 `sdk`，也可在注册时选择已发现的自定义 SDK profile。注册界面按实际使用的 dsh profile 提供模型和推理强度。实际执行需要可用的 profile 和认证。 [dsh 驱动配置](docs/reference/drivers.md)
 
-需要指定启动入口、profile 或原生历史目录时，在 `.amadeus/config.yaml` 中配置 `engines.dsh`。
+需要指定启动入口、profile 或原生历史目录时，在 `.amadeus/config.yaml` 中配置 `drivers.dsh`。
 
 ```yaml
-engines:
+drivers:
   dsh:
     command:
       - 'C:/Program Files/nodejs/node.exe'
@@ -75,25 +75,25 @@ engines:
 
 ## 使用 Codex
 
-`pnpm start` 默认从 `PATH` 查找 `codex` 并使用 `app-server` 参数。需要指定其他入口或参数时，配置 `engines.codex.command`。Windows 可填 `codex.exe` 的完整路径。
+`pnpm start` 默认从 `PATH` 查找 `codex` 并使用 `app-server` 参数。需要指定其他入口或参数时，配置 `drivers.codex.command`。Windows 可填 `codex.exe` 的完整路径。
 
 ```yaml
-engines:
+drivers:
   codex:
     command: [codex, app-server]
 ```
 
-启动探测通过后，在 Agent 设置中可以将 Codex 用于 Christina，也可以单独注册 Codex Worker。注册时可按 Codex 提供的模型目录选择模型和推理强度。在本机完成 Codex 登录后，通过 `@Christina` 交办项目讨论的协调工作，通过 `@注册名` 邀请对应的 Worker。[Codex 配置与工具](docs/reference/engines.md#codex)
+启动探测通过后，在 Agent 设置中可以将 Codex 用于 Christina，也可以单独注册 Codex Worker。注册时可按 Codex 提供的模型目录选择模型和推理强度。在本机完成 Codex 登录后，通过 `@Christina` 交办项目讨论的协调工作，通过 `@注册名` 邀请对应的 Worker。[Codex 配置与工具](docs/reference/drivers.md#codex)
 
 ## 测试与验收
 
 | 入口 | 内容 | 使用时机 |
 | --- | --- | --- |
 | `pnpm verify` | 格式、文档、构建、类型、Go/协议和离线系统回归 | 常规回归 |
-| `pnpm test:browser` | 构建后以 Chrome 和 fake 引擎验证本机界面协作 | 涉及界面交互时 |
+| `pnpm test:browser` | 构建后以 Chrome 和 fake 驱动验证本机界面协作 | 涉及界面交互时 |
 | `pnpm test:real:dsh` | 使用显式配置运行真实 dsh 场景 | 主动按需运行 |
 
-`pnpm verify` 自动构建，与手工 Go 和 Node 测试共用执行入口。默认显示步骤和结果，测试失败时输出相关诊断。可用 `pnpm verify --verbose` 查看完整日志。单独执行 Go 与 Node 回归前，先运行 `pnpm build`。Go 测试从仓库根模块发现各包，系统测试位于 `tests/integration/`。常规回归和离线演示关闭引擎自动发现，隔离终端残留的真实模型配置。可单独运行 `pnpm run docs:check` 检查文档。GitHub CI 仅保留手动运行。 [提交前检查](AGENTS.md#提交前检查)
+`pnpm verify` 自动构建，与手工 Go 和 Node 测试共用执行入口。默认显示步骤和结果，测试失败时输出相关诊断。可用 `pnpm verify --verbose` 查看完整日志。单独执行 Go 与 Node 回归前，先运行 `pnpm build`。Go 测试从仓库根模块发现各包，系统测试位于 `tests/integration/`。常规回归和离线演示关闭驱动自动发现，隔离终端残留的真实模型配置。可单独运行 `pnpm run docs:check` 检查文档。GitHub CI 仅保留手动运行。 [提交前检查](AGENTS.md#提交前检查)
 
 浏览器入口从本机启动和创建项目开始，覆盖 Thread 邀请、正式回复、首页待处理、原名接续、草稿、迟到响应、失败、取消和停止。脚本查找系统安装的 Chrome/Chromium，也可用 `AMADEUS_CHROME_BIN` 指定可执行文件的绝对路径。结果、日志和 320px/375px 截图保存在 `.build/browser-regression-*`，结束时停止自启进程。
 
@@ -108,4 +108,4 @@ pnpm test:real:dsh --config .amadeus/real-dsh.json --scenario posting
 
 `--list` 直接查看场景。`--check` 预检配置、路径和已有构建产物。执行场景时先构建服务。可选场景为 collaboration（独立注册、共享文件和重启接续）、posting（发帖、错误反馈和提问接续）、stop-resume（工具退出、文件保留和原名接续）。不指定场景时运行三项。
 
-真实场景失败后由使用者决定是否重跑。结果和进程日志保存在 `.build/real-dsh-*`，引擎原生历史保留在显式配置的 home。常规回归和真实模型运行分别报告。
+真实场景失败后由使用者决定是否重跑。结果和进程日志保存在 `.build/real-dsh-*`，驱动原生历史保留在显式配置的 home。常规回归和真实模型运行分别报告。

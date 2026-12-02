@@ -27,7 +27,7 @@ interface ProjectDirectory {
 }
 
 interface State {
-  engines: Array<{
+  drivers: Array<{
     id: string;
     available: boolean;
     reason: string;
@@ -53,8 +53,8 @@ async function stopLauncher(env: ReturnType<typeof fixture>, owner: RunningProce
   }
 }
 
-test('从 PATH 发现引擎，离线启动关闭发现', async (t) => {
-  const env = fixture(t, 'engine-discovery');
+test('从 PATH 发现驱动，离线启动关闭发现', async (t) => {
+  const env = fixture(t, 'driver-discovery');
   const windows = process.platform === 'win32';
   const dshName = windows ? 'dsh.exe' : 'dsh';
   const codexName = windows ? 'codex.cmd' : 'codex';
@@ -75,13 +75,13 @@ test('从 PATH 发现引擎，离线启动关闭发现', async (t) => {
         ...launchEnv,
         PATH: directories.join(path.delimiter),
         ...(windows ? { PATHEXT: '.COM;.EXE;.BAT;.CMD' } : {}),
-        AMADEUS_DISABLE_ENGINE_DISCOVERY: disableDiscovery,
+        AMADEUS_DISABLE_DRIVER_DISCOVERY: disableDiscovery,
       },
     });
-    const { engines } = await json<State>(app.base, '/api/state');
-    return engines
-      .filter((engine) => engine.available)
-      .map((engine) => engine.id)
+    const { drivers } = await json<State>(app.base, '/api/state');
+    return drivers
+      .filter((driver) => driver.available)
+      .map((driver) => driver.id)
       .sort();
   };
   assert.deepEqual(await available([wrappers, first]), ['codex', 'dsh', 'fake']);
@@ -89,8 +89,8 @@ test('从 PATH 发现引擎，离线启动关闭发现', async (t) => {
   assert.deepEqual(await available([wrappers, first], '1'), ['fake']);
 });
 
-test('直接启动 amadeusd 时拒绝无效的引擎配置', (t) => {
-  const env = fixture(t, 'invalid-engine-config');
+test('直接启动 amadeusd 时拒绝无效的驱动配置', (t) => {
+  const env = fixture(t, 'invalid-driver-config');
   const configPath = path.join(env.directory, 'deployment config.yaml');
   const start = () =>
     execFileSync(env.binary('amadeusd'), ['--config', configPath], {
@@ -103,16 +103,16 @@ test('直接启动 amadeusd 时拒绝无效的引擎配置', (t) => {
     });
   for (const id of ['dsh', 'codex']) {
     for (const field of ['model: deployment-model', 'models: {}']) {
-      writeFileSync(configPath, `engines:\n  ${id}:\n    ${field}\n`);
+      writeFileSync(configPath, `drivers:\n  ${id}:\n    ${field}\n`);
       assert.throws(start, /line 3: unknown configuration field/);
     }
   }
-  writeFileSync(configPath, 'engines:\n  unknown: {}\n');
+  writeFileSync(configPath, 'drivers:\n  unknown: {}\n');
   assert.throws(start, /line 2: unknown configuration field/);
-  writeFileSync(configPath, 'engines:\n  dsh:\n    entryScript: hidden-value\n');
+  writeFileSync(configPath, 'drivers:\n  dsh:\n    entryScript: hidden-value\n');
   assert.throws(start, /line 3: unknown configuration field/);
-  writeFileSync(configPath, 'engines:\n  dsh:\n    profile: sdk-minimal\n');
-  assert.throws(start, /engines\.dsh: dsh profile sdk-minimal is no longer offered/);
+  writeFileSync(configPath, 'drivers:\n  dsh:\n    profile: sdk-minimal\n');
+  assert.throws(start, /drivers\.dsh: dsh profile sdk-minimal is no longer offered/);
 });
 
 test('目录授权在启动时生效，重启后恢复项目和 Agent 注册', async (t) => {
@@ -151,20 +151,20 @@ execution:
     const initial = await ready();
     assert.ok(existsSync(database));
     assert.deepEqual(initial.projects, []);
-    assert.equal(initial.engines.find((engine) => engine.id === 'fake')?.available, true);
-    const dsh = initial.engines.find((engine) => engine.id === 'dsh');
+    assert.equal(initial.drivers.find((driver) => driver.id === 'fake')?.available, true);
+    const dsh = initial.drivers.find((driver) => driver.id === 'dsh');
     assert.equal(dsh?.available, false);
     assert.match(dsh.reason, /dsh command is not configured/);
     assert.deepEqual(await json(base, '/api/agents'), []);
     assert.equal(readFileSync(configPath, 'utf8'), originalConfig);
     await json(base, '/api/agents', {
       name: 'primary',
-      engineId: 'fake',
+      driverId: 'fake',
       model: 'first-model',
     });
     await json(base, '/api/agents', {
       name: 'helper',
-      engineId: 'fake',
+      driverId: 'fake',
       model: 'second-model',
     });
     const registered = await json(base, '/api/agents');
@@ -359,7 +359,7 @@ addr: 127.0.0.1:${port}
 database: projects.db
 execution:
   roots: [${JSON.stringify(repository)}]
-engines:
+drivers:
   dsh:
     command: [${JSON.stringify(process.execPath)}, ${JSON.stringify(firstBin)}, "file argument"]
     profile: file-profile
@@ -381,9 +381,9 @@ engines:
     return child;
   };
   const first = await start({ AMADEUS_DSH_PROFILE: 'env-profile' });
-  const { engines } = await json<State>(base, '/api/state');
-  assert.equal(engines.find((engine) => engine.id === 'fake')?.available, true);
-  const dsh = engines.find((engine) => engine.id === 'dsh');
+  const { drivers } = await json<State>(base, '/api/state');
+  assert.equal(drivers.find((driver) => driver.id === 'fake')?.available, true);
+  const dsh = drivers.find((driver) => driver.id === 'dsh');
   assert.ok(dsh?.available);
   assert.equal(dsh.defaultProfile, 'env-profile');
   assert.equal(dsh.defaultModel, undefined);
@@ -398,7 +398,7 @@ engines:
   assert.equal(existsSync(path.join(home, 'profiles', 'sdk')), false);
   const unsupported = await response(base, '/api/agents', {
     name: 'unsupported-effort',
-    engineId: 'dsh',
+    driverId: 'dsh',
     options: { profile: 'review-sdk', reasoningEffort: 'low' },
   });
   assert.equal(unsupported.status, 400);
@@ -410,13 +410,13 @@ engines:
   });
   const run = async (
     agent: string,
-    engineId: 'fake' | 'dsh',
+    driverId: 'fake' | 'dsh',
     reply: string,
     config: { model?: string; options?: { profile: string; reasoningEffort?: string } } = {},
   ) => {
     const registration = await json<{ id: string }>(base, '/api/agents', {
       name: agent,
-      engineId,
+      driverId,
       ...config,
     });
     const thread = await json<{ thread: { id: string } }>(base, '/api/threads', {
@@ -429,7 +429,7 @@ engines:
     await waitFor(async () => {
       const detail = await json<{ posts: Array<{ body: string }> }>(base, `/api/threads/${thread.thread.id}`);
       return detail.posts.some((post) => post.body === reply) || undefined;
-    }, `${engineId} fixture final Post`);
+    }, `${driverId} fixture final Post`);
   };
   const dshReply = 'Offline configuration observed.';
   const defaults = { home, provider: 'file-provider', hasMaxTokens: false };
@@ -463,7 +463,7 @@ engines:
   assert.equal(readFileSync(configPath, 'utf8'), configuration);
   const override = await start({ AMADEUS_DSH_BIN: overrideBin });
   const restarted = await json<State>(base, '/api/state');
-  assert.equal(restarted.engines.find((engine) => engine.id === 'dsh')?.defaultModel, 'file-native-default');
+  assert.equal(restarted.drivers.find((driver) => driver.id === 'dsh')?.defaultModel, 'file-native-default');
   await run('default-model', 'dsh', dshReply);
   assert.deepEqual(JSON.parse(readFileSync(observation, 'utf8')), {
     ...defaults,

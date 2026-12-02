@@ -238,24 +238,24 @@ for (let message; (message = await receive());) {
 }
 `;
 
-interface CatalogEngine {
+interface CatalogDriver {
   id: string;
   available: boolean;
   defaultModel?: string;
   models?: Array<{ id: string; reasoningEfforts: string[] }>;
 }
 
-interface EngineCatalogs {
-  engines: CatalogEngine[];
-  routerEngines: CatalogEngine[];
+interface DriverCatalogs {
+  drivers: CatalogDriver[];
+  routerDrivers: CatalogDriver[];
 }
 
 const assertCodexCatalog = (
-  engines: CatalogEngine[],
+  drivers: CatalogDriver[],
   selected: string,
   defaultModel = selected + '-config-default',
 ) => {
-  const codex = engines.find(({ id }) => id === 'codex');
+  const codex = drivers.find(({ id }) => id === 'codex');
   assert.equal(codex?.available, true);
   assert.equal(codex.defaultModel, defaultModel);
   assert.deepEqual(Object.fromEntries(codex.models?.map(({ id, reasoningEfforts }) => [id, reasoningEfforts]) ?? []), {
@@ -288,7 +288,7 @@ test('Codex Worker 把最终回复发到 Thread，并在本机重启后接续同
   const port = await freePort();
   const start = () =>
     env.startApp(port, undefined, {
-      engines: {
+      drivers: {
         codex: {
           command: [process.execPath, script],
           home,
@@ -298,18 +298,18 @@ test('Codex Worker 把最终回复发到 Thread，并在本机重启后接续同
 
   const initial = await start();
   const { base } = initial;
-  const { engines, routerEngines } = await json<EngineCatalogs>(base, '/api/state');
-  assertCodexCatalog(engines, 'fixture-model');
-  assertCodexCatalog(routerEngines, 'fixture-model');
+  const { drivers, routerDrivers } = await json<DriverCatalogs>(base, '/api/state');
+  assertCodexCatalog(drivers, 'fixture-model');
+  assertCodexCatalog(routerDrivers, 'fixture-model');
   await configureRouterAgent(base);
   const invalid = await response(base, '/api/agents', {
     name: 'codex',
-    engineId: 'codex',
+    driverId: 'codex',
     options: { reasoningEffort: 'high' },
   });
   assert.equal(invalid.status, 400);
   const worker = await json<{ id: string }>(base, '/api/agents', {
-    engineId: 'codex',
+    driverId: 'codex',
     name: 'codex',
     model: 'fixture-model',
     options: { reasoningEffort: 'high' },
@@ -361,7 +361,7 @@ test('Codex Christina 读写同项目讨论，并在重启后从另一条 Thread
   const port = await freePort();
   const start = () =>
     env.startApp(port, undefined, {
-      engines: {
+      drivers: {
         codex: {
           command: [process.execPath, script],
           home,
@@ -371,9 +371,9 @@ test('Codex Christina 读写同项目讨论，并在重启后从另一条 Thread
     });
   const initial = await start();
   const { base } = initial;
-  const { routerEngines } = await json<EngineCatalogs>(base, '/api/state');
-  assertCodexCatalog(routerEngines, 'fixture-router', 'fixture-router');
-  const config = { engineId: 'codex', options: { reasoningEffort: 'high' } };
+  const { routerDrivers } = await json<DriverCatalogs>(base, '/api/state');
+  assertCodexCatalog(routerDrivers, 'fixture-router', 'fixture-router');
+  const config = { driverId: 'codex', options: { reasoningEffort: 'high' } };
   const router = await configureRouterAgent(base, config);
   assert.deepEqual(router.config, config);
   assert.deepEqual(await json(base, '/api/agents'), []);
@@ -434,16 +434,16 @@ test('Codex 模型目录查询失败时仍可注册手动配置', async (t) => {
   const script = path.join(env.directory, 'offline codex app server.mjs');
   writeFileSync(script, server);
   const { base } = await env.startApp(await freePort(), undefined, {
-    engines: { codex: { command: [process.execPath, script, 'catalog-unavailable'], home } },
+    drivers: { codex: { command: [process.execPath, script, 'catalog-unavailable'], home } },
   });
-  const { engines, routerEngines } = await json<EngineCatalogs>(base, '/api/state');
-  for (const catalog of [engines, routerEngines]) {
+  const { drivers, routerDrivers } = await json<DriverCatalogs>(base, '/api/state');
+  for (const catalog of [drivers, routerDrivers]) {
     const codex = catalog.find(({ id }) => id === 'codex');
     assert.equal(codex?.available, true);
     assert.deepEqual(codex.models ?? [], []);
     assert.equal(codex.defaultModel, undefined);
   }
-  const config = { engineId: 'codex', model: 'manual-model', options: { reasoningEffort: 'high' } };
+  const config = { driverId: 'codex', model: 'manual-model', options: { reasoningEffort: 'high' } };
   const worker = await json<typeof config & { name: string }>(base, '/api/agents', { name: 'codex', ...config });
   assert.equal(worker.name, 'codex');
   assert.equal(worker.model, config.model);

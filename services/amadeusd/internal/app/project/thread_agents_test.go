@@ -12,7 +12,7 @@ import (
 
 func registerTestAgent(t *testing.T, s *projectFixture, name, model string) RegisteredAgent {
 	t.Helper()
-	agent, err := s.CreateAgent(t.Context(), AgentInput{Name: name, EngineID: "dsh", Model: model})
+	agent, err := s.CreateAgent(t.Context(), AgentInput{Name: name, DriverID: "dsh", Model: model})
 	if err != nil {
 		t.Fatal(err)
 	}

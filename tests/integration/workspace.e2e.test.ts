@@ -53,10 +53,10 @@ async function environment(t: TestContext, name: string, initialize = true) {
   const startApp = () => env.startApp(port, database, { maxConcurrent: 2 });
   const initial = await env.startApp(port, database, {
     maxConcurrent: 2,
-    engines: { dsh: dshRegistrationFixture(env.directory) },
+    drivers: { dsh: dshRegistrationFixture(env.directory) },
   });
-  const dsh = await json<{ id: string }>(initial.base, '/api/agents', { name: 'dsh', engineId: 'dsh' });
-  await configureRouterAgent(initial.base, { engineId: 'dsh' });
+  const dsh = await json<{ id: string }>(initial.base, '/api/agents', { name: 'dsh', driverId: 'dsh' });
+  await configureRouterAgent(initial.base, { driverId: 'dsh' });
   await stop(initial);
   const app = await startApp();
   const project = await json<{ id: string }>(app.base, '/api/projects', {
@@ -106,7 +106,7 @@ function assertPrepared(detail: PreparedDetail, repository: string, head: string
   return detail.workspace.cwd;
 }
 
-function engineCommandCount(filename: string): number {
+function driverCommandCount(filename: string): number {
   const database = new DatabaseSync(filename, { readOnly: true });
   try {
     return Number(database.prepare('select count(*) as count from command').get()!.count);
@@ -171,7 +171,7 @@ test('普通 Thread 延迟准备，首帖或回复首次邀请各准备一个 wo
   assert.equal(repeated.workspace?.cwd, cwd);
   assert.deepEqual(repeated.posts, [...ordinary.posts, reply, firstWork]);
   assert.equal(worktreeCount(env.repository), 3, '仅主仓库与两条 Thread 的 worktree');
-  assert.equal(engineCommandCount(env.database), 0, '工作区准备不能提交引擎命令');
+  assert.equal(driverCommandCount(env.database), 0, '工作区准备不能提交驱动命令');
 });
 
 test('准备失败保留 Post 与排队工作，修复仓库后重试及旧命令重放复用同一工作区', async (t) => {
@@ -208,7 +208,7 @@ test('准备失败保留 Post 与排队工作，修复仓库后重试及旧命�
   assert.deepEqual(prepared.posts, created.posts);
   assert.deepEqual(prepared.threadAgents, created.threadAgents);
   assert.equal(worktreeCount(env.repository), 2);
-  assert.equal(engineCommandCount(env.database), 0);
+  assert.equal(driverCommandCount(env.database), 0);
 });
 
 test('应用重启后保留 Thread 工作区基线和未提交改动', async (t) => {
@@ -253,5 +253,5 @@ test('应用重启后保留 Thread 工作区基线和未提交改动', async (t)
   assert.equal(repeated.workspace?.cwd, cwd);
   assert.equal(repeated.workspace?.commandId, prepared.workspace.commandId);
   assert.equal(worktreeCount(env.repository), 2);
-  assert.equal(engineCommandCount(env.database), 0);
+  assert.equal(driverCommandCount(env.database), 0);
 });

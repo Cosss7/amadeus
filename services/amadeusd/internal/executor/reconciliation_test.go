@@ -25,7 +25,7 @@ func TestObserveRunsPreservesEarlyNativeHandleAcrossRestart(t *testing.T) {
 	select {
 	case <-driver.submitting:
 	case <-time.After(4 * time.Second):
-		t.Fatal("engine did not reach blocked submission")
+		t.Fatal("driver did not reach blocked submission")
 	}
 	opened, _, err := r.journal.get(d.CommandID)
 	if err != nil || opened.Handle == nil || opened.Receipt.Handle == nil {

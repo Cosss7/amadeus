@@ -13,7 +13,7 @@ import (
 	backend "github.com/Cosss7/amadeus/services/amadeusd/internal/adapter/internal/driver"
 )
 
-// Scripted is a deterministic offline engine. Its model outputs are fixtures;
+// Scripted is a deterministic offline driver. Its model outputs are fixtures;
 // production runtime code never interprets its output.
 type Scripted struct{ *Driver }
 

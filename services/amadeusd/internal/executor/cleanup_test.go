@@ -113,7 +113,7 @@ func TestCleanupRetryLeavesObservationResponsiveAndKeepsCapacityUntilCommit(t *t
 			t.Fatal("query changed or lost the durable terminal", reply)
 		}
 	case <-time.After(500 * time.Millisecond):
-		t.Fatal("observation waited on the engine cleanup")
+		t.Fatal("observation waited on the driver cleanup")
 	}
 
 	stop := p.Cancel{CommandID: "late-cancel", Execution: original.Execution, InstanceID: original.Receipt.InstanceID, Reason: "late stop"}
