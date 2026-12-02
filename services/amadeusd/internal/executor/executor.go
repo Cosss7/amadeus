@@ -27,7 +27,7 @@ type Config struct {
 	Roots         []string
 }
 
-type engineAdapter interface {
+type sessionAdapter interface {
 	Status(string) (p.EngineRegistration, bool)
 	Open(context.Context, adapter.OpenOptions) (*adapter.AgentSession, error)
 	Resume(context.Context, p.SessionHandle, adapter.OpenOptions) (*adapter.AgentSession, error)
@@ -35,7 +35,7 @@ type engineAdapter interface {
 
 type Executor struct {
 	config             Config
-	adapter            engineAdapter
+	adapter            sessionAdapter
 	journal            *journal
 	mu                 sync.Mutex
 	sessions           map[string]*liveSession
@@ -61,7 +61,7 @@ type Executor struct {
 	terminals          map[string]*terminalProgress
 }
 
-func NewWithDatabase(config Config, adapter engineAdapter, db *sql.DB) (*Executor, error) {
+func NewWithDatabase(config Config, adapter sessionAdapter, db *sql.DB) (*Executor, error) {
 	if config.MaxConcurrent <= 0 {
 		return nil, fmt.Errorf("maxConcurrent must be positive")
 	}

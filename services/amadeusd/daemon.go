@@ -23,7 +23,7 @@ import (
 var webFS embed.FS
 
 func run(ctx context.Context, config daemonConfig, launcherDone <-chan error) (result error) {
-	engines, err := adapter.New(ctx, config.Adapter, config.launch)
+	agentAdapter, err := adapter.New(ctx, config.Adapter, config.launch)
 	if err != nil {
 		return err
 	}
@@ -37,10 +37,10 @@ func run(ctx context.Context, config daemonConfig, launcherDone <-chan error) (r
 		return err
 	}
 	events := app.NewEventStream()
-	projects := project.New(database.DB, engines, events.Publish)
+	projects := project.New(database.DB, agentAdapter, events.Publish)
 	execution, err := executor.NewWithDatabase(executor.Config{
 		MaxConcurrent: config.Execution.MaxConcurrent, GitBin: config.Execution.GitBin, Roots: config.Execution.Roots,
-	}, engines, database.DB)
+	}, agentAdapter, database.DB)
 	if err != nil {
 		return err
 	}
@@ -67,7 +67,7 @@ func run(ctx context.Context, config daemonConfig, launcherDone <-chan error) (r
 	}()
 	go func() { linkDone <- execution.Serve(linkCtx, right) }()
 	server := &http.Server{
-		Handler:           app.NewHandler(static, projects, engines, events),
+		Handler:           app.NewHandler(static, projects, agentAdapter, events),
 		ReadHeaderTimeout: 5 * time.Second,
 	}
 	serverDone := make(chan error, 1)

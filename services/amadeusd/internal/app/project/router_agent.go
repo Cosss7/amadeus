@@ -65,7 +65,7 @@ func (s *Service) SetRouterAgent(ctx context.Context, config RouterExecutionConf
 		if router.Config != nil && *router.Config == config {
 			return nil
 		}
-		if err := s.engines.ValidateRegistration(config.EngineID, adapter.RouterRegistrationRole, config.Model, config.Options); err != nil {
+		if err := s.catalog.ValidateRegistration(config.EngineID, adapter.RouterRegistrationRole, config.Model, config.Options); err != nil {
 			return agentRegistrationError(err, "Christina 不支持此引擎")
 		}
 		var busy bool

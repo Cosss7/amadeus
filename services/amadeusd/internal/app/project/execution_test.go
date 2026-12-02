@@ -147,12 +147,12 @@ func TestClaimIsAtomicAcrossProjectsAndRespectsExecutionCapacity(t *testing.T) {
 }
 
 type unavailableEngine struct {
-	engineAdapter
+	executionCatalog
 	id string
 }
 
 func (e unavailableEngine) Statuses() []p.EngineRegistration {
-	statuses := e.engineAdapter.Statuses()
+	statuses := e.executionCatalog.Statuses()
 	for i := range statuses {
 		if statuses[i].ID == e.id {
 			statuses[i].Available = false
@@ -176,12 +176,12 @@ func TestClaimRequiresReadyWorkspaceAndRegisteredEngine(t *testing.T) {
 	if err := s.AcceptWorkspaceResult(t.Context(), "ready", workspaceResult(request, "ready")); err != nil {
 		t.Fatal(err)
 	}
-	adapter := s.engines
-	s.engines = unavailableEngine{adapter, "fake"}
+	catalog := s.catalog
+	s.catalog = unavailableEngine{catalog, "fake"}
 	if run, err := s.ClaimNextRun(t.Context(), maxConcurrent); err != nil || run != nil {
 		t.Fatal("engine unavailable", run, err)
 	}
-	s.engines = adapter
+	s.catalog = catalog
 	run := claim(t, s, maxConcurrent)
 	if run.Dispatch.Execution.AgentID != detail.ThreadAgents[0].ID || run.Dispatch.Execution.SessionID != detail.ThreadAgents[0].SessionID || run.Dispatch.Workspace.ID != detail.Workspace.ID || run.Dispatch.Config.Model != "model-one" {
 		t.Fatal(run)

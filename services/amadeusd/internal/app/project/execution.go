@@ -79,7 +79,7 @@ func (s *Service) ClaimNextRun(ctx context.Context, maxConcurrent int) (*Run, er
 	if maxConcurrent < 1 {
 		return nil, fmt.Errorf("execution capacity must be positive")
 	}
-	statuses := s.engines.Statuses()
+	statuses := s.catalog.Statuses()
 	var claimed *Run
 	err := s.change(ctx, func(tx *sql.Tx) error {
 		if err := expireWorkerPreparations(ctx, tx, statuses); err != nil {
