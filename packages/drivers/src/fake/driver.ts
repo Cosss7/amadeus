@@ -194,6 +194,17 @@ const waitDelayOrStop = (
   );
 };
 
+function extractDefaultFakeSummary(prompt: string): string {
+  const postMatches = [...prompt.matchAll(/<post\b[^>]*>\r?\n([\s\S]*?)\r?\n<\/post>/g)];
+  const lastPost = postMatches[postMatches.length - 1];
+  if (lastPost !== undefined && lastPost[1] !== undefined) {
+    const unescaped = lastPost[1].replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&').trim();
+    // Neutralize any @mentions echoed from user posts unless explicitly scripted by a handler.
+    return unescaped.replace(/@/g, 'at:');
+  }
+  return prompt.trim();
+}
+
 export function makeFakeDriver(controller: FakeDriverController = new FakeDriverController()): Driver {
   const catalogEntry = makeFakeCatalogEntry();
 
@@ -305,7 +316,7 @@ export function makeFakeDriver(controller: FakeDriverController = new FakeDriver
           })
         : {
             kind: 'reply',
-            text: `[fake:${request.role} turn ${session.turns.length + 1}] ${request.prompt.trim()}`,
+            text: `[fake:${request.role} turn ${session.turns.length + 1}] ${extractDefaultFakeSummary(request.prompt)}`,
           };
 
     if (isDriverTurnOutcome(action)) {

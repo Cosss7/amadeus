@@ -1,0 +1,260 @@
+import { existsSync } from 'node:fs';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import http from 'node:http';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { describe, expect, it } from '@effect/vitest';
+import { InstanceControlError, startInstanceControl, stateFilePathFor, stopInstance } from './instance-control.ts';
+
+async function withTempDirs<A>(
+  fn: (dirs: { readonly repoRoot: string; readonly stateDir: string }) => Promise<A>,
+): Promise<A> {
+  const base = await mkdtemp(join(tmpdir(), 'amadeus-ic-test-'));
+  const repoRoot = join(base, 'repo');
+  const stateDir = join(base, 'state');
+  try {
+    await import('node:fs/promises').then((fs) => Promise.all([fs.mkdir(repoRoot), fs.mkdir(stateDir)]));
+    return await fn({ repoRoot, stateDir });
+  } finally {
+    await rm(base, { recursive: true, force: true });
+  }
+}
+
+async function startDummyHealthServer(
+  statusCode = 200,
+): Promise<{ readonly origin: string; readonly close: () => Promise<void> }> {
+  const server = http.createServer((req, res) => {
+    if (req.url === '/health') {
+      res.statusCode = statusCode;
+      res.setHeader('content-type', 'application/json');
+      res.end(
+        statusCode === 200
+          ? JSON.stringify({ ok: true, version: '0.1.0', pid: 99999 })
+          : JSON.stringify({ ok: false, error: 'internal error' }),
+      );
+      return;
+    }
+    res.statusCode = 404;
+    res.end();
+  });
+  await new Promise<void>((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(0, '127.0.0.1', () => {
+      server.off('error', reject);
+      resolve();
+    });
+  });
+  const addr = server.address();
+  if (addr === null || typeof addr === 'string') {
+    throw new Error('Expected TCP address');
+  }
+  return {
+    origin: `http://127.0.0.1:${addr.port}`,
+    close: () =>
+      new Promise<void>((resolve) => {
+        server.close(() => resolve());
+        server.closeIdleConnections?.();
+      }),
+  };
+}
+
+describe('InstanceControl', () => {
+  it('registers control channel, rejects duplicate registration, and verifies bearer auth', async () => {
+    await withTempDirs(async ({ repoRoot, stateDir }) => {
+      const serviceOrigin = 'http://127.0.0.1:47801';
+      let stopCalls = 0;
+
+      const handle = await startInstanceControl({
+        repoRoot,
+        serviceOrigin,
+        servicePid: process.pid,
+        stateDir,
+        onStop: async () => {
+          stopCalls += 1;
+        },
+      });
+
+      try {
+        expect(existsSync(handle.stateFile)).toBe(true);
+
+        // Unauthorized status check rejected with 401
+        const unauth = await fetch(`${handle.controlOrigin}/status`);
+        expect(unauth.status).toBe(401);
+
+        // Authorized status check succeeds
+        const auth = await fetch(`${handle.controlOrigin}/status`, {
+          headers: { authorization: `Bearer ${handle.controlToken}` },
+        });
+        expect(auth.status).toBe(200);
+        expect(await auth.json()).toMatchObject({
+          ok: true,
+          serviceOrigin,
+          servicePid: process.pid,
+        });
+
+        // Duplicate registration for same (repoRoot, serviceOrigin) fails clearly
+        await expect(
+          startInstanceControl({
+            repoRoot,
+            serviceOrigin,
+            servicePid: process.pid,
+            stateDir,
+            onStop: async () => {},
+          }),
+        ).rejects.toMatchObject({ code: 'already_running' });
+
+        // Stop succeeds and cleans up state file
+        const stopped = await stopInstance({ repoRoot, serviceOrigin, stateDir });
+        expect(stopped.status).toBe('stopped');
+        expect(stopCalls).toBe(1);
+        expect(existsSync(handle.stateFile)).toBe(false);
+      } finally {
+        await handle.cleanup();
+      }
+    });
+  });
+
+  it('deduplicates concurrent stopInstance calls safely', async () => {
+    await withTempDirs(async ({ repoRoot, stateDir }) => {
+      const serviceOrigin = 'http://127.0.0.1:47802';
+      let stopCalls = 0;
+
+      const handle = await startInstanceControl({
+        repoRoot,
+        serviceOrigin,
+        servicePid: process.pid,
+        stateDir,
+        onStop: async () => {
+          stopCalls += 1;
+          await new Promise<void>((r) => setTimeout(r, 80));
+        },
+      });
+
+      try {
+        const results = await Promise.all([
+          stopInstance({ repoRoot, serviceOrigin, stateDir }),
+          stopInstance({ repoRoot, serviceOrigin, stateDir }),
+          stopInstance({ repoRoot, serviceOrigin, stateDir }),
+        ]);
+
+        expect(stopCalls).toBe(1);
+        for (const res of results) {
+          expect(['stopped', 'already_stopped']).toContain(res.status);
+        }
+        expect(existsSync(handle.stateFile)).toBe(false);
+      } finally {
+        await handle.cleanup();
+      }
+    });
+  });
+
+  it('is idempotent when instance is already stopped', async () => {
+    await withTempDirs(async ({ repoRoot, stateDir }) => {
+      const serviceOrigin = 'http://127.0.0.1:47803';
+
+      const first = await stopInstance({ repoRoot, serviceOrigin, stateDir });
+      expect(first.status).toBe('already_stopped');
+
+      const second = await stopInstance({ repoRoot, serviceOrigin, stateDir });
+      expect(second.status).toBe('already_stopped');
+    });
+  });
+
+  it('errors when an unowned service responds at serviceOrigin/health', async () => {
+    await withTempDirs(async ({ repoRoot, stateDir }) => {
+      const foreign = await startDummyHealthServer();
+      try {
+        await expect(
+          stopInstance({
+            repoRoot,
+            serviceOrigin: foreign.origin,
+            stateDir,
+          }),
+        ).rejects.toSatisfy((error: unknown) => {
+          return error instanceof InstanceControlError && error.code === 'unowned_service';
+        });
+      } finally {
+        await foreign.close();
+      }
+    });
+  });
+
+  it('cleans up stale state files when launcher process is dead', async () => {
+    await withTempDirs(async ({ repoRoot, stateDir }) => {
+      const serviceOrigin = 'http://127.0.0.1:47804';
+      const stateFile = stateFilePathFor(repoRoot, serviceOrigin, stateDir);
+      await writeFile(
+        stateFile,
+        JSON.stringify({
+          version: 1,
+          repoRoot,
+          serviceOrigin,
+          controlOrigin: 'http://127.0.0.1:1',
+          controlToken: 'stale-token',
+          launcherPid: 999_999_999,
+          servicePid: 999_999_998,
+          startedAt: new Date().toISOString(),
+        }),
+        'utf8',
+      );
+
+      const res = await stopInstance({ repoRoot, serviceOrigin, stateDir });
+      expect(res.status).toBe('already_stopped');
+      expect(existsSync(stateFile)).toBe(false);
+    });
+  });
+
+  it('claims state file atomically under concurrent startInstanceControl calls', async () => {
+    await withTempDirs(async ({ repoRoot, stateDir }) => {
+      const serviceOrigin = 'http://127.0.0.1:47805';
+      const outcomes = await Promise.allSettled([
+        startInstanceControl({
+          repoRoot,
+          serviceOrigin,
+          servicePid: process.pid,
+          stateDir,
+          onStop: async () => {},
+        }),
+        startInstanceControl({
+          repoRoot,
+          serviceOrigin,
+          servicePid: process.pid,
+          stateDir,
+          onStop: async () => {},
+        }),
+      ]);
+
+      const fulfilled = outcomes.filter((o) => o.status === 'fulfilled');
+      const rejected = outcomes.filter((o) => o.status === 'rejected');
+      expect(fulfilled).toHaveLength(1);
+      expect(rejected).toHaveLength(1);
+      expect((rejected[0] as PromiseRejectedResult).reason).toMatchObject({ code: 'already_running' });
+
+      const winner = (fulfilled[0] as PromiseFulfilledResult<Awaited<ReturnType<typeof startInstanceControl>>>).value;
+      try {
+        expect(existsSync(winner.stateFile)).toBe(true);
+      } finally {
+        await winner.cleanup();
+      }
+    });
+  });
+
+  it('treats 5xx responses at /health as an unowned service listener', async () => {
+    await withTempDirs(async ({ repoRoot, stateDir }) => {
+      const foreign = await startDummyHealthServer(500);
+      try {
+        await expect(
+          stopInstance({
+            repoRoot,
+            serviceOrigin: foreign.origin,
+            stateDir,
+          }),
+        ).rejects.toSatisfy((error: unknown) => {
+          return error instanceof InstanceControlError && error.code === 'unowned_service';
+        });
+      } finally {
+        await foreign.close();
+      }
+    });
+  });
+});

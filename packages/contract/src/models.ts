@@ -346,9 +346,9 @@ export type CreatePostInput = typeof CreatePostInput.Type;
 // ---------------------------------------------------------------------------
 
 export const HealthView = Schema.Struct({
-  status: Schema.Literal('ok'),
+  ok: Schema.Literal(true),
   version: Schema.String,
-  startedAt: Schema.String,
+  pid: PositiveInt,
 });
 export type HealthView = typeof HealthView.Type;
 
@@ -395,9 +395,11 @@ export const WorkerPostResponse = Schema.Struct({
 });
 export type WorkerPostResponse = typeof WorkerPostResponse.Type;
 
+export const NonNegativeIntFromString = Schema.FiniteFromString.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0));
+
 export const WorkerReadThreadQuery = Schema.Struct({
   threadId: Schema.NonEmptyString,
-  afterSequence: Schema.optional(NonNegativeInt),
+  afterSequence: Schema.optional(NonNegativeIntFromString),
 });
 export type WorkerReadThreadQuery = typeof WorkerReadThreadQuery.Type;
 

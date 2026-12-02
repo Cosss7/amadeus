@@ -16,6 +16,7 @@ import {
   DriverOptions,
   DriverUnavailableError,
   ForbiddenError,
+  HealthView,
   MentionInput,
   NotFoundError,
   RetryCommandInput,
@@ -195,6 +196,13 @@ describe('@amadeus/contract schemas & errors', () => {
     });
     expect(readResp.posts[0]?.revision).toBe(1);
     expect(AMADEUS_VERSION).toBe('0.1.0');
+
+    const health = Schema.decodeUnknownSync(HealthView)({
+      ok: true,
+      version: AMADEUS_VERSION,
+      pid: 12345,
+    });
+    expect(health).toEqual({ ok: true, version: AMADEUS_VERSION, pid: 12345 });
   });
 
   it('enforces NonEmptyString and numeric bounds on input schemas', () => {
@@ -232,12 +240,22 @@ describe('@amadeus/contract schemas & errors', () => {
       Schema.decodeUnknownSync(CreatePostInput)({ clientId: 'c1', body: 'hi', replyToPostId: '' }),
     ).toThrow();
 
-    // Numeric bounds: afterSequence >= 0, revision >= 1
-    expect(Schema.decodeUnknownSync(WorkerReadThreadQuery)({ threadId: 't1', afterSequence: 0 })).toEqual({
+    // Numeric bounds: afterSequence >= 0 (decoded from URL query string), revision >= 1
+    expect(Schema.decodeUnknownSync(WorkerReadThreadQuery)({ threadId: 't1', afterSequence: '0' })).toEqual({
       threadId: 't1',
       afterSequence: 0,
     });
-    expect(() => Schema.decodeUnknownSync(WorkerReadThreadQuery)({ threadId: 't1', afterSequence: -1 })).toThrow();
+    expect(Schema.decodeUnknownSync(WorkerReadThreadQuery)({ threadId: 't1', afterSequence: '5' })).toEqual({
+      threadId: 't1',
+      afterSequence: 5,
+    });
+    expect(Schema.encodeSync(WorkerReadThreadQuery)({ threadId: 't1', afterSequence: 5 })).toEqual({
+      threadId: 't1',
+      afterSequence: '5',
+    });
+    expect(() => Schema.decodeUnknownSync(WorkerReadThreadQuery)({ threadId: 't1', afterSequence: '-1' })).toThrow();
+    expect(() => Schema.decodeUnknownSync(WorkerReadThreadQuery)({ threadId: 't1', afterSequence: '1.5' })).toThrow();
+    expect(() => Schema.decodeUnknownSync(WorkerReadThreadQuery)({ threadId: 't1', afterSequence: 'abc' })).toThrow();
     expect(() =>
       Schema.decodeUnknownSync(RouterToolInput)({ action: 'read_thread', threadId: 't1', afterSequence: -1 }),
     ).toThrow();
