@@ -1,23 +1,23 @@
 # 本机实例
 
-一个 `amadeusd` 实例在同一进程内提供 Web 页面、本机 HTTP 接口、协作服务与执行器。服务在启动时读取部署配置，处理默认值、环境变量覆盖和路径解析，再把驱动配置交给执行适配器。CLI 可将 `--config FILE` 传给服务。[本机服务端入口](../../packages/server/src/index.ts) · [执行适配器](drivers.md)
+一个 `amadeus` 守护进程在同一 Node.js 24+ 进程内提供 Web 静态资源、本机 HTTP/SSE 接口、协作服务（`packages/domain`）、执行器（`packages/execution`）与驱动适配器（`packages/drivers`）。服务启动时由 [config.ts](../../packages/server/src/config.ts) 读取部署配置（YAML 覆盖默认值，环境变量覆盖 YAML，遇到未知字段报错并指出行号），再由 [daemon.ts](../../packages/server/src/daemon.ts) 装配全部 Effect `Layer`。统一 CLI（[main.ts](../../apps/cli/src/main.ts)）提供 `up`、`down`、`serve`、`demo`、`post`、`read-thread` 六个子命令，可通过 `--config FILE` 指定配置文件。[执行适配器](drivers.md)
 
-托管启动时，服务将配置中的监听地址报告给启动器，收到登记确认后继续初始化。启动器通过关闭 stdin 管道发起正常停机。登记完成前管道关闭时，服务直接退出。[本机服务端入口](../../packages/server/src/index.ts) · [启动器](../../apps/cli/src/main.ts)
+托管启动（`amadeus up`）时，后台启动器以 `amadeus serve --managed` 拉起守护进程：守护进程先向 stdout 报告配置地址，收到启动器登记完成后的 stdin 换行确认才打开数据库并绑定 HTTP；正常停机由启动器关闭 stdin 管道触发，登记完成前管道关闭则直接退出。[CLI 入口](../../apps/cli/src/main.ts) · [实例控制](../../apps/cli/src/instance-control.ts)
 
 ## 实例归属
 
-服务先恢复执行账本，再核对协作侧未结的 Run。初始恢复成功后，服务才开始监听 HTTP。启动器按代码目录和服务地址登记实例，核对 `/health` 返回的 PID 确实来自本次启动的子进程后，才报告服务就绪。各驱动的可用性在目录快照中单独报告。停止请求也需要核对本次启动器的身份，地址上有服务应答但归属无法确认时，停止操作报错。[本机服务端入口](../../packages/server/src/index.ts) · [CLI 入口](../../apps/cli/src/main.ts) · [目录快照](http.md#快照与通知)
+守护进程在打开 SQLite 并取得独占锁后，先完成驱动探测，再同步执行[确定性启动自愈恢复](execution-recovery.md)，恢复完成后才开始监听 HTTP 并启动后台调度器。启动器按代码目录和服务地址在状态目录（默认系统临时目录下的 `amadeus-instances`，可用 `AMADEUS_STATE_DIR` 隔离）登记实例，核对 `/health` 返回的 PID 确实来自本次启动的子进程后才通知 `amadeus up` 就绪。停止请求（`amadeus down`）同样核对实例归属与控制令牌，地址上有未归属服务应答时报错。[守护进程装配](../../packages/server/src/daemon.ts) · [生命周期集成测试](../../tests/integration/lifecycle.e2e.test.ts) · [目录快照](http.md#快照与通知)
 
-同一实例收到重复的停止请求，只执行一次关闭。子进程正常退出后，启动器才清理本次实例登记。调用方确认启动器已退出、其登记已清除，才能报告停止完成。[CLI 入口](../../apps/cli/src/main.ts)
+同一实例收到重复的停止请求，只执行一次关闭。子进程正常退出后，启动器清理本次实例登记，调用方确认启动器退出后报告停止完成。[实例控制测试](../../apps/cli/src/instance-control.test.ts)
 
 ## 数据库归属
 
-同一数据库路径一次只由一个服务实例占用。协作服务维护讨论和工作记录，执行器维护执行账本。两者共用本机数据库。协作服务接收执行结果时，应用结果和确认接收必须一起成功，失败时原结果仍可重新交付。工作区文件与驱动进程的变化在这次提交之外。[本机服务端入口](../../packages/server/src/index.ts)
+本机存储基于 `@effect/sql-sqlite-node` 与 Node.js 24 内置 `node:sqlite`（零 C++ 编译依赖）。打开数据库时启用 `PRAGMA locking_mode = EXCLUSIVE`、`PRAGMA journal_mode = WAL`、`PRAGMA foreign_keys = ON`、`PRAGMA busy_timeout = 5000`、`PRAGMA application_id = 0x414D4442`（`AMDB`）与 `PRAGMA user_version = 1`，并在启动期执行初始写事务以持有 OS 级排他文件锁；进程异常退出时锁由操作系统自动释放，无需独立 `.lock` 文件。[SQLite 初始化](../../packages/server/src/db/sqlite.ts) · [Schema 定义](../../packages/domain/src/db/schema.ts) · [事务与通知总线](../../packages/domain/src/db/transactor.ts)
 
-服务拒绝打开带旧本机身份表（`local_identity`）或旧节点记录的开发库。执行配置和原生会话句柄改用 `driverId` 后，升级前的开发库也需要重新初始化。用 `database` 指定新的数据库文件，原开发库可保存在原路径。[本机服务端入口](../../packages/server/src/index.ts) · [开发期数据库版本](../../.agents/notes/implemented/architecture/2026-11-23-pre-release-database-version.md)
+服务校验 `application_id` 与 `user_version`，拒绝打开旧版开发库或非 Amadeus 数据库。开发期间结构变更后，通过 `database` 指定新文件路径即可保留原数据并初始化空库。[SQLite 测试](../../packages/server/src/db/sqlite.test.ts) · [开发期数据库版本](../../.agents/notes/implemented/architecture/2026-11-23-pre-release-database-version.md)
 
-服务关闭时先暂停派发，再让执行器收尾。已经保存、来不及交付的执行事实可以在重启后补传。若已观察到的终态始终无法保存，服务以失败退出，下次启动依据账本核实原执行。[本机服务端入口](../../packages/server/src/index.ts)
+正常停机时，服务先停止接收新 HTTP 请求并暂停调度器（`Scheduler.drain`），通知执行器收尾在途运行，最后释放 Effect `Scope` 与数据库排他锁。若进程遭遇强制终止（如 `SIGKILL`），下次启动时由[启动自愈恢复](execution-recovery.md)自动完成清理与解锁。[守护进程装配](../../packages/server/src/daemon.ts)
 
 ## 目录授权
 
-本机配置决定本实例可使用哪些目录。执行器在启动时核实每个授权根目录，配置修改在重启后生效。准备或使用工作区时，即使项目目录早已登记，仍须按本次启动的授权核实真实路径及项目归属。[本机服务端入口](../../packages/server/src/index.ts) · [执行层入口](../../packages/execution/src/index.ts) · [工作区使用条件](../domain/execution/workspaces.md)
+本机配置中的 `execution.roots` 决定本实例允许使用的项目目录范围（默认包含启动目录与用户主目录），`execution.workspaceRoot` 指定 Thread 工作区存储根目录，`execution.maxConcurrent` 控制最大并发模型执行槽位，`execution.gitBin` 指定 Git 程序。`WorkspaceManager` 在启动、绑定项目目录以及准备或使用工作区时均通过 `realpath` 核验路径位于授权根目录内并满足目录唯一归属。[工作区管理器](../../packages/execution/src/workspace-manager.ts) · [工作区使用条件](../domain/execution/workspaces.md)

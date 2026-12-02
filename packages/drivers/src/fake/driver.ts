@@ -85,6 +85,7 @@ export type FakeTurnHandler = (
 
 export class FakeDriverController {
   private readonly sessions = new Map<string, FakeSessionRecord>();
+  private readonly failedOnceSessions = new Set<string>();
   private readonly queuedHandlers: Array<FakeTurnHandler> = [];
   private readonly runHandlers = new Map<string, FakeTurnHandler>();
   private readonly sessionHandlers = new Map<string, Array<FakeTurnHandler>>();
@@ -125,10 +126,20 @@ export class FakeDriverController {
 
   reset(): void {
     this.sessions.clear();
+    this.failedOnceSessions.clear();
     this.queuedHandlers.length = 0;
     this.runHandlers.clear();
     this.sessionHandlers.clear();
     this.defaultHandler = undefined;
+  }
+
+  /** @internal */
+  consumeFailOnce(nativeSessionId: string): boolean {
+    if (this.failedOnceSessions.has(nativeSessionId)) {
+      return false;
+    }
+    this.failedOnceSessions.add(nativeSessionId);
+    return true;
   }
 
   /** @internal */
@@ -194,15 +205,101 @@ const waitDelayOrStop = (
   );
 };
 
-function extractDefaultFakeSummary(prompt: string): string {
+function extractLastPostBody(prompt: string): string | undefined {
   const postMatches = [...prompt.matchAll(/<post\b[^>]*>\r?\n([\s\S]*?)\r?\n<\/post>/g)];
   const lastPost = postMatches[postMatches.length - 1];
   if (lastPost !== undefined && lastPost[1] !== undefined) {
-    const unescaped = lastPost[1].replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&').trim();
+    return lastPost[1].replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&').trim();
+  }
+  return undefined;
+}
+
+function extractDefaultFakeSummary(prompt: string): string {
+  const lastBody = extractLastPostBody(prompt);
+  if (lastBody !== undefined) {
     // Neutralize any @mentions echoed from user posts unless explicitly scripted by a handler.
-    return unescaped.replace(/@/g, 'at:');
+    return lastBody.replace(/@/g, 'at:');
   }
   return prompt.trim();
+}
+
+function resolveDefaultFakeAction(
+  controller: FakeDriverController,
+  request: DriverTurnRequest,
+  session: FakeSessionRecord,
+): FakeTurnAction {
+  const model = request.executionConfig.model?.trim();
+
+  if (model === 'test/wait') {
+    return { kind: 'wait_for_stop' };
+  }
+
+  if (model === 'test/fail') {
+    return {
+      kind: 'fail',
+      phase: 'execute',
+      code: 'turn_failed',
+      message: 'fake driver simulated execution failure',
+      afterInputAccepted: true,
+    };
+  }
+
+  if (model === 'test/fail-once' && controller.consumeFailOnce(session.nativeSessionId)) {
+    return {
+      kind: 'fail',
+      phase: 'execute',
+      code: 'turn_failed',
+      message: 'fake driver simulated one-time execution failure',
+      afterInputAccepted: true,
+    };
+  }
+
+  if (model !== undefined && model.startsWith('test/handoff/') && session.turns.length === 0) {
+    const target = model.slice('test/handoff/'.length).trim();
+    if (target.length > 0) {
+      return {
+        kind: 'reply',
+        text: `@${target} 请确认接下来采用哪种方案？`,
+      };
+    }
+  }
+
+  if (
+    request.role === 'router' &&
+    !request.prompt.includes('preparing the initial context for a newly assigned Worker Agent')
+  ) {
+    const lastBody = extractLastPostBody(request.prompt);
+    const editMatch = lastBody?.match(/^\[fake:edit_post\s+postId=([^\]]+)\]([\s\S]+)$/);
+    const threadMatch = request.prompt.match(/Triggering Thread:[\s\S]*?\(id:\s*([^)\s]+)\)/);
+    if (editMatch?.[1] && editMatch[2] && threadMatch?.[1]) {
+      const postId = editMatch[1].trim();
+      const body = editMatch[2].trim();
+      const threadId = threadMatch[1].trim();
+      if (postId.length > 0 && body.length > 0 && threadId.length > 0) {
+        return {
+          kind: 'reply',
+          text: '已按要求编辑该 Post。',
+          routerToolCalls: [
+            {
+              operationId: `fake-edit-${request.runId}`,
+              input: {
+                action: 'edit_post',
+                operationId: `fake-edit-${request.runId}`,
+                threadId,
+                postId,
+                body,
+              },
+            },
+          ],
+        };
+      }
+    }
+  }
+
+  return {
+    kind: 'reply',
+    text: `[fake:${request.role} turn ${session.turns.length + 1}] ${extractDefaultFakeSummary(request.prompt)}`,
+  };
 }
 
 export function makeFakeDriver(controller: FakeDriverController = new FakeDriverController()): Driver {
@@ -242,6 +339,19 @@ export function makeFakeDriver(controller: FakeDriverController = new FakeDriver
     stopSignal: Deferred.Deferred<void>,
   ): Effect.fn.Return<DriverTurnOutcome, DriverError, Scope.Scope> {
     yield* validateConfig(request.role, request.executionConfig);
+
+    const handler = controller.resolveHandler(request);
+    if (
+      handler === undefined &&
+      request.nativeSessionId !== undefined &&
+      controller.getSession(request.nativeSessionId) === undefined
+    ) {
+      return yield* new DriverError({
+        code: 'session_open_failed',
+        phase: 'prepare',
+        message: `Fake in-memory session "${request.nativeSessionId}" is unavailable after restart`,
+      });
+    }
 
     const session = controller.ensureSession(request);
     const nativeSessionId = session.nativeSessionId;
@@ -300,7 +410,6 @@ export function makeFakeDriver(controller: FakeDriverController = new FakeDriver
       return request.routerToolInvoker(input, operationId);
     };
 
-    const handler = controller.resolveHandler(request);
     const action: FakeTurnAction | string | DriverTurnOutcome =
       handler !== undefined
         ? yield* handler({
@@ -314,10 +423,7 @@ export function makeFakeDriver(controller: FakeDriverController = new FakeDriver
             emitTerminalOutput,
             invokeRouterTool,
           })
-        : {
-            kind: 'reply',
-            text: `[fake:${request.role} turn ${session.turns.length + 1}] ${extractDefaultFakeSummary(request.prompt)}`,
-          };
+        : resolveDefaultFakeAction(controller, request, session);
 
     if (isDriverTurnOutcome(action)) {
       if (action.status === 'completed') {

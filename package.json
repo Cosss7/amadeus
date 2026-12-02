@@ -17,8 +17,8 @@
     "docs:check": "node scripts/check-docs.ts",
     "typecheck": "tsc -p tsconfig.json",
     "test": "vitest run",
-    "test:browser": "pnpm build && node scripts/browser-regression.mjs",
-    "test:real:dsh": "node scripts/real-dsh/main.mjs",
+    "test:browser": "pnpm build && node scripts/browser-regression.ts",
+    "test:real:dsh": "node scripts/real-dsh/main.ts",
     "verify": "node scripts/verify.ts",
     "clean": "node scripts/build-web.ts --clean",
     "amadeus": "node apps/cli/src/main.ts"

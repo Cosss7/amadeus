@@ -9,12 +9,12 @@ Amadeus 是一个以 Thread 为核心的人机协作平台：人与 Agent 围绕
 ## Commands
 
 ```sh
-pnpm start      # 构建并启动本机 amadeusd
+pnpm start      # 构建前端并启动本机 Amadeus 守护进程
 pnpm stop       # 停止当前代码目录启动的本机实例
 pnpm demo       # 完整的离线演示，数据隔离在 .build
-pnpm format     # Go 用 gofmt，前端、脚本与配置用 Prettier
-pnpm verify     # 格式与文档检查、构建、类型检查和离线测试，不调用真实模型
-pnpm test:browser  # Chrome + Go fake 的界面回归
+pnpm format     # 使用仓库锁定的 Prettier 格式化 TypeScript、脚本、前端与配置
+pnpm verify     # 格式与文档检查、类型检查、前端构建和离线 Vitest 测试，不调用真实模型
+pnpm test:browser  # Chrome + 内置 fake 驱动的界面回归
 pnpm test:real:dsh --list  # 查看独立、按需运行的真实 dsh 验收场景
 ```
 
@@ -26,6 +26,6 @@ pnpm test:real:dsh --list  # 查看独立、按需运行的真实 dsh 验收场�
 
 ## 提交前检查
 
-修改代码后、提交前必须执行 `pnpm format`，并确保 `pnpm run format:check` 通过；格式化产生的改动必须一并提交。统一使用仓库锁定的 Prettier 与 Go 自带的 gofmt，具体规则见 `.prettierrc.json` 和 `.prettierignore`。
+修改代码后、提交前必须执行 `pnpm format`，并确保 `pnpm run format:check` 通过；格式化产生的改动必须一并提交。统一使用仓库锁定的 Prettier，具体规则见 `.prettierrc.json` 和 `.prettierignore`。
 
 `pnpm verify` 包含格式检查，默认显示当前检查步骤和最终结果，失败时输出诊断；用 `pnpm verify --verbose` 查看完整日志。格式不符合要求时不得提交或合并。GitHub CI 暂停自动触发，仅保留手动运行。

@@ -6,7 +6,7 @@
 
 ## 决定
 
-项目数据库的 SQLite `user_version` 固定为 `1`，直到维护者确认发版。开发期间直接修改建表定义，结构变化后使用新开发库。 [服务端存储入口](../../../../packages/server/src/index.ts) · [数据与事务](../../../../docs/reference/local-instance.md#数据库归属)
+项目数据库的 SQLite `user_version` 固定为 `1`，直到维护者确认发版。开发期间直接修改建表定义，结构变化后使用新开发库。 [SQLite 初始化](../../../../packages/server/src/db/sqlite.ts) · [Schema 定义](../../../../packages/domain/src/db/schema.ts) · [数据与事务](../../../../docs/reference/local-instance.md#数据库归属)
 
 ## 考虑过的方案
 

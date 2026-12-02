@@ -1,17 +1,37 @@
 # 执行账本与恢复
 
-执行账本保留执行器对原命令的接纳决定、观察到的执行结果和资源释放证据。协作服务据此补收事实，执行器据此恢复占用。活的驱动实例属于正在运行的服务进程，能够跨实例接续的历史由驱动持有。[执行层入口](../../packages/execution/src/index.ts) · [执行适配器](drivers.md)
+Amadeus 采用**单账本 `runs` + 确定性启动自愈恢复**模型，移除了旧版双账本（`execution_run` / `executor.command`）、进程内 outbox 重放与“重启后待核实（limbo）”阻塞状态。全系统所有在途与历史执行均记录于本机 SQLite 的 `runs` 表中。[架构决策记录](../../.agents/notes/implemented/architecture/2026-12-02-effect-v4-rewrite.md) · [Schema 定义](../../packages/domain/src/db/schema.ts)
 
-## 持久记录与外部执行
+## 单账本与数据库独占不变量
 
-执行器先保存原派发命令，再通过适配器打开原生会话，并在提交输入前保存原生实例的身份。执行账本直接记录派发或停止的原命令，重试时据此核对身份和内容。若服务在接纳后中断，恢复时仍无法确认输入是否已提交，执行器保留原有占用并报告待核实。[执行层入口](../../packages/execution/src/index.ts)
+`runs` 表通过三条 SQLite 部分唯一索引在底层强制执行独占约束，杜绝并发交接：
 
-重启恢复按最后一个持久阶段判断输入。当账本尚未进入驱动准备阶段，执行器可以证明原命令没有启动实例或提交输入，并归还预留名额。准备阶段已开始时，释放仍取决于已有证明。已经收到的提交回执和原始诊断保存在账本里，重启产生自己的诊断。[执行层入口](../../packages/execution/src/index.ts)
+- `runs_active_thread`: `UNIQUE (thread_id) WHERE released_at IS NULL`
+- `runs_active_session`: `UNIQUE (session_id) WHERE released_at IS NULL`
+- `runs_active_workspace`: `UNIQUE (workspace_id) WHERE workspace_id IS NOT NULL AND released_at IS NULL`
 
-收到模型终态后，执行器先保存本轮结果，再完成资源清理和文件交付。如果服务在采集快照时重启，仍可交付已保存的原始输出，并注明文件采集未完成。[执行层入口](../../packages/execution/src/index.ts)
+每次 Run 只持久化三个决定正确性的最小关键事实：`native_session_id`（打开会话后、发输入前落盘）、`session_delivered_posts`（输入被接收时落盘）和 `terminal_output`（收到模型终态后、清理与快照采集前落盘）。正常结束时，模型终态可先发布为正式 Post，待 `ProcessSupervisor` 确认进程树退出并完成 2 MiB 快照采集后再写入 `released_at`。[执行器实现](../../packages/execution/src/executor.ts)
 
-## 重启后的占用
+## OS 级进程树隔离（`ProcessSupervisor`）
 
-执行器根据已保存的结果和释放证据重建未决命令的占用。要报告活动仍在运行，还须在本进程中找到与原执行匹配的活实例。缺少当前观察时保留待核实状态，并按原身份补交已确认的事实。[执行层入口](../../packages/execution/src/index.ts) · [执行契约](execution-protocol.md#重放与恢复)
+所有外部驱动子进程（`dsh`、`codex`）及 Git 子进程均由 `ProcessSupervisor` 托管（[process-supervisor.ts](../../packages/execution/src/process-supervisor.ts)）：
 
-本机服务重启后，协作服务在已取得持久记录的独占权、尚未监听 HTTP 或派发新工作时核对原命令。若执行账本里没有该命令，协作侧也没有回执、原生活动或停止回执等相反证据，则可确认当时没有接纳这次派发，解除先前占用。仍需执行的 Work 可以排队并建立新的 Run。运行中一次查询缺少观察时，原 Run 继续等待核实。[本机服务端入口](../../packages/server/src/index.ts) · [协作领域入口](../../packages/domain/src/index.ts)
+- **Windows（`win32`）**：按需动态加载 `koffi` 绑定 `kernel32.dll` Job Object API（[win32-job.ts](../../packages/execution/src/win32-job.ts)），在子进程创建后、发送首个输入前绑定 Job Object 并开启 `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`。停止时调用 `TerminateJobObject` 并轮询 `QueryInformationJobObject` 直到 `ActiveProcesses === 0`，句柄随 Effect `Scope` 关闭释放；即使守护进程崩溃，操作系统也会自动终止整个子孙进程树。
+- **Unix（macOS / Linux）**：以 `detached: true` 创建独立进程组并将 `pgid` 持久化至 `runs.os_pgid`。停止时向 `-pgid` 发送 `SIGTERM` 并在宽限期后升级 `SIGKILL`，轮询 `process.kill(-pgid, 0)` 返回 `ESRCH` 确认进程树清空。
+
+[进程树测试](../../packages/execution/src/process-supervisor.test.ts)
+
+## 确定性启动自愈恢复
+
+每次守护进程取得数据库排他锁后、监听 HTTP 与启动调度器前，同步执行幂等的 `runStartupRecovery`（[recovery.ts](../../packages/domain/src/recovery.ts)），将所有历史未释放 Run 与中断准备任务确定性收敛至干净状态：
+
+1. **Unix 孤儿进程组兜底**：扫描 `released_at IS NULL AND os_pgid IS NOT NULL` 的行，调用 `ProcessSupervisor.reapOrphanProcessGroup(os_pgid)` 确认进程组已清空（Windows 由 `KILL_ON_JOB_CLOSE` 保障）。
+2. **已落盘终态幂等补发（Case A / Case B）**：若未释放 Run 已有 `terminal_output`：
+   - 若 `published_post_id IS NULL`，原子校验并发布正式 Post（Worker 回复命中 `@你` 时一并登记 `pending_questions`），写回 `published_post_id`。
+   - 若 `published_post_id` 已存在，跳过发布绝不重复。
+   - 若为带工作区的 Worker Run 且缺少交付快照，写入带 `incompleteReason` 的快照说明，标记 `status = 'completed'`、`works.state = 'completed'` 与 `released_at`。
+3. **未建会话自动重排（Case C）**：若 Run 停留在 `status = 'claimed'` 且 `native_session_id IS NULL`（尚未打开驱动会话），标记 Run 为 `interrupted` 并写 `released_at`，同时将对应未请求停止的 Work 重置回 `queued` 自动重排（若已请求停止则结算为 `cancelled`）。
+4. **中途崩溃保留进度并自动解锁（Case D）**：若 Run 停留在 `session_ready` 或 `running` 且尚无 `terminal_output`，保留已落盘的 `sessions.native_session_id` 与 `session_delivered_posts`，将 Run 标记为 `interrupted`（若曾请求停止则为 `stopped` / `cancelled`）并立即写 `released_at` 释放全部独占锁，后续交办可直接接续原原生会话。
+5. **重置中断的准备任务**：将停留在 `preparing` 状态的 `project_directory_bindings` 与 `thread_workspaces` 重置为 `queued`，由调度器重新准备。
+
+恢复全程幂等，重复执行不会产生重复 Post 或副作用。[启动恢复单元测试](../../packages/domain/src/recovery.test.ts) · [崩溃恢复端到端测试](../../tests/integration/crash-recovery.e2e.test.ts)
