@@ -130,19 +130,32 @@ function registerTool(registry, tool, endpoint, credential) {
       render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }],
     },
     execute: (args, exec) => {
-      let threadId;
-      let params = args ?? {};
+      if (args !== undefined && (args === null || typeof args !== 'object' || Array.isArray(args))) {
+        throw new Error('invalid_argument: Thread tool arguments must be an object');
+      }
+      const rawArgs = args ?? {};
+      if (
+        Object.prototype.hasOwnProperty.call(rawArgs, 'action') ||
+        Object.prototype.hasOwnProperty.call(rawArgs, 'operationId')
+      ) {
+        throw new Error(
+          'invalid_argument: Thread tool arguments must not contain reserved fields (action, operationId)',
+        );
+      }
+      const payload = { ...rawArgs, action: tool.name };
       if (tool.scoped) {
-        ({ threadId, ...params } = params);
-        if (typeof threadId !== 'string' || !threadId.trim()) {
+        if (typeof payload.threadId !== 'string' || !payload.threadId.trim()) {
           throw new Error('A Thread ID is required');
         }
       }
-      const operationId = tool.write ? exec.callId : undefined;
-      if (tool.write && (typeof operationId !== 'string' || !operationId.trim())) {
-        throw new Error('A tool call ID is required');
+      if (tool.write) {
+        const operationId = exec?.callId;
+        if (typeof operationId !== 'string' || !operationId.trim()) {
+          throw new Error('A tool call ID is required');
+        }
+        payload.operationId = operationId.trim();
       }
-      return callThreadTool(endpoint, credential, { action: tool.name, threadId, params, operationId }, exec.signal);
+      return callThreadTool(endpoint, credential, payload, exec?.signal);
     },
   });
 }
@@ -170,7 +183,9 @@ export function apply(ctx) {
 }
 
 async function callThreadTool(endpoint, credential, input, cancellation) {
-  const signal = AbortSignal.any([cancellation, AbortSignal.timeout(20_000)]);
+  const signal = cancellation
+    ? AbortSignal.any([cancellation, AbortSignal.timeout(20_000)])
+    : AbortSignal.timeout(20_000);
   const body = JSON.stringify(input);
   let result;
   try {
@@ -212,13 +227,14 @@ async function callThreadTool(endpoint, credential, input, cancellation) {
   if (result.body?.failure?.message) {
     throw new Error(`${result.body.failure.code}: ${result.body.failure.message}`);
   }
-  if (
-    result.status < 200 ||
-    result.status >= 300 ||
-    !result.body ||
-    typeof result.body !== 'object' ||
-    Array.isArray(result.body)
-  ) {
+  if (result.status < 200 || result.status >= 300) {
+    if (typeof result.body?.message === 'string' && result.body.message.length > 0) {
+      const code = typeof result.body.code === 'string' && result.body.code.length > 0 ? result.body.code : 'error';
+      throw new Error(`${code}: ${result.body.message}`);
+    }
+    throw new Error('The Amadeus Thread tool did not return a valid result');
+  }
+  if (!result.body || typeof result.body !== 'object' || Array.isArray(result.body)) {
     throw new Error('The Amadeus Thread tool did not return a valid result');
   }
   return result.body;

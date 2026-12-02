@@ -1,6 +1,32 @@
 export const executionPackage = '@amadeus/execution' as const;
 
 export {
+  DriverError,
+  DriverRegistry,
+  type Driver,
+  type DriverErrorCode,
+  type DriverPhase,
+  type DriverProbeResult,
+  type DriverRole,
+  type DriverRunCallbacks,
+  type DriverSessionOpenedInfo,
+  type DriverTurnOutcome,
+  type DriverTurnRequest,
+  type RouterToolInvoker,
+  type ValidateConfigOptions,
+} from './driver.ts';
+
+export {
+  Executor,
+  ExecutorConfig,
+  type ExecuteRunFailure,
+  type ExecuteRunOutcome,
+  type ExecuteRunRequest,
+  type ExecuteRunWorkspace,
+  type ExecutorConfigOptions,
+} from './executor.ts';
+
+export {
   ProcessSupervisor,
   ProcessSupervisorError,
   type CollectedProcessResult,
@@ -12,6 +38,8 @@ export {
   type SpawnProcessSpec,
   type TerminateProcessOptions,
 } from './process-supervisor.ts';
+
+export { ToolTokenRegistry, type IssueToolTokenInput, type ToolTokenGrant } from './tool-tokens.ts';
 
 export {
   createWin32JobObject,
