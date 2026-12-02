@@ -1,12 +1,21 @@
+import { ViewChangeEvent } from '@amadeus/contract';
+import { Option, Schema } from 'effect';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
-interface WorkspaceChange {
-  state?: boolean;
-  threads?: boolean;
-  threadIds?: string[];
+const decodeViewChange = Schema.decodeUnknownOption(ViewChangeEvent);
+
+export function decodeViewChangeEvent(raw: string): ViewChangeEvent | undefined {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return undefined;
+  }
+  const decoded = decodeViewChange(parsed);
+  return Option.isSome(decoded) ? decoded.value : undefined;
 }
 
-type Listener = (change?: WorkspaceChange) => void;
+type Listener = (change?: ViewChangeEvent) => void;
 export type SubscribeWorkspaceChanges = (listener: Listener) => () => void;
 
 export function useWorkspaceChanges() {
@@ -28,7 +37,7 @@ export function useWorkspaceChanges() {
     let retry: number | undefined;
     let retryDelay = 500;
 
-    const publish = (change?: WorkspaceChange) => {
+    const publish = (change?: ViewChangeEvent) => {
       for (const listener of listeners.current) listener(change);
     };
 
@@ -41,7 +50,10 @@ export function useWorkspaceChanges() {
         publish();
       };
       source.addEventListener('change', (event: MessageEvent<string>) => {
-        publish(JSON.parse(event.data) as WorkspaceChange);
+        const change = decodeViewChangeEvent(event.data);
+        if (change !== undefined) {
+          publish(change);
+        }
       });
       source.onerror = () => {
         setStreamError('实时更新连接中断，正在重连…');

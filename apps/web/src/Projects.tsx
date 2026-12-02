@@ -178,7 +178,7 @@ export function Projects({
   refresh,
 }: {
   api: WorkspaceAPI;
-  projects: ProjectView[];
+  projects: readonly ProjectView[];
   canEdit: boolean;
   refresh: () => Promise<boolean>;
 }) {

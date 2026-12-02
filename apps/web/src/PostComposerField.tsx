@@ -1,9 +1,11 @@
 import { useId, useRef, useState, type ChangeEvent, type KeyboardEvent } from 'react';
-import type { AgentView, MentionView, RouterAgentView, ThreadAgentView } from './api.ts';
+import type { AgentView, MentionInput, RouterAgentView, ThreadAgentView } from './api.ts';
+
+export type ComposerMention = MentionInput & { readonly name: string };
 
 export interface PostContent {
   body: string;
-  mention: MentionView | null;
+  mention: ComposerMention | null;
 }
 
 export function PostComposerField({
@@ -23,8 +25,8 @@ export function PostComposerField({
   content: PostContent;
   canMention: boolean;
   routerAgent: RouterAgentView;
-  agents: AgentView[];
-  threadAgents?: ThreadAgentView[];
+  agents: readonly AgentView[];
+  threadAgents?: readonly ThreadAgentView[];
   onEdit: (content: PostContent) => void;
 }) {
   const [picker, setPicker] = useState<{ triggerOffset: number | null } | null>(null);
@@ -49,7 +51,7 @@ export function PostComposerField({
     onEdit({ ...content, body });
   };
 
-  const choose = (mention: MentionView) => {
+  const choose = (mention: ComposerMention) => {
     const offset = picker?.triggerOffset;
     const { body } = content;
     const consume = offset != null && body[offset] === '@';

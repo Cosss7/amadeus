@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import type { AgentExecutionConfig, AgentView, DriverView, RouterAgentView, WorkspaceAPI } from './api.ts';
+import type { AgentExecutionConfig, AgentView, DriverCatalogEntry, RouterAgentView, WorkspaceAPI } from './api.ts';
 import { ProjectForm, Projects } from './Projects.tsx';
 import { ThreadPages } from './Threads.tsx';
 import { currentRoute, type Route } from './thread-route.ts';
@@ -8,7 +8,7 @@ import { useWorkspaceChanges } from './workspace-changes.ts';
 
 const errorMessage = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
-function DriverStatus({ driver }: { driver: DriverView | undefined }) {
+function DriverStatus({ driver }: { driver: DriverCatalogEntry | undefined }) {
   return (
     <span className={`status ${driver?.available ? 'available' : ''}`}>
       {driver?.available ? '可用' : driver?.reason || '驱动不可用'}
@@ -31,16 +31,18 @@ function AgentForm({
   refresh,
 }: {
   api: WorkspaceAPI;
-  drivers: DriverView[];
+  drivers: readonly DriverCatalogEntry[];
   routerAgent?: RouterAgentView;
   refresh: () => Promise<boolean>;
 }) {
   const selectableDrivers = drivers.filter((driver) => driver.available);
   const initialDriver = selectableDrivers[0];
   const savedConfig = routerAgent?.config;
+  const savedProfile = savedConfig?.options?.profile;
   const savedEffort = savedConfig?.options?.reasoningEffort;
   const initialValues: AgentFormDraft = {
     driverId: savedConfig?.driverId ?? initialDriver?.id ?? '',
+    ...(savedProfile !== undefined ? { profile: savedProfile } : {}),
     modelName: savedConfig?.model ?? '',
     reasoningEffort: savedEffort ?? '',
   };
@@ -75,10 +77,15 @@ function AgentForm({
   const changed =
     !savedConfig ||
     savedConfig.driverId !== driverId ||
+    (hasProfiles && (savedProfile ?? '') !== profile) ||
     (savedConfig.model ?? '') !== model ||
     (savedEffort ?? '') !== selectedEffort;
   const canSave = Boolean(
-    canConfigure && (!hasProfiles || profileAvailable) && (!showModelList || !customModel || model) && changed,
+    canConfigure &&
+    (Boolean(routerAgent) || Boolean(name.trim())) &&
+    (!hasProfiles || profileAvailable) &&
+    (!showModelList || !customModel || model) &&
+    changed,
   );
 
   const edit = (changes: Partial<AgentFormDraft>) => {
@@ -89,7 +96,7 @@ function AgentForm({
 
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (submitting.current || !canSave) return;
+    if (submitting.current || !canSave || (!routerAgent && !name.trim())) return;
     submitting.current = true;
     setSaving(true);
     setError('');
@@ -293,7 +300,7 @@ function AgentForm({
   );
 }
 
-function Agents({ agents, drivers }: { agents: AgentView[]; drivers: DriverView[] }) {
+function Agents({ agents, drivers }: { agents: readonly AgentView[]; drivers: readonly DriverCatalogEntry[] }) {
   if (!agents.length) return <p className="empty">还没有注册 Agent</p>;
   return (
     <div className="table-scroll">
@@ -336,7 +343,7 @@ function Agents({ agents, drivers }: { agents: AgentView[]; drivers: DriverView[
 export function App({ api }: { api: WorkspaceAPI }) {
   const [route, setRoute] = useState<Route>(currentRoute);
   const { subscribe, streamError } = useWorkspaceChanges();
-  const { snapshot: directory, error, refresh } = useLiveSnapshot(subscribe, 'state', api.state);
+  const { snapshot: directory, error, refresh } = useLiveSnapshot(subscribe, 'directory', api.state);
   const connectionError = error || streamError;
   const directoryChanged = () => void refresh();
 
