@@ -1,8 +1,9 @@
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import type { DeliverySnapshot } from '@amadeus/contract';
+import { ProcessSupervisor, type UnixProcessInspector } from '@amadeus/execution';
 import { describe, expect, it } from '@effect/vitest';
-import { Effect } from 'effect';
+import { Effect, Layer } from 'effect';
 import { CollaborationService } from './collaboration.ts';
 import { AmadeusDb } from './db/transactor.ts';
 import { ROUTER_AGENT_ID } from './ids.ts';
@@ -409,5 +410,85 @@ describe('@amadeus/domain StartupRecovery', () => {
           }).pipe(Effect.provide(env.layer));
         }),
       ),
+  );
+
+  it.live('counts reapedProcessGroups only when a persisted Unix PGID matches boot_id and live start_time', () =>
+    withTempDir((baseDir) =>
+      Effect.gen(function* () {
+        const dirA = join(baseDir, 'projects', 'p-reap');
+        mkdirSync(dirA, { recursive: true });
+        const env = makeDomainTestEnv({ baseDir });
+
+        const liveGroups = new Set<number>([7100, 7200]);
+        const signaled: Array<number> = [];
+        const mockInspector: UnixProcessInspector = {
+          isWin32: () => false,
+          selfPid: () => 9000,
+          parentPid: () => 9001,
+          getSelfProcessGroupId: () => 9000,
+          getBootId: () => 'boot-live',
+          getProcessStartTime: (pid) => (pid === 7100 ? '1001' : pid === 7200 ? '9999' : null),
+          isProcessGroupEmpty: (pgid) => !liveGroups.has(pgid),
+          sendProcessGroupSignal: (pgid) => {
+            signaled.push(pgid);
+            liveGroups.delete(pgid);
+          },
+        };
+        const layerWithMockSupervisor = Layer.merge(env.layer, ProcessSupervisor.makeLayer(mockInspector));
+
+        yield* Effect.gen(function* () {
+          const collab = yield* CollaborationService;
+          const db = yield* AmadeusDb;
+
+          yield* collab.setRouterAgent({ driverId: 'fake' });
+          const worker = yield* collab.createAgent({ name: 'coder', driverId: 'fake' });
+          const project = yield* collab.createProject({ name: 'ReapProj', path: dirA });
+          const now = new Date().toISOString();
+
+          const tMatch = yield* collab.createThread({
+            clientId: 'reap-match',
+            projectId: project.id,
+            title: 'Matching PGID',
+            body: 'A',
+            mention: { kind: 'registered_agent', id: worker.id },
+          });
+          const tMismatch = yield* collab.createThread({
+            clientId: 'reap-mismatch',
+            projectId: project.id,
+            title: 'Mismatched start_time PGID',
+            body: 'B',
+            mention: { kind: 'registered_agent', id: worker.id },
+          });
+          const tMissing = yield* collab.createThread({
+            clientId: 'reap-missing',
+            projectId: project.id,
+            title: 'Missing identity PGID',
+            body: 'C',
+            mention: { kind: 'registered_agent', id: worker.id },
+          });
+
+          yield* db.sql`UPDATE works SET state = 'completed' WHERE kind = 'worker_preparation'`;
+          yield* db.sql`UPDATE worker_initial_contexts SET resolved_at = ${now}, selection_json = '{}'`;
+
+          const ta1 = tMatch.threadAgents[0]!;
+          const ta2 = tMismatch.threadAgents[0]!;
+          const ta3 = tMissing.threadAgents[0]!;
+
+          yield* db.sql`
+            INSERT INTO runs (
+              id, work_id, thread_id, session_id, workspace_id, status,
+              os_pgid, os_boot_id, os_pgid_start_time, native_session_id, created_at, updated_at
+            ) VALUES
+              ('run-match', ${tMatch.posts[0]!.work!.id}, ${tMatch.thread.id}, ${ta1.sessionId}, ${tMatch.workspace!.id}, 'running', 7100, 'boot-live', '1001', 'ns-1', ${now}, ${now}),
+              ('run-mismatch', ${tMismatch.posts[0]!.work!.id}, ${tMismatch.thread.id}, ${ta2.sessionId}, ${tMismatch.workspace!.id}, 'running', 7200, 'boot-live', '2002', 'ns-2', ${now}, ${now}),
+              ('run-missing', ${tMissing.posts[0]!.work!.id}, ${tMissing.thread.id}, ${ta3.sessionId}, ${tMissing.workspace!.id}, 'running', 7300, NULL, NULL, 'ns-3', ${now}, ${now})
+          `;
+
+          const report = yield* runStartupRecovery;
+          expect(report.reapedProcessGroups).toBe(1);
+          expect(signaled).toEqual([7100]);
+        }).pipe(Effect.provide(layerWithMockSupervisor));
+      }),
+    ),
   );
 });

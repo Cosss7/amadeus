@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import type { Readable } from 'node:stream';
 import { describe, expect, it } from '@effect/vitest';
 import { Deferred, Effect, Exit, Fiber, Schema } from 'effect';
-import { ProcessSupervisor, ProcessSupervisorError } from './process-supervisor.ts';
+import { ProcessSupervisor, ProcessSupervisorError, type UnixProcessInspector } from './process-supervisor.ts';
 import { createWin32JobObject, getWin32JobStructLayout, isWin32Platform } from './win32-job.ts';
 
 class DeliberateScopeError extends Schema.TaggedError<DeliberateScopeError>()('DeliberateScopeError', {
@@ -363,14 +363,109 @@ describe('@amadeus/execution ProcessSupervisor', () => {
         expect(isPidAlive(recorded.grandchildPid)).toBe(false);
 
         // 4. reapOrphanProcessGroup is a safe no-op on win32 or invalid / self pgids
-        yield* supervisor.reapOrphanProcessGroup(-1);
-        yield* supervisor.reapOrphanProcessGroup(0);
-        yield* supervisor.reapOrphanProcessGroup(1);
-        yield* supervisor.reapOrphanProcessGroup(process.pid);
+        expect(yield* supervisor.reapOrphanProcessGroup({ pgid: -1, bootId: 'b', startTime: '1' })).toBe(false);
+        expect(yield* supervisor.reapOrphanProcessGroup({ pgid: 0, bootId: 'b', startTime: '1' })).toBe(false);
+        expect(yield* supervisor.reapOrphanProcessGroup({ pgid: 1, bootId: 'b', startTime: '1' })).toBe(false);
+        expect(yield* supervisor.reapOrphanProcessGroup({ pgid: process.pid, bootId: 'b', startTime: '1' })).toBe(
+          false,
+        );
         if (isWin32Platform()) {
-          yield* supervisor.reapOrphanProcessGroup(999_999);
+          expect(yield* supervisor.reapOrphanProcessGroup({ pgid: 999_999, bootId: 'b', startTime: '1' })).toBe(false);
         }
       }),
     ).pipe(Effect.provide(ProcessSupervisor.layer)),
+  );
+
+  it.live('verifies Unix boot_id, leader start_time, and self/parent exclusions before signaling orphan PGIDs', () =>
+    Effect.gen(function* () {
+      const signaled: Array<{ readonly pgid: number; readonly signal: NodeJS.Signals }> = [];
+      let liveGroups = new Set<number>([4001, 4002, 4003, 5000]);
+      const startTimes = new Map<number, string>([
+        [4001, '111111'],
+        [4002, '222222'],
+        [4003, '999999'], // Recycled PID with different start time
+        [5000, '555555'], // Self process group
+      ]);
+
+      const mockInspector: UnixProcessInspector = {
+        isWin32: () => false,
+        selfPid: () => 5001,
+        parentPid: () => 5002,
+        getSelfProcessGroupId: () => 5000,
+        getBootId: () => 'boot-current',
+        getProcessStartTime: (pid) => startTimes.get(pid) ?? null,
+        isProcessGroupEmpty: (pgid) => !liveGroups.has(pgid),
+        sendProcessGroupSignal: (pgid, signal) => {
+          signaled.push({ pgid, signal });
+          if (signal === 'SIGTERM' && pgid === 4001) {
+            liveGroups.delete(pgid);
+          }
+          if (signal === 'SIGKILL' && pgid === 4002) {
+            liveGroups.delete(pgid);
+          }
+        },
+      };
+
+      const layer = ProcessSupervisor.makeLayer(mockInspector);
+
+      yield* Effect.gen(function* () {
+        const supervisor = yield* ProcessSupervisor;
+
+        // 1. Missing identity fields -> never signal
+        expect(yield* supervisor.reapOrphanProcessGroup({ pgid: 4001, bootId: null, startTime: '111111' })).toBe(false);
+        expect(yield* supervisor.reapOrphanProcessGroup({ pgid: 4001, bootId: 'boot-current', startTime: null })).toBe(
+          false,
+        );
+
+        // 2. Host rebooted (boot_id mismatch) -> never signal
+        expect(yield* supervisor.reapOrphanProcessGroup({ pgid: 4001, bootId: 'boot-old', startTime: '111111' })).toBe(
+          false,
+        );
+
+        // 3. Recycled PID (start_time mismatch) -> never signal
+        expect(
+          yield* supervisor.reapOrphanProcessGroup({ pgid: 4003, bootId: 'boot-current', startTime: '333333' }),
+        ).toBe(false);
+
+        // 4. Self / parent / own process group -> never signal
+        expect(
+          yield* supervisor.reapOrphanProcessGroup({ pgid: 5001, bootId: 'boot-current', startTime: '555555' }),
+        ).toBe(false);
+        expect(
+          yield* supervisor.reapOrphanProcessGroup({ pgid: 5002, bootId: 'boot-current', startTime: '555555' }),
+        ).toBe(false);
+        expect(
+          yield* supervisor.reapOrphanProcessGroup({ pgid: 5000, bootId: 'boot-current', startTime: '555555' }),
+        ).toBe(false);
+
+        // 5. Already empty group -> returns false and sends no signals
+        expect(
+          yield* supervisor.reapOrphanProcessGroup({ pgid: 4999, bootId: 'boot-current', startTime: '111111' }),
+        ).toBe(false);
+        expect(signaled).toEqual([]);
+
+        // 6. Verified matching live group (exits on SIGTERM) -> returns true
+        expect(
+          yield* supervisor.reapOrphanProcessGroup(
+            { pgid: 4001, bootId: 'boot-current', startTime: '111111' },
+            { gracePeriodMs: 40, pollIntervalMs: 5, timeoutMs: 200 },
+          ),
+        ).toBe(true);
+        expect(signaled).toEqual([{ pgid: 4001, signal: 'SIGTERM' }]);
+
+        // 7. Verified matching stubborn group (escalates SIGTERM -> SIGKILL) -> returns true
+        expect(
+          yield* supervisor.reapOrphanProcessGroup(
+            { pgid: 4002, bootId: 'boot-current', startTime: '222222' },
+            { gracePeriodMs: 25, pollIntervalMs: 5, timeoutMs: 250 },
+          ),
+        ).toBe(true);
+        expect(signaled).toEqual([
+          { pgid: 4001, signal: 'SIGTERM' },
+          { pgid: 4002, signal: 'SIGTERM' },
+          { pgid: 4002, signal: 'SIGKILL' },
+        ]);
+      }).pipe(Effect.provide(layer));
+    }),
   );
 });

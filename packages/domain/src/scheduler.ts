@@ -45,10 +45,18 @@ import {
 import { RunMentionTargets } from './run-targets.ts';
 import { makeToolsOperations } from './tools.ts';
 
+export const SHUTDOWN_INTERRUPTED_MESSAGE = '服务停机导致执行中断，已保留会话进度并释放占用' as const;
+
+export interface SchedulerShutdownOptions {
+  readonly timeoutMs?: number | undefined;
+}
+
 export interface SchedulerInterface {
   readonly notify: Effect.Effect<void>;
   readonly start: Effect.Effect<void, never, Scope.Scope>;
+  readonly pause: Effect.Effect<void>;
   readonly drain: Effect.Effect<void>;
+  readonly shutdown: (options?: SchedulerShutdownOptions) => Effect.Effect<void>;
   readonly tickOnce: Effect.Effect<void>;
 }
 
@@ -88,6 +96,8 @@ export class Scheduler extends Context.Service<Scheduler, SchedulerInterface>()(
       const signal = yield* makeSchedulerSignal;
       const tickMutex = yield* Semaphore.make(1);
       const drainingRef = yield* Ref.make(false);
+      const shuttingDownRef = yield* Ref.make(false);
+      const activeRunIds = new Set<string>();
 
       // Internal Scope owned by this Scheduler layer to host forked background work fibers.
       const parentScope = yield* Scope.Scope;
@@ -728,8 +738,63 @@ export class Scheduler extends Context.Service<Scheduler, SchedulerInterface>()(
                 .pipe(Effect.catchTag('SqlError', (e) => Effect.die(e)));
             });
 
+          const settleIfShuttingDownBeforeExecute = (): Effect.Effect<boolean> =>
+            Effect.gen(function* () {
+              if (!(yield* Ref.get(shuttingDownRef))) {
+                return false;
+              }
+              const interruptedAt = yield* nowIso;
+              return yield* db
+                .transact((tx) =>
+                  Effect.gen(function* () {
+                    const workRows = yield* tx.sql<{
+                      readonly state: WorkRow['state'];
+                      readonly stop_requested_at: string | null;
+                    }>`
+                      SELECT state, stop_requested_at FROM works WHERE id = ${work.id}
+                    `;
+                    const currentWork = workRows[0];
+                    if (currentWork === undefined) {
+                      return true;
+                    }
+                    if (currentWork.stop_requested_at !== null || currentWork.state === 'stopping') {
+                      return false;
+                    }
+
+                    const priorValidationFailures = yield* tx.sql<{ readonly count: number }>`
+                      SELECT COUNT(*) AS count
+                      FROM runs
+                      WHERE work_id = ${work.id}
+                        AND failure_code = 'publish_validation_failed'
+                    `;
+                    const nextWorkState = (priorValidationFailures[0]?.count ?? 0) > 0 ? 'correcting' : 'queued';
+
+                    yield* tx.sql`
+                      UPDATE runs
+                      SET status = 'interrupted',
+                          failure_code = 'interrupted',
+                          failure_message = ${SHUTDOWN_INTERRUPTED_MESSAGE},
+                          released_at = ${interruptedAt},
+                          updated_at = ${interruptedAt}
+                      WHERE id = ${runId} AND released_at IS NULL
+                    `;
+                    yield* tx.sql`
+                      UPDATE works
+                      SET state = ${nextWorkState}, updated_at = ${interruptedAt}
+                      WHERE id = ${work.id}
+                    `;
+                    yield* tx.notify({ threads: true, threadIds: [work.thread_id] });
+                    return true;
+                  }),
+                )
+                .pipe(Effect.catchTag('SqlError', (e) => Effect.die(e)));
+            });
+
           return yield* Effect.gen(function* () {
             if (yield* settleIfStoppedBeforeExecute()) {
+              return;
+            }
+            if (yield* settleIfShuttingDownBeforeExecute()) {
               return;
             }
 
@@ -767,6 +832,11 @@ export class Scheduler extends Context.Service<Scheduler, SchedulerInterface>()(
             if (yield* settleIfStoppedBeforeExecute()) {
               return;
             }
+            if (yield* settleIfShuttingDownBeforeExecute()) {
+              return;
+            }
+
+            activeRunIds.add(runId);
 
             let validationErrorMessage: string | undefined;
 
@@ -809,6 +879,26 @@ export class Scheduler extends Context.Service<Scheduler, SchedulerInterface>()(
               ...(executeWorkspace !== undefined ? { workspace: executeWorkspace } : {}),
               ...(routerToolInvoker !== undefined ? { routerToolInvoker } : {}),
               callbacks: {
+                onProcessSpawned: (info) =>
+                  Effect.gen(function* () {
+                    if (info.osPgid === null) {
+                      return;
+                    }
+                    const spawnedAt = yield* nowIso;
+                    yield* db
+                      .transact((tx) =>
+                        tx.sql`
+                          UPDATE runs
+                          SET os_pgid = ${info.osPgid},
+                              os_boot_id = ${info.osProcessIdentity?.bootId ?? null},
+                              os_pgid_start_time = ${info.osProcessIdentity?.startTime ?? null},
+                              updated_at = ${spawnedAt}
+                          WHERE id = ${runId}
+                        `.pipe(Effect.asVoid),
+                      )
+                      .pipe(Effect.catchTag('SqlError', (e) => Effect.die(e)));
+                  }),
+
                 onSessionOpened: (info) =>
                   Effect.gen(function* () {
                     const openedAt = yield* nowIso;
@@ -819,7 +909,9 @@ export class Scheduler extends Context.Service<Scheduler, SchedulerInterface>()(
                             UPDATE runs
                             SET status = CASE WHEN status = 'claimed' THEN 'session_ready' ELSE status END,
                                 native_session_id = ${info.nativeSessionId},
-                                os_pgid = ${info.osPgid},
+                                os_pgid = COALESCE(${info.osPgid}, os_pgid),
+                                os_boot_id = COALESCE(${info.osProcessIdentity?.bootId ?? null}, os_boot_id),
+                                os_pgid_start_time = COALESCE(${info.osProcessIdentity?.startTime ?? null}, os_pgid_start_time),
                                 updated_at = ${openedAt}
                             WHERE id = ${runId}
                           `;
@@ -898,11 +990,12 @@ export class Scheduler extends Context.Service<Scheduler, SchedulerInterface>()(
 
             // Finalize Run (save delivery snapshot, set released_at, transition Work state).
             const finishedAt = yield* nowIso;
+            const isShuttingDown = yield* Ref.get(shuttingDownRef);
             yield* db
               .transact((tx) =>
                 Effect.gen(function* () {
                   const runRows = yield* tx.sql<RunRow>`
-                    SELECT id, work_id, thread_id, session_id, workspace_id, status, os_pgid,
+                    SELECT id, work_id, thread_id, session_id, workspace_id, status, os_pgid, os_boot_id, os_pgid_start_time,
                            native_session_id, terminal_output, failure_code, failure_message,
                            delivery_snapshot_json, published_post_id, released_at, created_at, updated_at
                     FROM runs
@@ -963,7 +1056,7 @@ export class Scheduler extends Context.Service<Scheduler, SchedulerInterface>()(
                       `;
                     }
                     const refreshed = yield* tx.sql<RunRow>`
-                      SELECT id, work_id, thread_id, session_id, workspace_id, status, os_pgid,
+                      SELECT id, work_id, thread_id, session_id, workspace_id, status, os_pgid, os_boot_id, os_pgid_start_time,
                              native_session_id, terminal_output, failure_code, failure_message,
                              delivery_snapshot_json, published_post_id, released_at, created_at, updated_at
                       FROM runs
@@ -990,15 +1083,35 @@ export class Scheduler extends Context.Service<Scheduler, SchedulerInterface>()(
                   let runFailureCode: string | null = currentRun.failure_code;
                   let runFailureMessage: string | null = currentRun.failure_message;
 
+                  const runNeverOpenedSession =
+                    currentRun.status === 'claimed' &&
+                    currentRun.native_session_id === null &&
+                    outcome.nativeSessionId === undefined;
+
                   if (currentWork.kind === 'worker_preparation') {
+                    let shouldResolveInitialContext = true;
                     if (outcome.status === 'completed') {
                       finalRunStatus = 'completed';
                       finalWorkState = 'completed';
                     } else if (outcome.status === 'stopped') {
-                      finalRunStatus = 'stopped';
-                      finalWorkState = 'cancelled';
-                      diagPhase = currentWork.diagnostic_phase ?? 'stop';
-                      diagMessage = currentWork.diagnostic_message ?? 'Stopped';
+                      if (currentWork.stop_requested_at === null && isShuttingDown) {
+                        finalRunStatus = 'interrupted';
+                        runFailureCode = 'interrupted';
+                        runFailureMessage = SHUTDOWN_INTERRUPTED_MESSAGE;
+                        if (runNeverOpenedSession) {
+                          finalWorkState = 'queued';
+                          shouldResolveInitialContext = false;
+                        } else {
+                          finalWorkState = 'interrupted';
+                          diagPhase = 'execute';
+                          diagMessage = SHUTDOWN_INTERRUPTED_MESSAGE;
+                        }
+                      } else {
+                        finalRunStatus = 'stopped';
+                        finalWorkState = 'cancelled';
+                        diagPhase = currentWork.diagnostic_phase ?? 'stop';
+                        diagMessage = currentWork.diagnostic_message ?? 'Stopped';
+                      }
                     } else {
                       finalRunStatus = 'failed';
                       finalWorkState = 'failed';
@@ -1009,12 +1122,14 @@ export class Scheduler extends Context.Service<Scheduler, SchedulerInterface>()(
                     }
 
                     // Resolve worker_initial_contexts so the Worker can proceed (using selection if submitted, else {}).
-                    yield* tx.sql`
-                      UPDATE worker_initial_contexts
-                      SET resolved_at = COALESCE(resolved_at, ${finishedAt}),
-                          selection_json = COALESCE(selection_json, '{}')
-                      WHERE preparation_work_id = ${currentWork.id}
-                    `;
+                    if (shouldResolveInitialContext) {
+                      yield* tx.sql`
+                        UPDATE worker_initial_contexts
+                        SET resolved_at = COALESCE(resolved_at, ${finishedAt}),
+                            selection_json = COALESCE(selection_json, '{}')
+                        WHERE preparation_work_id = ${currentWork.id}
+                      `;
+                    }
                   } else if (currentRun.published_post_id !== null) {
                     // Reply was validly published (even if a stop raced right after output landed).
                     finalRunStatus = 'completed';
@@ -1051,10 +1166,29 @@ export class Scheduler extends Context.Service<Scheduler, SchedulerInterface>()(
                       runFailureMessage = effectiveValidationError;
                     }
                   } else if (outcome.status === 'stopped') {
-                    finalRunStatus = 'stopped';
-                    finalWorkState = 'cancelled';
-                    diagPhase = 'stop';
-                    diagMessage = 'Stopped by user';
+                    if (currentWork.stop_requested_at === null && isShuttingDown) {
+                      finalRunStatus = 'interrupted';
+                      runFailureCode = 'interrupted';
+                      runFailureMessage = SHUTDOWN_INTERRUPTED_MESSAGE;
+                      if (runNeverOpenedSession) {
+                        const priorValidationRows = yield* tx.sql<{ readonly count: number }>`
+                          SELECT COUNT(*) AS count
+                          FROM runs
+                          WHERE work_id = ${currentWork.id}
+                            AND failure_code = 'publish_validation_failed'
+                        `;
+                        finalWorkState = (priorValidationRows[0]?.count ?? 0) > 0 ? 'correcting' : 'queued';
+                      } else {
+                        finalWorkState = 'interrupted';
+                        diagPhase = 'execute';
+                        diagMessage = SHUTDOWN_INTERRUPTED_MESSAGE;
+                      }
+                    } else {
+                      finalRunStatus = 'stopped';
+                      finalWorkState = 'cancelled';
+                      diagPhase = 'stop';
+                      diagMessage = 'Stopped by user';
+                    }
                   } else if (outcome.status === 'failed') {
                     finalRunStatus = 'failed';
                     finalWorkState = 'failed';
@@ -1099,6 +1233,7 @@ export class Scheduler extends Context.Service<Scheduler, SchedulerInterface>()(
           }).pipe(
             Effect.ensuring(
               Effect.sync(() => {
+                activeRunIds.delete(runId);
                 runTargets.delete(runId);
               }).pipe(Effect.andThen(signal.notify)),
             ),
@@ -1425,7 +1560,7 @@ export class Scheduler extends Context.Service<Scheduler, SchedulerInterface>()(
 
                   if (work.state === 'correcting') {
                     const prevFailedRuns = yield* tx.sql<RunRow>`
-                      SELECT id, work_id, thread_id, session_id, workspace_id, status, os_pgid,
+                      SELECT id, work_id, thread_id, session_id, workspace_id, status, os_pgid, os_boot_id, os_pgid_start_time,
                              native_session_id, terminal_output, failure_code, failure_message,
                              delivery_snapshot_json, published_post_id, released_at, created_at, updated_at
                       FROM runs
@@ -1593,11 +1728,11 @@ export class Scheduler extends Context.Service<Scheduler, SchedulerInterface>()(
                 yield* tx.sql`
                   INSERT INTO runs (
                     id, work_id, thread_id, session_id, workspace_id, status,
-                    os_pgid, native_session_id, terminal_output, failure_code, failure_message,
+                    os_pgid, os_boot_id, os_pgid_start_time, native_session_id, terminal_output, failure_code, failure_message,
                     delivery_snapshot_json, published_post_id, released_at, created_at, updated_at
                   ) VALUES (
                     ${runId}, ${work.id}, ${work.thread_id}, ${work.session_id}, ${workspacePayload?.id ?? null}, 'claimed',
-                    ${null}, ${null}, ${null}, ${null}, ${null},
+                    ${null}, ${null}, ${null}, ${null}, ${null}, ${null}, ${null},
                     ${null}, ${null}, ${null}, ${now}, ${now}
                   )
                 `;
@@ -1673,21 +1808,92 @@ export class Scheduler extends Context.Service<Scheduler, SchedulerInterface>()(
         yield* Effect.forkScoped(loop);
       });
 
-      const drain: Effect.Effect<void> = Effect.gen(function* () {
+      const pause: Effect.Effect<void> = Effect.gen(function* () {
         yield* Ref.set(drainingRef, true);
         yield* signal.notify;
-        // Wait for any in-flight tick to finish before joining all forked execution/prep fibers.
+        // Wait for any in-flight tick to finish so no new claims or preparations start.
         yield* tickMutex.withPermits(1)(Effect.void);
+      });
+
+      const drain: Effect.Effect<void> = Effect.gen(function* () {
+        yield* pause;
         while (inFlightFibers.size > 0) {
           const snapshot = [...inFlightFibers];
           yield* Effect.forEach(snapshot, (fiber) => Fiber.await(fiber), { concurrency: 'unbounded' });
         }
       });
 
+      const shutdown = (options?: SchedulerShutdownOptions): Effect.Effect<void> =>
+        Effect.gen(function* () {
+          const timeoutMs = Math.max(200, Math.floor(options?.timeoutMs ?? 8_000));
+          yield* Ref.set(shuttingDownRef, true);
+          yield* pause;
+
+          const stopAllActiveRuns = Effect.gen(function* () {
+            const dbRuns = yield* db.sql<{ readonly id: string }>`
+              SELECT id FROM runs WHERE released_at IS NULL
+            `.pipe(Effect.catchTag('SqlError', () => Effect.succeed([] as ReadonlyArray<{ readonly id: string }>)));
+            const ids = new Set<string>(activeRunIds);
+            for (const row of dbRuns) {
+              ids.add(row.id);
+            }
+            for (const runId of ids) {
+              yield* executor.stopRun(runId);
+            }
+          });
+
+          yield* stopAllActiveRuns;
+
+          const waitFibers = Effect.gen(function* () {
+            while (inFlightFibers.size > 0) {
+              yield* stopAllActiveRuns;
+              const snapshot = [...inFlightFibers];
+              const allJoined = yield* Effect.forEach(snapshot, (fiber) => Fiber.await(fiber), {
+                concurrency: 'unbounded',
+              }).pipe(
+                Effect.as(true),
+                Effect.interruptible,
+                Effect.timeoutOrElse({
+                  duration: '100 millis',
+                  orElse: () => Effect.succeed(false),
+                }),
+              );
+              if (allJoined && inFlightFibers.size === 0) {
+                return true;
+              }
+            }
+            return true;
+          });
+
+          const finishedInTime = yield* waitFibers.pipe(
+            Effect.interruptible,
+            Effect.timeoutOrElse({
+              duration: `${timeoutMs} millis`,
+              orElse: () => Effect.succeed(false),
+            }),
+          );
+
+          if (!finishedInTime && inFlightFibers.size > 0) {
+            const remaining = [...inFlightFibers];
+            yield* Effect.logWarning(
+              `Scheduler shutdown timed out after ${timeoutMs}ms with ${remaining.length} active fiber(s); interrupting`,
+            );
+            yield* Fiber.interruptAll(remaining).pipe(
+              Effect.interruptible,
+              Effect.timeoutOrElse({
+                duration: '2 seconds',
+                orElse: () => Effect.void,
+              }),
+            );
+          }
+        });
+
       return Scheduler.of({
         notify: signal.notify,
         start,
+        pause,
         drain,
+        shutdown,
         tickOnce,
       });
     }),

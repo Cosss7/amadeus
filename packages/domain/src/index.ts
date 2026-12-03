@@ -86,7 +86,13 @@ export {
 } from './tools.ts';
 export { CollaborationService, type CollaborationServiceInterface } from './collaboration.ts';
 
-export { Scheduler, SchedulerWakeupLive, type SchedulerInterface } from './scheduler.ts';
+export {
+  Scheduler,
+  SchedulerWakeupLive,
+  SHUTDOWN_INTERRUPTED_MESSAGE,
+  type SchedulerInterface,
+  type SchedulerShutdownOptions,
+} from './scheduler.ts';
 
 export {
   RECOVERY_INCOMPLETE_SNAPSHOT_REASON,

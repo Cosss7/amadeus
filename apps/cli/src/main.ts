@@ -14,7 +14,7 @@ const REPO_ROOT = fileURLToPath(new URL('../../..', import.meta.url));
 const CLI_ENTRY = fileURLToPath(new URL('./main.ts', import.meta.url));
 
 const STARTUP_TIMEOUT_MS = 30_000;
-const CHILD_SHUTDOWN_GRACE_MS = 10_000;
+const CHILD_SHUTDOWN_GRACE_MS = 12_000;
 
 function printHelp(): void {
   console.log(
@@ -319,20 +319,27 @@ async function runInternalLauncher(args: readonly string[]): Promise<number> {
   });
 
   let childExited = false;
+  let childExitSettled = false;
   let resolveChildExit!: (info: { readonly code: number | null; readonly signal: NodeJS.Signals | null }) => void;
   const childExitPromise = new Promise<{ readonly code: number | null; readonly signal: NodeJS.Signals | null }>(
     (r) => {
       resolveChildExit = r;
     },
   );
+  const settleChildExit = (info: { readonly code: number | null; readonly signal: NodeJS.Signals | null }) => {
+    childExited = true;
+    if (!childExitSettled) {
+      childExitSettled = true;
+      resolveChildExit(info);
+    }
+  };
   child.once('error', (error) => {
     stderrChunks.push(error.message);
-    childExited = true;
-    resolveChildExit({ code: 1, signal: null });
+    settleChildExit({ code: 1, signal: null });
   });
-  child.once('exit', (code, signal) => {
-    childExited = true;
-    resolveChildExit({ code, signal });
+  // Listen to 'close' (not 'exit') so child stderr/stdout pipes have fully flushed before diagnostics are read.
+  child.once('close', (code, signal) => {
+    settleChildExit({ code, signal });
   });
 
   const getStderrSummary = (): string => stderrChunks.join('').trim();
@@ -354,34 +361,41 @@ async function runInternalLauncher(args: readonly string[]): Promise<number> {
     }
   };
 
-  const stopChildGracefully = async (): Promise<void> => {
-    if (childExited) {
-      return;
+  let stopChildPromise: Promise<void> | undefined;
+  const stopChildGracefully = (): Promise<void> => {
+    if (stopChildPromise !== undefined) {
+      return stopChildPromise;
     }
-    try {
-      child.stdin?.end();
-    } catch {
-      // Ignore already-closed stdin.
-    }
-
-    const exitedInTime = await waitExitWithTimeout(CHILD_SHUTDOWN_GRACE_MS);
-
-    if (!exitedInTime && !childExited) {
+    stopChildPromise = (async () => {
+      if (childExited) {
+        return;
+      }
       try {
-        child.kill('SIGTERM');
+        child.stdin?.end();
       } catch {
-        // Ignore if already exited.
+        // Ignore already-closed stdin.
       }
-      const exitedAfterTerm = await waitExitWithTimeout(3_000);
-      if (!exitedAfterTerm && !childExited) {
+
+      const exitedInTime = await waitExitWithTimeout(CHILD_SHUTDOWN_GRACE_MS);
+
+      if (!exitedInTime && !childExited) {
         try {
-          child.kill('SIGKILL');
+          child.kill('SIGTERM');
         } catch {
-          // Ignore.
+          // Ignore if already exited.
         }
-        await childExitPromise;
+        const exitedAfterTerm = await waitExitWithTimeout(3_000);
+        if (!exitedAfterTerm && !childExited) {
+          try {
+            child.kill('SIGKILL');
+          } catch {
+            // Ignore.
+          }
+          await childExitPromise;
+        }
       }
-    }
+    })();
+    return stopChildPromise;
   };
 
   let controlHandle: Awaited<ReturnType<typeof startInstanceControl>> | undefined;
@@ -423,6 +437,9 @@ async function runInternalLauncher(args: readonly string[]): Promise<number> {
     });
 
     // 3. Send '\n' acknowledgement to managed server's stdin so it initializes DB + HTTP.
+    if (stopping) {
+      throw new Error('Amadeus startup was cancelled by stop request');
+    }
     await new Promise<void>((resolveWrite, rejectWrite) => {
       child.stdin!.write('\n', (err) => {
         if (err) {
@@ -437,6 +454,9 @@ async function runInternalLauncher(args: readonly string[]): Promise<number> {
     const readyDeadline = Date.now() + 20_000;
     let healthy = false;
     while (Date.now() < readyDeadline) {
+      if (stopping) {
+        throw new Error('Amadeus startup was cancelled by stop request');
+      }
       if (childExited) {
         const detail = getStderrSummary();
         throw new Error(

@@ -1,5 +1,6 @@
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import http from 'node:http';
+import net from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { AMADEUS_VERSION, AmadeusApi } from '@amadeus/contract';
@@ -592,5 +593,73 @@ describe('HTTP/SSE Server', () => {
       expect(internal404.headers.get('content-type')).toContain('application/json');
       expect((await internal404.json()) as Record<string, unknown>).toMatchObject({ code: 'not_found' });
     });
+  });
+
+  it('forcibly closes stalled HTTP connections after shutdown grace period instead of hanging daemon teardown', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'amadeus-http-stalled-'));
+    const projectDir = join(dir, 'project');
+    await mkdir(projectDir, { recursive: true });
+    const configPath = join(dir, 'config.yaml');
+    await writeFile(
+      configPath,
+      [
+        'addr: 127.0.0.1:0',
+        'database: stalled.db',
+        'execution:',
+        '  roots:',
+        '    - ./project',
+        '  workspaceRoot: ./workspaces',
+      ].join('\n'),
+      'utf8',
+    );
+
+    let socket: net.Socket | undefined;
+    try {
+      const elapsedMs = await Effect.runPromise(
+        Effect.scoped(
+          Effect.gen(function* () {
+            const config = yield* loadServerConfig({
+              configFile: configPath,
+              cwd: dir,
+              env: offlineEnvironment(),
+            });
+            const handle = yield* startDaemon({
+              config,
+              fakeController: new FakeDriverController(),
+              schedulerConfig: { pollIntervalMs: 25 },
+              httpShutdownGraceMs: 250,
+            });
+
+            // Open a stalled half-sent HTTP POST request that never finishes sending its body!
+            yield* Effect.promise(
+              () =>
+                new Promise<void>((resolve, reject) => {
+                  const s = net.connect({ host: '127.0.0.1', port: handle.port }, () => {
+                    s.write(
+                      `POST /api/agents HTTP/1.1\r\nHost: 127.0.0.1:${handle.port}\r\nContent-Type: application/json\r\nContent-Length: 1024\r\n\r\n{`,
+                    );
+                    setTimeout(resolve, 60);
+                  });
+                  s.on('error', () => {
+                    // Expected ECONNRESET once closeAllConnections destroys the socket.
+                  });
+                  s.once('error', reject);
+                  socket = s;
+                }),
+            );
+
+            const startedAt = Date.now();
+            yield* handle.stop;
+            return Date.now() - startedAt;
+          }),
+        ),
+      );
+
+      // Must force-close right after the 250ms grace window (well under 3 seconds).
+      expect(elapsedMs).toBeLessThan(3_000);
+    } finally {
+      socket?.destroy();
+      await rm(dir, { recursive: true, force: true });
+    }
   });
 });

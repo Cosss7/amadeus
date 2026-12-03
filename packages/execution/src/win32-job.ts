@@ -72,6 +72,7 @@ interface Win32Kernel32Bindings {
   readonly WaitForSingleObject: (handle: NativeHandle, milliseconds: number) => number;
   readonly CloseHandle: (handle: NativeHandle) => number;
   readonly GetLastError: () => number;
+  readonly SetLastError: (errorCode: number) => void;
 }
 
 let cachedBindings: Win32Kernel32Bindings | undefined;
@@ -171,6 +172,9 @@ function loadWin32Kernel32(): Win32Kernel32Bindings {
     ) as Win32Kernel32Bindings['WaitForSingleObject'],
     CloseHandle: kernel32.func('int __stdcall CloseHandle(void* hObject)') as Win32Kernel32Bindings['CloseHandle'],
     GetLastError: kernel32.func('uint32 __stdcall GetLastError()') as Win32Kernel32Bindings['GetLastError'],
+    SetLastError: kernel32.func(
+      'void __stdcall SetLastError(uint32 dwErrCode)',
+    ) as Win32Kernel32Bindings['SetLastError'],
   };
 
   return cachedBindings;
@@ -180,15 +184,29 @@ export function getWin32JobStructLayout(): Win32JobStructLayout {
   return loadWin32Kernel32().layout;
 }
 
+function isWin32PidDefinitelyDead(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return false;
+  } catch (cause) {
+    return (
+      typeof cause === 'object' && cause !== null && 'code' in cause && (cause as { code?: unknown }).code === 'ESRCH'
+    );
+  }
+}
+
 export function createWin32JobObject(): Win32JobObject {
   const api = loadWin32Kernel32();
+  api.SetLastError(0);
   const handle = api.CreateJobObjectW(null, null);
   if (handle === null) {
-    throw new Win32JobError('CreateJobObjectW', 'Failed to create Windows Job Object', api.GetLastError());
+    const errCode = api.GetLastError();
+    throw new Win32JobError('CreateJobObjectW', 'Failed to create Windows Job Object', errCode);
   }
 
   const limitBuffer = Buffer.alloc(api.layout.extendedLimitInfoSize);
   limitBuffer.writeUInt32LE(JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, api.layout.limitFlagsOffset);
+  api.SetLastError(0);
   const configured = api.SetInformationJobObject(
     handle,
     JOB_OBJECT_EXTENDED_LIMIT_INFORMATION_CLASS,
@@ -219,16 +237,20 @@ export function createWin32JobObject(): Win32JobObject {
     if (closed) {
       throw new Win32JobError('AssignProcessToJobObject', 'Cannot assign process to a closed Job Object');
     }
+    api.SetLastError(0);
     const processHandle = api.OpenProcess(PROCESS_ASSIGN_ACCESS, 0, pid >>> 0);
     if (processHandle === null) {
       const errCode = api.GetLastError();
-      if (errCode === ERROR_INVALID_PARAMETER) {
+      // Fast-exiting children produce ERROR_INVALID_PARAMETER (87). Also cross-check live PID state
+      // in case an intermediate Win32 call cleared LastError to 0 or the process exited concurrently.
+      if (errCode === ERROR_INVALID_PARAMETER || isWin32PidDefinitelyDead(pid)) {
         return 'already_exited';
       }
       throw new Win32JobError('OpenProcess', `Failed to open process ${pid}`, errCode);
     }
 
     try {
+      api.SetLastError(0);
       const assigned = api.AssignProcessToJobObject(handle, processHandle);
       if (assigned !== 0) {
         return 'assigned';
@@ -236,7 +258,7 @@ export function createWin32JobObject(): Win32JobObject {
       const errCode = api.GetLastError();
       // If the child exited before assignment completed, Windows may reject AssignProcessToJobObject
       // with ERROR_ACCESS_DENIED (5) while Node still holds the exited process handle.
-      if (api.WaitForSingleObject(processHandle, 0) === WAIT_OBJECT_0) {
+      if (api.WaitForSingleObject(processHandle, 0) === WAIT_OBJECT_0 || isWin32PidDefinitelyDead(pid)) {
         return 'already_exited';
       }
       throw new Win32JobError('AssignProcessToJobObject', `Failed to assign process ${pid} to Job Object`, errCode);
@@ -250,6 +272,7 @@ export function createWin32JobObject(): Win32JobObject {
       return 0;
     }
     const accountingBuffer = Buffer.alloc(api.layout.basicAccountingInfoSize);
+    api.SetLastError(0);
     const ok = api.QueryInformationJobObject(
       handle,
       JOB_OBJECT_BASIC_ACCOUNTING_INFORMATION_CLASS,
@@ -258,10 +281,11 @@ export function createWin32JobObject(): Win32JobObject {
       null,
     );
     if (ok === 0) {
+      const errCode = api.GetLastError();
       throw new Win32JobError(
         'QueryInformationJobObject',
         'Failed to query JobObjectBasicAccountingInformation',
-        api.GetLastError(),
+        errCode,
       );
     }
     return accountingBuffer.readUInt32LE(api.layout.activeProcessesOffset);
@@ -271,9 +295,11 @@ export function createWin32JobObject(): Win32JobObject {
     if (closed) {
       return;
     }
+    api.SetLastError(0);
     const ok = api.TerminateJobObject(handle, exitCode >>> 0);
     if (ok === 0) {
-      throw new Win32JobError('TerminateJobObject', 'Failed to terminate Windows Job Object', api.GetLastError());
+      const errCode = api.GetLastError();
+      throw new Win32JobError('TerminateJobObject', 'Failed to terminate Windows Job Object', errCode);
     }
   };
 

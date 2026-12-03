@@ -213,6 +213,8 @@ export interface RunRow {
   readonly workspace_id: string | null;
   readonly status: RunStatus;
   readonly os_pgid: number | null;
+  readonly os_boot_id: string | null;
+  readonly os_pgid_start_time: string | null;
   readonly native_session_id: string | null;
   readonly terminal_output: string | null;
   readonly failure_code: string | null;
@@ -726,7 +728,7 @@ export const buildWorkViewTx = (sql: SqlClient.SqlClient, work: WorkRow): Effect
     }
 
     const runRows = yield* sql<RunRow>`
-      SELECT id, work_id, thread_id, session_id, workspace_id, status, os_pgid,
+      SELECT id, work_id, thread_id, session_id, workspace_id, status, os_pgid, os_boot_id, os_pgid_start_time,
              native_session_id, terminal_output, failure_code, failure_message,
              delivery_snapshot_json, published_post_id, released_at, created_at, updated_at
       FROM runs
@@ -1504,7 +1506,7 @@ export const publishRunTerminalReplyTx = (
   Effect.gen(function* () {
     const { sql } = tx;
     const runRows = yield* sql<RunRow>`
-      SELECT id, work_id, thread_id, session_id, workspace_id, status, os_pgid,
+      SELECT id, work_id, thread_id, session_id, workspace_id, status, os_pgid, os_boot_id, os_pgid_start_time,
              native_session_id, terminal_output, failure_code, failure_message,
              delivery_snapshot_json, published_post_id, released_at, created_at, updated_at
       FROM runs

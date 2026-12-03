@@ -1,10 +1,17 @@
+import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import http from 'node:http';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from '@effect/vitest';
-import { InstanceControlError, startInstanceControl, stateFilePathFor, stopInstance } from './instance-control.ts';
+import {
+  InstanceControlError,
+  resolveStateDir,
+  startInstanceControl,
+  stateFilePathFor,
+  stopInstance,
+} from './instance-control.ts';
 
 async function withTempDirs<A>(
   fn: (dirs: { readonly repoRoot: string; readonly stateDir: string }) => Promise<A>,
@@ -254,6 +261,56 @@ describe('InstanceControl', () => {
         });
       } finally {
         await foreign.close();
+      }
+    });
+  });
+
+  it('defaults state directory to user-private ~/.amadeus/instances instead of shared tmpdir', () => {
+    const resolved = resolveStateDir(undefined, {});
+    expect(resolved).toBe(join(homedir(), '.amadeus', 'instances'));
+    expect(resolveStateDir(undefined, { AMADEUS_STATE_DIR: '/custom/state' })).toContain('state');
+  });
+
+  it('protects an unrelated live process reusing a stale launcherPid and retains the unverified record', async () => {
+    await withTempDirs(async ({ repoRoot, stateDir }) => {
+      const sentinel = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], {
+        stdio: 'ignore',
+        windowsHide: true,
+      });
+      await new Promise<void>((resolve, reject) => {
+        sentinel.once('spawn', () => resolve());
+        sentinel.once('error', reject);
+      });
+
+      const serviceOrigin = 'http://127.0.0.1:47809';
+      const stateFile = stateFilePathFor(repoRoot, serviceOrigin, stateDir);
+      try {
+        await writeFile(
+          stateFile,
+          JSON.stringify({
+            version: 1,
+            repoRoot,
+            serviceOrigin,
+            controlOrigin: 'http://127.0.0.1:1',
+            controlToken: 'stale-token-for-reused-pid',
+            launcherPid: sentinel.pid!,
+            servicePid: sentinel.pid!,
+            startedAt: new Date().toISOString(),
+          }),
+          'utf8',
+        );
+
+        await expect(stopInstance({ repoRoot, serviceOrigin, stateDir, timeoutMs: 600 })).rejects.toSatisfy(
+          (error: unknown) => error instanceof InstanceControlError && error.code === 'timeout',
+        );
+
+        // Sentinel process MUST still be alive and state file retained until verified dead!
+        expect(sentinel.exitCode).toBeNull();
+        expect(sentinel.signalCode).toBeNull();
+        expect(existsSync(stateFile)).toBe(true);
+      } finally {
+        sentinel.kill('SIGKILL');
+        await new Promise<void>((resolve) => sentinel.once('close', () => resolve()));
       }
     });
   });

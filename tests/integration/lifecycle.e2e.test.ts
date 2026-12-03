@@ -1,10 +1,24 @@
+import { spawn } from 'node:child_process';
+import { existsSync } from 'node:fs';
 import { mkdir, writeFile } from 'node:fs/promises';
 import http from 'node:http';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { describe, expect, it } from '@effect/vitest';
+import { stateFilePathFor } from '../../apps/cli/src/instance-control.ts';
 import { AMADEUS_VERSION, type HealthView } from '../../packages/contract/src/index.ts';
 import { offlineEnvironment } from '../../packages/server/src/index.ts';
-import { allocateLoopbackPort, runCli, spawnCli, waitFor, withTempDir, type SpawnedCliProcess } from './helpers.ts';
+import {
+  allocateLoopbackPort,
+  makeApiClient,
+  REPO_ROOT,
+  runApi,
+  runCli,
+  spawnCli,
+  waitFor,
+  withTempDir,
+  type SpawnedCliProcess,
+} from './helpers.ts';
 
 async function fetchHealth(baseUrl: string): Promise<HealthView | undefined> {
   try {
@@ -383,6 +397,308 @@ describe('E2E Lifecycle (CLI up/down/serve & SQLite exclusivity)', () => {
         } finally {
           await proc1?.stop();
           await proc2?.stop();
+        }
+      });
+    },
+  );
+
+  it(
+    'aborts an active in-flight run cleanly on amadeus down, settles interrupted + released_at, and unlocks DB',
+    { timeout: 60_000 },
+    async () => {
+      await withTempDir('amadeus-e2e-active-run-down-', async (dir) => {
+        const stateDir = join(dir, 'state');
+        const rootDir = join(dir, 'root');
+        const projectDir = join(rootDir, 'proj');
+        await mkdir(stateDir, { recursive: true });
+        await mkdir(projectDir, { recursive: true });
+
+        const port = await allocateLoopbackPort();
+        const addr = `127.0.0.1:${port}`;
+        const baseUrl = `http://${addr}`;
+        const dbPath = join(dir, 'active-down.db');
+        const configPath = join(dir, 'config.yaml');
+        await writeMinimalConfig(configPath, {
+          addr,
+          database: dbPath,
+          workspaceRoot: join(dir, 'workspaces'),
+          rootDir,
+        });
+
+        const env: NodeJS.ProcessEnv = {
+          ...offlineEnvironment(),
+          AMADEUS_STATE_DIR: stateDir,
+        };
+
+        let needsCleanup = false;
+        try {
+          needsCleanup = true;
+          const up = await runCli(['up', '--config', configPath], { env });
+          expect(up.code, `up failed: ${up.stderr}`).toBe(0);
+
+          const client = await makeApiClient(baseUrl);
+          await runApi(client.directory.setRouterAgent({ payload: { driverId: 'fake' } }));
+          // `test/wait` model instructs the built-in fake driver to stay active until stopped.
+          const worker = await runApi(
+            client.directory.createAgent({ payload: { name: 'coder', driverId: 'fake', model: 'test/wait' } }),
+          );
+          const project = await runApi(
+            client.directory.createProject({ payload: { name: 'ShutdownProj', path: projectDir } }),
+          );
+
+          const created = await runApi(
+            client.threads.createThread({
+              payload: {
+                clientId: 'active-down-thread',
+                projectId: project.id,
+                title: 'Active run during down',
+                body: 'Run a long task while daemon shuts down',
+                mention: { kind: 'registered_agent', id: worker.id },
+              },
+            }),
+          );
+          const workerWorkId = created.posts[0]!.work!.id;
+
+          await waitFor(
+            async () => {
+              const detail = await runApi(client.threads.getThread({ params: { id: created.thread.id } }));
+              const work = detail.posts[0]?.work;
+              return work?.state === 'running' && work.inputAccepted ? work : undefined;
+            },
+            { label: 'fake worker run actively running with inputAccepted', timeoutMs: 15_000 },
+          );
+
+          const startedAt = Date.now();
+          const down = await runCli(['down', '--addr', addr], { env, timeoutMs: 20_000 });
+          const elapsedMs = Date.now() - startedAt;
+          expect(down.code, `down failed: ${down.stderr}`).toBe(0);
+          expect(down.stdout).toContain(`Stopped Amadeus at ${baseUrl}`);
+          // Clean shutdown must finish well before launcher's SIGTERM/SIGKILL escalation window!
+          expect(elapsedMs).toBeLessThan(10_000);
+          needsCleanup = false;
+          expect(await fetchHealth(baseUrl)).toBeUndefined();
+
+          // Inspect SQLite directly to verify run settled cleanly to interrupted with released_at & preserved session!
+          const sqlite = new DatabaseSync(dbPath, { readOnly: true });
+          try {
+            const runRow = sqlite
+              .prepare('SELECT status, released_at, native_session_id FROM runs WHERE work_id = ?')
+              .get(workerWorkId) as
+              { status: string; released_at: string | null; native_session_id: string | null } | undefined;
+            expect(runRow?.status).toBe('interrupted');
+            expect(runRow?.released_at).not.toBeNull();
+            expect(runRow?.native_session_id).not.toBeNull();
+
+            const workRow = sqlite.prepare('SELECT state FROM works WHERE id = ?').get(workerWorkId) as
+              { state: string } | undefined;
+            expect(workRow?.state).toBe('interrupted');
+          } finally {
+            sqlite.close();
+          }
+        } finally {
+          if (needsCleanup) {
+            await runCli(['down', '--addr', addr], { env }).catch(() => {});
+          }
+        }
+      });
+    },
+  );
+
+  it(
+    'stops cleanly when amadeus down races mid-startup handshake and leaves no late daemon',
+    { timeout: 60_000 },
+    async () => {
+      await withTempDir('amadeus-e2e-mid-startup-down-', async (dir) => {
+        const stateDir = join(dir, 'state');
+        const rootDir = join(dir, 'root');
+        await mkdir(stateDir, { recursive: true });
+        await mkdir(rootDir, { recursive: true });
+
+        const port = await allocateLoopbackPort();
+        const addr = `127.0.0.1:${port}`;
+        const baseUrl = `http://${addr}`;
+        const configPath = join(dir, 'config.yaml');
+        await writeMinimalConfig(configPath, {
+          addr,
+          database: join(dir, 'handshake.db'),
+          workspaceRoot: join(dir, 'workspaces'),
+          rootDir,
+        });
+
+        const env: NodeJS.ProcessEnv = {
+          ...offlineEnvironment(),
+          AMADEUS_STATE_DIR: stateDir,
+        };
+        const stateFile = stateFilePathFor(REPO_ROOT, baseUrl, stateDir);
+
+        const upProc = spawnCli(['up', '--config', configPath], { env });
+        try {
+          // Wait for launcher to publish stateFile, then immediately issue `amadeus down`!
+          await waitFor(() => (existsSync(stateFile) ? true : undefined), {
+            label: 'instance state file publication',
+            timeoutMs: 15_000,
+            intervalMs: 10,
+          });
+
+          const down = await runCli(['down', '--addr', addr], { env, timeoutMs: 20_000 });
+          expect(down.code, `mid-startup down failed: ${down.stderr}`).toBe(0);
+
+          await upProc.waitForExit(15_000);
+          await new Promise<void>((r) => setTimeout(r, 250));
+          expect(await fetchHealth(baseUrl)).toBeUndefined();
+          expect(existsSync(stateFile)).toBe(false);
+        } finally {
+          await upProc.stop().catch(() => {});
+          await runCli(['down', '--addr', addr], { env }).catch(() => {});
+        }
+      });
+    },
+  );
+
+  it(
+    'refuses to kill an unrelated live PID reusing a stale state file and recovers once it exits',
+    { timeout: 60_000 },
+    async () => {
+      await withTempDir('amadeus-e2e-stale-live-pid-', async (dir) => {
+        const stateDir = join(dir, 'state');
+        const rootDir = join(dir, 'root');
+        await mkdir(stateDir, { recursive: true });
+        await mkdir(rootDir, { recursive: true });
+
+        const port = await allocateLoopbackPort();
+        const missingControlPort = await allocateLoopbackPort();
+        const addr = `127.0.0.1:${port}`;
+        const baseUrl = `http://${addr}`;
+        const configPath = join(dir, 'config.yaml');
+        await writeMinimalConfig(configPath, {
+          addr,
+          database: join(dir, 'stale-pid.db'),
+          workspaceRoot: join(dir, 'workspaces'),
+          rootDir,
+        });
+
+        const env: NodeJS.ProcessEnv = {
+          ...offlineEnvironment(),
+          AMADEUS_STATE_DIR: stateDir,
+        };
+
+        const sentinel = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], {
+          stdio: 'ignore',
+          windowsHide: true,
+        });
+        await new Promise<void>((resolve, reject) => {
+          sentinel.once('spawn', () => resolve());
+          sentinel.once('error', reject);
+        });
+
+        const stateFile = stateFilePathFor(REPO_ROOT, baseUrl, stateDir);
+        let needsCleanup = false;
+        try {
+          await writeFile(
+            stateFile,
+            JSON.stringify({
+              version: 1,
+              repoRoot: REPO_ROOT,
+              serviceOrigin: baseUrl,
+              controlOrigin: `http://127.0.0.1:${missingControlPort}`,
+              controlToken: 'stale-reused-pid-token',
+              launcherPid: sentinel.pid!,
+              servicePid: sentinel.pid!,
+              startedAt: new Date().toISOString(),
+            }),
+            'utf8',
+          );
+
+          const down = await runCli(['down', '--addr', addr], { env, timeoutMs: 25_000 });
+          expect(down.code).not.toBe(0);
+          expect(down.stderr).toContain(String(sentinel.pid!));
+          // Sentinel MUST remain alive and state file retained.
+          expect(sentinel.exitCode).toBeNull();
+          expect(sentinel.signalCode).toBeNull();
+          expect(existsSync(stateFile)).toBe(true);
+
+          sentinel.kill('SIGKILL');
+          await new Promise<void>((resolve) => sentinel.once('close', () => resolve()));
+
+          // Once the sentinel is dead, `amadeus up` cleanly reclaims the stale state file!
+          needsCleanup = true;
+          const up = await runCli(['up', '--config', configPath], { env });
+          expect(up.code, `up after dead stale record failed: ${up.stderr}`).toBe(0);
+          const cleanDown = await runCli(['down', '--addr', addr], { env });
+          expect(cleanDown.code).toBe(0);
+          needsCleanup = false;
+        } finally {
+          if (sentinel.exitCode === null && sentinel.signalCode === null) {
+            sentinel.kill('SIGKILL');
+            await new Promise<void>((resolve) => sentinel.once('close', () => resolve()));
+          }
+          if (needsCleanup) {
+            await runCli(['down', '--addr', addr], { env }).catch(() => {});
+          }
+        }
+      });
+    },
+  );
+
+  it(
+    'reports actionable stderr diagnostics on EADDRINUSE port conflict and invalid YAML config',
+    { timeout: 45_000 },
+    async () => {
+      await withTempDir('amadeus-e2e-diagnostics-', async (dir) => {
+        const stateDir = join(dir, 'state');
+        const rootDir = join(dir, 'root');
+        await mkdir(stateDir, { recursive: true });
+        await mkdir(rootDir, { recursive: true });
+
+        // 1. Occupy a loopback port so `amadeus serve` / `amadeus up` hits EADDRINUSE.
+        const blocker = http.createServer((_req, res) => res.end('busy'));
+        await new Promise<void>((resolve, reject) => {
+          blocker.once('error', reject);
+          blocker.listen(0, '127.0.0.1', () => {
+            blocker.off('error', reject);
+            resolve();
+          });
+        });
+        const bound = blocker.address();
+        if (bound === null || typeof bound === 'string') {
+          blocker.close();
+          throw new Error('Expected TCP port');
+        }
+
+        const addr = `127.0.0.1:${bound.port}`;
+        const conflictConfig = join(dir, 'conflict.yaml');
+        await writeMinimalConfig(conflictConfig, {
+          addr,
+          database: join(dir, 'conflict.db'),
+          workspaceRoot: join(dir, 'ws'),
+          rootDir,
+        });
+
+        const env: NodeJS.ProcessEnv = {
+          ...offlineEnvironment(),
+          AMADEUS_STATE_DIR: stateDir,
+        };
+
+        try {
+          const serveConflict = await runCli(['serve', '--config', conflictConfig], { env, timeoutMs: 15_000 });
+          expect(serveConflict.code).not.toBe(0);
+          expect(serveConflict.stderr).toMatch(/EADDRINUSE|address already in use/i);
+
+          const upConflict = await runCli(['up', '--config', conflictConfig], { env, timeoutMs: 20_000 });
+          expect(upConflict.code).not.toBe(0);
+          expect(upConflict.stderr).toMatch(/EADDRINUSE|address already in use/i);
+
+          // 2. Invalid YAML config with unknown field must report field name / line diagnostic.
+          const badConfig = join(dir, 'bad.yaml');
+          await writeFile(badConfig, 'addr: 127.0.0.1:7899\nunknownTopLevelKey: 123\n', 'utf8');
+          const badRes = await runCli(['up', '--config', badConfig], { env, timeoutMs: 15_000 });
+          expect(badRes.code).not.toBe(0);
+          expect(badRes.stderr).toContain('unknownTopLevelKey');
+        } finally {
+          await new Promise<void>((resolve) => {
+            blocker.close(() => resolve());
+            blocker.closeIdleConnections?.();
+          });
         }
       });
     },

@@ -1,5 +1,6 @@
 import type { AgentExecutionConfig, DriverCatalogEntry, RouterToolInput, RouterToolResponse } from '@amadeus/contract';
 import { Context, Deferred, Effect, Layer, Schema, Scope } from 'effect';
+import type { ProcessGroupIdentity } from './process-supervisor.ts';
 
 export type DriverRole = 'worker' | 'router';
 
@@ -38,12 +39,19 @@ export interface DriverProbeResult {
   readonly router: DriverCatalogEntry;
 }
 
+export interface DriverProcessSpawnedInfo {
+  readonly osPgid: number | null;
+  readonly osProcessIdentity: ProcessGroupIdentity | null;
+}
+
 export interface DriverSessionOpenedInfo {
   readonly nativeSessionId: string;
   readonly osPgid: number | null;
+  readonly osProcessIdentity?: ProcessGroupIdentity | null | undefined;
 }
 
 export interface DriverRunCallbacks {
+  readonly onProcessSpawned?: ((info: DriverProcessSpawnedInfo) => Effect.Effect<void>) | undefined;
   readonly onSessionOpened?: ((info: DriverSessionOpenedInfo) => Effect.Effect<void>) | undefined;
   readonly onInputAccepted?: (() => Effect.Effect<void>) | undefined;
   readonly onTerminalOutput?: ((output: string) => Effect.Effect<void>) | undefined;

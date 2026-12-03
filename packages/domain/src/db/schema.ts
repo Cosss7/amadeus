@@ -228,6 +228,8 @@ export const AMADEUS_SCHEMA_STATEMENTS: readonly string[] = [
     workspace_id TEXT REFERENCES thread_workspaces(id),
     status TEXT NOT NULL CHECK(status IN ('claimed', 'session_ready', 'running', 'completed', 'failed', 'stopped', 'interrupted')),
     os_pgid INTEGER,
+    os_boot_id TEXT,
+    os_pgid_start_time TEXT,
     native_session_id TEXT,
     terminal_output TEXT,
     failure_code TEXT,

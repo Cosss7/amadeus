@@ -9,13 +9,19 @@ import {
   type DriverTurnRequest,
   type RouterToolInvoker,
 } from './driver.ts';
-import { ProcessSupervisor } from './process-supervisor.ts';
+import {
+  ActiveProcessTracker,
+  ProcessSupervisor,
+  type ProcessTreeTracker,
+  type TrackedProcessEntry,
+} from './process-supervisor.ts';
 import { ToolTokenRegistry } from './tool-tokens.ts';
 import { WorkspaceError, WorkspaceManager } from './workspace-manager.ts';
 
 export interface ExecutorConfigOptions {
   readonly maxConcurrent: number;
   readonly toolBaseUrl?: string | undefined;
+  readonly cleanupRetryIntervalMs?: number | undefined;
 }
 
 export class ExecutorConfig extends Context.Service<ExecutorConfig, ExecutorConfigOptions>()(
@@ -100,6 +106,7 @@ export class Executor extends Context.Service<
       const toolTokens = yield* ToolTokenRegistry;
 
       const maxConcurrent = Math.max(1, Math.floor(config.maxConcurrent));
+      const cleanupRetryIntervalMs = Math.max(10, Math.floor(config.cleanupRetryIntervalMs ?? 250));
       const semaphore = yield* Semaphore.make(maxConcurrent);
       const activeRuns = new Map<string, ActiveRunEntry>();
       const runningCount = yield* Ref.make(0);
@@ -268,6 +275,10 @@ export class Executor extends Context.Service<
                 let observedOutput: string | undefined;
 
                 const wrappedCallbacks: DriverRunCallbacks = {
+                  onProcessSpawned: (info) =>
+                    request.callbacks?.onProcessSpawned !== undefined
+                      ? request.callbacks.onProcessSpawned(info)
+                      : Effect.void,
                   onSessionOpened: (info) =>
                     Effect.gen(function* () {
                       observedNativeSessionId = info.nativeSessionId;
@@ -288,10 +299,21 @@ export class Executor extends Context.Service<
                     }),
                 };
 
-                // 4. Execute driver turn inside an inner Scope.
-                // Exiting this Scope guarantees that the driver's process tree, temp router home,
-                // and temp router workspace are fully terminated and cleaned up BEFORE we collect
-                // any delivery snapshot from the worker workspace.
+                const trackedProcesses = new Set<TrackedProcessEntry>();
+                const lingeringProcesses = new Set<TrackedProcessEntry>();
+                const processTracker: ProcessTreeTracker = {
+                  register: (tracked) => {
+                    trackedProcesses.add(tracked);
+                  },
+                  recordTerminationFailure: (tracked) => {
+                    lingeringProcesses.add(tracked);
+                  },
+                };
+
+                // 4. Execute driver turn inside an inner Scope with ActiveProcessTracker attached.
+                // Exiting this Scope attempts to terminate all spawned process trees; afterwards we
+                // explicitly confirm every tracked process tree is empty before collecting snapshots
+                // or allowing the caller to write runs.released_at.
                 const turnExit = yield* Effect.exit(
                   Effect.scoped(
                     Effect.gen(function* () {
@@ -357,16 +379,76 @@ export class Executor extends Context.Service<
 
                       return yield* driver.executeTurn(turnRequest, wrappedCallbacks, stopSignal);
                     }),
-                  ),
+                  ).pipe(Effect.provideService(ActiveProcessTracker, processTracker)),
                 );
+
+                // Revoke token immediately once the driver turn has ended.
+                yield* toolTokens.revokeByRun(request.runId);
+
+                // 4b. Confirm every spawned process tree is genuinely empty before proceeding.
+                // Never advance to snapshot collection or release runs.released_at while any
+                // child/grandchild process remains alive.
+                const confirmTrackedProcessesCleared = Effect.gen(function* () {
+                  for (const tracked of trackedProcesses) {
+                    const emptyExit = yield* Effect.exit(tracked.isTreeEmpty);
+                    if (Exit.isFailure(emptyExit)) {
+                      if (Cause.hasInterrupts(emptyExit.cause)) {
+                        return yield* Effect.failCause(interruptCauseOf(emptyExit.cause));
+                      }
+                      lingeringProcesses.add(tracked);
+                    } else if (!emptyExit.value) {
+                      lingeringProcesses.add(tracked);
+                    } else if (!lingeringProcesses.has(tracked)) {
+                      tracked.finalizeResources();
+                    }
+                  }
+
+                  while (lingeringProcesses.size > 0) {
+                    for (const tracked of [...lingeringProcesses]) {
+                      const retryExit = yield* Effect.exit(
+                        tracked.terminate({
+                          gracePeriodMs: 250,
+                          pollIntervalMs: 25,
+                          timeoutMs: 2_000,
+                        }),
+                      );
+                      if (Exit.isSuccess(retryExit)) {
+                        const verifyExit = yield* Effect.exit(tracked.isTreeEmpty);
+                        if (Exit.isSuccess(verifyExit) && verifyExit.value) {
+                          tracked.finalizeResources();
+                          lingeringProcesses.delete(tracked);
+                          continue;
+                        }
+                      } else if (Cause.hasInterrupts(retryExit.cause)) {
+                        return yield* Effect.failCause(interruptCauseOf(retryExit.cause));
+                      }
+                      yield* Effect.logWarning(
+                        `Process tree for run "${request.runId}" (pid ${tracked.pid}) still active; retaining workspace/run lock and retrying cleanup`,
+                      );
+                    }
+                    if (lingeringProcesses.size > 0) {
+                      yield* Effect.sleep(`${cleanupRetryIntervalMs} millis`);
+                    }
+                  }
+                });
 
                 // Propagate external fiber interruption immediately without collecting snapshots.
                 if (Exit.isFailure(turnExit) && Cause.hasInterrupts(turnExit.cause)) {
+                  for (const tracked of lingeringProcesses) {
+                    tracked.finalizeResources();
+                  }
                   return yield* Effect.failCause(interruptCauseOf(turnExit.cause));
                 }
 
-                // Revoke token immediately once the process tree has exited.
-                yield* toolTokens.revokeByRun(request.runId);
+                yield* confirmTrackedProcessesCleared.pipe(
+                  Effect.onInterrupt(() =>
+                    Effect.sync(() => {
+                      for (const tracked of lingeringProcesses) {
+                        tracked.finalizeResources();
+                      }
+                    }),
+                  ),
+                );
 
                 // 5. After inner Scope has closed (process tree confirmed exited) and while the
                 // semaphore permit is still held, collect the worker delivery snapshot.

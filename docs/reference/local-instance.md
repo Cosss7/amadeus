@@ -6,7 +6,7 @@
 
 ## 实例归属
 
-守护进程在打开 SQLite 并取得独占锁后，先完成驱动探测，再同步执行[确定性启动自愈恢复](execution-recovery.md)，恢复完成后才开始监听 HTTP 并启动后台调度器。启动器按代码目录和服务地址在状态目录（默认系统临时目录下的 `amadeus-instances`，可用 `AMADEUS_STATE_DIR` 隔离）登记实例，核对 `/health` 返回的 PID 确实来自本次启动的子进程后才通知 `amadeus up` 就绪。停止请求（`amadeus down`）同样核对实例归属与控制令牌，地址上有未归属服务应答时报错。[守护进程装配](../../packages/server/src/daemon.ts) · [生命周期集成测试](../../tests/integration/lifecycle.e2e.test.ts) · [目录快照](http.md#快照与通知)
+守护进程在打开 SQLite 并取得独占锁后，先完成驱动探测，再同步执行[确定性启动自愈恢复](execution-recovery.md)，恢复完成后才开始监听 HTTP 并启动后台调度器。启动器按代码目录和服务地址在用户私有状态目录（默认 `~/.amadeus/instances`，可用 `AMADEUS_STATE_DIR` 隔离）登记实例，核对 `/health` 返回的 PID 确实来自本次启动的子进程后才通知 `amadeus up` 就绪。停止请求（`amadeus down`）同样核对实例归属与控制令牌，地址上有未归属服务应答时报错。[守护进程装配](../../packages/server/src/daemon.ts) · [生命周期集成测试](../../tests/integration/lifecycle.e2e.test.ts) · [目录快照](http.md#快照与通知)
 
 同一实例收到重复的停止请求，只执行一次关闭。子进程正常退出后，启动器清理本次实例登记，调用方确认启动器退出后报告停止完成。[实例控制测试](../../apps/cli/src/instance-control.test.ts)
 
@@ -16,7 +16,7 @@
 
 服务校验 `application_id` 与 `user_version`，拒绝打开旧版开发库或非 Amadeus 数据库。开发期间结构变更后，通过 `database` 指定新文件路径即可保留原数据并初始化空库。[SQLite 测试](../../packages/server/src/db/sqlite.test.ts) · [开发期数据库版本](../../.agents/notes/implemented/architecture/2026-11-23-pre-release-database-version.md)
 
-正常停机时，服务先停止接收新 HTTP 请求并暂停调度器（`Scheduler.drain`），通知执行器收尾在途运行，最后释放 Effect `Scope` 与数据库排他锁。若进程遭遇强制终止（如 `SIGKILL`），下次启动时由[启动自愈恢复](execution-recovery.md)自动完成清理与解锁。[守护进程装配](../../packages/server/src/daemon.ts)
+正常停机时，服务按固定顺序收尾：(1) 暂停调度器（`Scheduler.pause`）停止新派发；(2) 关闭 SSE 推送并停止接收新 HTTP 请求（宽限期后对未关闭连接调用 `closeAllConnections()`）；(3) 主动中止全部在途 Run（`Scheduler.shutdown`），确认子进程树清空并将未达终态的在途 Run 保留会话进度结算为 `interrupted` 同时写入 `released_at`；(4) 最后关闭 Effect `Scope` 释放数据库排他锁。前台 `serve` 收到第二次 `SIGINT`/`SIGTERM` 时允许强制退出。若进程遭遇强制终止（如 `SIGKILL`），下次启动时由[启动自愈恢复](execution-recovery.md)自动完成清理与解锁。[守护进程装配](../../packages/server/src/daemon.ts)
 
 ## 目录授权
 

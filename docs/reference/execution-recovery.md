@@ -17,7 +17,7 @@ Amadeus 采用**单账本 `runs` + 确定性启动自愈恢复**模型，移除�
 所有外部驱动子进程（`dsh`、`codex`）及 Git 子进程均由 `ProcessSupervisor` 托管（[process-supervisor.ts](../../packages/execution/src/process-supervisor.ts)）：
 
 - **Windows（`win32`）**：按需动态加载 `koffi` 绑定 `kernel32.dll` Job Object API（[win32-job.ts](../../packages/execution/src/win32-job.ts)），在子进程创建后、发送首个输入前绑定 Job Object 并开启 `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`。停止时调用 `TerminateJobObject` 并轮询 `QueryInformationJobObject` 直到 `ActiveProcesses === 0`，句柄随 Effect `Scope` 关闭释放；即使守护进程崩溃，操作系统也会自动终止整个子孙进程树。
-- **Unix（macOS / Linux）**：以 `detached: true` 创建独立进程组并将 `pgid` 持久化至 `runs.os_pgid`。停止时向 `-pgid` 发送 `SIGTERM` 并在宽限期后升级 `SIGKILL`，轮询 `process.kill(-pgid, 0)` 返回 `ESRCH` 确认进程树清空。
+- **Unix（macOS / Linux）**：以 `detached: true` 创建独立进程组，并将 `os_pgid` 连同宿主机 `os_boot_id`（Linux `/proc/sys/kernel/random/boot_id` / macOS `kern.boottime`）及组长进程启动时间 `os_pgid_start_time` 一并持久化至 `runs` 表。停止时向 `-pgid` 发送 `SIGTERM` 并在宽限期后升级 `SIGKILL`，轮询 `process.kill(-pgid, 0)` 返回 `ESRCH` 确认进程树清空；`Executor` 在确认全部被跟踪进程树清空前绝不释放 `released_at`。
 
 [进程树测试](../../packages/execution/src/process-supervisor.test.ts)
 
@@ -25,7 +25,7 @@ Amadeus 采用**单账本 `runs` + 确定性启动自愈恢复**模型，移除�
 
 每次守护进程取得数据库排他锁后、监听 HTTP 与启动调度器前，同步执行幂等的 `runStartupRecovery`（[recovery.ts](../../packages/domain/src/recovery.ts)），将所有历史未释放 Run 与中断准备任务确定性收敛至干净状态：
 
-1. **Unix 孤儿进程组兜底**：扫描 `released_at IS NULL AND os_pgid IS NOT NULL` 的行，调用 `ProcessSupervisor.reapOrphanProcessGroup(os_pgid)` 确认进程组已清空（Windows 由 `KILL_ON_JOB_CLOSE` 保障）。
+1. **Unix 孤儿进程组核验兜底**：扫描 `released_at IS NULL AND os_pgid IS NOT NULL` 的行，调用 `ProcessSupervisor.reapOrphanProcessGroup({ pgid, bootId, startTime })`，仅在宿主机 `boot_id` 与存活组长进程启动时间严格匹配（且排除当前进程、父进程及自身进程组）时发送终止信号并计入 `reapedProcessGroups`，无法核验或跨重启时绝不盲发信号（Windows 由 `KILL_ON_JOB_CLOSE` 保障）。
 2. **已落盘终态幂等补发（Case A / Case B）**：若未释放 Run 已有 `terminal_output`：
    - 若 `published_post_id IS NULL`，原子校验并发布正式 Post（Worker 回复命中 `@你` 时一并登记 `pending_questions`），写回 `published_post_id`。
    - 若 `published_post_id` 已存在，跳过发布绝不重复。

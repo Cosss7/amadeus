@@ -213,6 +213,10 @@ export const makeCodexDriver = Effect.fn('CodexDriver.make')(function* (
         ),
       );
 
+    if (callbacks.onProcessSpawned !== undefined) {
+      yield* callbacks.onProcessSpawned({ osPgid: proc.pgid, osProcessIdentity: proc.processIdentity });
+    }
+
     let threadId = request.nativeSessionId ?? '';
     let turnId = '';
     let finalText = '';
@@ -396,7 +400,11 @@ export const makeCodexDriver = Effect.fn('CodexDriver.make')(function* (
 
     // 3. Report native thread opened before submitting prompt.
     if (callbacks.onSessionOpened !== undefined) {
-      yield* callbacks.onSessionOpened({ nativeSessionId: threadId, osPgid: proc.pgid });
+      yield* callbacks.onSessionOpened({
+        nativeSessionId: threadId,
+        osPgid: proc.pgid,
+        osProcessIdentity: proc.processIdentity,
+      });
     }
 
     if (Deferred.isDoneUnsafe(stopSignal)) {

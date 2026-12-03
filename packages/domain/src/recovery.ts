@@ -67,7 +67,7 @@ export const runStartupRecovery: Effect.Effect<RecoveryReport, never, AmadeusDb 
     let resetPreparations = 0;
 
     const unreleasedRuns = yield* db.sql<RunRow>`
-    SELECT id, work_id, thread_id, session_id, workspace_id, status, os_pgid,
+    SELECT id, work_id, thread_id, session_id, workspace_id, status, os_pgid, os_boot_id, os_pgid_start_time,
            native_session_id, terminal_output, failure_code, failure_message,
            delivery_snapshot_json, published_post_id, released_at, created_at, updated_at
     FROM runs
@@ -77,14 +77,22 @@ export const runStartupRecovery: Effect.Effect<RecoveryReport, never, AmadeusDb 
 
     for (const run of unreleasedRuns) {
       if (run.os_pgid !== null) {
-        yield* supervisor
-          .reapOrphanProcessGroup(run.os_pgid)
+        const reaped = yield* supervisor
+          .reapOrphanProcessGroup({
+            pgid: run.os_pgid,
+            bootId: run.os_boot_id,
+            startTime: run.os_pgid_start_time,
+          })
           .pipe(
             Effect.catch((err) =>
-              Effect.logWarning(`Startup recovery failed to reap orphan process group -${run.os_pgid}: ${err.message}`),
+              Effect.logWarning(
+                `Startup recovery failed to reap orphan process group -${run.os_pgid}: ${err.message}`,
+              ).pipe(Effect.as(false)),
             ),
           );
-        reapedProcessGroups += 1;
+        if (reaped) {
+          reapedProcessGroups += 1;
+        }
       }
 
       const now = yield* nowIso;
@@ -93,7 +101,7 @@ export const runStartupRecovery: Effect.Effect<RecoveryReport, never, AmadeusDb 
         .transact((tx) =>
           Effect.gen(function* () {
             const freshRunRows = yield* tx.sql<RunRow>`
-            SELECT id, work_id, thread_id, session_id, workspace_id, status, os_pgid,
+            SELECT id, work_id, thread_id, session_id, workspace_id, status, os_pgid, os_boot_id, os_pgid_start_time,
                    native_session_id, terminal_output, failure_code, failure_message,
                    delivery_snapshot_json, published_post_id, released_at, created_at, updated_at
             FROM runs

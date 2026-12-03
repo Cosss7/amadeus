@@ -363,6 +363,10 @@ export const makeDshDriver = Effect.fn('DshDriver.make')(function* (
         ),
       );
 
+    if (callbacks.onProcessSpawned !== undefined) {
+      yield* callbacks.onProcessSpawned({ osPgid: proc.pgid, osProcessIdentity: proc.processIdentity });
+    }
+
     const nativeSessionId = request.nativeSessionId ?? `amadeus-${randomUUID()}`;
     let lastAssistantText = '';
     let turnEnd: DshTurnEndState | undefined;
@@ -506,7 +510,11 @@ export const makeDshDriver = Effect.fn('DshDriver.make')(function* (
 
     // 4. Native session is now confirmed open; report nativeSessionId & osPgid immediately.
     if (callbacks.onSessionOpened !== undefined) {
-      yield* callbacks.onSessionOpened({ nativeSessionId, osPgid: proc.pgid });
+      yield* callbacks.onSessionOpened({
+        nativeSessionId,
+        osPgid: proc.pgid,
+        osProcessIdentity: proc.processIdentity,
+      });
     }
 
     if (Deferred.isDoneUnsafe(stopSignal)) {

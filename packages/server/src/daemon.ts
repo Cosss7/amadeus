@@ -57,6 +57,7 @@ export interface StartDaemonOptions {
   readonly fakeController?: FakeDriverController | undefined;
   readonly schedulerConfig?: Partial<SchedulerConfigOptions> | undefined;
   readonly sseKeepaliveMs?: number | undefined;
+  readonly httpShutdownGraceMs?: number | undefined;
 }
 
 export interface RunManagedDaemonOptions {
@@ -69,11 +70,42 @@ export interface RunManagedDaemonOptions {
   readonly onReady?: ((handle: DaemonHandle) => void) | undefined;
 }
 
+function extractErrorMessage(error: unknown): string {
+  const seen = new Set<unknown>();
+  let current: unknown = error;
+  while (current !== undefined && current !== null && !seen.has(current)) {
+    seen.add(current);
+    if (current instanceof Error) {
+      const msg = current.message.trim();
+      if (msg.length > 0) {
+        return msg;
+      }
+      if ('cause' in current && current.cause !== undefined) {
+        current = current.cause;
+        continue;
+      }
+      return current.name || String(current);
+    }
+    if (typeof current === 'object' && 'message' in current && typeof current.message === 'string') {
+      const msg = current.message.trim();
+      if (msg.length > 0) {
+        return msg;
+      }
+      if ('cause' in current && current.cause !== undefined) {
+        current = current.cause;
+        continue;
+      }
+    }
+    return String(current);
+  }
+  return 'Unknown error';
+}
+
 function mapStartupError(code: DaemonError['code'], prefix: string): (error: unknown) => DaemonError {
   return (error) =>
     new DaemonError({
       code,
-      message: `${prefix}: ${error instanceof Error ? error.message : String(error)}`,
+      message: `${prefix}: ${extractErrorMessage(error)}`,
       cause: error,
     });
 }
@@ -203,10 +235,12 @@ export const startDaemon = Effect.fn('Daemon.start')(function* (
       getBoundPort: () => boundPort,
     }).pipe(Effect.provide(serviceContext), Effect.provideService(Scope.Scope, daemonScope));
 
-    const httpServer = yield* NodeHttpServer.make(() => createServer(), {
+    const nodeHttpServer = createServer();
+
+    const httpServer = yield* NodeHttpServer.make(() => nodeHttpServer, {
       host: config.host,
       port: config.port,
-      gracefulShutdownTimeout: '3 seconds',
+      gracefulShutdownTimeout: '2 seconds',
     }).pipe(
       Effect.provideService(Scope.Scope, daemonScope),
       Effect.mapError(mapStartupError('http_bind_error', `Failed to bind HTTP server on ${config.addr}`)),
@@ -228,17 +262,62 @@ export const startDaemon = Effect.fn('Daemon.start')(function* (
       .serve(httpEffect)
       .pipe(Effect.provide(serviceContext), Effect.provideService(Scope.Scope, daemonScope));
 
-    // Register SSE shutdown finalizer AFTER server.serve so on LIFO shutdown SSE streams
-    // terminate immediately before NodeHttpServer closes connections.
-    yield* Scope.addFinalizer(daemonScope, Deferred.succeed(sseShutdownSignal, undefined).pipe(Effect.asVoid));
-
     // 6. Start Scheduler ONLY after startup recovery and HTTP bind succeed!
     const scheduler = Context.get(serviceContext, Scheduler);
     yield* scheduler.start.pipe(Effect.provideService(Scope.Scope, daemonScope));
 
-    // 7. Register graceful drain finalizer LAST so on LIFO shutdown it runs FIRST:
-    //    pauses new dispatches and awaits in-flight work while HTTP tools & SQLite are still alive!
-    yield* Scope.addFinalizer(daemonScope, scheduler.drain);
+    // 7. Register deterministic ordered shutdown finalizer LAST so on LIFO teardown it runs FIRST:
+    //    (a) pause scheduler so no new work is claimed,
+    //    (b) close SSE streams & HTTP intake (enforcing closeAllConnections after grace period),
+    //    (c) actively abort in-flight runs and settle them to interrupted + released_at while SQLite is still open,
+    //    (d) let remaining daemonScope finalizers close NodeHttpServer handlers, drivers, workspaces, and SQLite LAST.
+    const httpShutdownGraceMs = Math.max(50, Math.floor(options.httpShutdownGraceMs ?? 2_000));
+    const closeNodeHttpWithGrace = Effect.gen(function* () {
+      yield* Deferred.succeed(sseShutdownSignal, undefined).pipe(Effect.asVoid);
+
+      if (!nodeHttpServer.listening) {
+        return;
+      }
+
+      const closedDeferred = yield* Deferred.make<void>();
+      yield* Effect.sync(() => {
+        nodeHttpServer.close(() => {
+          Deferred.doneUnsafe(closedDeferred, Exit.void);
+        });
+        nodeHttpServer.closeIdleConnections?.();
+      });
+
+      const closedInTime = yield* Deferred.await(closedDeferred).pipe(
+        Effect.as(true),
+        Effect.interruptible,
+        Effect.timeoutOrElse({
+          duration: `${httpShutdownGraceMs} millis`,
+          orElse: () => Effect.succeed(false),
+        }),
+      );
+
+      if (!closedInTime) {
+        yield* Effect.sync(() => {
+          nodeHttpServer.closeAllConnections?.();
+        });
+        yield* Deferred.await(closedDeferred).pipe(
+          Effect.interruptible,
+          Effect.timeoutOrElse({
+            duration: '1 second',
+            orElse: () => Effect.void,
+          }),
+        );
+      }
+    });
+
+    yield* Scope.addFinalizer(
+      daemonScope,
+      Effect.gen(function* () {
+        yield* scheduler.pause;
+        yield* closeNodeHttpWithGrace;
+        yield* scheduler.shutdown({ timeoutMs: 8_000 });
+      }),
+    );
 
     return {
       baseUrl,
@@ -355,8 +434,17 @@ export const runManagedDaemon = Effect.fn('Daemon.runManaged')(function* (
   const stdout = options.stdout ?? process.stdout;
 
   const signalDeferred = yield* Deferred.make<void>();
-  const onSignal = () => {
-    Deferred.doneUnsafe(signalDeferred, Exit.void);
+  let signalCount = 0;
+  const onSignal = (sig: NodeJS.Signals) => {
+    signalCount += 1;
+    if (signalCount === 1) {
+      Deferred.doneUnsafe(signalDeferred, Exit.void);
+      return;
+    }
+    // Second SIGINT/SIGTERM forces immediate exit rather than swallowing repeated Ctrl+C.
+    process.off('SIGINT', onSignal);
+    process.off('SIGTERM', onSignal);
+    process.exit(sig === 'SIGINT' ? 130 : 143);
   };
   process.on('SIGINT', onSignal);
   process.on('SIGTERM', onSignal);

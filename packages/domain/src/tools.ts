@@ -141,7 +141,7 @@ export function makeToolsOperations(db: AmadeusDb['Service'], options?: ToolsOpe
       .transact((tx) =>
         Effect.gen(function* () {
           const runRows = yield* tx.sql<RunRow>`
-            SELECT id, work_id, thread_id, session_id, workspace_id, status, os_pgid,
+            SELECT id, work_id, thread_id, session_id, workspace_id, status, os_pgid, os_boot_id, os_pgid_start_time,
                    native_session_id, terminal_output, failure_code, failure_message,
                    delivery_snapshot_json, published_post_id, released_at, created_at, updated_at
             FROM runs
@@ -310,7 +310,7 @@ export function makeToolsOperations(db: AmadeusDb['Service'], options?: ToolsOpe
       .transact((tx) =>
         Effect.gen(function* () {
           const runRows = yield* tx.sql<RunRow>`
-            SELECT id, work_id, thread_id, session_id, workspace_id, status, os_pgid,
+            SELECT id, work_id, thread_id, session_id, workspace_id, status, os_pgid, os_boot_id, os_pgid_start_time,
                    native_session_id, terminal_output, failure_code, failure_message,
                    delivery_snapshot_json, published_post_id, released_at, created_at, updated_at
             FROM runs

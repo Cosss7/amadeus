@@ -7,6 +7,7 @@ export {
   type DriverErrorCode,
   type DriverPhase,
   type DriverProbeResult,
+  type DriverProcessSpawnedInfo,
   type DriverRole,
   type DriverRunCallbacks,
   type DriverSessionOpenedInfo,
@@ -27,16 +28,22 @@ export {
 } from './executor.ts';
 
 export {
+  ActiveProcessTracker,
   ProcessSupervisor,
   ProcessSupervisorError,
   type CollectedProcessResult,
   type ManagedProcess,
+  type OrphanProcessGroupTarget,
   type ProcessExit,
+  type ProcessGroupIdentity,
   type ProcessStdioMode,
+  type ProcessTreeTracker,
   type ReapOrphanOptions,
   type RunAndCollectSpec,
   type SpawnProcessSpec,
   type TerminateProcessOptions,
+  type TrackedProcessEntry,
+  type UnixProcessInspector,
 } from './process-supervisor.ts';
 
 export { ToolTokenRegistry, type IssueToolTokenInput, type ToolTokenGrant } from './tool-tokens.ts';

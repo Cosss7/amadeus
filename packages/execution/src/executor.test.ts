@@ -14,7 +14,12 @@ import {
   type DriverTurnRequest,
 } from './driver.ts';
 import { Executor } from './executor.ts';
-import { ProcessSupervisor } from './process-supervisor.ts';
+import {
+  ActiveProcessTracker,
+  ProcessSupervisor,
+  ProcessSupervisorError,
+  type TrackedProcessEntry,
+} from './process-supervisor.ts';
 import { ToolTokenRegistry } from './tool-tokens.ts';
 import { WorkspaceManager } from './workspace-manager.ts';
 
@@ -684,5 +689,157 @@ describe('@amadeus/execution Executor', () => {
           }).pipe(Effect.provide(layer));
         }),
       ),
+  );
+
+  it.live('retains run lock and retries cleanup until stubborn tracked process trees confirm empty', () =>
+    withTempDir((baseDir) =>
+      Effect.gen(function* () {
+        const rootDir = join(baseDir, 'projects');
+        const storageDir = join(baseDir, 'storage');
+        const projectDir = join(rootDir, 'stubborn');
+        mkdirSync(projectDir, { recursive: true });
+
+        let treeAlive = true;
+        let terminateAttempts = 0;
+        let finalized = false;
+        let snapshotCollectedWhileAlive: boolean | undefined;
+        const retryReached = yield* Deferred.make<void>();
+
+        const stubbornDriver = makeTestDriver('stubborn-driver', true, (_req, callbacks) =>
+          Effect.gen(function* () {
+            const tracker = yield* ActiveProcessTracker;
+            expect(tracker).toBeDefined();
+
+            const entry: TrackedProcessEntry = {
+              pid: 424242,
+              pgid: null,
+              isTreeEmpty: Effect.sync(() => !treeAlive),
+              terminate: () =>
+                Effect.gen(function* () {
+                  terminateAttempts += 1;
+                  if (terminateAttempts >= 2) {
+                    yield* Deferred.succeed(retryReached, undefined);
+                  }
+                  if (treeAlive) {
+                    return yield* new ProcessSupervisorError({
+                      reason: 'terminate_failed',
+                      message: 'stubborn process refused to exit yet',
+                    });
+                  }
+                }),
+              finalizeResources: () => {
+                finalized = true;
+              },
+            };
+
+            yield* Effect.acquireRelease(
+              Effect.sync(() => {
+                tracker?.register(entry);
+              }),
+              () =>
+                Effect.sync(() => {
+                  // Simulate Scope finalizer termination timeout!
+                  terminateAttempts += 1;
+                  tracker?.recordTerminationFailure(
+                    entry,
+                    new ProcessSupervisorError({
+                      reason: 'terminate_failed',
+                      message: 'initial scope termination timed out',
+                    }),
+                  );
+                }),
+            );
+
+            yield* callbacks.onSessionOpened?.({ nativeSessionId: 'ns-stubborn', osPgid: null }) ?? Effect.void;
+            yield* callbacks.onInputAccepted?.() ?? Effect.void;
+            yield* callbacks.onTerminalOutput?.('reply before cleanup') ?? Effect.void;
+            return {
+              status: 'completed',
+              output: 'reply before cleanup',
+              nativeSessionId: 'ns-stubborn',
+              osPgid: null,
+            };
+          }),
+        );
+
+        const base = Layer.mergeAll(
+          ProcessSupervisor.layer,
+          ToolTokenRegistry.layer,
+          DriverRegistry.makeLayer([stubbornDriver]),
+        );
+        const realWorkspace = WorkspaceManager.makeLayer({
+          authorizedRoots: [rootDir],
+          workspaceStorageRoot: storageDir,
+        }).pipe(Layer.provide(base));
+        const spiedWorkspace = Layer.effect(
+          WorkspaceManager,
+          Effect.gen(function* () {
+            const inner = yield* WorkspaceManager;
+            return WorkspaceManager.of({
+              ...inner,
+              collectDeliverySnapshot: (input) =>
+                Effect.gen(function* () {
+                  snapshotCollectedWhileAlive = treeAlive;
+                  return yield* inner.collectDeliverySnapshot(input);
+                }),
+            });
+          }),
+        ).pipe(Layer.provide(realWorkspace));
+        const layer = Executor.makeLayer({
+          maxConcurrent: 1,
+          toolBaseUrl: 'http://127.0.0.1:4100',
+          cleanupRetryIntervalMs: 25,
+        }).pipe(Layer.provideMerge(Layer.mergeAll(base, spiedWorkspace)));
+
+        yield* Effect.gen(function* () {
+          const executor = yield* Executor;
+          const wsManager = yield* WorkspaceManager;
+          const verified = yield* wsManager.verifyAuthorizedDirectory(projectDir);
+          const prepared = yield* wsManager.prepareThreadWorkspace({
+            threadId: 'th-stubborn',
+            projectResolvedPath: verified.resolvedPath,
+            isGit: false,
+          });
+          const deliveryDir = yield* wsManager.prepareRunDeliveryDir('th-stubborn', 'run-stubborn');
+
+          const runFiber = yield* Effect.forkChild(
+            executor.executeRun({
+              runId: 'run-stubborn',
+              workId: 'w-stubborn',
+              projectId: 'p-1',
+              threadId: 'th-stubborn',
+              sessionId: 's-stubborn',
+              role: 'worker',
+              executionConfig: { driverId: 'stubborn-driver' },
+              prompt: 'work',
+              workspace: {
+                kind: prepared.kind,
+                cwd: prepared.cwd,
+                projectResolvedPath: verified.resolvedPath,
+                deliveryDir,
+              },
+            }),
+          );
+
+          // Wait deterministically until Executor has entered its cleanup retry loop while treeAlive === true.
+          yield* Deferred.await(retryReached);
+          yield* Effect.sleep('40 millis');
+          // Run MUST still be blocked (holding workspace/semaphore), NOT returned prematurely!
+          expect(runFiber.pollUnsafe()).toBeUndefined();
+          expect(terminateAttempts).toBeGreaterThanOrEqual(2);
+          expect(finalized).toBe(false);
+          expect(snapshotCollectedWhileAlive).toBeUndefined();
+
+          // Now let the stubborn process exit; retry loop must confirm emptiness, finalize, and complete!
+          treeAlive = false;
+          const outcome = yield* Fiber.join(runFiber);
+          expect(outcome.status).toBe('completed');
+          expect(outcome.output).toBe('reply before cleanup');
+          expect(finalized).toBe(true);
+          expect(snapshotCollectedWhileAlive).toBe(false);
+          expect(yield* executor.activeRunCount).toBe(0);
+        }).pipe(Effect.provide(layer));
+      }),
+    ),
   );
 });

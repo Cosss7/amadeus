@@ -2,7 +2,7 @@ import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { realpathSync } from 'node:fs';
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import http from 'node:http';
-import { tmpdir } from 'node:os';
+import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import type { HealthView } from '@amadeus/contract';
 
@@ -62,7 +62,7 @@ export function resolveStateDir(override?: string, env: NodeJS.ProcessEnv = proc
   if (raw && raw.length > 0) {
     return resolve(raw);
   }
-  return join(tmpdir(), 'amadeus-instances');
+  return join(homedir(), '.amadeus', 'instances');
 }
 
 export function normalizeRepoRoot(repoRoot: string): string {
@@ -433,7 +433,7 @@ export async function stopInstance(options: StopInstanceOptions): Promise<StopIn
   const normalizedRoot = normalizeRepoRoot(options.repoRoot);
   const normalizedOrigin = normalizeServiceOrigin(options.serviceOrigin);
   const stateFile = stateFilePathFor(normalizedRoot, normalizedOrigin, options.stateDir);
-  const timeoutMs = options.timeoutMs ?? 15_000;
+  const timeoutMs = options.timeoutMs ?? 20_000;
   const deadline = Date.now() + timeoutMs;
 
   const maxStopAttempts = 2;
