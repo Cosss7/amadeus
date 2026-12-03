@@ -1,204 +1,260 @@
-import assert from 'node:assert/strict';
-import fs, {
-  closeSync,
-  existsSync,
-  mkdtempSync,
-  openSync,
-  readFileSync,
-  rmSync,
-  unlinkSync,
-  writeFileSync,
-} from 'node:fs';
-import { syncBuiltinESMExports } from 'node:module';
-import os from 'node:os';
-import path from 'node:path';
-import { test, type TestContext } from 'node:test';
-import { instanceFile, startInstanceControl, stopInstance } from './instance-control.ts';
+import { existsSync } from 'node:fs';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import http from 'node:http';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { describe, expect, it } from '@effect/vitest';
+import { InstanceControlError, startInstanceControl, stateFilePathFor, stopInstance } from './instance-control.ts';
 
-async function launcher(t: TestContext, onStop = async () => {}) {
-  const parent = path.resolve(os.tmpdir());
-  const root = mkdtempSync(path.join(parent, 'amadeus-instance-test-'));
-  const base = 'http://127.0.0.1:7801';
-  const control = await startInstanceControl(root, base, onStop);
-  t.after(async () => {
-    try {
-      await control.close();
-    } finally {
-      assert.equal(path.dirname(path.resolve(root)), parent);
-      assert.ok(path.basename(root).startsWith('amadeus-instance-test-'));
-      rmSync(root, { recursive: true, force: true });
+async function withTempDirs<A>(
+  fn: (dirs: { readonly repoRoot: string; readonly stateDir: string }) => Promise<A>,
+): Promise<A> {
+  const base = await mkdtemp(join(tmpdir(), 'amadeus-ic-test-'));
+  const repoRoot = join(base, 'repo');
+  const stateDir = join(base, 'state');
+  try {
+    await import('node:fs/promises').then((fs) => Promise.all([fs.mkdir(repoRoot), fs.mkdir(stateDir)]));
+    return await fn({ repoRoot, stateDir });
+  } finally {
+    await rm(base, { recursive: true, force: true });
+  }
+}
+
+async function startDummyHealthServer(
+  statusCode = 200,
+): Promise<{ readonly origin: string; readonly close: () => Promise<void> }> {
+  const server = http.createServer((req, res) => {
+    if (req.url === '/health') {
+      res.statusCode = statusCode;
+      res.setHeader('content-type', 'application/json');
+      res.end(
+        statusCode === 200
+          ? JSON.stringify({ ok: true, version: '0.1.0', pid: 99999 })
+          : JSON.stringify({ ok: false, error: 'internal error' }),
+      );
+      return;
     }
+    res.statusCode = 404;
+    res.end();
   });
-  return { root, base, filename: instanceFile(root, base) };
+  await new Promise<void>((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(0, '127.0.0.1', () => {
+      server.off('error', reject);
+      resolve();
+    });
+  });
+  const addr = server.address();
+  if (addr === null || typeof addr === 'string') {
+    throw new Error('Expected TCP address');
+  }
+  return {
+    origin: `http://127.0.0.1:${addr.port}`,
+    close: () =>
+      new Promise<void>((resolve) => {
+        server.close(() => resolve());
+        server.closeIdleConnections?.();
+      }),
+  };
 }
 
-function mockExitedOwner(t: TestContext, cleanup: () => void = () => {}) {
-  return t.mock.method(process, 'kill', (pid: number, signal?: string | number) => {
-    assert.equal(pid, process.pid);
-    assert.equal(signal, 0);
-    cleanup();
-    throw Object.assign(new Error('The owner has exited'), { code: 'ESRCH' });
-  });
-}
+describe('InstanceControl', () => {
+  it('registers control channel, rejects duplicate registration, and verifies bearer auth', async () => {
+    await withTempDirs(async ({ repoRoot, stateDir }) => {
+      const serviceOrigin = 'http://127.0.0.1:47801';
+      let stopCalls = 0;
 
-test('stop accepts cleanup completed while the owner exit is being observed', async (t) => {
-  const owner = await launcher(t);
-  const kill = mockExitedOwner(t, () => unlinkSync(owner.filename));
-
-  assert.equal(await stopInstance(owner.root, owner.base), 'stopped');
-  assert.equal(kill.mock.callCount(), 1);
-  assert.equal(existsSync(owner.filename), false);
-});
-
-test('scoped stop leaves another launcher running at the same address', async (t) => {
-  const onStop = t.mock.fn(async () => {});
-  const owner = await launcher(t, onStop);
-
-  await assert.rejects(stopInstance(owner.root, owner.base, 1000, process.pid + 1), /expected process/);
-  assert.equal(onStop.mock.callCount(), 0);
-  assert.equal(existsSync(owner.filename), true);
-});
-
-test('stop rejects an exited owner whose cleanup record is still retained', async (t) => {
-  const owner = await launcher(t);
-  const kill = mockExitedOwner(t);
-
-  await assert.rejects(stopInstance(owner.root, owner.base), /exited without confirming cleanup/);
-  assert.equal(kill.mock.callCount(), 1);
-  assert.equal(existsSync(owner.filename), true);
-});
-
-test('stop waits for a registry writer to finish publishing its record', async (t) => {
-  const owner = await launcher(t);
-  const contents = readFileSync(owner.filename, 'utf8');
-  const lock = owner.filename + '.lock';
-  const descriptor = openSync(lock, 'wx', 0o600);
-  writeFileSync(owner.filename, '{');
-  const writer = new Promise<void>((resolve, reject) => {
-    setImmediate(() => {
-      try {
-        writeFileSync(owner.filename, contents);
-        closeSync(descriptor);
-        unlinkSync(lock);
-        resolve();
-      } catch (error) {
-        reject(error);
-      }
-    });
-  });
-  mockExitedOwner(t, () => unlinkSync(owner.filename));
-
-  try {
-    assert.equal(await stopInstance(owner.root, owner.base), 'stopped');
-    assert.equal(existsSync(lock), false);
-  } finally {
-    await writer;
-  }
-});
-
-test('stop rejects a genuinely damaged record without disclosing its JSON', async (t) => {
-  const owner = await launcher(t);
-  const contents = readFileSync(owner.filename, 'utf8');
-  writeFileSync(owner.filename, '{"token":"private-fixture-value"');
-  try {
-    await assert.rejects(stopInstance(owner.root, owner.base), (error: unknown) => {
-      assert.ok(error instanceof Error);
-      assert.match(error.message, /Cannot read the local Amadeus instance record/);
-      assert.doesNotMatch(error.message, /private-fixture-value/);
-      assert.ok(error.cause instanceof SyntaxError);
-      return true;
-    });
-    assert.equal(existsSync(owner.filename), true);
-    assert.equal(existsSync(owner.filename + '.lock'), false, 'a damaged record must not retain its reader lock');
-  } finally {
-    writeFileSync(owner.filename, contents);
-  }
-});
-
-test('stop preserves a record read permission error instead of treating it as absent', async (t) => {
-  const owner = await launcher(t);
-  const denied = Object.assign(new Error('private-fixture-value'), { code: 'EPERM' });
-  const original = fs.readFileSync;
-  const read = t.mock.method(fs, 'readFileSync', (...args: Parameters<typeof fs.readFileSync>) => {
-    if (String(args[0]) === owner.filename) throw denied;
-    return original(...args);
-  });
-  syncBuiltinESMExports();
-  try {
-    await assert.rejects(stopInstance(owner.root, owner.base), (error: unknown) => {
-      assert.ok(error instanceof Error);
-      assert.match(error.message, /Cannot read the local Amadeus instance record.*EPERM/);
-      assert.doesNotMatch(error.message, /private-fixture-value/);
-      assert.equal(error.cause, denied);
-      return true;
-    });
-    assert.equal(existsSync(owner.filename), true);
-    assert.equal(existsSync(owner.filename + '.lock'), false, 'a read permission error must release its reader lock');
-  } finally {
-    read.mock.restore();
-    syncBuiltinESMExports();
-  }
-});
-
-for (const code of ['EPERM', 'EBUSY']) {
-  test(`stop retries a transient Windows registry lock ${code}`, { skip: process.platform !== 'win32' }, async (t) => {
-    const owner = await launcher(t);
-    const lock = owner.filename + '.lock';
-    const original = fs.openSync;
-    let attempts = 0;
-    const open = t.mock.method(fs, 'openSync', (...args: Parameters<typeof fs.openSync>) => {
-      if (String(args[0]) === lock && ++attempts === 1)
-        throw Object.assign(new Error('transient registry lock sharing violation'), { code });
-      return original(...args);
-    });
-    syncBuiltinESMExports();
-    mockExitedOwner(t, () => unlinkSync(owner.filename));
-    try {
-      assert.equal(await stopInstance(owner.root, owner.base), 'stopped');
-      assert.ok(attempts >= 2, 'the lock should be acquired after its transient sharing violation');
-      assert.equal(existsSync(lock), false, 'a successful reader must release the registry lock');
-    } finally {
-      open.mock.restore();
-      syncBuiltinESMExports();
-    }
-  });
-}
-
-test(
-  'stop reports a persistent Windows registry lock permission error at its existing deadline',
-  { skip: process.platform !== 'win32' },
-  async (t) => {
-    const owner = await launcher(t);
-    const lock = owner.filename + '.lock';
-    const denied = Object.assign(new Error('registry lock remains inaccessible'), { code: 'EPERM' });
-    const original = fs.openSync;
-    let now = 1000;
-    let attempts = 0;
-    const clock = t.mock.method(Date, 'now', () => now);
-    const open = t.mock.method(fs, 'openSync', (...args: Parameters<typeof fs.openSync>) => {
-      if (String(args[0]) === lock) {
-        attempts++;
-        now += 2000;
-        throw denied;
-      }
-      return original(...args);
-    });
-    syncBuiltinESMExports();
-    mockExitedOwner(t, () => unlinkSync(owner.filename));
-    try {
-      await assert.rejects(stopInstance(owner.root, owner.base), (error: unknown) => {
-        assert.ok(error instanceof Error);
-        assert.match(error.message, /registry.*EPERM/);
-        assert.equal(error.cause, denied);
-        return true;
+      const handle = await startInstanceControl({
+        repoRoot,
+        serviceOrigin,
+        servicePid: process.pid,
+        stateDir,
+        onStop: async () => {
+          stopCalls += 1;
+        },
       });
-      assert.equal(attempts, 1, 'the existing two-second deadline must bound lock acquisition');
-      assert.equal(existsSync(owner.filename), true);
-      assert.equal(existsSync(lock), false);
-    } finally {
-      open.mock.restore();
-      clock.mock.restore();
-      syncBuiltinESMExports();
-    }
-  },
-);
+
+      try {
+        expect(existsSync(handle.stateFile)).toBe(true);
+
+        // Unauthorized status check rejected with 401
+        const unauth = await fetch(`${handle.controlOrigin}/status`);
+        expect(unauth.status).toBe(401);
+
+        // Authorized status check succeeds
+        const auth = await fetch(`${handle.controlOrigin}/status`, {
+          headers: { authorization: `Bearer ${handle.controlToken}` },
+        });
+        expect(auth.status).toBe(200);
+        expect(await auth.json()).toMatchObject({
+          ok: true,
+          serviceOrigin,
+          servicePid: process.pid,
+        });
+
+        // Duplicate registration for same (repoRoot, serviceOrigin) fails clearly
+        await expect(
+          startInstanceControl({
+            repoRoot,
+            serviceOrigin,
+            servicePid: process.pid,
+            stateDir,
+            onStop: async () => {},
+          }),
+        ).rejects.toMatchObject({ code: 'already_running' });
+
+        // Stop succeeds and cleans up state file
+        const stopped = await stopInstance({ repoRoot, serviceOrigin, stateDir });
+        expect(stopped.status).toBe('stopped');
+        expect(stopCalls).toBe(1);
+        expect(existsSync(handle.stateFile)).toBe(false);
+      } finally {
+        await handle.cleanup();
+      }
+    });
+  });
+
+  it('deduplicates concurrent stopInstance calls safely', async () => {
+    await withTempDirs(async ({ repoRoot, stateDir }) => {
+      const serviceOrigin = 'http://127.0.0.1:47802';
+      let stopCalls = 0;
+
+      const handle = await startInstanceControl({
+        repoRoot,
+        serviceOrigin,
+        servicePid: process.pid,
+        stateDir,
+        onStop: async () => {
+          stopCalls += 1;
+          await new Promise<void>((r) => setTimeout(r, 80));
+        },
+      });
+
+      try {
+        const results = await Promise.all([
+          stopInstance({ repoRoot, serviceOrigin, stateDir }),
+          stopInstance({ repoRoot, serviceOrigin, stateDir }),
+          stopInstance({ repoRoot, serviceOrigin, stateDir }),
+        ]);
+
+        expect(stopCalls).toBe(1);
+        for (const res of results) {
+          expect(['stopped', 'already_stopped']).toContain(res.status);
+        }
+        expect(existsSync(handle.stateFile)).toBe(false);
+      } finally {
+        await handle.cleanup();
+      }
+    });
+  });
+
+  it('is idempotent when instance is already stopped', async () => {
+    await withTempDirs(async ({ repoRoot, stateDir }) => {
+      const serviceOrigin = 'http://127.0.0.1:47803';
+
+      const first = await stopInstance({ repoRoot, serviceOrigin, stateDir });
+      expect(first.status).toBe('already_stopped');
+
+      const second = await stopInstance({ repoRoot, serviceOrigin, stateDir });
+      expect(second.status).toBe('already_stopped');
+    });
+  });
+
+  it('errors when an unowned service responds at serviceOrigin/health', async () => {
+    await withTempDirs(async ({ repoRoot, stateDir }) => {
+      const foreign = await startDummyHealthServer();
+      try {
+        await expect(
+          stopInstance({
+            repoRoot,
+            serviceOrigin: foreign.origin,
+            stateDir,
+          }),
+        ).rejects.toSatisfy((error: unknown) => {
+          return error instanceof InstanceControlError && error.code === 'unowned_service';
+        });
+      } finally {
+        await foreign.close();
+      }
+    });
+  });
+
+  it('cleans up stale state files when launcher process is dead', async () => {
+    await withTempDirs(async ({ repoRoot, stateDir }) => {
+      const serviceOrigin = 'http://127.0.0.1:47804';
+      const stateFile = stateFilePathFor(repoRoot, serviceOrigin, stateDir);
+      await writeFile(
+        stateFile,
+        JSON.stringify({
+          version: 1,
+          repoRoot,
+          serviceOrigin,
+          controlOrigin: 'http://127.0.0.1:1',
+          controlToken: 'stale-token',
+          launcherPid: 999_999_999,
+          servicePid: 999_999_998,
+          startedAt: new Date().toISOString(),
+        }),
+        'utf8',
+      );
+
+      const res = await stopInstance({ repoRoot, serviceOrigin, stateDir });
+      expect(res.status).toBe('already_stopped');
+      expect(existsSync(stateFile)).toBe(false);
+    });
+  });
+
+  it('claims state file atomically under concurrent startInstanceControl calls', async () => {
+    await withTempDirs(async ({ repoRoot, stateDir }) => {
+      const serviceOrigin = 'http://127.0.0.1:47805';
+      const outcomes = await Promise.allSettled([
+        startInstanceControl({
+          repoRoot,
+          serviceOrigin,
+          servicePid: process.pid,
+          stateDir,
+          onStop: async () => {},
+        }),
+        startInstanceControl({
+          repoRoot,
+          serviceOrigin,
+          servicePid: process.pid,
+          stateDir,
+          onStop: async () => {},
+        }),
+      ]);
+
+      const fulfilled = outcomes.filter((o) => o.status === 'fulfilled');
+      const rejected = outcomes.filter((o) => o.status === 'rejected');
+      expect(fulfilled).toHaveLength(1);
+      expect(rejected).toHaveLength(1);
+      expect((rejected[0] as PromiseRejectedResult).reason).toMatchObject({ code: 'already_running' });
+
+      const winner = (fulfilled[0] as PromiseFulfilledResult<Awaited<ReturnType<typeof startInstanceControl>>>).value;
+      try {
+        expect(existsSync(winner.stateFile)).toBe(true);
+      } finally {
+        await winner.cleanup();
+      }
+    });
+  });
+
+  it('treats 5xx responses at /health as an unowned service listener', async () => {
+    await withTempDirs(async ({ repoRoot, stateDir }) => {
+      const foreign = await startDummyHealthServer(500);
+      try {
+        await expect(
+          stopInstance({
+            repoRoot,
+            serviceOrigin: foreign.origin,
+            stateDir,
+          }),
+        ).rejects.toSatisfy((error: unknown) => {
+          return error instanceof InstanceControlError && error.code === 'unowned_service';
+        });
+      } finally {
+        await foreign.close();
+      }
+    });
+  });
+});

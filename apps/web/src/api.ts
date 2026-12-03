@@ -1,306 +1,241 @@
-export interface ProjectView {
-  id: string;
-  name: string;
-  createdAt: string;
-  directory?: ProjectDirectoryView;
-}
+import {
+  AmadeusApi,
+  BadRequestError,
+  ConflictError,
+  DriverUnavailableError,
+  ForbiddenError,
+  NotFoundError,
+  RouterAgentRequiredError,
+  UnauthorizedToolError,
+  type AgentExecutionConfig,
+  type AgentView,
+  type CreateAgentInput,
+  type CreatePostInput,
+  type CreateProjectInput,
+  type CreateThreadInput,
+  type PostRevisionView,
+  type PostView,
+  type ProjectDirectoryView,
+  type ProjectView,
+  type RouterAgentView,
+  type StateView,
+  type ThreadDetail,
+  type ThreadSummary,
+  type ThreadView,
+  type UpdateThreadInput,
+  type WorkspaceView,
+  type WorkView,
+} from '@amadeus/contract';
+import { Cause, Effect, Exit, Layer, Schema } from 'effect';
+import { FetchHttpClient, HttpClient, HttpClientError } from 'effect/http';
+import { HttpApiClient } from 'effect/http-api';
 
-export interface ProjectDirectoryView {
-  path: string;
-  commandId: string;
-  state: 'queued' | 'preparing' | 'ready' | 'failed';
-  resolvedPath?: string;
-  failure?: { code: string; message: string };
-}
+export type {
+  AgentExecutionConfig,
+  AgentView,
+  CreateAgentInput,
+  CreatePostInput,
+  CreateProjectInput,
+  CreateThreadInput,
+  DriverCatalogEntry,
+  DriverOptions,
+  FailureInfo,
+  MentionInput,
+  MentionTargetKind,
+  MentionView,
+  MentionViewKind,
+  ModelOption,
+  PostAuthor,
+  PostAuthorKind,
+  PostPreview,
+  PostRevisionView,
+  PostView,
+  ProjectDirectoryState,
+  ProjectDirectoryView,
+  ProjectView,
+  RetryCommandInput,
+  RouterAgentView,
+  SetProjectDirectoryInput,
+  StateView,
+  ThreadAgentView,
+  ThreadDetail,
+  ThreadSummary,
+  ThreadView,
+  UpdateThreadInput,
+  ViewChangeEvent,
+  WorkDiagnostic,
+  WorkDiagnosticPhase,
+  WorkspaceKind,
+  WorkspaceState,
+  WorkspaceView,
+  WorkState,
+  WorkView,
+} from '@amadeus/contract';
 
-export interface StateView {
-  projects: ProjectView[];
-  drivers: DriverView[];
-  routerDrivers: DriverView[];
-  agents: AgentView[];
-  routerAgent: RouterAgentView;
-}
-
-export interface DriverView {
-  id: string;
-  defaultName: string;
-  available: boolean;
-  reason: string;
-  profiles?: string[];
-  defaultProfile?: string;
-  defaultModel?: string;
-  defaultModelsByProfile?: Record<string, string>;
-  models?: ModelView[];
-  modelsByProfile?: Record<string, ModelView[]>;
-  supportsReasoningEffort?: boolean;
-}
-
-interface ModelView {
-  id: string;
-  reasoningEfforts: string[];
-}
-
-export interface AgentExecutionConfig {
-  driverId: string;
-  model?: string;
-  options?: AgentOptions;
-}
-
-interface AgentOptions {
-  profile?: string;
-  reasoningEffort?: string;
-}
-
-export interface AgentView extends AgentExecutionConfig {
-  id: string;
-  name: string;
-  createdAt: string;
-}
-
-export interface RouterAgentView {
-  id: string;
-  name: string;
-  config?: AgentExecutionConfig;
-}
-
-export interface AgentInput extends AgentExecutionConfig {
-  name: string;
-}
-
-export interface ProjectInput {
-  name: string;
-  path: string;
-}
-
-export interface ThreadView {
-  id: string;
-  projectId: string;
-  title: string;
-  tags?: string[];
-  closedAt?: string;
-  createdAt: string;
-}
-
-export interface ThreadChanges {
-  title?: string;
-  tags?: string[];
-}
-
-export interface PostAuthor {
-  kind: 'user' | 'agent';
-  id: string;
-  name: string;
-}
-
-export interface ThreadAgentView {
-  id: string;
-  threadId: string;
-  registeredAgentId: string;
-  name: string;
-  sessionId: string;
-  createdAt: string;
-}
-
-export interface MentionInput {
-  kind: 'registered_agent' | 'thread_agent' | 'router_agent';
-  id: string;
-}
-
-export interface MentionView extends MentionInput {
-  name: string;
-}
-
-export interface WorkView {
-  id: string;
-  threadId: string;
-  postId: string;
-  threadAgentId?: string;
-  routerAgentId?: string;
-  threadAgentName: string;
-  sessionId: string;
-  sequence: number;
-  state:
-    | 'queued'
-    | 'dispatching'
-    | 'running'
-    | 'correcting'
-    | 'stopping'
-    | 'unknown'
-    | 'awaiting_post'
-    | 'completed'
-    | 'failed'
-    | 'interrupted'
-    | 'cancelled';
-  diagnostic?: {
-    phase: 'prepare' | 'submit' | 'observe' | 'cleanup' | 'stop' | 'publish' | 'execute';
-    message: string;
-  };
-  inputAccepted?: boolean;
-  cleanupPending?: boolean;
-  stopId?: string;
-  canStop?: boolean;
-  createdAt: string;
-}
-
-export interface PostView {
-  id: string;
-  threadId: string;
-  sequence: number;
-  author: PostAuthor;
-  body: string;
-  createdAt: string;
-  mention?: MentionView | { kind: 'user'; id: string; name: string };
-  replyToPostId?: string;
-  needsReply?: boolean;
-  work?: WorkView;
-  editedAt?: string;
-  editedBy?: PostAuthor;
-}
-
-interface PostRevision {
-  body: string;
-  author: PostAuthor;
-  createdAt: string;
-}
-
-interface PostPreview {
-  id: string;
-  excerpt: string;
-  author: PostAuthor;
-  createdAt: string;
-}
-
-export interface ThreadSummary extends ThreadView {
-  projectName: string;
-  lastPost: PostPreview;
-  pendingQuestion?: PostPreview;
-}
-
-export interface ThreadDetail {
-  thread: ThreadView;
-  project: ProjectView;
-  posts: PostView[];
-  threadAgents: ThreadAgentView[];
-  workspace?: WorkspaceView;
-}
-
-export interface WorkspaceView {
-  id: string;
-  threadId: string;
-  projectId: string;
-  commandId: string;
-  state: 'queued' | 'preparing' | 'ready' | 'failed';
-  cwd?: string;
-  baseRevision?: string;
-  failure?: { code: string; message: string };
-  locationFailure?: { code: string; message: string };
-  createdAt: string;
-  updatedAt: string;
-}
-
-export interface ThreadInput {
-  clientId: string;
-  title: string;
-  tags?: string[];
-  projectId: string;
-  body: string;
-  mention?: MentionInput;
-}
-
-interface PostInput {
-  clientId: string;
-  body: string;
-  mention?: MentionInput;
-  replyToPostId?: string;
-}
+const DEFAULT_TIMEOUT_MS = 10_000;
 
 export class APIError extends Error {
   readonly status: number;
+  readonly code?: string | undefined;
 
-  constructor(status: number, message: string) {
+  constructor(status: number, message: string, code?: string) {
     super(message);
+    this.name = 'APIError';
     this.status = status;
+    if (code !== undefined) {
+      this.code = code;
+    }
   }
 }
 
-async function request<T>(path: string, init?: RequestInit): Promise<T> {
-  const signal = init?.signal ?? AbortSignal.timeout(10_000);
-  signal.throwIfAborted();
-  const response = await fetch(path, {
-    ...init,
-    headers: { 'content-type': 'application/json', ...(init?.headers ?? {}) },
-    cache: 'no-store',
-    credentials: 'same-origin',
-    signal,
-  });
-  signal.throwIfAborted();
-  if (!response.ok) {
-    const body = (await response.json().catch(() => ({}))) as { error?: { message?: string } };
-    signal.throwIfAborted();
-    throw new APIError(response.status, body?.error?.message ?? `请求失败（${response.status}）`);
-  }
-  const body = (await response.json()) as T;
-  signal.throwIfAborted();
-  return body;
+export interface WorkspaceAPIOptions {
+  readonly baseUrl?: string | URL | undefined;
+  readonly fetch?: typeof globalThis.fetch | undefined;
+  readonly timeoutMs?: number | undefined;
 }
 
-const projectDirectoryPath = (projectId: string) => `/api/projects/${encodeURIComponent(projectId)}/directory`;
-const threadPath = (id: string) => `/api/threads/${encodeURIComponent(id)}`;
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null;
+}
 
-export const workspaceAPI = {
-  state: (signal?: AbortSignal) => request<StateView>('/api/state', signal ? { signal } : undefined),
-  createAgent: (input: AgentInput) =>
-    request<AgentView>('/api/agents', { method: 'POST', body: JSON.stringify(input) }),
-  saveRouterAgent: (config: AgentExecutionConfig) =>
-    request<RouterAgentView>('/api/router-agent', {
-      method: 'PUT',
-      body: JSON.stringify(config),
-    }),
-  createProject: (input: ProjectInput) =>
-    request<ProjectView>('/api/projects', { method: 'POST', body: JSON.stringify(input) }),
-  saveProjectDirectory: (projectId: string, path: string) =>
-    request<ProjectDirectoryView>(projectDirectoryPath(projectId), {
-      method: 'PUT',
-      body: JSON.stringify({ path }),
-    }),
-  retryProjectDirectory: (projectId: string, commandId: string) =>
-    request<ProjectDirectoryView>(`${projectDirectoryPath(projectId)}/retry`, {
-      method: 'POST',
-      body: JSON.stringify({ commandId }),
-    }),
-  threads: (signal?: AbortSignal) => request<ThreadSummary[]>('/api/threads', signal ? { signal } : undefined),
-  createThread: (input: ThreadInput) =>
-    request<ThreadDetail>('/api/threads', { method: 'POST', body: JSON.stringify(input) }),
-  thread: (id: string, signal?: AbortSignal) => request<ThreadDetail>(threadPath(id), signal ? { signal } : undefined),
-  updateThread: (id: string, changes: ThreadChanges) =>
-    request<ThreadView>(threadPath(id), { method: 'PATCH', body: JSON.stringify(changes) }),
-  closeThread: (id: string) => request<ThreadView>(`${threadPath(id)}/close`, { method: 'POST', body: '{}' }),
-  reopenThread: (id: string) => request<ThreadView>(`${threadPath(id)}/reopen`, { method: 'POST', body: '{}' }),
-  postRevisions: (threadId: string, postId: string, signal?: AbortSignal) =>
-    request<PostRevision[]>(
-      `${threadPath(threadId)}/posts/${encodeURIComponent(postId)}/revisions`,
-      signal ? { signal } : undefined,
-    ),
-  createPost: (threadId: string, input: PostInput) =>
-    request<PostView>(`/api/threads/${encodeURIComponent(threadId)}/posts`, {
-      method: 'POST',
-      body: JSON.stringify(input),
-    }),
-  retryWorkspace: (threadId: string, commandId: string) =>
-    request<WorkspaceView>(`/api/threads/${encodeURIComponent(threadId)}/workspace/retry`, {
-      method: 'POST',
-      body: JSON.stringify({ commandId }),
-    }),
-  cancelWork: (threadId: string, workId: string) =>
-    request<WorkView>(`/api/threads/${encodeURIComponent(threadId)}/works/${encodeURIComponent(workId)}/cancel`, {
-      method: 'POST',
-      body: '{}',
-    }),
-  stopWork: (threadId: string, workId: string) =>
-    request<WorkView>(`/api/threads/${encodeURIComponent(threadId)}/works/${encodeURIComponent(workId)}/stop`, {
-      method: 'POST',
-      body: '{}',
-    }),
-};
+function extractBodyError(body: unknown): {
+  readonly message?: string | undefined;
+  readonly code?: string | undefined;
+} {
+  if (!isRecord(body)) return {};
+  const nested = isRecord(body['error']) ? body['error'] : undefined;
+  const rawMessage = typeof body['message'] === 'string' ? body['message'] : nested?.['message'];
+  const rawCode = typeof body['code'] === 'string' ? body['code'] : nested?.['code'];
+  return {
+    message: typeof rawMessage === 'string' && rawMessage.length > 0 ? rawMessage : undefined,
+    code: typeof rawCode === 'string' && rawCode.length > 0 ? rawCode : undefined,
+  };
+}
 
-export type WorkspaceAPI = typeof workspaceAPI;
+function mapContractError(error: unknown): APIError | undefined {
+  if (error instanceof BadRequestError) return new APIError(400, error.message, error.code);
+  if (error instanceof UnauthorizedToolError) return new APIError(401, error.message, error.code);
+  if (error instanceof ForbiddenError) return new APIError(403, error.message, error.code);
+  if (error instanceof RouterAgentRequiredError) return new APIError(403, error.message, error.code);
+  if (error instanceof NotFoundError) return new APIError(404, error.message, error.code);
+  if (error instanceof ConflictError) return new APIError(409, error.message, error.code);
+  if (error instanceof DriverUnavailableError) return new APIError(409, error.message, error.code);
+  return undefined;
+}
+
+function toClientError(error: unknown): Effect.Effect<Error> {
+  const contractError = mapContractError(error);
+  if (contractError !== undefined) {
+    return Effect.succeed(contractError);
+  }
+
+  if (Cause.isTimeoutError(error)) {
+    return Effect.succeed(new APIError(408, '请求超时', 'timeout'));
+  }
+
+  if (HttpClientError.isHttpClientError(error)) {
+    const response = error.response;
+    if (response !== undefined) {
+      return response.json.pipe(
+        Effect.orElseSucceed(() => undefined),
+        Effect.map((body) => {
+          const { message, code } = extractBodyError(body);
+          return new APIError(response.status, message ?? `请求失败（${response.status}）`, code);
+        }),
+      );
+    }
+    if (error.reason._tag === 'TransportError' && error.reason.cause instanceof Error) {
+      return Effect.succeed(error.reason.cause);
+    }
+    return Effect.succeed(new APIError(0, error.message, error.reason._tag));
+  }
+
+  if (Schema.isSchemaError(error)) {
+    return Effect.succeed(new APIError(0, error.message, 'schema_error'));
+  }
+
+  if (error instanceof Error) {
+    return Effect.succeed(error);
+  }
+
+  return Effect.succeed(new Error(String(error)));
+}
+
+export function createWorkspaceAPI(options?: WorkspaceAPIOptions) {
+  const timeoutMs = options?.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+  const fetchDeps = Layer.mergeAll(
+    Layer.succeed(FetchHttpClient.RequestInit, {
+      cache: 'no-store',
+      credentials: 'same-origin',
+    }),
+    ...(options?.fetch !== undefined ? [Layer.succeed(FetchHttpClient.Fetch, options.fetch)] : []),
+  );
+  const httpClientLayer = FetchHttpClient.layer.pipe(Layer.provide(fetchDeps));
+  const client = Effect.runSync(
+    HttpApiClient.make(AmadeusApi, {
+      baseUrl: options?.baseUrl ?? '',
+    }).pipe(Effect.provide(httpClientLayer)),
+  );
+
+  async function run<A, E>(effect: Effect.Effect<A, E>, signal?: AbortSignal): Promise<A> {
+    signal?.throwIfAborted();
+    const guarded = effect.pipe(
+      Effect.catch((error) => toClientError(error).pipe(Effect.flatMap(Effect.fail))),
+      Effect.timeout(`${timeoutMs} millis`),
+      Effect.catchIf(Cause.isTimeoutError, () => Effect.fail(new APIError(408, '请求超时', 'timeout'))),
+      Effect.provideService(HttpClient.TracerPropagationEnabled, false),
+    );
+    const exit = await Effect.runPromiseExit(guarded, signal !== undefined ? { signal } : undefined);
+    signal?.throwIfAborted();
+    if (Exit.isSuccess(exit)) {
+      return exit.value;
+    }
+    const squashed = Cause.squash(exit.cause);
+    if (squashed instanceof Error) {
+      throw squashed;
+    }
+    throw new Error(String(squashed));
+  }
+
+  return {
+    state: (signal?: AbortSignal): Promise<StateView> => run(client.directory.getState(), signal),
+    createAgent: (input: CreateAgentInput, signal?: AbortSignal): Promise<AgentView> =>
+      run(client.directory.createAgent({ payload: input }), signal),
+    saveRouterAgent: (config: AgentExecutionConfig, signal?: AbortSignal): Promise<RouterAgentView> =>
+      run(client.directory.setRouterAgent({ payload: config }), signal),
+    createProject: (input: CreateProjectInput, signal?: AbortSignal): Promise<ProjectView> =>
+      run(client.directory.createProject({ payload: input }), signal),
+    saveProjectDirectory: (projectId: string, path: string, signal?: AbortSignal): Promise<ProjectDirectoryView> =>
+      run(client.directory.setProjectDirectory({ params: { id: projectId }, payload: { path } }), signal),
+    retryProjectDirectory: (
+      projectId: string,
+      commandId: string,
+      signal?: AbortSignal,
+    ): Promise<ProjectDirectoryView> =>
+      run(client.directory.retryProjectDirectory({ params: { id: projectId }, payload: { commandId } }), signal),
+    threads: (signal?: AbortSignal): Promise<readonly ThreadSummary[]> => run(client.threads.listThreads(), signal),
+    createThread: (input: CreateThreadInput, signal?: AbortSignal): Promise<ThreadDetail> =>
+      run(client.threads.createThread({ payload: input }), signal),
+    thread: (id: string, signal?: AbortSignal): Promise<ThreadDetail> =>
+      run(client.threads.getThread({ params: { id } }), signal),
+    updateThread: (id: string, changes: UpdateThreadInput, signal?: AbortSignal): Promise<ThreadView> =>
+      run(client.threads.updateThread({ params: { id }, payload: changes }), signal),
+    closeThread: (id: string, signal?: AbortSignal): Promise<ThreadView> =>
+      run(client.threads.closeThread({ params: { id } }), signal),
+    reopenThread: (id: string, signal?: AbortSignal): Promise<ThreadView> =>
+      run(client.threads.reopenThread({ params: { id } }), signal),
+    postRevisions: (threadId: string, postId: string, signal?: AbortSignal): Promise<readonly PostRevisionView[]> =>
+      run(client.threads.listPostRevisions({ params: { id: threadId, postId } }), signal),
+    createPost: (threadId: string, input: CreatePostInput, signal?: AbortSignal): Promise<PostView> =>
+      run(client.threads.createPost({ params: { id: threadId }, payload: input }), signal),
+    retryWorkspace: (threadId: string, commandId: string, signal?: AbortSignal): Promise<WorkspaceView> =>
+      run(client.threads.retryWorkspace({ params: { id: threadId }, payload: { commandId } }), signal),
+    cancelWork: (threadId: string, workId: string, signal?: AbortSignal): Promise<WorkView> =>
+      run(client.threads.cancelWork({ params: { id: threadId, workId } }), signal),
+    stopWork: (threadId: string, workId: string, signal?: AbortSignal): Promise<WorkView> =>
+      run(client.threads.stopWork({ params: { id: threadId, workId } }), signal),
+  };
+}
+
+export const workspaceAPI = createWorkspaceAPI();
+export type WorkspaceAPI = ReturnType<typeof createWorkspaceAPI>;

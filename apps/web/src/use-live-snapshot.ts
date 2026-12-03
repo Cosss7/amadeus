@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { APIError } from './api.ts';
 import type { SubscribeWorkspaceChanges } from './workspace-changes.ts';
 
-type SnapshotResource = 'state' | 'threads' | { threadId: string };
+export type SnapshotResource = 'directory' | 'threads' | { readonly threadId: string };
 type CompleteRefresh = (success: boolean) => void;
 
 const inactive = async () => false;
@@ -31,7 +31,7 @@ export function useLiveSnapshot<T>(
       request = controller;
       const completing = waiters;
       waiters = [];
-      const timeout = window.setTimeout(() => controller.abort(), 10_000);
+      const timeout = window.setTimeout(() => controller.abort(new APIError(408, '请求超时', 'timeout')), 10_000);
       let success = false;
       let retryable = false;
       try {
@@ -102,7 +102,7 @@ export function useLiveSnapshot<T>(
       if (
         !change ||
         (collection !== undefined && change[collection]) ||
-        (threadId !== undefined && change.threadIds?.includes(threadId))
+        (threadId !== undefined && change.threadIds.includes(threadId))
       ) {
         invalidate(!change);
       }

@@ -16,7 +16,9 @@ export function parseRoute(hash: string): Route {
     try {
       const id = decodeURIComponent(match[1]);
       const postId = match[2] === undefined ? undefined : decodeURIComponent(match[2]);
-      if (id && !/[\s/#?]/.test(id) && (postId === undefined || (postId && !/[\s/#?]/.test(postId)))) {
+      const isValidSegment = (segment: string) =>
+        Boolean(segment) && segment !== '.' && segment !== '..' && !/[\s/#?]/.test(segment);
+      if (isValidSegment(id) && (postId === undefined || isValidSegment(postId))) {
         return postId === undefined ? { kind: 'thread', id } : { kind: 'thread', id, postId };
       }
     } catch {

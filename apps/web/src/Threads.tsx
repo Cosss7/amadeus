@@ -2,12 +2,13 @@ import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type
 import Markdown from 'react-markdown';
 import {
   type AgentView,
+  type MentionInput,
   type PostView,
   type ProjectView,
   type RouterAgentView,
-  type ThreadChanges,
   type ThreadDetail,
   type ThreadView,
+  type UpdateThreadInput,
   type WorkspaceAPI,
   type WorkspaceView,
   type WorkView,
@@ -63,7 +64,7 @@ function editDraft<T extends PostDraft>(current: T, content: Partial<T>): T {
   return { ...current, ...content, version: current.version + 1, clientId: null, error: '' };
 }
 
-function mentionInput(draft: PostDraft) {
+function mentionInput(draft: PostDraft): MentionInput | undefined {
   const mention = draft.mention;
   return mention ? { kind: mention.kind, id: mention.id } : undefined;
 }
@@ -214,15 +215,12 @@ function WorkFeedback({
   const submitting = useRef(false);
   const labels: Partial<Record<WorkView['state'], string>> = {
     queued: queuedLabel,
-    dispatching: '正在处理',
     running: '正在处理',
     correcting: '正在处理',
-    awaiting_post: '正在处理',
-    unknown: work.inputAccepted ? '结果待核实' : '提交待核实',
+    stopping: '停止待确认',
     failed: '工作失败',
     interrupted: '执行已中断，结果未确认',
-    stopping: '停止待确认',
-    cancelled: work.stopId ? '已停止' : '已取消',
+    cancelled: work.diagnostic?.phase === 'stop' ? '已停止' : '已取消',
   };
   const label = [labels[work.state], work.cleanupPending && work.state !== 'stopping' && '清理待确认']
     .filter(Boolean)
@@ -351,8 +349,8 @@ function NewThread({
   onCreated,
 }: {
   api: WorkspaceAPI;
-  projects: ProjectView[];
-  agents: AgentView[];
+  projects: readonly ProjectView[];
+  agents: readonly AgentView[];
   routerAgent: RouterAgentView;
   draft: NewThreadDraft;
   updateDraft: (update: (draft: NewThreadDraft) => NewThreadDraft) => void;
@@ -469,10 +467,14 @@ function ThreadManagement({
   const title = draft?.title ?? thread.title;
   const tags = draft?.tags ?? savedTags;
   const updatedTags = parseTags(tags);
-  const changes: ThreadChanges = {};
-  if (title.trim() !== thread.title) changes.title = title.trim();
-  if (updatedTags.join('\n') !== savedTags) changes.tags = updatedTags;
-  const canSave = Boolean(title.trim() && Object.keys(changes).length);
+  const nextTitle = title.trim();
+  const titleChanged = nextTitle !== thread.title;
+  const tagsChanged = updatedTags.join('\n') !== savedTags;
+  const changes: UpdateThreadInput = {
+    ...(titleChanged ? { title: nextTitle } : {}),
+    ...(tagsChanged ? { tags: updatedTags } : {}),
+  };
+  const canSave = Boolean(nextTitle && (titleChanged || tagsChanged));
 
   const change = async (action: 'edit' | 'close' | 'reopen') => {
     if (submitting.current) return;
@@ -589,7 +591,7 @@ function PostRevisionList({
       {revisions ? (
         <ol className="post-revision-list">
           {revisions.map((revision, index) => (
-            <li key={index}>
+            <li key={revision.revision}>
               <div className="post-revision-heading">
                 {index === 0 && <strong>原始版本</strong>}
                 <span>{revision.author.name}</span>
@@ -644,7 +646,7 @@ function ThreadPage({
   subscribe: SubscribeWorkspaceChanges;
   id: string;
   postId: string | undefined;
-  agents: AgentView[];
+  agents: readonly AgentView[];
   routerAgent: RouterAgentView | undefined;
   draft: PostDraft;
   updateDraft: UpdateDraft;
@@ -855,8 +857,8 @@ export function ThreadPages({
   api: WorkspaceAPI;
   subscribe: SubscribeWorkspaceChanges;
   route: Route;
-  projects: ProjectView[];
-  agents: AgentView[];
+  projects: readonly ProjectView[];
+  agents: readonly AgentView[];
   routerAgent: RouterAgentView | undefined;
 }) {
   const [newDraft, setNewDraft] = useState<NewThreadDraft>({ ...emptyThreadDraft });

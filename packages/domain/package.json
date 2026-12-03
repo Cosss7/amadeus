@@ -1,0 +1,18 @@
+{
+  "name": "@amadeus/domain",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@amadeus/contract": "workspace:*",
+    "@amadeus/execution": "workspace:*",
+    "effect": "4.2.0"
+  },
+  "devDependencies": {
+    "@amadeus/drivers": "workspace:*",
+    "@effect/sql-sqlite-node": "4.2.0"
+  }
+}

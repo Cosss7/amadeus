@@ -1,218 +1,329 @@
-import { execFileSync, spawn } from 'node:child_process';
-import { randomUUID } from 'node:crypto';
-import { once } from 'node:events';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
-import path from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
+import { execFile, spawn } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
+import { mkdir, writeFile } from 'node:fs/promises';
+import net from 'node:net';
+import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { freePort } from '../../../scripts/loopback-port.ts';
-import { offlineEnvironment } from '../../../scripts/offline-environment.ts';
-import { stopInstance } from './instance-control.ts';
+import { AmadeusApi, type ThreadDetail } from '@amadeus/contract';
+import { offlineEnvironment } from '@amadeus/server';
+import { Effect } from 'effect';
+import { FetchHttpClient } from 'effect/http';
+import { HttpApiClient } from 'effect/http-api';
 
-const root = fileURLToPath(new URL('../../..', import.meta.url));
-mkdirSync(path.join(root, '.build'), { recursive: true });
-const directory = mkdtempSync(path.join(root, '.build', 'demo-'));
-const repository = path.join(directory, 'repository');
-mkdirSync(repository);
-function git(cwd: string, ...args: string[]): string {
-  let executable = process.env.AMADEUS_GIT_BIN;
-  if (executable && !path.isAbsolute(executable))
-    throw new Error('AMADEUS_GIT_BIN must be an absolute executable path');
-  if (!executable && process.platform === 'win32') {
-    const candidate = path.join(process.env.ProgramFiles || 'C:/Program Files', 'Git', 'cmd', 'git.exe');
-    if (existsSync(candidate)) executable = candidate;
+const REPO_ROOT = fileURLToPath(new URL('../../..', import.meta.url));
+const CLI_ENTRY = fileURLToPath(new URL('./main.ts', import.meta.url));
+
+const GIT_ENV_STRIP = new Set([
+  'GIT_DIR',
+  'GIT_WORK_TREE',
+  'GIT_INDEX_FILE',
+  'GIT_COMMON_DIR',
+  'GIT_OBJECT_DIRECTORY',
+  'GIT_ALTERNATE_OBJECT_DIRECTORIES',
+  'GIT_PREFIX',
+]);
+
+function sanitizedGitEnv(baseEnv: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = {};
+  for (const [key, value] of Object.entries(baseEnv)) {
+    if (value === undefined) {
+      continue;
+    }
+    if (GIT_ENV_STRIP.has(key.toUpperCase())) {
+      continue;
+    }
+    env[key] = value;
   }
-  return execFileSync(executable || 'git', ['-c', 'core.longpaths=true', '-C', cwd, ...args], {
-    encoding: 'utf8',
-    windowsHide: true,
-    timeout: 30000,
-    env: {
-      ...process.env,
-      GIT_DIR: undefined,
-      GIT_WORK_TREE: undefined,
-      GIT_INDEX_FILE: undefined,
-      GIT_TERMINAL_PROMPT: '0',
-    },
-  }).trim();
-}
-git(repository, 'init', '-q', '--template=');
-git(repository, 'config', 'core.autocrlf', 'false');
-const hooks = path.join(repository, '.git', 'disabled-hooks');
-mkdirSync(hooks, { recursive: true });
-git(repository, 'config', 'core.hooksPath', hooks);
-writeFileSync(path.join(repository, 'README.md'), '# Amadeus workspace demo\n');
-writeFileSync(path.join(repository, '.gitignore'), '.amadeus/\n');
-git(repository, 'add', '-f', 'README.md', '.gitignore');
-git(
-  repository,
-  '-c',
-  'user.name=Amadeus Demo',
-  '-c',
-  'user.email=demo@example.invalid',
-  '-c',
-  'commit.gpgsign=false',
-  'commit',
-  '-qm',
-  'Create isolated Git baseline for the Amadeus demo',
-);
-const baseRevision = git(repository, 'rev-parse', 'HEAD');
-const configPath = path.join(directory, 'config.yaml');
-const db = path.join(directory, 'projects.db');
-const port = process.env.AMADEUS_PORT || (await freePort());
-const addr = `127.0.0.1:${port}`;
-const base = `http://${addr}`;
-writeFileSync(
-  configPath,
-  JSON.stringify({ addr, database: 'projects.db', execution: { roots: ['repository'] } }, null, 2) + '\n',
-  { mode: 0o600 },
-);
-let log = '';
-let failure: Error | undefined;
-const child = spawn(process.execPath, [path.join(root, 'apps/cli/src/main.ts'), 'up', '--config', configPath], {
-  cwd: root,
-  windowsHide: true,
-  stdio: ['ignore', 'pipe', 'pipe'],
-  env: offlineEnvironment(),
-});
-child.on('error', (error) => {
-  failure = error;
-});
-child.stdout.on('data', (data: Buffer) => {
-  log += data.toString();
-});
-child.stderr.on('data', (data: Buffer) => {
-  log += data.toString();
-});
-async function request(endpoint: string, body?: unknown, method = 'POST'): Promise<any> {
-  const headers = new Headers();
-  if (body !== undefined) headers.set('content-type', 'application/json');
-  const response = await fetch(base + endpoint, {
-    headers,
-    signal: AbortSignal.timeout(3000),
-    ...(body === undefined ? {} : { method, body: JSON.stringify(body) }),
-  });
-  if (!response.ok) throw new Error(`${endpoint}: ${response.status} ${await response.text()}`);
-  return await response.json();
-}
-const deadline = Date.now() + 20_000;
-async function wait<T>(label: string, probe: () => Promise<T | undefined>): Promise<T> {
-  for (;;) {
-    if (failure) throw failure;
-    if (child.exitCode !== null || child.signalCode !== null)
-      throw new Error(`Demo launcher exited with ${child.signalCode ?? child.exitCode}`);
-    const value = await probe();
-    if (value !== undefined) return value;
-    if (Date.now() > deadline) throw new Error(`Demo timed out waiting for ${label}`);
-    await new Promise((resolve) => setTimeout(resolve, 50));
-  }
+  env['GIT_TERMINAL_PROMPT'] = '0';
+  return env;
 }
 
-let evidence: object | undefined;
-try {
-  await wait('owned service startup', async () => log.includes(`Amadeus: ${base}\n`) || undefined);
-  const state = await request('/api/state');
-  if (state.drivers.some((driver: { id: string; available: boolean }) => driver.id === 'dsh' && driver.available))
-    throw new Error('The demo requires dsh to be unavailable');
-  await request('/api/router-agent', { driverId: 'fake' }, 'PUT');
-  const agent = await request('/api/agents', { name: 'fake', driverId: 'fake' });
-  const project = await request('/api/projects', {
-    name: 'Amadeus 演示项目',
-    path: repository,
+function runGit(cwd: string, args: readonly string[], env: NodeJS.ProcessEnv): Promise<void> {
+  return new Promise((resolvePromise, reject) => {
+    execFile(
+      'git',
+      ['-c', 'core.longpaths=true', '-C', cwd, ...args],
+      { env: sanitizedGitEnv(env), windowsHide: true, timeout: 30_000 },
+      (error, stdout, stderr) => {
+        if (error) {
+          reject(new Error(`git ${args.join(' ')} failed: ${stderr.trim() || stdout.trim() || error.message}`));
+          return;
+        }
+        resolvePromise();
+      },
+    );
   });
-  await wait('project directory', async () => {
-    const location = await request(`/api/projects/${project.id}/directory`);
-    if (location?.state === 'failed') throw new Error(location.failure.message);
-    return location?.state === 'ready' ? true : undefined;
-  });
-  const created = await request('/api/threads', {
-    clientId: randomUUID(),
-    title: '在本机项目中接续协作',
-    projectId: project.id,
-    body: '读取这条 Thread 的背景并给出回复。',
-    mention: { kind: 'registered_agent', id: agent.id },
-  });
-  const endpoint = `/api/threads/${created.thread.id}`;
-  const waitForReply = (workId: string) =>
-    wait('Agent reply', async () => {
-      const detail = await request(endpoint);
-      const work = detail.posts.find((item: any) => item.work?.id === workId)?.work;
-      if (work?.state === 'failed') throw new Error(work.failure?.message || 'Fake execution failed');
-      return work?.state === 'completed' ? detail : undefined;
-    });
-  const invited = created.posts[0].work;
-  await waitForReply(invited.id);
-  const resumed = await request(endpoint + '/posts', {
-    clientId: randomUUID(),
-    body: '请在原会话继续处理补充信息。',
-    mention: { kind: 'thread_agent', id: invited.threadAgentId },
-  });
-  const thread = await waitForReply(resumed.work.id);
-  const { workspace } = thread;
-  if (!workspace?.cwd) throw new Error('Expected a prepared workspace');
-  const database = new DatabaseSync(db, { readOnly: true });
-  try {
-    const runs = database
-      .prepare(
-        `select execution_run.body from execution_run join work on work.id=execution_run.work_id
-         where execution_run.thread_id=? and work.post_id is not null order by execution_run.rowid`,
-      )
-      .all(thread.thread.id)
-      .map((row) => {
-        const run = JSON.parse(String(row.body));
-        return {
-          workId: run.workId,
-          nativeId: run.result?.handle?.nativeId,
-          resumeNativeId: run.dispatch.resume?.nativeId,
-          output: run.result?.output,
-          finalPostId: run.finalPostId,
-        };
+}
+
+function allocateFreeLoopbackPort(): Promise<number> {
+  return new Promise((resolvePromise, reject) => {
+    const server = net.createServer();
+    server.once('error', reject);
+    server.listen(0, '127.0.0.1', () => {
+      const addr = server.address();
+      if (addr === null || typeof addr === 'string') {
+        server.close(() => reject(new Error('Failed to allocate an ephemeral loopback port')));
+        return;
+      }
+      const { port } = addr;
+      server.close((err) => {
+        if (err) {
+          reject(err);
+        } else {
+          resolvePromise(port);
+        }
       });
-    evidence = {
-      base,
-      database: db,
-      repository,
-      project,
-      agent,
-      thread,
-      runs,
-      baseRevision,
-      worktreeRevision: git(workspace.cwd, 'rev-parse', 'HEAD'),
-      worktreeBaseline: readFileSync(path.join(workspace.cwd, 'README.md'), 'utf8'),
-    };
-  } finally {
-    database.close();
-  }
-} catch (error) {
-  console.error(String(error));
-  process.exitCode = 1;
-} finally {
-  if (child.pid && child.exitCode === null && child.signalCode === null) {
-    const closed = once(child, 'exit');
-    try {
-      if ((await stopInstance(root, base, 10_000, child.pid)) !== 'stopped')
-        throw new Error('The demo launcher did not confirm a formal stop');
-    } catch (error) {
-      console.error(String(error));
-      process.exitCode = 1;
-      child.kill();
-    }
-    const timeout = setTimeout(() => child.kill(), 5000);
-    try {
-      await closed;
-    } finally {
-      clearTimeout(timeout);
-    }
-  } else if (evidence) {
-    console.error('Demo launcher exited before a formal stop could be requested');
-    process.exitCode = 1;
-  }
-  if (child.exitCode !== 0 || child.signalCode !== null) {
-    console.error(`Demo launcher exited with ${child.signalCode ?? child.exitCode}`);
-    process.exitCode = 1;
-  }
-  if (process.exitCode) console.error(log);
+    });
+  });
 }
-if (!process.exitCode && evidence) {
-  console.log(JSON.stringify(evidence));
-  console.log(`本机项目已完成发帖与原会话接续，演示实例已停止。项目数据库：${db}`);
+
+function runCliSubcommand(
+  args: readonly string[],
+  options: { readonly cwd: string; readonly env: NodeJS.ProcessEnv },
+): Promise<{ readonly stdout: string; readonly stderr: string }> {
+  return new Promise((resolvePromise, reject) => {
+    const child = spawn(process.execPath, [CLI_ENTRY, ...args], {
+      cwd: options.cwd,
+      env: options.env,
+      stdio: ['ignore', 'pipe', 'pipe'],
+      windowsHide: true,
+    });
+    const out: Array<string> = [];
+    const err: Array<string> = [];
+    child.stdout?.setEncoding('utf8');
+    child.stderr?.setEncoding('utf8');
+    child.stdout?.on('data', (chunk: string) => out.push(chunk));
+    child.stderr?.on('data', (chunk: string) => err.push(chunk));
+    child.on('error', reject);
+    child.on('close', (code, signal) => {
+      const stdout = out.join('');
+      const stderr = err.join('');
+      if (code === 0) {
+        resolvePromise({ stdout, stderr });
+        return;
+      }
+      const detail = stderr.trim() || stdout.trim() || (signal ? `signal ${signal}` : `exit code ${code ?? 1}`);
+      reject(new Error(`amadeus ${args.join(' ')} failed: ${detail}`));
+    });
+  });
+}
+
+async function pollUntil<A>(fn: () => Promise<A | undefined>, label: string, timeoutMs = 20_000): Promise<A> {
+  const deadline = Date.now() + timeoutMs;
+  let lastError: unknown;
+  while (Date.now() < deadline) {
+    try {
+      const result = await fn();
+      if (result !== undefined) {
+        return result;
+      }
+    } catch (error) {
+      lastError = error;
+    }
+    await new Promise<void>((r) => setTimeout(r, 50));
+  }
+  const suffix = lastError
+    ? ` (last error: ${lastError instanceof Error ? lastError.message : String(lastError)})`
+    : '';
+  throw new Error(`Timed out waiting for ${label}${suffix}`);
+}
+
+export interface RunDemoOptions {
+  readonly repoRoot?: string | undefined;
+  readonly env?: NodeJS.ProcessEnv | undefined;
+}
+
+export async function runDemo(options: RunDemoOptions = {}): Promise<number> {
+  const repoRoot = resolve(options.repoRoot ?? REPO_ROOT);
+  const demoId = `${Date.now()}-${randomBytes(3).toString('hex')}`;
+  const demoDir = join(repoRoot, '.build', `demo-${demoId}`);
+  const repoDir = join(demoDir, 'repo');
+  const configPath = join(demoDir, 'config.yaml');
+  const stateDir = join(demoDir, 'state');
+
+  const baseEnv: NodeJS.ProcessEnv = {
+    ...offlineEnvironment(options.env ?? process.env),
+    AMADEUS_STATE_DIR: stateDir,
+  };
+
+  await mkdir(repoDir, { recursive: true });
+  await writeFile(join(repoDir, 'README.md'), '# Amadeus Offline Demo Repository\n', 'utf8');
+  await runGit(repoDir, ['init'], baseEnv);
+  await runGit(repoDir, ['config', 'user.name', 'Amadeus Demo'], baseEnv);
+  await runGit(repoDir, ['config', 'user.email', 'demo@amadeus.local'], baseEnv);
+  await runGit(repoDir, ['add', 'README.md'], baseEnv);
+  await runGit(repoDir, ['commit', '-m', 'Initial demo commit'], baseEnv);
+
+  const port = await allocateFreeLoopbackPort();
+  const addr = `127.0.0.1:${port}`;
+  const baseUrl = `http://${addr}`;
+
+  await writeFile(
+    configPath,
+    [
+      `addr: ${addr}`,
+      'database: demo.db',
+      'execution:',
+      '  roots:',
+      '    - ./repo',
+      '  workspaceRoot: ./workspaces',
+    ].join('\n'),
+    'utf8',
+  );
+
+  console.log(`[demo] Workspace: ${demoDir}`);
+  console.log(`[demo] Starting Amadeus daemon on ${baseUrl}...`);
+
+  let upAttempted = false;
+  let primaryFailed = false;
+  try {
+    upAttempted = true;
+    const upOutput = await runCliSubcommand(['up', '--config', configPath], {
+      cwd: repoRoot,
+      env: baseEnv,
+    });
+    if (upOutput.stdout.trim().length > 0) {
+      console.log(upOutput.stdout.trim());
+    }
+
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const client = yield* HttpApiClient.make(AmadeusApi, { baseUrl });
+
+        const health = yield* client.system.health();
+        console.log(`[demo] Health OK: version=${health.version} pid=${health.pid}`);
+
+        // 1. Configure Christina (RouterAgent) with offline fake driver.
+        const router = yield* client.directory.setRouterAgent({
+          payload: { driverId: 'fake' },
+        });
+        console.log(`[demo] Configured RouterAgent ${router.name} with driver=${router.config?.driverId}`);
+
+        // 2. Register a Worker with offline fake driver.
+        const worker = yield* client.directory.createAgent({
+          payload: { name: 'DemoWorker', driverId: 'fake' },
+        });
+        console.log(`[demo] Registered Worker ${worker.name} (${worker.id})`);
+
+        // 3. Create project bound to the isolated Git repository and wait until ready.
+        const project = yield* client.directory.createProject({
+          payload: { name: 'Offline Demo Project', path: repoDir },
+        });
+        const readyDir = yield* Effect.promise(() =>
+          pollUntil(async () => {
+            const dir = await Effect.runPromise(client.directory.getProjectDirectory({ params: { id: project.id } }));
+            if (dir.state === 'failed') {
+              throw new Error(`Project directory preparation failed: ${dir.failure?.message ?? 'unknown'}`);
+            }
+            return dir.state === 'ready' ? dir : undefined;
+          }, 'project directory ready'),
+        );
+        console.log(`[demo] Project directory ready: ${readyDir.resolvedPath}`);
+
+        // 4. Create Thread mentioning registered Worker -> invites a new ThreadAgent.
+        const created = yield* client.threads.createThread({
+          payload: {
+            clientId: `demo-thread-${demoId}`,
+            title: 'Offline Demo Collaboration Thread',
+            projectId: project.id,
+            body: 'Hello DemoWorker, please verify our demo repository setup.',
+            mention: { kind: 'registered_agent', id: worker.id },
+          },
+        });
+        console.log(`[demo] Created Thread "${created.thread.title}" (${created.thread.id})`);
+
+        // 5. Wait for first Worker reply and completed work.
+        const afterFirstTurn = yield* Effect.promise(() =>
+          pollUntil<ThreadDetail>(async () => {
+            const detail = await Effect.runPromise(client.threads.getThread({ params: { id: created.thread.id } }));
+            const firstPost = detail.posts[0];
+            if (firstPost?.work?.state === 'failed' || firstPost?.work?.state === 'interrupted') {
+              throw new Error(
+                `First worker work failed: ${firstPost.work.diagnostic?.message ?? firstPost.work.state}`,
+              );
+            }
+            const agentPosts = detail.posts.filter((p) => p.author.kind === 'agent');
+            if (agentPosts.length >= 1 && firstPost?.work?.state === 'completed' && detail.threadAgents.length === 1) {
+              return detail;
+            }
+            return undefined;
+          }, 'first worker reply'),
+        );
+
+        const threadAgent = afterFirstTurn.threadAgents[0]!;
+        const firstReply = afterFirstTurn.posts.find((p) => p.author.kind === 'agent')!;
+        console.log(
+          `[demo] Turn 1 completed by ${threadAgent.name} (session=${threadAgent.sessionId}): ${firstReply.body.slice(0, 80)}`,
+        );
+
+        // 6. Follow-up post mentioning the SAME ThreadAgent to verify session resume.
+        const followUpPost = yield* client.threads.createPost({
+          params: { id: created.thread.id },
+          payload: {
+            clientId: `demo-followup-${demoId}`,
+            body: 'Great! Please confirm we resumed the same ThreadAgent session.',
+            mention: { kind: 'thread_agent', id: threadAgent.id },
+          },
+        });
+
+        const afterSecondTurn = yield* Effect.promise(() =>
+          pollUntil<ThreadDetail>(async () => {
+            const detail = await Effect.runPromise(client.threads.getThread({ params: { id: created.thread.id } }));
+            const trigger = detail.posts.find((p) => p.id === followUpPost.id);
+            if (trigger?.work?.state === 'failed' || trigger?.work?.state === 'interrupted') {
+              throw new Error(`Follow-up work failed: ${trigger.work.diagnostic?.message ?? trigger.work.state}`);
+            }
+            const agentPosts = detail.posts.filter((p) => p.author.kind === 'agent');
+            if (agentPosts.length >= 2 && trigger?.work?.state === 'completed') {
+              return detail;
+            }
+            return undefined;
+          }, 'second worker reply (session resume)'),
+        );
+
+        const agentPosts = afterSecondTurn.posts.filter((p) => p.author.kind === 'agent');
+        const secondReply = agentPosts[agentPosts.length - 1]!;
+        if (afterSecondTurn.threadAgents.length !== 1 || secondReply.author.id !== threadAgent.id) {
+          throw new Error('Expected follow-up reply to reuse the same ThreadAgent and Session');
+        }
+        if (!secondReply.body.includes('turn 2')) {
+          throw new Error(`Expected resumed fake session turn 2, got: ${secondReply.body}`);
+        }
+        if (afterSecondTurn.workspace?.state !== 'ready' || afterSecondTurn.workspace.kind !== 'git_worktree') {
+          throw new Error(`Expected ready git_worktree workspace, got: ${JSON.stringify(afterSecondTurn.workspace)}`);
+        }
+
+        console.log(
+          `[demo] Turn 2 resumed ${threadAgent.name} (session=${threadAgent.sessionId}, workspace=${afterSecondTurn.workspace.kind}): ${secondReply.body.slice(0, 80)}`,
+        );
+      }).pipe(Effect.provide(FetchHttpClient.layer)),
+    );
+
+    console.log('[demo] Offline demo succeeded.');
+    return 0;
+  } catch (error) {
+    primaryFailed = true;
+    throw error;
+  } finally {
+    if (upAttempted) {
+      console.log(`[demo] Stopping Amadeus daemon on ${addr}...`);
+      try {
+        const downOutput = await runCliSubcommand(['down', '--addr', addr], {
+          cwd: repoRoot,
+          env: baseEnv,
+        });
+        if (downOutput.stdout.trim().length > 0) {
+          console.log(downOutput.stdout.trim());
+        }
+      } catch (cleanupError) {
+        if (primaryFailed) {
+          console.error(
+            `[demo] Cleanup stop also failed: ${cleanupError instanceof Error ? cleanupError.message : String(cleanupError)}`,
+          );
+        } else {
+          throw cleanupError;
+        }
+      }
+    }
+  }
 }

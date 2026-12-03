@@ -1,0 +1,544 @@
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import type { RouterToolInput } from '@amadeus/contract';
+import { ProcessSupervisor } from '@amadeus/execution';
+import { describe, expect, it } from '@effect/vitest';
+import { Deferred, Effect, Fiber } from 'effect';
+import { makeCodexDriver } from './driver.ts';
+import { buildCodexRouterSessionConfig, CODEX_ROUTER_TOOL_DEFINITIONS, handleCodexDynamicToolCall } from './router.ts';
+
+function withTempDir<A, E, R>(use: (dir: string) => Effect.Effect<A, E, R>): Effect.Effect<A, E, R> {
+  return Effect.acquireUseRelease(
+    Effect.sync(() => mkdtempSync(join(tmpdir(), 'amadeus-codex-test-'))),
+    use,
+    (dir) =>
+      Effect.sync(() => {
+        rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+      }),
+  );
+}
+
+function createMockCodexScript(dir: string): string {
+  const scriptPath = join(dir, 'mock-codex.mjs');
+  const script = `
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { createInterface } from 'node:readline';
+
+const logFile = process.env.MOCK_CODEX_LOG;
+function log(entry) {
+  if (logFile) {
+    const prev = existsSync(logFile) ? readFileSync(logFile, 'utf8') : '';
+    writeFileSync(logFile, prev + JSON.stringify(entry) + '\\n');
+  }
+}
+
+function send(obj) {
+  process.stdout.write(JSON.stringify(obj) + '\\n');
+}
+
+const rl = createInterface({ input: process.stdin });
+let threadId = '';
+let turnCounter = 0;
+let activeTurnId = '';
+const serverReplies = new Map();
+
+rl.on('line', (line) => {
+  if (!line.trim()) return;
+  const msg = JSON.parse(line);
+
+  // Response to server-initiated request
+  if (msg.method === undefined && msg.id !== undefined) {
+    log({ serverReply: msg });
+    const handler = serverReplies.get(msg.id);
+    if (handler) {
+      serverReplies.delete(msg.id);
+      handler(msg);
+    }
+    return;
+  }
+
+  log({ method: msg.method, params: msg.params, hasJsonRpc: 'jsonrpc' in msg });
+
+  if (msg.method === 'initialize') {
+    send({ id: msg.id, result: { serverInfo: { name: 'mock-codex' } } });
+    return;
+  }
+
+  if (msg.method === 'initialized') {
+    return;
+  }
+
+  if (msg.method === 'model/list') {
+    if (!msg.params?.cursor) {
+      send({
+        id: msg.id,
+        result: {
+          data: [
+            {
+              model: 'gpt-5-codex',
+              hidden: false,
+              isDefault: true,
+              supportedReasoningEfforts: [{ reasoningEffort: 'low' }, { reasoningEffort: 'high' }],
+            },
+            { model: 'hidden-model', hidden: true, isDefault: false, supportedReasoningEfforts: [] },
+          ],
+          nextCursor: 'page-2',
+        },
+      });
+    } else {
+      send({
+        id: msg.id,
+        result: {
+          data: [
+            {
+              model: 'gpt-5-mini',
+              hidden: false,
+              isDefault: false,
+              supportedReasoningEfforts: [{ reasoningEffort: 'medium' }],
+            },
+          ],
+          nextCursor: '',
+        },
+      });
+    }
+    return;
+  }
+
+  if (msg.method === 'config/read') {
+    send({
+      id: msg.id,
+      result: {
+        config: {
+          model: 'gpt-5-codex',
+          mcp_servers: {
+            github: { command: 'gh-mcp' },
+            filesystem: { command: 'fs-mcp' },
+          },
+        },
+      },
+    });
+    return;
+  }
+
+  if (msg.method === 'thread/start') {
+    threadId = 'codex-thread-1';
+    send({ id: msg.id, result: { thread: { id: threadId } } });
+    return;
+  }
+
+  if (msg.method === 'thread/resume') {
+    threadId = msg.params.threadId;
+    send({ id: msg.id, result: { thread: { id: threadId } } });
+    return;
+  }
+
+  if (msg.method === 'turn/start') {
+    turnCounter++;
+    activeTurnId = 'turn-' + turnCounter;
+    const text = msg.params.input?.[0]?.text ?? '';
+    send({ id: msg.id, result: { turn: { id: activeTurnId, status: 'inProgress' } } });
+    send({
+      method: 'turn/started',
+      params: { threadId, turn: { id: activeTurnId, status: 'inProgress' } },
+    });
+
+    if (text.includes('WAIT_FOR_STOP')) {
+      return;
+    }
+
+    if (text.includes('TEST_ROUTER_TOOLS')) {
+      // 1. Valid dynamic tool call
+      serverReplies.set('tool-1', (reply1) => {
+        // 2. Stale turnId tool call -> must be rejected with activity_inactive
+        serverReplies.set('tool-stale', (reply2) => {
+          send({
+            method: 'item/completed',
+            params: {
+              threadId,
+              turnId: activeTurnId,
+              item: {
+                type: 'agentMessage',
+                phase: 'final_answer',
+                text: 'router-done:' + JSON.stringify({ ok: reply1.result?.success, stale: reply2.result?.success }),
+              },
+            },
+          });
+          send({
+            method: 'turn/completed',
+            params: { threadId, turn: { id: activeTurnId, status: 'completed' } },
+          });
+        });
+        send({
+          id: 'tool-stale',
+          method: 'item/tool/call',
+          params: {
+            threadId,
+            turnId: 'turn-old-999',
+            callId: 'call-stale',
+            tool: 'list_threads',
+            arguments: {},
+          },
+        });
+      });
+
+      send({
+        id: 'tool-1',
+        method: 'item/tool/call',
+        params: {
+          threadId,
+          turnId: activeTurnId,
+          callId: 'call-op-42',
+          tool: 'publish_post',
+          arguments: { threadId: 'th-1', body: 'hello from codex christina' },
+        },
+      });
+      return;
+    }
+
+    if (text.includes('REQUEST_APPROVAL')) {
+      serverReplies.set('approve-1', (reply) => {
+        send({
+          method: 'item/completed',
+          params: {
+            threadId,
+            turnId: activeTurnId,
+            item: { type: 'agentMessage', text: 'approval:' + reply.result?.decision },
+          },
+        });
+        send({
+          method: 'turn/completed',
+          params: { threadId, turn: { id: activeTurnId, status: 'completed' } },
+        });
+      });
+      send({
+        id: 'approve-1',
+        method: 'item/commandExecution/requestApproval',
+        params: { command: 'rm -rf /' },
+      });
+      return;
+    }
+
+    send({
+      method: 'item/completed',
+      params: {
+        threadId,
+        turnId: activeTurnId,
+        item: { type: 'agentMessage', phase: 'commentary', text: 'thinking...' },
+      },
+    });
+    send({
+      method: 'item/completed',
+      params: {
+        threadId,
+        turnId: activeTurnId,
+        item: { type: 'agentMessage', phase: 'final_answer', text: 'codex-reply:' + text },
+      },
+    });
+    send({
+      method: 'turn/completed',
+      params: { threadId, turn: { id: activeTurnId, status: 'completed' } },
+    });
+    return;
+  }
+
+  if (msg.method === 'turn/interrupt') {
+    send({ id: msg.id, result: {} });
+    send({
+      method: 'turn/completed',
+      params: { threadId, turn: { id: activeTurnId, status: 'interrupted' } },
+    });
+    return;
+  }
+});
+`;
+  writeFileSync(scriptPath, script, 'utf8');
+  return scriptPath;
+}
+
+describe('@amadeus/drivers CodexDriver', () => {
+  it.live('discovers paginated model catalog, executes worker turn + threadId resume, and declines approvals', () =>
+    withTempDir((dir) =>
+      Effect.gen(function* () {
+        const supervisor = yield* ProcessSupervisor;
+        const mockScript = createMockCodexScript(dir);
+        const codexHome = join(dir, 'codex-home');
+        const workDir = join(dir, 'work');
+        const logFile = join(dir, 'codex-worker.jsonl');
+        mkdirSync(codexHome, { recursive: true });
+        mkdirSync(workDir, { recursive: true });
+
+        const driver = yield* makeCodexDriver(supervisor, {
+          command: [process.execPath, mockScript],
+          home: codexHome,
+          networkAccess: true,
+          disableAutoDiscovery: true,
+          env: { ...process.env, MOCK_CODEX_LOG: logFile },
+        });
+
+        // 1. Probe & paginated catalog discovery
+        const probed = yield* driver.probe;
+        expect(probed.available).toBe(true);
+        expect(probed.worker.defaultModel).toBe('gpt-5-codex');
+        expect(probed.worker.models).toEqual([
+          { id: 'gpt-5-codex', reasoningEfforts: ['low', 'high'] },
+          { id: 'gpt-5-mini', reasoningEfforts: ['medium'] },
+        ]);
+
+        // Reject unsupported profile option & unsupported reasoning effort
+        const profileErr = yield* Effect.flip(
+          driver.validateConfig('worker', { driverId: 'codex', options: { profile: 'sdk' } }),
+        );
+        expect(profileErr.code).toBe('invalid_config');
+
+        const effortErr = yield* Effect.flip(
+          driver.validateConfig('worker', {
+            driverId: 'codex',
+            model: 'gpt-5-mini',
+            options: { reasoningEffort: 'high' },
+          }),
+        );
+        expect(effortErr.code).toBe('invalid_config');
+
+        // 2. Worker turn (thread/start)
+        const hooks: Array<string> = [];
+        const turn1 = yield* Effect.scoped(
+          driver.executeTurn(
+            {
+              runId: 'run-c1',
+              role: 'worker',
+              logicalSessionId: 'sess-c1',
+              cwd: workDir,
+              prompt: 'fix bug',
+              executionConfig: { driverId: 'codex', model: 'gpt-5-codex', options: { reasoningEffort: 'high' } },
+              env: { AMADEUS_TOOL_TOKEN: 'worker-tok' },
+            },
+            {
+              onSessionOpened: (info) => Effect.sync(() => void hooks.push(`opened:${info.nativeSessionId}`)),
+              onInputAccepted: () => Effect.sync(() => void hooks.push('accepted')),
+              onTerminalOutput: (out) => Effect.sync(() => void hooks.push(`output:${out}`)),
+            },
+            yield* Deferred.make<void>(),
+          ),
+        );
+        expect(turn1.status).toBe('completed');
+        expect(turn1.nativeSessionId).toBe('codex-thread-1');
+        expect(turn1.output).toBe('codex-reply:fix bug');
+        expect(hooks).toEqual(['opened:codex-thread-1', 'accepted', 'output:codex-reply:fix bug']);
+
+        // 3. Resume existing Codex threadId + approval decline
+        const turn2 = yield* Effect.scoped(
+          driver.executeTurn(
+            {
+              runId: 'run-c2',
+              role: 'worker',
+              logicalSessionId: 'sess-c1',
+              cwd: workDir,
+              nativeSessionId: turn1.nativeSessionId,
+              prompt: 'REQUEST_APPROVAL',
+              executionConfig: { driverId: 'codex' },
+            },
+            {},
+            yield* Deferred.make<void>(),
+          ),
+        );
+        expect(turn2.status).toBe('completed');
+        expect(turn2.nativeSessionId).toBe('codex-thread-1');
+        expect(turn2.output).toBe('approval:decline');
+
+        const logLines = readFileSync(logFile, 'utf8')
+          .trim()
+          .split('\n')
+          .map((line) => JSON.parse(line) as Record<string, unknown>);
+        // Codex RPC omits "jsonrpc" header cleanly.
+        expect(logLines.some((entry) => entry['method'] === 'initialize' && entry['hasJsonRpc'] === false)).toBe(true);
+        const resumeCall = logLines.find((entry) => entry['method'] === 'thread/resume');
+        expect(resumeCall?.['params']).toMatchObject({ threadId: 'codex-thread-1', excludeTurns: true });
+        const startTurnCall = logLines.find((entry) => entry['method'] === 'turn/start');
+        expect((startTurnCall?.['params'] as Record<string, unknown>)?.['sandboxPolicy']).toMatchObject({
+          type: 'workspaceWrite',
+          networkAccess: true,
+        });
+      }).pipe(Effect.provide(ProcessSupervisor.layer)),
+    ),
+  );
+
+  it.live('runs Christina mode with MCP disabling, 9 dynamic tools, stale turnId rejection, and stop interrupt', () =>
+    withTempDir((dir) =>
+      Effect.gen(function* () {
+        const supervisor = yield* ProcessSupervisor;
+        const mockScript = createMockCodexScript(dir);
+        const codexHome = join(dir, 'codex-home');
+        const workDir = join(dir, 'router-work');
+        const logFile = join(dir, 'codex-router.jsonl');
+        mkdirSync(codexHome, { recursive: true });
+        mkdirSync(workDir, { recursive: true });
+
+        const driver = yield* makeCodexDriver(supervisor, {
+          command: [process.execPath, mockScript],
+          home: codexHome,
+          disableAutoDiscovery: true,
+          env: { ...process.env, MOCK_CODEX_LOG: logFile },
+        });
+
+        const invokedTools: Array<{ input: RouterToolInput; operationId?: string | undefined }> = [];
+
+        const routerOutcome = yield* Effect.scoped(
+          driver.executeTurn(
+            {
+              runId: 'run-r1',
+              role: 'router',
+              logicalSessionId: 'sess-r1',
+              cwd: workDir,
+              prompt: 'TEST_ROUTER_TOOLS',
+              executionConfig: { driverId: 'codex' },
+              routerToolInvoker: (input, operationId) =>
+                Effect.sync(() => {
+                  invokedTools.push({ input, operationId });
+                  return { postId: 'post-99' };
+                }),
+            },
+            {},
+            yield* Deferred.make<void>(),
+          ),
+        );
+
+        expect(routerOutcome.status).toBe('completed');
+        expect(routerOutcome.output).toBe('router-done:{"ok":true,"stale":false}');
+        // Only the valid active-turn call reached routerToolInvoker; stale turnId was rejected!
+        expect(invokedTools).toHaveLength(1);
+        expect(invokedTools[0]?.operationId).toBe('call-op-42');
+        expect(invokedTools[0]?.input).toEqual({
+          action: 'publish_post',
+          operationId: 'call-op-42',
+          threadId: 'th-1',
+          body: 'hello from codex christina',
+        });
+
+        const logLines = readFileSync(logFile, 'utf8')
+          .trim()
+          .split('\n')
+          .map((line) => JSON.parse(line) as Record<string, unknown>);
+
+        // Verify initialize requested experimentalApi
+        const initCall = logLines.find((entry) => entry['method'] === 'initialize');
+        expect(initCall?.['params']).toMatchObject({ capabilities: { experimentalApi: true } });
+
+        // Verify thread/start disabled EVERY inherited MCP server + shell/web/apps/hooks + registered all 9 tools
+        const threadStart = logLines.find((entry) => entry['method'] === 'thread/start');
+        const threadParams = threadStart?.['params'] as Record<string, unknown>;
+        expect(threadParams['sandbox']).toBe('read-only');
+        expect((threadParams['dynamicTools'] as Array<unknown>).length).toBe(CODEX_ROUTER_TOOL_DEFINITIONS.length);
+        expect(CODEX_ROUTER_TOOL_DEFINITIONS).toHaveLength(9);
+        expect(threadParams['config']).toMatchObject({
+          mcp_servers: {
+            github: { enabled: false },
+            filesystem: { enabled: false },
+          },
+          web_search: 'disabled',
+          'features.shell_tool': false,
+          'features.apps': false,
+          'features.plugins': false,
+          'features.hooks': false,
+          'features.multi_agent': false,
+        });
+
+        // Verify stale tool call received activity_inactive error payload
+        const staleReply = logLines.find(
+          (entry) => (entry['serverReply'] as Record<string, unknown> | undefined)?.['id'] === 'tool-stale',
+        );
+        const staleResult = (
+          staleReply?.['serverReply'] as { result: { success: boolean; contentItems: Array<{ text: string }> } }
+        ).result;
+        expect(staleResult.success).toBe(false);
+        expect(staleResult.contentItems[0]?.text).toContain('activity_inactive');
+
+        // Verify stop sends turn/interrupt and returns status: 'stopped'
+        const stopSignal = yield* Deferred.make<void>();
+        const accepted = yield* Deferred.make<void>();
+        const stopFiber = yield* Effect.forkChild(
+          Effect.scoped(
+            driver.executeTurn(
+              {
+                runId: 'run-r-stop',
+                role: 'router',
+                logicalSessionId: 'sess-r2',
+                cwd: workDir,
+                prompt: 'WAIT_FOR_STOP',
+                executionConfig: { driverId: 'codex' },
+                routerToolInvoker: () => Effect.succeed({}),
+              },
+              {
+                onInputAccepted: () => Deferred.succeed(accepted, undefined).pipe(Effect.asVoid),
+              },
+              stopSignal,
+            ),
+          ),
+        );
+        yield* Deferred.await(accepted);
+        yield* Deferred.succeed(stopSignal, undefined);
+        const stopOutcome = yield* Fiber.join(stopFiber);
+        expect(stopOutcome.status).toBe('stopped');
+      }).pipe(Effect.provide(ProcessSupervisor.layer)),
+    ),
+  );
+
+  it.live(
+    'rejects reserved action/operationId keys in dynamic tool args and validates mcp_servers in config/read',
+    () =>
+      Effect.gen(function* () {
+        let invokerCalled = false;
+        const forgedResult = yield* handleCodexDynamicToolCall(
+          {
+            threadId: 'codex-thread-1',
+            turnId: 'turn-1',
+            callId: 'call-1',
+            tool: 'list_threads',
+            arguments: { action: 'reopen_thread', threadId: 'th-1', operationId: 'forged' },
+          },
+          { isActiveTurn: (tid, turn) => tid === 'codex-thread-1' && turn === 'turn-1' },
+          () =>
+            Effect.sync(() => {
+              invokerCalled = true;
+              return { ok: true };
+            }),
+        );
+
+        expect(invokerCalled).toBe(false);
+        expect(forgedResult.success).toBe(false);
+        expect(forgedResult.contentItems[0]?.text).toContain('invalid_argument');
+        expect(forgedResult.contentItems[0]?.text).toContain('reserved fields');
+
+        // config/read with empty mcp_servers: {} succeeds
+        const emptyMcpConfig = yield* buildCodexRouterSessionConfig(
+          {
+            request: () => Effect.succeed({ config: { mcp_servers: {} } }),
+            notify: () => Effect.void,
+            closeStdin: Effect.void,
+            closed: Effect.void,
+            stderrTail: Effect.succeed(''),
+          },
+          '/tmp/router',
+          1_000,
+        );
+        expect(emptyMcpConfig['mcp_servers']).toEqual({});
+
+        // config/read missing mcp_servers fails cleanly
+        const missingMcpErr = yield* Effect.flip(
+          buildCodexRouterSessionConfig(
+            {
+              request: () => Effect.succeed({ config: { model: 'gpt-5' } }),
+              notify: () => Effect.void,
+              closeStdin: Effect.void,
+              closed: Effect.void,
+              stderrTail: Effect.succeed(''),
+            },
+            '/tmp/router',
+            1_000,
+          ),
+        );
+        expect(missingMcpErr.code).toBe('session_open_failed');
+        expect(missingMcpErr.message).toContain('MCP servers');
+      }),
+  );
+});

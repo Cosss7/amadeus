@@ -1,181 +1,665 @@
-#!/usr/bin/env node
-import { spawn, type ChildProcess } from 'node:child_process';
-import { once } from 'node:events';
-import { existsSync } from 'node:fs';
-import { isIP } from 'node:net';
-import path from 'node:path';
-import { createInterface } from 'node:readline';
+import { spawn } from 'node:child_process';
+import { randomBytes, timingSafeEqual } from 'node:crypto';
+import { realpathSync } from 'node:fs';
+import http from 'node:http';
+import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { startInstanceControl, stopInstance, type InstanceControl } from './instance-control.ts';
-import { runtimeExecutables } from './runtime.ts';
+import { formatLoopbackOrigin, loadServerConfig, parseLoopbackAddr, runManagedDaemon } from '@amadeus/server';
+import { Effect } from 'effect';
+import { runDemo } from './demo.ts';
+import { InstanceControlError, probeServiceHealth, startInstanceControl, stopInstance } from './instance-control.ts';
+import { runPostTool, runReadThreadTool } from './post-tool.ts';
 
-const ROOT = fileURLToPath(new URL('../../..', import.meta.url));
-const EXE = process.platform === 'win32' ? '.exe' : '';
-const AMADEUSD = path.join(ROOT, '.build', `amadeusd${EXE}`);
-const USAGE = `Usage: amadeus up [--config FILE]
-       amadeus down [--addr IP:PORT]`;
+const REPO_ROOT = fileURLToPath(new URL('../../..', import.meta.url));
+const CLI_ENTRY = fileURLToPath(new URL('./main.ts', import.meta.url));
 
-function serviceBase(addr: string): string {
-  const port = addr.match(/:(\d+)$/)?.[1];
-  if (!port || Number(port) < 1 || Number(port) > 65535) throw new Error('--addr requires IP:PORT');
-  const url = new URL('http://' + addr);
-  if (url.username || url.password || url.pathname !== '/' || url.search || url.hash)
-    throw new Error('--addr requires IP:PORT');
-  if (url.hostname === 'localhost') url.hostname = '127.0.0.1';
-  const host = url.hostname;
-  if (!(isIP(host) === 4 && host.startsWith('127.')) && host !== '[::1]' && !/^\[::ffff:7f[0-9a-f]{2}:/.test(host))
-    throw new Error('--addr must use a loopback IP address');
-  return url.origin;
+const STARTUP_TIMEOUT_MS = 30_000;
+const CHILD_SHUTDOWN_GRACE_MS = 10_000;
+
+function printHelp(): void {
+  console.log(
+    [
+      'Usage: amadeus <command> [options]',
+      '',
+      'Commands:',
+      '  up [--config FILE]                      Start local Amadeus daemon in background',
+      '  down [--addr IP:PORT] [--config FILE]   Stop owned local Amadeus daemon',
+      '  serve [--config FILE] [--managed]       Run Amadeus daemon in current process',
+      '  demo                                    Run isolated offline collaboration demo',
+      '  post [--request-id ID] [BODY...]        Publish a Worker post during an active run',
+      '  read-thread [--thread-id ID] [--after-sequence N]',
+      '                                          Read a project Thread snapshot during an active run',
+      '  --help                                  Show this help message',
+    ].join('\n'),
+  );
 }
 
-function parseDownArgs(argv: string[]): string {
-  if (argv.length === 0) return serviceBase('127.0.0.1:7801');
-  if (argv.length === 2 && argv[0] === '--addr' && argv[1]) return serviceBase(argv[1]);
-  throw new Error('Usage: amadeus down [--addr 127.0.0.1:7801]');
-}
+function parseOptionalFlag(
+  args: readonly string[],
+  allowedFlags: ReadonlySet<string>,
+  booleanFlags: ReadonlySet<string> = new Set(),
+): { readonly values: Map<string, string>; readonly booleans: Set<string> } {
+  const values = new Map<string, string>();
+  const booleans = new Set<string>();
 
-function childExited(child: ChildProcess): boolean {
-  return !child.pid || child.exitCode !== null || child.signalCode !== null;
-}
-
-async function waitForExit(child: ChildProcess, timeoutMs: number): Promise<boolean> {
-  if (childExited(child)) return true;
-  return new Promise<boolean>((resolve) => {
-    const finish = (exited: boolean) => {
-      clearTimeout(timeout);
-      child.off('exit', onExit);
-      resolve(exited);
-    };
-    const onExit = () => finish(true);
-    const timeout = setTimeout(() => finish(childExited(child)), timeoutMs);
-    child.once('exit', onExit);
-  });
-}
-
-async function up(args: string[]): Promise<void> {
-  if (args.length !== 0 && (args.length !== 2 || args[0] !== '--config' || !args[1] || args[1].startsWith('--'))) {
-    throw new Error(USAGE);
-  }
-  if (!existsSync(AMADEUSD)) throw new Error(`${AMADEUSD} is missing. Run pnpm build first.`);
-  const binary = runtimeExecutables(ROOT, [AMADEUSD])[0]!;
-  const daemon = spawn(binary, ['-managed', ...args], {
-    windowsHide: true,
-    stdio: ['pipe', 'pipe', 'inherit'],
-  });
-  const startup = new AbortController();
-  let instance: Promise<InstanceControl> | undefined;
-  let acknowledged = false;
-  let ready = false;
-  let stopping: Promise<void> | undefined;
-  function stop(code: number): Promise<void> {
-    stopping ??= (async () => {
-      startup.abort();
-      if (!childExited(daemon)) {
-        daemon.stdin.end();
-        if (!(await waitForExit(daemon, 15_000))) {
-          daemon.kill();
-          if (!(await waitForExit(daemon, 5000))) {
-            console.error('[amadeus] The owned amadeusd did not exit; its instance record is retained.');
-            process.exit(1);
-          }
-        }
+  for (let i = 0; i < args.length; i += 1) {
+    const arg = args[i]!;
+    if (booleanFlags.has(arg)) {
+      booleans.add(arg);
+      continue;
+    }
+    const eqIndex = arg.indexOf('=');
+    if (eqIndex !== -1) {
+      const flag = arg.slice(0, eqIndex);
+      const val = arg.slice(eqIndex + 1);
+      if (!allowedFlags.has(flag)) {
+        throw new Error(`Unknown option: ${flag}`);
       }
-      if (acknowledged && (daemon.signalCode !== null || daemon.exitCode !== 0)) {
-        console.error('[amadeus] amadeusd did not confirm a clean shutdown; its instance record is retained.');
-        process.exit(1);
+      if (val.trim().length === 0) {
+        throw new Error(`Option ${flag} requires a value`);
       }
-      const control = await instance?.catch(() => undefined);
-      await control?.close();
-      process.off('SIGINT', onSignal);
-      process.off('SIGTERM', onSignal);
-      process.exitCode = code;
-    })();
-    return stopping;
+      values.set(flag, val);
+      continue;
+    }
+    if (allowedFlags.has(arg)) {
+      const next = args[i + 1];
+      if (!next || next.trim().length === 0) {
+        throw new Error(`Option ${arg} requires a value`);
+      }
+      values.set(arg, next);
+      i += 1;
+      continue;
+    }
+    throw new Error(`Unexpected argument: ${arg}`);
   }
 
-  const onSignal = () => void stop(0).catch(reportFailure);
-  process.on('SIGINT', onSignal);
-  process.on('SIGTERM', onSignal);
-  daemon.on('error', (error) => {
-    console.error(`[amadeus] Failed to start amadeusd: ${error.message}`);
-    void stop(1).catch(reportFailure);
-  });
-  daemon.stdin.on('error', (error) => {
-    if (stopping) return;
-    console.error(`[amadeus] Private control channel failed: ${error.message}`);
-    void stop(1).catch(reportFailure);
-  });
-  daemon.on('exit', (code) => {
-    if (!stopping) void stop(ready ? (code ?? 1) : 1).catch(reportFailure);
-  });
+  return { values, booleans };
+}
+
+interface NotifyPayload {
+  readonly ok: boolean;
+  readonly serviceOrigin?: string | undefined;
+  readonly pid?: number | undefined;
+  readonly launcherPid?: number | undefined;
+  readonly error?: string | undefined;
+}
+
+function verifyToken(authHeader: string | undefined, expected: string): boolean {
+  if (!authHeader) {
+    return false;
+  }
+  const match = /^Bearer\s+(\S+)$/i.exec(authHeader.trim());
+  if (!match) {
+    return false;
+  }
+  const a = Buffer.from(match[1] ?? '', 'utf8');
+  const b = Buffer.from(expected, 'utf8');
+  return a.length === b.length && timingSafeEqual(a, b);
+}
+
+async function sendNotify(url: string, token: string, payload: NotifyPayload): Promise<void> {
   try {
-    const output = createInterface({ input: daemon.stdout, crlfDelay: Infinity });
-    let address: string;
-    try {
-      [address] = await once(output, 'line', {
-        signal: AbortSignal.any([startup.signal, AbortSignal.timeout(5000)]),
-      });
-    } finally {
-      output.close();
-    }
-    if (stopping) return stopping;
-    const base = serviceBase(address);
-    instance = startInstanceControl(ROOT, base, () => stop(0));
-    await instance;
-    if (stopping) return stopping;
-    // Release the daemon only after its stop channel has been registered.
-    acknowledged = true;
-    daemon.stdin.write('\n');
+    await fetch(url, {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${token}`,
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify(payload),
+      signal: AbortSignal.timeout(5_000),
+    });
+  } catch {
+    // Best-effort notification back to `amadeus up` caller.
+  }
+}
 
-    const deadline = Date.now() + 15_000;
-    while (!stopping && Date.now() < deadline) {
-      try {
-        const health = await fetch(base + '/health', {
-          signal: AbortSignal.any([startup.signal, AbortSignal.timeout(1000)]),
-          redirect: 'error',
-        });
-        const status = health.ok ? ((await health.json()) as { pid?: number }) : undefined;
-        if (!health.ok) await health.body?.cancel();
-        if (!stopping && status?.pid !== undefined && status.pid === daemon.pid) {
-          ready = true;
-          console.log(`\nAmadeus: ${base}\n`);
-          return;
-        }
-      } catch {
-        // The local daemon may still be opening its stores.
-      }
-      if (!stopping) await new Promise((resolve) => setTimeout(resolve, 50));
+async function runUpCommand(args: readonly string[]): Promise<number> {
+  let configFile: string | undefined;
+  try {
+    const parsed = parseOptionalFlag(args, new Set(['--config']));
+    const rawConfig = parsed.values.get('--config');
+    if (rawConfig !== undefined) {
+      configFile = resolve(process.cwd(), rawConfig);
     }
-    if (stopping) return stopping;
-    throw new Error('amadeusd health timeout.');
   } catch (error) {
-    if (stopping) return stopping;
-    console.error('[amadeus] ' + String(error));
-    await stop(1);
+    console.error(`[amadeus up] ${error instanceof Error ? error.message : String(error)}`);
+    return 2;
   }
-}
 
-async function main(): Promise<void> {
-  const [command, ...args] = process.argv.slice(2);
-  if (command === 'down') {
-    const base = parseDownArgs(args);
-    const result = await stopInstance(ROOT, base);
-    console.log(
-      result === 'stopped' ? `[amadeus] Stopped Amadeus at ${base}.` : `[amadeus] Amadeus is not running at ${base}.`,
+  // Validate config early for instant feedback on bad YAML / missing explicit --config.
+  const precheck = await Effect.runPromise(
+    loadServerConfig({ configFile, cwd: process.cwd(), env: process.env }).pipe(Effect.result),
+  );
+  if (precheck._tag === 'Failure') {
+    console.error(`[amadeus up] ${precheck.failure.message}`);
+    return 1;
+  }
+  if (precheck.success.port === 0) {
+    console.error(
+      `[amadeus up] Configured address "${precheck.success.addr}" uses ephemeral port 0, which is not supported by managed up/down; specify an explicit port (1..65535)`,
     );
-    return;
+    return 1;
   }
-  if (command === 'up' && args[0] !== '--help') return up(args);
-  if (command === undefined || command === '--help' || (command === 'up' && args.length === 1)) {
-    console.log(USAGE);
-    return;
+
+  const notifyToken = randomBytes(24).toString('hex');
+  let resolveNotify!: (payload: NotifyPayload) => void;
+  const notifyPromise = new Promise<NotifyPayload>((r) => {
+    resolveNotify = r;
+  });
+  let notified = false;
+
+  const notifyServer = http.createServer((req, res) => {
+    if (req.method !== 'POST' || !verifyToken(req.headers.authorization, notifyToken)) {
+      res.statusCode = 401;
+      res.end();
+      return;
+    }
+    const chunks: Array<Buffer> = [];
+    req.on('data', (chunk: Buffer) => chunks.push(chunk));
+    req.on('end', () => {
+      try {
+        const payload = JSON.parse(Buffer.concat(chunks).toString('utf8')) as NotifyPayload;
+        if (!notified) {
+          notified = true;
+          resolveNotify(payload);
+        }
+        res.statusCode = 200;
+        res.end('ok');
+      } catch {
+        res.statusCode = 400;
+        res.end();
+      }
+    });
+  });
+
+  await new Promise<void>((resolveListen, rejectListen) => {
+    notifyServer.once('error', rejectListen);
+    notifyServer.listen(0, '127.0.0.1', () => {
+      notifyServer.off('error', rejectListen);
+      resolveListen();
+    });
+  });
+
+  const addr = notifyServer.address();
+  if (addr === null || typeof addr === 'string') {
+    notifyServer.close();
+    console.error('[amadeus up] Failed to create local launcher handshake socket');
+    return 1;
   }
-  throw new Error(USAGE);
+  const notifyUrl = `http://127.0.0.1:${addr.port}/notify`;
+
+  const launchArgs = [
+    CLI_ENTRY,
+    '__launch',
+    '--repo-root',
+    REPO_ROOT,
+    '--notify-url',
+    notifyUrl,
+    '--notify-token',
+    notifyToken,
+    ...(configFile !== undefined ? ['--config', configFile] : []),
+  ];
+
+  const launcher = spawn(process.execPath, launchArgs, {
+    cwd: process.cwd(),
+    env: process.env,
+    detached: true,
+    stdio: 'ignore',
+    windowsHide: true,
+  });
+
+  const earlyExitPromise = new Promise<NotifyPayload>((r) => {
+    launcher.once('error', (error) => {
+      r({ ok: false, error: `Failed to spawn launcher: ${error.message}` });
+    });
+    launcher.once('exit', (code, signal) => {
+      const reason = signal ? `signal ${signal}` : `exit code ${code ?? 1}`;
+      r({ ok: false, error: `Launcher exited before reporting readiness (${reason})` });
+    });
+  });
+
+  launcher.unref();
+
+  let timer: NodeJS.Timeout | undefined;
+  const timeoutPromise = new Promise<NotifyPayload>((r) => {
+    timer = setTimeout(() => {
+      r({ ok: false, error: `Timed out after ${STARTUP_TIMEOUT_MS}ms waiting for Amadeus daemon to start` });
+    }, STARTUP_TIMEOUT_MS);
+  });
+
+  try {
+    const result = await Promise.race([notifyPromise, earlyExitPromise, timeoutPromise]);
+    if (!result.ok) {
+      console.error(`[amadeus up] ${result.error ?? 'Unknown startup failure'}`);
+      return 1;
+    }
+    console.log(`Amadeus is running at ${result.serviceOrigin} (pid ${result.pid})`);
+    return 0;
+  } finally {
+    if (timer !== undefined) {
+      clearTimeout(timer);
+    }
+    notifyServer.close();
+    notifyServer.closeIdleConnections?.();
+  }
 }
 
-function reportFailure(error: unknown): void {
-  console.error('[amadeus] ' + String(error));
-  process.exit(1);
+async function readFirstLine(stream: NodeJS.ReadableStream, abortPromise: Promise<Error>): Promise<string> {
+  return new Promise((resolveLine, rejectLine) => {
+    let buffer = '';
+    let settled = false;
+
+    const cleanup = () => {
+      stream.off('data', onData);
+      stream.off('end', onEnd);
+      stream.off('error', onError);
+    };
+
+    const fail = (error: Error) => {
+      if (settled) {
+        return;
+      }
+      settled = true;
+      cleanup();
+      rejectLine(error);
+    };
+
+    const onData = (chunk: string | Buffer) => {
+      if (settled) {
+        return;
+      }
+      buffer += typeof chunk === 'string' ? chunk : chunk.toString('utf8');
+      const nl = buffer.indexOf('\n');
+      if (nl !== -1) {
+        settled = true;
+        cleanup();
+        resolveLine(buffer.slice(0, nl).trim());
+      }
+    };
+
+    const onEnd = () => fail(new Error('Managed daemon closed stdout before reporting listen address'));
+    const onError = (error: Error) => fail(error);
+
+    stream.on('data', onData);
+    stream.on('end', onEnd);
+    stream.on('error', onError);
+
+    void abortPromise.then(fail);
+  });
 }
 
-void main().catch(reportFailure);
+async function runInternalLauncher(args: readonly string[]): Promise<number> {
+  const parsed = parseOptionalFlag(args, new Set(['--repo-root', '--notify-url', '--notify-token', '--config']));
+  const repoRoot = parsed.values.get('--repo-root') ?? REPO_ROOT;
+  const notifyUrl = parsed.values.get('--notify-url');
+  const notifyToken = parsed.values.get('--notify-token');
+  const configFile = parsed.values.get('--config');
+
+  const notify = async (payload: NotifyPayload): Promise<void> => {
+    if (notifyUrl && notifyToken) {
+      await sendNotify(notifyUrl, notifyToken, payload);
+    }
+  };
+
+  const serveArgs = [CLI_ENTRY, 'serve', '--managed', ...(configFile !== undefined ? ['--config', configFile] : [])];
+
+  const child = spawn(process.execPath, serveArgs, {
+    cwd: process.cwd(),
+    env: process.env,
+    stdio: ['pipe', 'pipe', 'pipe'],
+    windowsHide: true,
+  });
+
+  const stderrChunks: Array<string> = [];
+  child.stderr?.setEncoding('utf8');
+  child.stderr?.on('data', (chunk: string) => {
+    if (stderrChunks.length < 64) {
+      stderrChunks.push(chunk);
+    }
+  });
+
+  let childExited = false;
+  let resolveChildExit!: (info: { readonly code: number | null; readonly signal: NodeJS.Signals | null }) => void;
+  const childExitPromise = new Promise<{ readonly code: number | null; readonly signal: NodeJS.Signals | null }>(
+    (r) => {
+      resolveChildExit = r;
+    },
+  );
+  child.once('error', (error) => {
+    stderrChunks.push(error.message);
+    childExited = true;
+    resolveChildExit({ code: 1, signal: null });
+  });
+  child.once('exit', (code, signal) => {
+    childExited = true;
+    resolveChildExit({ code, signal });
+  });
+
+  const getStderrSummary = (): string => stderrChunks.join('').trim();
+
+  const waitExitWithTimeout = async (timeoutMs: number): Promise<boolean> => {
+    let timer: NodeJS.Timeout | undefined;
+    try {
+      return await Promise.race([
+        childExitPromise.then(() => true),
+        new Promise<boolean>((r) => {
+          timer = setTimeout(() => r(false), timeoutMs);
+          timer.unref();
+        }),
+      ]);
+    } finally {
+      if (timer !== undefined) {
+        clearTimeout(timer);
+      }
+    }
+  };
+
+  const stopChildGracefully = async (): Promise<void> => {
+    if (childExited) {
+      return;
+    }
+    try {
+      child.stdin?.end();
+    } catch {
+      // Ignore already-closed stdin.
+    }
+
+    const exitedInTime = await waitExitWithTimeout(CHILD_SHUTDOWN_GRACE_MS);
+
+    if (!exitedInTime && !childExited) {
+      try {
+        child.kill('SIGTERM');
+      } catch {
+        // Ignore if already exited.
+      }
+      const exitedAfterTerm = await waitExitWithTimeout(3_000);
+      if (!exitedAfterTerm && !childExited) {
+        try {
+          child.kill('SIGKILL');
+        } catch {
+          // Ignore.
+        }
+        await childExitPromise;
+      }
+    }
+  };
+
+  let controlHandle: Awaited<ReturnType<typeof startInstanceControl>> | undefined;
+  let stopping = false;
+
+  try {
+    if (child.pid === undefined) {
+      throw new Error('Failed to spawn managed Amadeus server process');
+    }
+
+    // 1. Read configured addr printed by managed serve BEFORE it opens DB / binds HTTP.
+    const abortRead = childExitPromise.then(({ code, signal }) => {
+      const detail = getStderrSummary();
+      const status = signal ? `signal ${signal}` : `exit code ${code ?? 1}`;
+      return new Error(
+        detail ? `Managed server exited early (${status}): ${detail}` : `Managed server exited early (${status})`,
+      );
+    });
+
+    const reportedAddr = await readFirstLine(child.stdout!, abortRead);
+    const parsedAddr = await Effect.runPromise(parseLoopbackAddr(reportedAddr));
+    if (parsedAddr.port === 0) {
+      throw new Error(
+        `Configured address "${reportedAddr}" uses ephemeral port 0, which is not supported by managed launcher; specify an explicit port (1..65535)`,
+      );
+    }
+    const serviceOrigin = formatLoopbackOrigin(parsedAddr.host, parsedAddr.port);
+
+    // 2. Register instance ownership BEFORE acknowledging stdin (so unowned/duplicate
+    //    instances fail cleanly without child ever touching DB).
+    controlHandle = await startInstanceControl({
+      repoRoot,
+      serviceOrigin,
+      servicePid: child.pid,
+      onStop: async () => {
+        stopping = true;
+        await stopChildGracefully();
+      },
+    });
+
+    // 3. Send '\n' acknowledgement to managed server's stdin so it initializes DB + HTTP.
+    await new Promise<void>((resolveWrite, rejectWrite) => {
+      child.stdin!.write('\n', (err) => {
+        if (err) {
+          rejectWrite(err);
+        } else {
+          resolveWrite();
+        }
+      });
+    });
+
+    // 4. Wait until /health responds with ok: true AND pid === child.pid!
+    const readyDeadline = Date.now() + 20_000;
+    let healthy = false;
+    while (Date.now() < readyDeadline) {
+      if (childExited) {
+        const detail = getStderrSummary();
+        throw new Error(
+          detail ? `Amadeus daemon exited during startup: ${detail}` : 'Amadeus daemon exited during startup',
+        );
+      }
+      const health = await probeServiceHealth(serviceOrigin, 1_000);
+      if (health !== undefined && health.ok && health.pid === child.pid) {
+        healthy = true;
+        break;
+      }
+      await new Promise<void>((r) => setTimeout(r, 50));
+    }
+
+    if (!healthy) {
+      throw new Error(`Timed out waiting for owned Amadeus /health at ${serviceOrigin} (expected pid ${child.pid})`);
+    }
+
+    // Drain any further stdout output so child never blocks on pipe buffer.
+    child.stdout?.resume();
+
+    // 5. Notify `amadeus up` that startup succeeded!
+    await notify({
+      ok: true,
+      serviceOrigin,
+      pid: child.pid,
+      launcherPid: process.pid,
+    });
+
+    // 6. Wait until stopped by `amadeus down`, OS signal, or unexpected child exit.
+    const onSignal = () => {
+      if (!stopping) {
+        stopping = true;
+        void stopChildGracefully();
+      }
+    };
+    process.once('SIGINT', onSignal);
+    process.once('SIGTERM', onSignal);
+
+    const exitInfo = await childExitPromise;
+    process.off('SIGINT', onSignal);
+    process.off('SIGTERM', onSignal);
+
+    if (controlHandle !== undefined) {
+      await controlHandle.cleanup();
+    }
+
+    return stopping || exitInfo.code === 0 ? 0 : 1;
+  } catch (error) {
+    stopping = true;
+    await stopChildGracefully();
+    if (controlHandle !== undefined) {
+      await controlHandle.cleanup();
+    }
+    const message = error instanceof Error ? error.message : String(error);
+    await notify({ ok: false, error: message });
+    return 1;
+  }
+}
+
+async function runDownCommand(args: readonly string[]): Promise<number> {
+  let addrArg: string | undefined;
+  let configFile: string | undefined;
+
+  try {
+    const parsed = parseOptionalFlag(args, new Set(['--addr', '--config']));
+    addrArg = parsed.values.get('--addr');
+    const rawConfig = parsed.values.get('--config');
+    if (rawConfig !== undefined) {
+      configFile = resolve(process.cwd(), rawConfig);
+    }
+  } catch (error) {
+    console.error(`[amadeus down] ${error instanceof Error ? error.message : String(error)}`);
+    return 2;
+  }
+
+  let serviceOrigin: string;
+  if (addrArg !== undefined) {
+    const parsedAddr = await Effect.runPromise(parseLoopbackAddr(addrArg).pipe(Effect.result));
+    if (parsedAddr._tag === 'Failure') {
+      console.error(`[amadeus down] ${parsedAddr.failure.message}`);
+      return 1;
+    }
+    if (parsedAddr.success.port === 0) {
+      console.error(`[amadeus down] Address "${addrArg}" uses port 0; specify the concrete port (1..65535) to stop`);
+      return 1;
+    }
+    serviceOrigin = formatLoopbackOrigin(parsedAddr.success.host, parsedAddr.success.port);
+  } else {
+    const cfg = await Effect.runPromise(
+      loadServerConfig({ configFile, cwd: process.cwd(), env: process.env }).pipe(Effect.result),
+    );
+    if (cfg._tag === 'Failure') {
+      console.error(`[amadeus down] ${cfg.failure.message}`);
+      return 1;
+    }
+    if (cfg.success.port === 0) {
+      console.error(
+        `[amadeus down] Configured address "${cfg.success.addr}" uses port 0; pass --addr IP:PORT explicitly`,
+      );
+      return 1;
+    }
+    serviceOrigin = formatLoopbackOrigin(cfg.success.host, cfg.success.port);
+  }
+
+  try {
+    const result = await stopInstance({
+      repoRoot: REPO_ROOT,
+      serviceOrigin,
+    });
+    if (result.status === 'stopped') {
+      console.log(`Stopped Amadeus at ${result.serviceOrigin}`);
+    } else {
+      console.log(`Amadeus at ${result.serviceOrigin} is already stopped`);
+    }
+    return 0;
+  } catch (error) {
+    if (error instanceof InstanceControlError) {
+      console.error(`[amadeus down] ${error.message}`);
+      return 1;
+    }
+    console.error(`[amadeus down] ${error instanceof Error ? error.message : String(error)}`);
+    return 1;
+  }
+}
+
+async function runServeCommand(args: readonly string[]): Promise<number> {
+  let configFile: string | undefined;
+  let managed = false;
+
+  try {
+    const parsed = parseOptionalFlag(args, new Set(['--config']), new Set(['--managed']));
+    const rawConfig = parsed.values.get('--config');
+    if (rawConfig !== undefined) {
+      configFile = resolve(process.cwd(), rawConfig);
+    }
+    managed = parsed.booleans.has('--managed');
+  } catch (error) {
+    console.error(`[amadeus serve] ${error instanceof Error ? error.message : String(error)}`);
+    return 2;
+  }
+
+  const result = await Effect.runPromise(
+    runManagedDaemon({
+      configFile,
+      cwd: process.cwd(),
+      env: process.env,
+      managed,
+      onReady: (handle) => {
+        if (!managed) {
+          console.log(`Amadeus listening at ${handle.baseUrl} (pid ${handle.pid})`);
+        }
+      },
+    }).pipe(Effect.result),
+  );
+
+  if (result._tag === 'Failure') {
+    console.error(`[amadeus serve] ${result.failure.message}`);
+    return 1;
+  }
+  return 0;
+}
+
+export async function main(argv: readonly string[] = process.argv.slice(2)): Promise<number> {
+  const command = argv[0];
+  const rest = argv.slice(1);
+
+  if (!command || command === 'help' || command === '--help' || command === '-h') {
+    printHelp();
+    return 0;
+  }
+
+  switch (command) {
+    case 'up':
+      return runUpCommand(rest);
+    case 'down':
+      return runDownCommand(rest);
+    case 'serve':
+      return runServeCommand(rest);
+    case 'demo':
+      try {
+        return await runDemo();
+      } catch (error) {
+        console.error(`[amadeus demo] ${error instanceof Error ? error.message : String(error)}`);
+        return 1;
+      }
+    case 'post':
+      return runPostTool(rest);
+    case 'read-thread':
+      return runReadThreadTool(rest);
+    case '__launch':
+      return runInternalLauncher(rest);
+    default:
+      console.error(`[amadeus] Unknown command "${command}". Run "amadeus --help" for usage.`);
+      return 2;
+  }
+}
+
+function isDirectEntrypoint(): boolean {
+  const arg1 = process.argv[1];
+  if (!arg1) {
+    return false;
+  }
+  try {
+    const resolvedArg = realpathSync(arg1);
+    const resolvedSelf = realpathSync(fileURLToPath(import.meta.url));
+    if (process.platform === 'win32') {
+      return resolvedArg.toLowerCase() === resolvedSelf.toLowerCase();
+    }
+    return resolvedArg === resolvedSelf;
+  } catch {
+    return false;
+  }
+}
+
+if (isDirectEntrypoint()) {
+  main().then(
+    (code) => {
+      process.exitCode = code;
+    },
+    (error: unknown) => {
+      console.error(`[amadeus] ${error instanceof Error ? error.message : String(error)}`);
+      process.exitCode = 1;
+    },
+  );
+}

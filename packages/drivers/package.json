@@ -1,0 +1,16 @@
+{
+  "name": "@amadeus/drivers",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@amadeus/contract": "workspace:*",
+    "@amadeus/execution": "workspace:*",
+    "@effect/platform-node": "4.2.0",
+    "effect": "4.2.0",
+    "yaml": "^2.9.1"
+  }
+}

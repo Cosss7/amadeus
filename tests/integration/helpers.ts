@@ -1,221 +1,570 @@
-import assert from 'node:assert/strict';
-import { spawn, type ChildProcess } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import path from 'node:path';
-import type { TestContext } from 'node:test';
+import { execFile, spawn, type ChildProcess } from 'node:child_process';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { runtimeExecutables } from '../../apps/cli/src/runtime.ts';
-import { offlineEnvironment } from '../../scripts/offline-environment.ts';
-import { gitExecutable } from './git.ts';
+import { Effect, Exit, Scope } from 'effect';
+import { FetchHttpClient } from 'effect/http';
+import { HttpApiClient } from 'effect/http-api';
+import { AmadeusApi, type ViewChangeEvent } from '../../packages/contract/src/index.ts';
+import { FakeDriverController } from '../../packages/drivers/src/index.ts';
+import {
+  loadServerConfig,
+  offlineEnvironment,
+  startDaemon,
+  type DaemonHandle,
+  type ServerConfig,
+  type StartDaemonOptions,
+} from '../../packages/server/src/index.ts';
+import { freePort } from '../../scripts/loopback-port.ts';
 
-export { freePort } from '../../scripts/loopback-port.ts';
+export const REPO_ROOT = fileURLToPath(new URL('../..', import.meta.url));
+export const CLI_ENTRY = resolve(REPO_ROOT, 'apps', 'cli', 'src', 'main.ts');
 
-export const ROOT = fileURLToPath(new URL('../..', import.meta.url));
-const EXE = process.platform === 'win32' ? '.exe' : '';
-const runtimeBinaries = new Map<string, string>();
+const GIT_ENV_STRIP = new Set([
+  'GIT_DIR',
+  'GIT_WORK_TREE',
+  'GIT_INDEX_FILE',
+  'GIT_COMMON_DIR',
+  'GIT_OBJECT_DIRECTORY',
+  'GIT_ALTERNATE_OBJECT_DIRECTORIES',
+  'GIT_PREFIX',
+]);
 
-function binary(name: string): string {
-  let executable = runtimeBinaries.get(name);
-  if (!executable) {
-    executable = runtimeExecutables(ROOT, [path.join(ROOT, '.build', name + EXE)])[0]!;
-    runtimeBinaries.set(name, executable);
+export function allocateLoopbackPort(): Promise<number> {
+  return freePort();
+}
+
+export function sanitizedGitEnv(baseEnv: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = {};
+  for (const [key, value] of Object.entries(baseEnv)) {
+    if (value === undefined) {
+      continue;
+    }
+    if (GIT_ENV_STRIP.has(key.toUpperCase())) {
+      continue;
+    }
+    env[key] = value;
   }
-  return executable;
+  env['GIT_TERMINAL_PROMPT'] = '0';
+  return env;
 }
 
-export interface RunningProcess {
-  child: ChildProcess;
-  log: () => string;
-  failure: () => Error | undefined;
-  closed: Promise<void>;
-}
-
-async function acknowledgeManagedStartup(process: RunningProcess): Promise<void> {
-  const input = process.child.stdin;
-  assert.ok(input && !input.destroyed && !input.writableEnded, 'The managed service input pipe is closed');
-  await new Promise<void>((resolve, reject) => {
-    input.write('\n', (error) => (error ? reject(error) : resolve()));
+export function runGit(cwd: string, args: readonly string[], env: NodeJS.ProcessEnv = process.env): Promise<string> {
+  return new Promise((resolvePromise, reject) => {
+    execFile(
+      'git',
+      ['-c', 'core.longpaths=true', '-C', cwd, ...args],
+      { env: sanitizedGitEnv(env), windowsHide: true, timeout: 30_000 },
+      (error, stdout, stderr) => {
+        if (error) {
+          reject(new Error(`git ${args.join(' ')} failed: ${stderr.trim() || stdout.trim() || error.message}`));
+          return;
+        }
+        resolvePromise(stdout);
+      },
+    );
   });
 }
 
-export function closeManagedInput(process: RunningProcess): void {
-  const input = process.child.stdin;
-  assert.ok(input, 'The managed service requires an input pipe');
-  if (!input.destroyed && !input.writableEnded) input.end();
+export async function createGitRepo(
+  repoDir: string,
+  options?: {
+    readonly files?: Readonly<Record<string, string>> | undefined;
+    readonly env?: NodeJS.ProcessEnv | undefined;
+  },
+): Promise<string> {
+  const env = options?.env ?? offlineEnvironment();
+  await mkdir(repoDir, { recursive: true });
+  const files = options?.files ?? { 'README.md': '# Amadeus E2E Test Repository\n' };
+  for (const [relativePath, content] of Object.entries(files)) {
+    const fullPath = join(repoDir, relativePath);
+    await mkdir(resolve(fullPath, '..'), { recursive: true });
+    await writeFile(fullPath, content, 'utf8');
+  }
+  await runGit(repoDir, ['init'], env);
+  await runGit(repoDir, ['config', 'user.name', 'Amadeus E2E'], env);
+  await runGit(repoDir, ['config', 'user.email', 'e2e@amadeus.local'], env);
+  await runGit(repoDir, ['add', '.'], env);
+  await runGit(repoDir, ['commit', '-m', 'Initial commit'], env);
+  return repoDir;
 }
 
-export async function stop(process: RunningProcess): Promise<void> {
-  if (process.child.exitCode === null && process.child.signalCode === null && !process.failure()) {
-    if (process.child.stdin) closeManagedInput(process);
-    else process.child.kill();
+export async function removeDirSafe(dir: string): Promise<void> {
+  await rm(dir, { recursive: true, force: true, maxRetries: 8, retryDelay: 50 }).catch(() => {});
+}
+
+export async function withTempDir<A>(prefix: string, fn: (dir: string) => Promise<A>): Promise<A> {
+  const dir = await mkdtemp(join(tmpdir(), prefix));
+  try {
+    return await fn(dir);
+  } finally {
+    await removeDirSafe(dir);
   }
-  let timeout: ReturnType<typeof setTimeout> | undefined;
+}
+
+export function delay(ms: number): Promise<void> {
+  return new Promise((resolvePromise) => setTimeout(resolvePromise, ms));
+}
+
+export async function waitFor<A>(
+  fn: () => Promise<A | undefined | false> | A | undefined | false,
+  options?: {
+    readonly label?: string | undefined;
+    readonly timeoutMs?: number | undefined;
+    readonly intervalMs?: number | undefined;
+  },
+): Promise<A> {
+  const label = options?.label ?? 'condition';
+  const timeoutMs = options?.timeoutMs ?? 20_000;
+  const intervalMs = options?.intervalMs ?? 40;
+  const deadline = Date.now() + timeoutMs;
+  let lastError: unknown;
+
+  while (Date.now() < deadline) {
+    try {
+      const result = await fn();
+      if (result !== undefined && result !== false) {
+        return result;
+      }
+    } catch (error) {
+      lastError = error;
+    }
+    await delay(intervalMs);
+  }
+
+  const suffix =
+    lastError !== undefined
+      ? ` (last error: ${lastError instanceof Error ? lastError.message : String(lastError)})`
+      : '';
+  throw new Error(`Timed out after ${timeoutMs}ms waiting for ${label}${suffix}`);
+}
+
+export interface CliResult {
+  readonly code: number;
+  readonly signal: NodeJS.Signals | null;
+  readonly stdout: string;
+  readonly stderr: string;
+}
+
+export interface RunCliOptions {
+  readonly cwd?: string | undefined;
+  readonly env?: NodeJS.ProcessEnv | undefined;
+  readonly stdin?: string | undefined;
+  readonly timeoutMs?: number | undefined;
+}
+
+export function runCli(args: readonly string[], options: RunCliOptions = {}): Promise<CliResult> {
+  const timeoutMs = options.timeoutMs ?? 25_000;
+  return new Promise((resolvePromise, reject) => {
+    const child = spawn(process.execPath, [CLI_ENTRY, ...args], {
+      cwd: options.cwd ?? REPO_ROOT,
+      env: options.env ?? offlineEnvironment(),
+      stdio: [options.stdin !== undefined ? 'pipe' : 'ignore', 'pipe', 'pipe'],
+      windowsHide: true,
+    });
+
+    const stdoutChunks: Array<string> = [];
+    const stderrChunks: Array<string> = [];
+    let settled = false;
+
+    const timer = setTimeout(() => {
+      if (settled) {
+        return;
+      }
+      settled = true;
+      try {
+        child.kill('SIGKILL');
+      } catch {
+        // Ignore kill failures on already-exited processes.
+      }
+      reject(
+        new Error(
+          `CLI command "amadeus ${args.join(' ')}" timed out after ${timeoutMs}ms\nstdout:\n${stdoutChunks.join('')}\nstderr:\n${stderrChunks.join('')}`,
+        ),
+      );
+    }, timeoutMs);
+    timer.unref();
+
+    child.stdout?.setEncoding('utf8');
+    child.stderr?.setEncoding('utf8');
+    child.stdout?.on('data', (chunk: string) => stdoutChunks.push(chunk));
+    child.stderr?.on('data', (chunk: string) => stderrChunks.push(chunk));
+
+    if (options.stdin !== undefined && child.stdin !== null) {
+      child.stdin.end(options.stdin);
+    }
+
+    child.once('error', (error) => {
+      if (settled) {
+        return;
+      }
+      settled = true;
+      clearTimeout(timer);
+      reject(error);
+    });
+
+    child.once('close', (code, signal) => {
+      if (settled) {
+        return;
+      }
+      settled = true;
+      clearTimeout(timer);
+      resolvePromise({
+        code: code ?? (signal ? 1 : 0),
+        signal,
+        stdout: stdoutChunks.join(''),
+        stderr: stderrChunks.join(''),
+      });
+    });
+  });
+}
+
+export interface SpawnedCliProcess {
+  readonly child: ChildProcess;
+  readonly stdout: () => string;
+  readonly stderr: () => string;
+  readonly waitForExit: (timeoutMs?: number) => Promise<CliResult>;
+  readonly stop: () => Promise<void>;
+}
+
+export function spawnCli(
+  args: readonly string[],
+  options: Omit<RunCliOptions, 'stdin' | 'timeoutMs'> = {},
+): SpawnedCliProcess {
+  const child = spawn(process.execPath, [CLI_ENTRY, ...args], {
+    cwd: options.cwd ?? REPO_ROOT,
+    env: options.env ?? offlineEnvironment(),
+    stdio: ['pipe', 'pipe', 'pipe'],
+    windowsHide: true,
+  });
+
+  const stdoutChunks: Array<string> = [];
+  const stderrChunks: Array<string> = [];
+  child.stdout?.setEncoding('utf8');
+  child.stderr?.setEncoding('utf8');
+  child.stdout?.on('data', (chunk: string) => stdoutChunks.push(chunk));
+  child.stderr?.on('data', (chunk: string) => stderrChunks.push(chunk));
+
+  let exited = false;
+  const exitPromise = new Promise<CliResult>((resolvePromise) => {
+    child.once('error', (error) => {
+      exited = true;
+      stderrChunks.push(error.message);
+      resolvePromise({ code: 1, signal: null, stdout: stdoutChunks.join(''), stderr: stderrChunks.join('') });
+    });
+    child.once('close', (code, signal) => {
+      exited = true;
+      resolvePromise({
+        code: code ?? (signal ? 1 : 0),
+        signal,
+        stdout: stdoutChunks.join(''),
+        stderr: stderrChunks.join(''),
+      });
+    });
+  });
+
+  const waitForExit = async (timeoutMs = 15_000): Promise<CliResult> => {
+    let timer: NodeJS.Timeout | undefined;
+    try {
+      return await Promise.race([
+        exitPromise,
+        new Promise<CliResult>((_, reject) => {
+          timer = setTimeout(() => {
+            reject(new Error(`Timed out waiting for spawned CLI "amadeus ${args.join(' ')}" to exit`));
+          }, timeoutMs);
+          timer.unref();
+        }),
+      ]);
+    } finally {
+      if (timer !== undefined) {
+        clearTimeout(timer);
+      }
+    }
+  };
+
+  const stop = async (): Promise<void> => {
+    if (exited) {
+      return;
+    }
+    try {
+      child.stdin?.end();
+    } catch {
+      // Ignore already-closed stdin.
+    }
+    try {
+      await waitForExit(2_000);
+      return;
+    } catch {
+      // Fall through to SIGTERM if stdin EOF did not stop the process cleanly.
+    }
+    if (exited) {
+      return;
+    }
+    try {
+      child.kill('SIGTERM');
+    } catch {
+      // Ignore.
+    }
+    try {
+      await waitForExit(5_000);
+    } catch {
+      try {
+        child.kill('SIGKILL');
+      } catch {
+        // Ignore.
+      }
+      await exitPromise;
+    }
+  };
+
+  return {
+    child,
+    stdout: () => stdoutChunks.join(''),
+    stderr: () => stderrChunks.join(''),
+    waitForExit,
+    stop,
+  };
+}
+
+const makeRawApiClient = (baseUrl: string) => HttpApiClient.make(AmadeusApi, { baseUrl });
+
+export type AmadeusClient = Effect.Success<ReturnType<typeof makeRawApiClient>>;
+
+export function makeApiClient(baseUrl: string): Promise<AmadeusClient> {
+  return Effect.runPromise(makeRawApiClient(baseUrl).pipe(Effect.provide(FetchHttpClient.layer)));
+}
+
+export function runApi<A, E>(effect: Effect.Effect<A, E>): Promise<A> {
+  return Effect.runPromise(effect);
+}
+
+export interface SseClientHandle {
+  readonly events: ReadonlyArray<ViewChangeEvent>;
+  readonly waitForEvent: (
+    predicate: (event: ViewChangeEvent) => boolean,
+    timeoutMs?: number,
+    label?: string,
+  ) => Promise<ViewChangeEvent>;
+  readonly close: () => Promise<void>;
+}
+
+export async function openSseStream(baseUrl: string, connectTimeoutMs = 5_000): Promise<SseClientHandle> {
+  const abortController = new AbortController();
+  const response = await fetch(`${baseUrl}/api/events`, {
+    method: 'GET',
+    headers: { accept: 'text/event-stream' },
+    signal: abortController.signal,
+  });
+
+  if (!response.ok || response.body === null) {
+    abortController.abort();
+    throw new Error(`Failed to open SSE stream at ${baseUrl}/api/events: HTTP ${response.status}`);
+  }
+
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  const events: Array<ViewChangeEvent> = [];
+  const waiters: Array<{
+    readonly predicate: (event: ViewChangeEvent) => boolean;
+    readonly resolve: (event: ViewChangeEvent) => void;
+  }> = [];
+
+  let connected = false;
+  let resolveConnected!: () => void;
+  let rejectConnected!: (err: Error) => void;
+  const connectedPromise = new Promise<void>((res, rej) => {
+    resolveConnected = res;
+    rejectConnected = rej;
+  });
+
+  const processFrame = (rawFrame: string) => {
+    const normalized = rawFrame.replace(/\r\n/g, '\n');
+    const lines = normalized.split('\n');
+    let eventName = '';
+    const dataLines: Array<string> = [];
+    for (const line of lines) {
+      if (line.startsWith(': connected')) {
+        if (!connected) {
+          connected = true;
+          resolveConnected();
+        }
+        continue;
+      }
+      if (line.startsWith('event:')) {
+        eventName = line.slice('event:'.length).trim();
+      } else if (line.startsWith('data:')) {
+        dataLines.push(line.slice('data:'.length).trim());
+      }
+    }
+
+    if (eventName === 'change' && dataLines.length > 0) {
+      const parsed = JSON.parse(dataLines.join('\n')) as ViewChangeEvent;
+      events.push(parsed);
+      for (let i = waiters.length - 1; i >= 0; i -= 1) {
+        const waiter = waiters[i]!;
+        if (waiter.predicate(parsed)) {
+          waiters.splice(i, 1);
+          waiter.resolve(parsed);
+        }
+      }
+    }
+  };
+
+  let buffer = '';
+  const pump = (async () => {
+    try {
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) {
+          break;
+        }
+        buffer += decoder.decode(value, { stream: true });
+        buffer = buffer.replace(/\r\n/g, '\n');
+        let sepIndex = buffer.indexOf('\n\n');
+        while (sepIndex !== -1) {
+          const frame = buffer.slice(0, sepIndex);
+          buffer = buffer.slice(sepIndex + 2);
+          processFrame(frame);
+          sepIndex = buffer.indexOf('\n\n');
+        }
+      }
+    } catch {
+      // Expected on abort / close.
+    } finally {
+      if (!connected) {
+        rejectConnected(new Error('SSE stream closed before initial connected comment'));
+      }
+    }
+  })();
+
+  const close = async (): Promise<void> => {
+    abortController.abort();
+    await reader.cancel().catch(() => {});
+    await pump.catch(() => {});
+  };
+
+  let connectTimer: NodeJS.Timeout | undefined;
   try {
     await Promise.race([
-      process.closed,
-      new Promise<never>((_, reject) => {
-        timeout = setTimeout(
-          () => reject(new Error(`Process ${process.child.pid} did not stop: ${process.log()}`)),
-          10000,
+      connectedPromise,
+      new Promise<void>((_, reject) => {
+        connectTimer = setTimeout(
+          () => reject(new Error('Timed out waiting for SSE connected comment')),
+          connectTimeoutMs,
         );
+        connectTimer.unref();
       }),
     ]);
+  } catch (error) {
+    await close();
+    throw error;
   } finally {
-    clearTimeout(timeout);
+    if (connectTimer !== undefined) {
+      clearTimeout(connectTimer);
+    }
   }
+
+  const waitForEvent = (
+    predicate: (event: ViewChangeEvent) => boolean,
+    timeoutMs = 10_000,
+    label = 'SSE change event',
+  ): Promise<ViewChangeEvent> => {
+    const existing = events.find(predicate);
+    if (existing !== undefined) {
+      return Promise.resolve(existing);
+    }
+    return new Promise<ViewChangeEvent>((resolvePromise, rejectPromise) => {
+      const entry = {
+        predicate,
+        resolve: (event: ViewChangeEvent) => {
+          clearTimeout(timer);
+          resolvePromise(event);
+        },
+      };
+      const timer = setTimeout(() => {
+        const idx = waiters.indexOf(entry);
+        if (idx !== -1) {
+          waiters.splice(idx, 1);
+        }
+        rejectPromise(
+          new Error(
+            `Timed out after ${timeoutMs}ms waiting for ${label}; received ${events.length} events: ${JSON.stringify(events)}`,
+          ),
+        );
+      }, timeoutMs);
+      timer.unref();
+      waiters.push(entry);
+    });
+  };
+
+  return {
+    events,
+    waitForEvent,
+    close,
+  };
 }
 
-export async function waitFor<T>(
-  probe: () => Promise<T | undefined>,
-  label: string | (() => string),
-  timeoutMs = 12000,
-): Promise<T> {
-  const deadline = Date.now() + timeoutMs;
-  for (;;) {
-    const value = await probe();
-    if (value !== undefined) return value;
-    if (Date.now() > deadline) throw new Error(`Timed out: ${typeof label === 'function' ? label() : label}`);
-    await new Promise((resolve) => setTimeout(resolve, 50));
-  }
+export interface StartedTestDaemon {
+  readonly handle: DaemonHandle;
+  readonly client: AmadeusClient;
+  readonly config: ServerConfig;
+  readonly fakeController: FakeDriverController;
+  readonly stop: () => Promise<void>;
 }
 
-export async function waitForApp(base: string, process: RunningProcess): Promise<void> {
-  await waitFor(
-    async () => {
-      if (process.failure()) throw process.failure();
-      if (process.child.exitCode !== null) throw new Error(process.log());
-      try {
-        const response = await fetch(base + '/health', { signal: AbortSignal.timeout(1000) });
-        await response.body?.cancel();
-        return response.ok || undefined;
-      } catch {
-        return undefined;
+export async function startTestDaemon(options: {
+  readonly configFile: string;
+  readonly cwd: string;
+  readonly env?: NodeJS.ProcessEnv | undefined;
+  readonly fakeController?: FakeDriverController | undefined;
+  readonly schedulerConfig?: StartDaemonOptions['schedulerConfig'];
+  readonly sseKeepaliveMs?: number | undefined;
+}): Promise<StartedTestDaemon> {
+  const fakeController = options.fakeController ?? new FakeDriverController();
+  const env = options.env ?? offlineEnvironment();
+  const scope = await Effect.runPromise(Scope.make());
+
+  try {
+    const config = await Effect.runPromise(
+      loadServerConfig({
+        configFile: options.configFile,
+        cwd: options.cwd,
+        env,
+      }),
+    );
+
+    const handle = await Effect.runPromise(
+      startDaemon({
+        config,
+        fakeController,
+        schedulerConfig: {
+          pollIntervalMs: 25,
+          ...options.schedulerConfig,
+        },
+        sseKeepaliveMs: options.sseKeepaliveMs ?? 20_000,
+      }).pipe(Effect.provideService(Scope.Scope, scope)),
+    );
+
+    const client = await makeApiClient(handle.baseUrl);
+    let stopped = false;
+    const stop = async (): Promise<void> => {
+      if (stopped) {
+        return;
       }
-    },
-    () => 'Amadeus did not start: ' + process.log(),
-  );
-}
+      stopped = true;
+      await Effect.runPromise(Scope.close(scope, Exit.void));
+    };
 
-export async function response(base: string, endpoint: string, body?: unknown, method = 'POST'): Promise<Response> {
-  const headers = new Headers();
-  if (body !== undefined) headers.set('content-type', 'application/json');
-  return fetch(base + endpoint, {
-    headers,
-    ...(body === undefined ? {} : { method, body: JSON.stringify(body) }),
-    signal: AbortSignal.timeout(3000),
-  });
-}
-
-export async function json<T>(base: string, endpoint: string, body?: unknown, method = 'POST'): Promise<T> {
-  const result = await response(base, endpoint, body, method);
-  assert.ok(result.ok, `${endpoint}: ${result.status} ${await result.clone().text()}`);
-  return result.json() as Promise<T>;
-}
-
-export interface RouterExecutionConfig {
-  driverId: string;
-  model?: string;
-  options?: Record<string, unknown>;
-}
-
-export interface RouterAgent {
-  id: string;
-  name: string;
-  config?: RouterExecutionConfig;
-}
-
-export async function configureRouterAgent(base: string, config?: RouterExecutionConfig): Promise<RouterAgent> {
-  if (config === undefined) {
-    const { routerAgent } = await json<{ routerAgent: RouterAgent }>(base, '/api/state');
-    if (routerAgent.config) return routerAgent;
-    config = { driverId: 'fake' };
+    return {
+      handle,
+      client,
+      config,
+      fakeController,
+      stop,
+    };
+  } catch (error) {
+    await Effect.runPromise(Scope.close(scope, Exit.void)).catch(() => {});
+    throw error;
   }
-  return json<RouterAgent>(base, '/api/router-agent', config, 'PUT');
-}
-
-export function dshRegistrationFixture(directory: string) {
-  const home = path.join(directory, 'dsh-home');
-  const entry = path.join(directory, 'dsh-registration.mjs');
-  mkdirSync(home, { recursive: true });
-  writeFileSync(entry, "throw new Error('This fixture registers dsh without running any work.');\n");
-  return { command: [process.execPath, entry] as [string, string], home };
-}
-
-export function fixture(t: TestContext, label: string) {
-  const parent = path.resolve(ROOT, '.build');
-  mkdirSync(parent, { recursive: true });
-  const directory = mkdtempSync(path.join(parent, label + '-'));
-  const processes: RunningProcess[] = [];
-  t.after(async () => {
-    await Promise.all(processes.map(stop));
-    assert.equal(path.dirname(path.resolve(directory)), parent);
-    rmSync(directory, { recursive: true, force: true });
-  });
-  const launch = (
-    executable: string,
-    args: string[],
-    options: { controlPipe?: boolean; env?: NodeJS.ProcessEnv | undefined; cwd?: string } = {},
-  ): RunningProcess => {
-    const child = spawn(executable, args, {
-      cwd: options.cwd ?? ROOT,
-      env: options.env,
-      windowsHide: true,
-      stdio: [options.controlPipe ? 'pipe' : 'ignore', 'pipe', 'pipe'],
-    });
-    let log = '';
-    let failure: Error | undefined;
-    child.on('error', (error) => {
-      failure = error;
-    });
-    child.stdout?.on('data', (chunk: Buffer) => {
-      log += chunk.toString('utf8');
-    });
-    child.stderr?.on('data', (chunk: Buffer) => {
-      log += chunk.toString('utf8');
-    });
-    child.stdin?.on('error', (error) => {
-      log += `Managed service control pipe: ${error.message}\n`;
-    });
-    const process = {
-      child,
-      log: () => log,
-      failure: () => failure,
-      closed: new Promise<void>((resolve) => child.once('close', () => resolve())),
-    };
-    processes.push(process);
-    return process;
-  };
-  const startApp = async (
-    port: number,
-    filename = path.join(directory, 'projects.db'),
-    options: {
-      maxConcurrent?: number;
-      roots?: string[];
-      env?: NodeJS.ProcessEnv | undefined;
-      drivers?: Record<string, object>;
-    } = {},
-  ) => {
-    const addr = `127.0.0.1:${port}`;
-    const base = `http://${addr}`;
-    const settings = {
-      addr,
-      database: filename,
-      execution: {
-        maxConcurrent: options.maxConcurrent ?? 1,
-        roots: options.roots ?? [directory],
-        gitBin: gitExecutable(),
-      },
-      drivers: options.drivers,
-    };
-    const configFile = path.join(directory, `amadeusd-${processes.length}.yaml`);
-    writeFileSync(configFile, JSON.stringify(settings) + '\n', { mode: 0o600 });
-    const process = launch(binary('amadeusd'), ['-managed', '--config', configFile], {
-      controlPipe: true,
-      env: options.env ?? offlineEnvironment(),
-    });
-    await acknowledgeManagedStartup(process);
-    await waitForApp(base, process);
-    return { ...process, base };
-  };
-  return { directory, launch, binary, startApp };
 }

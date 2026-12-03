@@ -18,28 +18,7 @@ jobs:
           node-version: 24
           cache: pnpm
 
-      - uses: actions/setup-go@v5
-        with:
-          go-version: stable
-          cache-dependency-path: go.sum
-
       - run: pnpm install --frozen-lockfile
-
-      - name: Download Go dependencies
-        run: |
-          go mod download
 
       # 安装后离线验证；真实模型验收必须显式开启，不进入 CI。
       - run: pnpm verify
-        env:
-          GOPROXY: 'off'
-          GOSUMDB: 'off'
-          GOTOOLCHAIN: local
-
-      - name: Go race checks
-        run: |
-          go test -race ./...
-        env:
-          GOPROXY: 'off'
-          GOSUMDB: 'off'
-          GOTOOLCHAIN: local

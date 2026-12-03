@@ -4,30 +4,31 @@
   "type": "module",
   "packageManager": "pnpm@12.11.2",
   "engines": {
-    "node": ">=22"
+    "node": ">=24"
   },
   "scripts": {
     "start": "pnpm build && node apps/cli/src/main.ts up",
     "stop": "node apps/cli/src/main.ts down",
-    "build": "node scripts/tasks.mjs build",
-    "build:web": "node scripts/tasks.mjs build:web",
-    "demo": "pnpm build && node apps/cli/src/demo.ts",
-    "format": "node scripts/format.mjs --write",
-    "format:check": "node scripts/format.mjs --check",
-    "docs:check": "node scripts/check-docs.mjs",
+    "build": "node scripts/build-web.ts",
+    "build:web": "node scripts/build-web.ts",
+    "demo": "pnpm build && node apps/cli/src/main.ts demo",
+    "format": "node scripts/format.ts --write",
+    "format:check": "node scripts/format.ts --check",
+    "docs:check": "node scripts/check-docs.ts",
     "typecheck": "tsc -p tsconfig.json",
-    "test": "pnpm run test:go && pnpm run test:node",
-    "test:go": "node scripts/tasks.mjs test:go",
-    "test:node": "node scripts/tasks.mjs test:node",
-    "test:browser": "pnpm build && node scripts/browser-regression.mjs",
-    "test:real:dsh": "node scripts/real-dsh/main.mjs",
-    "verify": "node scripts/verify.mjs",
-    "clean": "node scripts/tasks.mjs clean",
+    "test": "vitest run",
+    "test:browser": "pnpm build && node scripts/browser-regression.ts",
+    "test:real:dsh": "node scripts/real-dsh/main.ts",
+    "verify": "node scripts/verify.ts",
+    "clean": "node scripts/build-web.ts --clean",
     "amadeus": "node apps/cli/src/main.ts"
   },
   "devDependencies": {
+    "@effect/vitest": "4.2.0",
     "@types/node": "^24.0.0",
+    "effect": "4.2.0",
     "prettier": "3.9.10",
-    "typescript": "~5.9.3"
+    "typescript": "~5.9.3",
+    "vitest": "^5.1.2"
   }
 }
