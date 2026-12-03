@@ -33,8 +33,8 @@ Amadeus 通过 stdio JSON-RPC 连接 dsh 的 SDK profile（[dsh/driver.ts](../..
 
 默认从 `PATH` 查找 `codex` 并以 `app-server` 参数启动，可通过 `drivers.codex.command` 覆盖，认证由本机 Codex home（`drivers.codex.home`、`CODEX_HOME` 或 `~/.codex`）处理（[codex/driver.ts](../../packages/drivers/src/codex/driver.ts) · [codex/config.ts](../../packages/drivers/src/codex/config.ts) · [Codex App Server](https://learn.chatgpt.com/docs/app-server)）。
 
-- **模型目录与接续**：启动探测通过 App Server 查询可用模型与推理强度（[codex/models.ts](../../packages/drivers/src/codex/models.ts)）。每轮执行拉起独立 App Server 实例，保存并复用原生 `threadId` 接续历史，按本轮 `turnId` 收集终态输出并由 `ProcessSupervisor` 确认进程树退出。
-- **Worker 协作工具与网络策略**：`drivers.codex.networkAccess` 为布尔配置，默认 `false`。为在默认断网沙箱下支持中间发帖与读 Thread，Codex Worker 回合通过 App Server 动态工具提供 `post` 与 `read_thread`（经 stdio JSON-RPC 回调，不依赖回环网络），同时在 `PATH` 中注入 `amadeus` shim 与 `0600` 凭证文件供网络开启场景使用。
+- **模型目录与接续**：启动探测通过 App Server 查询可用模型与推理强度（[codex/models.ts](../../packages/drivers/src/codex/models.ts)）。每轮执行拉起独立 App Server 实例，保存并复用原生 `threadId` 接续历史（`thread/resume` 开启 `excludeTurns: true` 避免回传冗余全量历史），按本轮 `turnId` 收集终态输出并由 `ProcessSupervisor` 确认进程树退出。
+- **Worker 协作工具与网络策略**：Codex 驱动声明 `workerCollaborationMode: 'dynamic_tools'`，`drivers.codex.networkAccess` 为布尔配置，默认 `false`。默认断网沙箱下，Codex Worker 回合通过 App Server 动态工具提供 `post` 与 `read_thread`（经 stdio JSON-RPC 回调，不依赖回环网络），且不向子进程环境与 `shell_environment_policy.set` 注入 `AMADEUS_INVOCATION_FILE` 或 `amadeus` PATH 垫片，避免模型误调断网不可达的 CLI；仅当 `networkAccess: true`（或未启用动态工具）时才一并注入 CLI 垫片与 `0600` 凭证文件。
 - **Christina 只读沙箱与动态工具**：Christina 回合启用只读沙箱、关闭命令网络，禁用 Shell、网页搜索、应用、插件与 Hooks，读取 `config/read` 逐项禁用继承的 MCP 服务器，并注册 9 项 Amadeus 协作动态工具（[codex/router.ts](../../packages/drivers/src/codex/router.ts)）。完成 `prepare_worker_context` 或带 `finalBody` 的 `close_thread` 后允许无额外回复文本静默完成。[Codex 驱动测试](../../packages/drivers/src/codex/driver.test.ts) · [stdio 集成测试](../../tests/integration/drivers-stdio.e2e.test.ts)
 
 ## 原生历史与跨重启接续

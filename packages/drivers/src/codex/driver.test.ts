@@ -64,7 +64,13 @@ rl.on('line', (line) => {
     return;
   }
 
-  log({ method: msg.method, params: msg.params, hasJsonRpc: 'jsonrpc' in msg });
+  log({
+    method: msg.method,
+    params: msg.params,
+    hasJsonRpc: 'jsonrpc' in msg,
+    envInvocationFile: process.env.AMADEUS_INVOCATION_FILE ?? null,
+    envPath: process.env.PATH ?? process.env.Path ?? '',
+  });
 
   if (msg.method === 'initialize') {
     send({ id: msg.id, result: { serverInfo: { name: 'mock-codex' } } });
@@ -640,6 +646,10 @@ describe('@amadeus/drivers CodexDriver', () => {
           disableAutoDiscovery: true,
           env: { ...process.env, MOCK_CODEX_LOG: logFile },
         });
+        expect(driver.workerCollaborationMode).toBe('dynamic_tools');
+
+        const fakeBinDir = join(dir, 'fake-worker-bin');
+        mkdirSync(fakeBinDir, { recursive: true });
 
         const workerCalls: Array<unknown> = [];
         const outcome = yield* Effect.scoped(
@@ -652,6 +662,13 @@ describe('@amadeus/drivers CodexDriver', () => {
               cwd: workDir,
               prompt: 'TEST_WORKER_TOOLS',
               executionConfig: { driverId: 'codex' },
+              workerBinDir: fakeBinDir,
+              env: {
+                AMADEUS_RUN_ID: 'run-wtools',
+                AMADEUS_THREAD_ID: 'thr-offline-1',
+                AMADEUS_PROJECT_ID: 'proj-1',
+                AMADEUS_INVOCATION_FILE: join(dir, 'should-not-be-injected.json'),
+              },
               workerToolInvoker: (input) =>
                 Effect.sync(() => {
                   workerCalls.push(input);
@@ -699,9 +716,17 @@ describe('@amadeus/drivers CodexDriver', () => {
         const initCall = logLines.find((entry) => entry['method'] === 'initialize');
         expect(initCall?.['params']).toMatchObject({ capabilities: { experimentalApi: true } });
         const startCall = logLines.find((entry) => entry['method'] === 'thread/start');
-        expect((startCall?.['params'] as Record<string, unknown>)['dynamicTools']).toEqual(
-          CODEX_WORKER_TOOL_DEFINITIONS,
-        );
+        const startParams = startCall?.['params'] as Record<string, unknown>;
+        expect(startParams['dynamicTools']).toEqual(CODEX_WORKER_TOOL_DEFINITIONS);
+        // Under offline sandbox (!networkAccess && hasWorkerDynamicTools), neither childEnv nor
+        // shell_environment_policy.set may expose AMADEUS_INVOCATION_FILE or workerBinDir!
+        expect(startCall?.['envInvocationFile']).toBeNull();
+        expect(String(startCall?.['envPath'] ?? '')).not.toContain(fakeBinDir);
+        const startShellPolicy = (
+          startParams['config'] as { 'shell_environment_policy.set'?: Record<string, string> } | undefined
+        )?.['shell_environment_policy.set'];
+        expect(startShellPolicy?.['AMADEUS_INVOCATION_FILE']).toBeUndefined();
+        expect(startShellPolicy?.['PATH'] ?? '').not.toContain(fakeBinDir);
         const turnStart = logLines.find((entry) => entry['method'] === 'turn/start');
         expect((turnStart?.['params'] as Record<string, unknown>)['sandboxPolicy']).toMatchObject({
           type: 'workspaceWrite',
