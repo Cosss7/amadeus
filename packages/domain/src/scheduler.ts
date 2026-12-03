@@ -39,7 +39,7 @@ import {
   renderRouterTurnPrompt,
   renderWorkerCorrectionPrompt,
   renderWorkerFirstTurnPrompt,
-  renderWorkerFollowUpTurnPrompt,
+  renderWorkerFollowUpTurnPromptWithBudget,
   renderWorkerPreparationPrompt,
   type PromptPostData,
 } from './prompts.ts';
@@ -81,6 +81,19 @@ interface ClaimedRunPayload {
 function interruptCauseOf(cause: Cause.Cause<unknown>): Cause.Cause<never> {
   const found = Cause.findInterrupt(cause);
   return found._tag === 'Success' ? Cause.interrupt(found.success.fiberId) : Cause.interrupt();
+}
+
+function canonicalOwnershipPath(resolvedPath: string): string {
+  return process.platform === 'win32' || process.platform === 'darwin' ? resolvedPath.toLowerCase() : resolvedPath;
+}
+
+function summarizeCauseMessage(cause: Cause.Cause<unknown>, fallback: string): string {
+  const squashed = Cause.squash(cause);
+  if (squashed instanceof Error && squashed.message.trim().length > 0) {
+    return squashed.message;
+  }
+  const text = String(squashed).trim();
+  return text.length > 0 ? text : fallback;
 }
 
 export class Scheduler extends Context.Service<Scheduler, SchedulerInterface>()('@amadeus/domain/Scheduler') {
@@ -216,21 +229,17 @@ export class Scheduler extends Context.Service<Scheduler, SchedulerInterface>()(
                       }
 
                       // Enforce unique resolved directory ownership across projects
-                      // (case-insensitive on Windows).
-                      const existingOwners =
-                        process.platform === 'win32'
-                          ? yield* tx.sql<{ readonly project_id: string; readonly resolved_path: string }>`
-                              SELECT project_id, resolved_path
-                              FROM project_directory_ownership
-                              WHERE LOWER(resolved_path) = LOWER(${verified.resolvedPath})
-                            `
-                          : yield* tx.sql<{ readonly project_id: string; readonly resolved_path: string }>`
-                              SELECT project_id, resolved_path
-                              FROM project_directory_ownership
-                              WHERE resolved_path = ${verified.resolvedPath}
-                            `;
+                      // using canonical platform path keys (case-insensitive on Windows/macOS).
+                      const targetKey = canonicalOwnershipPath(verified.resolvedPath);
+                      const allOwners = yield* tx.sql<{ readonly project_id: string; readonly resolved_path: string }>`
+                        SELECT project_id, resolved_path
+                        FROM project_directory_ownership
+                      `;
 
-                      const conflictingOwner = existingOwners.find((o) => o.project_id !== binding.project_id);
+                      const conflictingOwner = allOwners.find(
+                        (o) =>
+                          canonicalOwnershipPath(o.resolved_path) === targetKey && o.project_id !== binding.project_id,
+                      );
                       const unfixedThreads = yield* tx.sql<{ readonly thread_id: string }>`
                         SELECT thread_id FROM thread_workspaces
                         WHERE project_id = ${binding.project_id}
@@ -257,26 +266,54 @@ export class Scheduler extends Context.Service<Scheduler, SchedulerInterface>()(
                         return;
                       }
 
-                      // Free any previous ownership rows for this project that are no longer referenced
-                      // by any fixed thread_workspaces binding.
-                      yield* tx.sql`
-                        DELETE FROM project_directory_ownership
-                        WHERE project_id = ${binding.project_id}
-                          AND resolved_path != ${verified.resolvedPath}
-                          AND resolved_path NOT IN (
-                            SELECT pdb.resolved_path
-                            FROM thread_workspaces tw
-                            JOIN project_directory_bindings pdb ON pdb.id = tw.directory_binding_id
-                            WHERE tw.project_id = ${binding.project_id}
-                              AND pdb.resolved_path IS NOT NULL
-                          )
+                      // Retain ownership rows referenced by fixed thread_workspaces OR matching this new binding.
+                      const fixedPaths = yield* tx.sql<{ readonly resolved_path: string }>`
+                        SELECT pdb.resolved_path
+                        FROM thread_workspaces tw
+                        JOIN project_directory_bindings pdb ON pdb.id = tw.directory_binding_id
+                        WHERE tw.project_id = ${binding.project_id}
+                          AND pdb.resolved_path IS NOT NULL
                       `;
+                      const retainedKeys = new Set<string>([
+                        targetKey,
+                        ...fixedPaths.map((row) => canonicalOwnershipPath(row.resolved_path)),
+                      ]);
 
-                      if (existingOwners.length === 0) {
+                      const ownRows = allOwners.filter((o) => o.project_id === binding.project_id);
+                      for (const row of ownRows) {
+                        const rowKey = canonicalOwnershipPath(row.resolved_path);
+                        if (!retainedKeys.has(rowKey)) {
+                          yield* tx.sql`
+                            DELETE FROM project_directory_ownership
+                            WHERE resolved_path = ${row.resolved_path} AND project_id = ${binding.project_id}
+                          `;
+                        }
+                      }
+
+                      const matchingOwnRows = ownRows.filter(
+                        (row) => canonicalOwnershipPath(row.resolved_path) === targetKey,
+                      );
+                      if (matchingOwnRows.length === 0) {
                         yield* tx.sql`
                           INSERT INTO project_directory_ownership (resolved_path, project_id, created_at)
                           VALUES (${verified.resolvedPath}, ${binding.project_id}, ${finishedAt})
+                          ON CONFLICT(resolved_path) DO UPDATE SET project_id = excluded.project_id
                         `;
+                      } else if (!matchingOwnRows.some((row) => row.resolved_path === verified.resolvedPath)) {
+                        const [firstMatch, ...extras] = matchingOwnRows;
+                        for (const extra of extras) {
+                          yield* tx.sql`
+                            DELETE FROM project_directory_ownership
+                            WHERE resolved_path = ${extra.resolved_path} AND project_id = ${binding.project_id}
+                          `;
+                        }
+                        if (firstMatch !== undefined) {
+                          yield* tx.sql`
+                            UPDATE project_directory_ownership
+                            SET resolved_path = ${verified.resolvedPath}
+                            WHERE resolved_path = ${firstMatch.resolved_path} AND project_id = ${binding.project_id}
+                          `;
+                        }
                       }
 
                       yield* tx.sql`
@@ -344,7 +381,59 @@ export class Scheduler extends Context.Service<Scheduler, SchedulerInterface>()(
               }
 
               yield* signal.notify;
-            }),
+            }).pipe(
+              Effect.onExit((exit) => {
+                if (Exit.isSuccess(exit)) {
+                  return Effect.void;
+                }
+                const interrupted = Cause.hasInterrupts(exit.cause);
+                const message = summarizeCauseMessage(
+                  exit.cause,
+                  'Unexpected error during project directory verification',
+                );
+                return Effect.uninterruptible(
+                  Effect.gen(function* () {
+                    const fallbackAt = yield* nowIso;
+                    yield* db.transact((tx) =>
+                      Effect.gen(function* () {
+                        const rows = yield* tx.sql<{ readonly state: string; readonly is_current: number }>`
+                          SELECT state, is_current FROM project_directory_bindings WHERE id = ${binding.id}
+                        `;
+                        if (rows[0]?.state !== 'preparing') {
+                          return;
+                        }
+                        if (interrupted) {
+                          yield* tx.sql`
+                            UPDATE project_directory_bindings
+                            SET state = 'queued', updated_at = ${fallbackAt}
+                            WHERE id = ${binding.id} AND state = 'preparing'
+                          `;
+                        } else {
+                          yield* tx.sql`
+                            UPDATE project_directory_bindings
+                            SET state = 'failed',
+                                failure_code = 'internal_error',
+                                failure_message = ${message},
+                                updated_at = ${fallbackAt}
+                            WHERE id = ${binding.id} AND state = 'preparing'
+                          `;
+                        }
+                        if (rows[0].is_current === 1) {
+                          yield* tx.notify({ directory: true });
+                        }
+                      }),
+                    );
+                    yield* signal.notify;
+                  }).pipe(
+                    Effect.catchCause((fallbackCause) =>
+                      Effect.logError(
+                        `Directory verification fallback convergence failed for binding "${binding.id}": ${summarizeCauseMessage(fallbackCause, 'unknown')}`,
+                      ),
+                    ),
+                  ),
+                );
+              }),
+            ),
           );
         }
       });
@@ -483,7 +572,54 @@ export class Scheduler extends Context.Service<Scheduler, SchedulerInterface>()(
               }
 
               yield* signal.notify;
-            }),
+            }).pipe(
+              Effect.onExit((exit) => {
+                if (Exit.isSuccess(exit)) {
+                  return Effect.void;
+                }
+                const interrupted = Cause.hasInterrupts(exit.cause);
+                const message = summarizeCauseMessage(exit.cause, 'Unexpected error during workspace preparation');
+                return Effect.uninterruptible(
+                  Effect.gen(function* () {
+                    const fallbackAt = yield* nowIso;
+                    yield* db.transact((tx) =>
+                      Effect.gen(function* () {
+                        const rows = yield* tx.sql<{ readonly state: string }>`
+                          SELECT state FROM thread_workspaces WHERE id = ${claimed.workspace.id}
+                        `;
+                        if (rows[0]?.state !== 'preparing') {
+                          return;
+                        }
+                        if (interrupted) {
+                          yield* tx.sql`
+                            UPDATE thread_workspaces
+                            SET state = 'queued', updated_at = ${fallbackAt}
+                            WHERE id = ${claimed.workspace.id} AND state = 'preparing'
+                          `;
+                        } else {
+                          yield* tx.sql`
+                            UPDATE thread_workspaces
+                            SET state = 'failed',
+                                failure_code = 'internal_error',
+                                failure_message = ${message},
+                                updated_at = ${fallbackAt}
+                            WHERE id = ${claimed.workspace.id} AND state = 'preparing'
+                          `;
+                        }
+                        yield* tx.notify({ threads: true, threadIds: [claimed.workspace.thread_id] });
+                      }),
+                    );
+                    yield* signal.notify;
+                  }).pipe(
+                    Effect.catchCause((fallbackCause) =>
+                      Effect.logError(
+                        `Workspace preparation fallback convergence failed for workspace "${claimed.workspace.id}": ${summarizeCauseMessage(fallbackCause, 'unknown')}`,
+                      ),
+                    ),
+                  ),
+                );
+              }),
+            ),
           );
         }
       });
@@ -969,7 +1105,7 @@ export class Scheduler extends Context.Service<Scheduler, SchedulerInterface>()(
                 Effect.gen(function* () {
                   const runRows = yield* tx.sql<RunRow>`
                     SELECT id, work_id, thread_id, session_id, workspace_id, status, os_pgid, os_boot_id, os_pgid_start_time,
-                           native_session_id, terminal_output, failure_code, failure_message,
+                           native_session_id, mentionable_targets_json, terminal_output, failure_code, failure_message,
                            published_post_id, released_at, created_at, updated_at
                     FROM runs
                     WHERE id = ${runId}
@@ -1034,7 +1170,7 @@ export class Scheduler extends Context.Service<Scheduler, SchedulerInterface>()(
                     }
                     const refreshed = yield* tx.sql<RunRow>`
                       SELECT id, work_id, thread_id, session_id, workspace_id, status, os_pgid, os_boot_id, os_pgid_start_time,
-                             native_session_id, terminal_output, failure_code, failure_message,
+                             native_session_id, mentionable_targets_json, terminal_output, failure_code, failure_message,
                              published_post_id, released_at, created_at, updated_at
                       FROM runs
                       WHERE id = ${runId}
@@ -1202,6 +1338,125 @@ export class Scheduler extends Context.Service<Scheduler, SchedulerInterface>()(
               )
               .pipe(Effect.catchTag('SqlError', (e) => Effect.die(e)));
           }).pipe(
+            Effect.onExit((exit) => {
+              if (Exit.isSuccess(exit)) {
+                return Effect.void;
+              }
+              const interrupted = Cause.hasInterrupts(exit.cause);
+              const detail = interrupted
+                ? SHUTDOWN_INTERRUPTED_MESSAGE
+                : summarizeCauseMessage(exit.cause, 'Unexpected internal error while executing run');
+              return Effect.uninterruptible(
+                Effect.gen(function* () {
+                  const fallbackAt = yield* nowIso;
+                  yield* db.transact((tx) =>
+                    Effect.gen(function* () {
+                      const runRows = yield* tx.sql<RunRow>`
+                        SELECT id, work_id, thread_id, session_id, workspace_id, status, os_pgid, os_boot_id, os_pgid_start_time,
+                               native_session_id, mentionable_targets_json, terminal_output, failure_code, failure_message,
+                               published_post_id, released_at, created_at, updated_at
+                        FROM runs
+                        WHERE id = ${runId}
+                      `;
+                      const currentRun = runRows[0];
+                      if (currentRun === undefined || currentRun.released_at !== null) {
+                        return;
+                      }
+                      const workRows = yield* tx.sql<WorkRow>`
+                        SELECT id, thread_id, post_id, kind, thread_agent_id, session_id, sequence, state,
+                               stop_requested_at, diagnostic_phase, diagnostic_message, created_at, updated_at
+                        FROM works
+                        WHERE id = ${work.id}
+                      `;
+                      const currentWork = workRows[0];
+                      if (currentWork === undefined) {
+                        yield* tx.sql`
+                          UPDATE runs
+                          SET status = ${interrupted ? 'interrupted' : 'failed'},
+                              failure_code = ${interrupted ? 'interrupted' : 'internal_error'},
+                              failure_message = ${detail},
+                              released_at = ${fallbackAt},
+                              updated_at = ${fallbackAt}
+                          WHERE id = ${runId} AND released_at IS NULL
+                        `;
+                        return;
+                      }
+
+                      let nextRunStatus: RunStatus;
+                      let nextWorkState: WorkRow['state'];
+                      let diagPhase: WorkRow['diagnostic_phase'] = 'execute';
+                      let diagMessage: string | null = detail;
+                      let shouldResolvePrep = currentWork.kind === 'worker_preparation';
+
+                      if (currentRun.published_post_id !== null) {
+                        nextRunStatus = 'completed';
+                        nextWorkState = 'completed';
+                        diagPhase = null;
+                        diagMessage = null;
+                      } else if (interrupted) {
+                        if (currentWork.stop_requested_at !== null) {
+                          nextRunStatus = 'stopped';
+                          nextWorkState = 'cancelled';
+                          diagPhase = 'stop';
+                          diagMessage = 'Stopped by user';
+                        } else if (currentRun.status === 'claimed' && currentRun.native_session_id === null) {
+                          nextRunStatus = 'interrupted';
+                          const priorFailures = yield* tx.sql<{ readonly count: number }>`
+                            SELECT COUNT(*) AS count
+                            FROM runs
+                            WHERE work_id = ${currentWork.id}
+                              AND failure_code = 'publish_validation_failed'
+                          `;
+                          nextWorkState = (priorFailures[0]?.count ?? 0) > 0 ? 'correcting' : 'queued';
+                          diagPhase = null;
+                          diagMessage = null;
+                          shouldResolvePrep = false;
+                        } else {
+                          nextRunStatus = 'interrupted';
+                          nextWorkState = 'interrupted';
+                        }
+                      } else {
+                        nextRunStatus = 'failed';
+                        nextWorkState = 'failed';
+                      }
+
+                      yield* tx.sql`
+                        UPDATE runs
+                        SET status = ${nextRunStatus},
+                            failure_code = ${nextRunStatus === 'completed' ? null : interrupted ? 'interrupted' : 'internal_error'},
+                            failure_message = ${nextRunStatus === 'completed' ? null : detail},
+                            released_at = ${fallbackAt},
+                            updated_at = ${fallbackAt}
+                        WHERE id = ${runId} AND released_at IS NULL
+                      `;
+                      yield* tx.sql`
+                        UPDATE works
+                        SET state = ${nextWorkState},
+                            diagnostic_phase = ${diagPhase},
+                            diagnostic_message = ${diagMessage},
+                            updated_at = ${fallbackAt}
+                        WHERE id = ${currentWork.id}
+                      `;
+                      if (shouldResolvePrep) {
+                        yield* tx.sql`
+                          UPDATE worker_initial_contexts
+                          SET resolved_at = COALESCE(resolved_at, ${fallbackAt}),
+                              selection_json = COALESCE(selection_json, '{}')
+                          WHERE preparation_work_id = ${currentWork.id}
+                        `;
+                      }
+                      yield* tx.notify({ threads: true, threadIds: [currentWork.thread_id] });
+                    }),
+                  );
+                }).pipe(
+                  Effect.catchCause((fallbackCause) =>
+                    Effect.logError(
+                      `Run "${runId}" fallback convergence failed: ${summarizeCauseMessage(fallbackCause, 'unknown')}`,
+                    ),
+                  ),
+                ),
+              );
+            }),
             Effect.ensuring(
               Effect.sync(() => {
                 activeRunIds.delete(runId);
@@ -1408,7 +1663,7 @@ export class Scheduler extends Context.Service<Scheduler, SchedulerInterface>()(
                     projectResolvedPath: dirBinding.resolved_path,
                   };
 
-                  // If this Worker session previously ran (delivered posts or past session_ready)
+                  // If this Worker session previously opened a native session or delivered posts
                   // yet native_session_id is missing, fail cleanly instead of creating a broken session.
                   const deliveredRows = yield* tx.sql<{ readonly count: number }>`
                     SELECT COUNT(*) AS count FROM session_delivered_posts WHERE session_id = ${session.id}
@@ -1417,7 +1672,10 @@ export class Scheduler extends Context.Service<Scheduler, SchedulerInterface>()(
                     SELECT COUNT(*) AS count
                     FROM runs
                     WHERE session_id = ${session.id}
-                      AND status != 'claimed'
+                      AND (
+                        native_session_id IS NOT NULL
+                        OR status IN ('session_ready', 'running', 'completed')
+                      )
                   `;
                   const previouslyRan = (deliveredRows[0]?.count ?? 0) > 0 || (priorOpenedRuns[0]?.count ?? 0) > 0;
 
@@ -1471,6 +1729,7 @@ export class Scheduler extends Context.Service<Scheduler, SchedulerInterface>()(
                     name: triggerPost.author_name,
                   },
                   body: triggerPost.initial_body,
+                  ...(triggerPost.reply_to_post_id !== null ? { replyToPostId: triggerPost.reply_to_post_id } : {}),
                 };
 
                 const mentionableTargets = yield* loadMentionableTargetsTx(tx.sql, work.thread_id);
@@ -1598,6 +1857,7 @@ export class Scheduler extends Context.Service<Scheduler, SchedulerInterface>()(
                               name: refPost.author_name,
                             },
                             body: snap.body,
+                            ...(refPost.reply_to_post_id !== null ? { replyToPostId: refPost.reply_to_post_id } : {}),
                             ...(snap.editedBy !== undefined ? { editedBy: snap.editedBy } : {}),
                           });
                           deliveredPostIds.add(refPost.id);
@@ -1619,21 +1879,49 @@ export class Scheduler extends Context.Service<Scheduler, SchedulerInterface>()(
                         }),
                       );
                     } else {
-                      // Subsequent turn: all Thread Posts NOT yet in session_delivered_posts
-                      // (excluding trigger post, which is presented separately in initial published form).
-                      const undeliveredRows = yield* tx.sql<PostRow>`
-                        SELECT p.publication_order, p.id, p.thread_id, p.sequence, p.author_kind, p.author_id, p.author_name,
-                               p.client_id, p.initial_body, p.current_body, p.mention_kind, p.mention_id, p.mention_name,
-                               p.reply_to_post_id, p.edited_at, p.edited_by_kind, p.edited_by_id, p.edited_by_name, p.created_at
-                        FROM posts p
-                        WHERE p.thread_id = ${work.thread_id}
-                          AND p.id != ${triggerPost.id}
-                          AND NOT EXISTS (
-                            SELECT 1 FROM session_delivered_posts sdp
-                            WHERE sdp.session_id = ${session.id} AND sdp.post_id = p.id
-                          )
-                        ORDER BY p.sequence ASC
+                      // Subsequent turn: undelivered Thread Posts cut off strictly before the earliest
+                      // later non-cancelled Work targeting the SAME session (A2), so consecutive
+                      // `@worker Task A` + `@worker Task B` assignments are never prematurely consumed.
+                      const cutoffRows = yield* tx.sql<{ readonly cutoff_seq: number | null }>`
+                        SELECT MIN(p2.sequence) AS cutoff_seq
+                        FROM works w2
+                        JOIN posts p2 ON p2.id = w2.post_id
+                        WHERE w2.session_id = ${session.id}
+                          AND w2.id != ${work.id}
+                          AND w2.state != 'cancelled'
+                          AND p2.sequence > ${triggerPost.sequence}
                       `;
+                      const cutoffSeq = cutoffRows[0]?.cutoff_seq ?? null;
+
+                      const undeliveredRows =
+                        cutoffSeq !== null
+                          ? yield* tx.sql<PostRow>`
+                              SELECT p.publication_order, p.id, p.thread_id, p.sequence, p.author_kind, p.author_id, p.author_name,
+                                     p.client_id, p.initial_body, p.current_body, p.mention_kind, p.mention_id, p.mention_name,
+                                     p.reply_to_post_id, p.edited_at, p.edited_by_kind, p.edited_by_id, p.edited_by_name, p.created_at
+                              FROM posts p
+                              WHERE p.thread_id = ${work.thread_id}
+                                AND p.id != ${triggerPost.id}
+                                AND p.sequence < ${cutoffSeq}
+                                AND NOT EXISTS (
+                                  SELECT 1 FROM session_delivered_posts sdp
+                                  WHERE sdp.session_id = ${session.id} AND sdp.post_id = p.id
+                                )
+                              ORDER BY p.sequence ASC
+                            `
+                          : yield* tx.sql<PostRow>`
+                              SELECT p.publication_order, p.id, p.thread_id, p.sequence, p.author_kind, p.author_id, p.author_name,
+                                     p.client_id, p.initial_body, p.current_body, p.mention_kind, p.mention_id, p.mention_name,
+                                     p.reply_to_post_id, p.edited_at, p.edited_by_kind, p.edited_by_id, p.edited_by_name, p.created_at
+                              FROM posts p
+                              WHERE p.thread_id = ${work.thread_id}
+                                AND p.id != ${triggerPost.id}
+                                AND NOT EXISTS (
+                                  SELECT 1 FROM session_delivered_posts sdp
+                                  WHERE sdp.session_id = ${session.id} AND sdp.post_id = p.id
+                                )
+                              ORDER BY p.sequence ASC
+                            `;
 
                       const undeliveredPosts: Array<PromptPostData> = [];
                       for (const postRow of undeliveredRows) {
@@ -1648,16 +1936,15 @@ export class Scheduler extends Context.Service<Scheduler, SchedulerInterface>()(
                             name: postRow.author_name,
                           },
                           body: postRow.current_body,
+                          ...(postRow.reply_to_post_id !== null ? { replyToPostId: postRow.reply_to_post_id } : {}),
                           ...(postRow.edited_by_kind !== null && postRow.edited_by_name !== null
                             ? { editedBy: { kind: postRow.edited_by_kind, name: postRow.edited_by_name } }
                             : {}),
                         });
-                        deliveredPostIds.add(postRow.id);
                       }
-                      deliveredPostIds.add(triggerPost.id);
 
-                      promptResult = yield* Effect.result(
-                        renderWorkerFollowUpTurnPrompt({
+                      const followUpResult = yield* Effect.result(
+                        renderWorkerFollowUpTurnPromptWithBudget({
                           projectName: project.name,
                           threadId: thread.id,
                           threadTitle: thread.title,
@@ -1667,6 +1954,15 @@ export class Scheduler extends Context.Service<Scheduler, SchedulerInterface>()(
                           mentionableTargets,
                         }),
                       );
+                      if (Result.isSuccess(followUpResult)) {
+                        for (const postId of followUpResult.success.deliveredUndeliveredPostIds) {
+                          deliveredPostIds.add(postId);
+                        }
+                        deliveredPostIds.add(triggerPost.id);
+                        promptResult = Result.succeed(followUpResult.success.prompt);
+                      } else {
+                        promptResult = Result.fail(followUpResult.failure);
+                      }
                     }
                   }
                 }
@@ -1693,17 +1989,20 @@ export class Scheduler extends Context.Service<Scheduler, SchedulerInterface>()(
                   return undefined;
                 }
 
-                // 8. Atomically insert claimed Run and mark Work running.
+                // 8. Atomically insert claimed Run (persisting frozen mentionable targets) and mark Work running.
                 // Leave runs.native_session_id NULL until onSessionOpened confirms the driver opened/resumed a session.
                 const runId = newRunId();
+                const mentionableTargetsJson = JSON.stringify(mentionableTargets);
                 yield* tx.sql`
                   INSERT INTO runs (
                     id, work_id, thread_id, session_id, workspace_id, status,
-                    os_pgid, os_boot_id, os_pgid_start_time, native_session_id, terminal_output, failure_code, failure_message,
+                    os_pgid, os_boot_id, os_pgid_start_time, native_session_id, mentionable_targets_json,
+                    terminal_output, failure_code, failure_message,
                     published_post_id, released_at, created_at, updated_at
                   ) VALUES (
                     ${runId}, ${work.id}, ${work.thread_id}, ${work.session_id}, ${workspacePayload?.id ?? null}, 'claimed',
-                    ${null}, ${null}, ${null}, ${null}, ${null}, ${null}, ${null},
+                    ${null}, ${null}, ${null}, ${null}, ${mentionableTargetsJson},
+                    ${null}, ${null}, ${null},
                     ${null}, ${null}, ${now}, ${now}
                   )
                 `;
@@ -1767,13 +2066,28 @@ export class Scheduler extends Context.Service<Scheduler, SchedulerInterface>()(
 
       const start: Effect.Effect<void, never, Scope.Scope> = Effect.gen(function* () {
         const pollMs = Math.max(10, Math.round(config.pollIntervalMs));
+        const backoffMs = Math.max(pollMs, 500);
         const loop = Effect.gen(function* () {
           while (!(yield* Ref.get(drainingRef))) {
-            yield* tickOnce;
+            const failed = yield* tickOnce.pipe(
+              Effect.as(false),
+              Effect.catchCause((cause) =>
+                Effect.gen(function* () {
+                  if (Cause.hasInterrupts(cause)) {
+                    return yield* Effect.failCause(cause);
+                  }
+                  yield* Effect.logError(
+                    `Scheduler tick failed unexpectedly; backing off ${backoffMs}ms: ${summarizeCauseMessage(cause, 'unknown')}`,
+                  );
+                  return true;
+                }),
+              ),
+            );
             if (yield* Ref.get(drainingRef)) {
               break;
             }
-            yield* Effect.raceFirst(signal.awaitSignal, Effect.sleep(`${pollMs} millis`));
+            const waitMs = failed ? backoffMs : pollMs;
+            yield* Effect.raceFirst(signal.awaitSignal, Effect.sleep(`${waitMs} millis`));
           }
         });
         yield* Effect.forkScoped(loop);

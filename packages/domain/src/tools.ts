@@ -14,17 +14,16 @@ import {
   type WorkView,
 } from '@amadeus/contract';
 import type { ToolTokenGrant } from '@amadeus/execution';
-import { Effect } from 'effect';
+import { DateTime, Effect, Option } from 'effect';
 import { SchedulerWakeup, type SchedulerWakeupHandle } from './config.ts';
 import type { AmadeusDb, TransactionContext } from './db/transactor.ts';
 import {
   fingerprintPayload,
   newThreadId,
-  normalizeTags,
-  nowIso,
   ROUTER_AGENT_ID,
   ROUTER_AGENT_NAME,
   ROUTER_AUTHOR,
+  validateAndNormalizeTags,
 } from './ids.ts';
 import {
   buildWorkViewTx,
@@ -33,6 +32,7 @@ import {
   insertPostWithSideEffectsTx,
   loadMentionableTargetsTx,
   loadThreadRowTx,
+  parseMentionableTargetsJson,
   parseTagsJson,
   readThreadPageTx,
   resolveMentionInputTx,
@@ -134,7 +134,8 @@ export function makeToolsOperations(db: AmadeusDb['Service'], options?: ToolsOpe
     }
 
     const payloadFingerprint = fingerprintPayload({ body: input.body });
-    const now = yield* nowIso;
+    const nowInstant = yield* DateTime.now;
+    const now = DateTime.formatIso(nowInstant);
     const targetsStore = options?.runTargets ?? (yield* RunMentionTargets);
 
     const outcome = yield* db
@@ -142,7 +143,7 @@ export function makeToolsOperations(db: AmadeusDb['Service'], options?: ToolsOpe
         Effect.gen(function* () {
           const runRows = yield* tx.sql<RunRow>`
             SELECT id, work_id, thread_id, session_id, workspace_id, status, os_pgid, os_boot_id, os_pgid_start_time,
-                   native_session_id, terminal_output, failure_code, failure_message,
+                   native_session_id, mentionable_targets_json, terminal_output, failure_code, failure_message,
                    published_post_id, released_at, created_at, updated_at
             FROM runs
             WHERE id = ${grant.runId}
@@ -198,7 +199,9 @@ export function makeToolsOperations(db: AmadeusDb['Service'], options?: ToolsOpe
           }
 
           const fixedTargets =
-            targetsStore.get(grant.runId) ?? (yield* loadMentionableTargetsTx(tx.sql, grant.threadId));
+            targetsStore.get(grant.runId) ??
+            parseMentionableTargetsJson(run.mentionable_targets_json) ??
+            (yield* loadMentionableTargetsTx(tx.sql, grant.threadId));
           const parsedMention = parseWorkerMentionSync(input.body, fixedTargets);
           if (!parsedMention.ok) {
             return yield* new BadRequestError({ message: parsedMention.message });
@@ -304,14 +307,15 @@ export function makeToolsOperations(db: AmadeusDb['Service'], options?: ToolsOpe
       return yield* new ForbiddenError({ message: 'Only Christina (Router) runs may invoke router tools' });
     }
 
-    const now = yield* nowIso;
+    const nowInstant = yield* DateTime.now;
+    const now = DateTime.formatIso(nowInstant);
 
     const outcome = yield* db
       .transact((tx) =>
         Effect.gen(function* () {
           const runRows = yield* tx.sql<RunRow>`
             SELECT id, work_id, thread_id, session_id, workspace_id, status, os_pgid, os_boot_id, os_pgid_start_time,
-                   native_session_id, terminal_output, failure_code, failure_message,
+                   native_session_id, mentionable_targets_json, terminal_output, failure_code, failure_message,
                    published_post_id, released_at, created_at, updated_at
             FROM runs
             WHERE id = ${grant.runId}
@@ -345,7 +349,11 @@ export function makeToolsOperations(db: AmadeusDb['Service'], options?: ToolsOpe
               ORDER BY t.updated_at DESC, t.created_at DESC
             `;
 
-            const threads: Array<ThreadSummary> = [];
+            const rankedThreads: Array<{
+              readonly summary: ThreadSummary;
+              readonly hasPending: boolean;
+              readonly lastPostOrder: number;
+            }> = [];
             for (const row of threadRows) {
               const latestPosts = yield* tx.sql<PostRow>`
                 SELECT publication_order, id, thread_id, sequence, author_kind, author_id, author_name,
@@ -377,18 +385,30 @@ export function makeToolsOperations(db: AmadeusDb['Service'], options?: ToolsOpe
               }
 
               const tags = parseTagsJson(row.tags_json);
-              threads.push({
-                id: row.id,
-                projectId: row.project_id,
-                title: row.title,
-                ...(tags.length > 0 ? { tags } : {}),
-                ...(row.closed_at !== null ? { closedAt: row.closed_at } : {}),
-                createdAt: row.created_at,
-                projectName: row.project_name,
-                lastPost: toPostPreview(latestPost),
-                ...(pendingPost !== undefined ? { pendingQuestion: toPostPreview(pendingPost) } : {}),
+              rankedThreads.push({
+                hasPending: pendingPost !== undefined,
+                lastPostOrder: latestPost.publication_order,
+                summary: {
+                  id: row.id,
+                  projectId: row.project_id,
+                  title: row.title,
+                  ...(tags.length > 0 ? { tags } : {}),
+                  ...(row.closed_at !== null ? { closedAt: row.closed_at } : {}),
+                  createdAt: row.created_at,
+                  projectName: row.project_name,
+                  lastPost: toPostPreview(latestPost),
+                  ...(pendingPost !== undefined ? { pendingQuestion: toPostPreview(pendingPost) } : {}),
+                },
               });
             }
+
+            rankedThreads.sort((a, b) => {
+              if (a.hasPending !== b.hasPending) {
+                return a.hasPending ? -1 : 1;
+              }
+              return b.lastPostOrder - a.lastPostOrder;
+            });
+            const threads = rankedThreads.map((entry) => entry.summary);
 
             const agentRows = yield* tx.sql<RegisteredAgentRow>`
               SELECT id, name, driver_id, model, options_json, created_at
@@ -472,6 +492,20 @@ export function makeToolsOperations(db: AmadeusDb['Service'], options?: ToolsOpe
                 });
               }
 
+              if (ctx.resolved_at !== null) {
+                return yield* new ConflictError({
+                  message: `Worker initial context for work "${ctx.work_id}" has already been resolved and cannot be overwritten`,
+                });
+              }
+              if (ctx.deadline_at !== null) {
+                const deadlineOpt = DateTime.make(ctx.deadline_at);
+                if (Option.isSome(deadlineOpt) && DateTime.isGreaterThanOrEqualTo(nowInstant, deadlineOpt.value)) {
+                  return yield* new ConflictError({
+                    message: `Worker context preparation deadline for work "${ctx.work_id}" has expired`,
+                  });
+                }
+              }
+
               const targetWorkRows = yield* tx.sql<WorkRow>`
                 SELECT id, thread_id, post_id, kind, thread_agent_id, session_id, sequence, state,
                        stop_requested_at, diagnostic_phase, diagnostic_message, created_at, updated_at
@@ -483,15 +517,20 @@ export function makeToolsOperations(db: AmadeusDb['Service'], options?: ToolsOpe
                 return yield* new NotFoundError({ message: `Target Worker work "${ctx.work_id}" not found` });
               }
 
-              const validated = yield* validateWorkerContextSelectionTx(tx.sql, targetWork.thread_id, {
-                ...(input.posts !== undefined ? { posts: input.posts } : {}),
-                ...(input.note !== undefined ? { note: input.note } : {}),
-              });
+              const validated = yield* validateWorkerContextSelectionTx(
+                tx.sql,
+                targetWork.thread_id,
+                {
+                  ...(input.posts !== undefined ? { posts: input.posts } : {}),
+                  ...(input.note !== undefined ? { note: input.note } : {}),
+                },
+                { excludePostId: targetWork.post_id },
+              );
 
               yield* tx.sql`
                 UPDATE worker_initial_contexts
                 SET selection_json = ${JSON.stringify(validated)},
-                    resolved_at = COALESCE(resolved_at, ${now})
+                    resolved_at = ${now}
                 WHERE work_id = ${ctx.work_id}
               `;
 
@@ -523,7 +562,7 @@ export function makeToolsOperations(db: AmadeusDb['Service'], options?: ToolsOpe
                 });
               }
 
-              const tags = normalizeTags(input.tags);
+              const tags = yield* validateAndNormalizeTags(input.tags);
               const threadId = newThreadId();
 
               let mentionView: MentionView | undefined;
@@ -592,7 +631,7 @@ export function makeToolsOperations(db: AmadeusDb['Service'], options?: ToolsOpe
               if (nextTitle !== undefined && nextTitle.length === 0) {
                 return yield* new BadRequestError({ message: 'Thread title cannot be empty' });
               }
-              const nextTags = input.tags !== undefined ? normalizeTags(input.tags) : undefined;
+              const nextTags = input.tags !== undefined ? yield* validateAndNormalizeTags(input.tags) : undefined;
 
               const thread = yield* requireProjectThreadTx(tx, input.threadId, grant.projectId);
               const finalTitle = nextTitle ?? thread.title;
@@ -698,6 +737,28 @@ export function makeToolsOperations(db: AmadeusDb['Service'], options?: ToolsOpe
               }
 
               const currentRev = yield* getCurrentPostRevisionNumberTx(tx.sql, post.id);
+              const pendingRows = yield* tx.sql<{ readonly post_id: string }>`
+                SELECT post_id FROM pending_questions WHERE post_id = ${post.id}
+              `;
+              const needsReply = thread.closed_at === null && pendingRows[0] !== undefined;
+              const postWorkRows = yield* tx.sql<WorkRow>`
+                SELECT id, thread_id, post_id, kind, thread_agent_id, session_id, sequence, state,
+                       stop_requested_at, diagnostic_phase, diagnostic_message, created_at, updated_at
+                FROM works
+                WHERE post_id = ${post.id} AND kind IN ('worker', 'router')
+              `;
+              const workView =
+                postWorkRows[0] !== undefined ? yield* buildWorkViewTx(tx.sql, postWorkRows[0]) : undefined;
+
+              // Idempotent no-op when body is unchanged: do not create a redundant revision or mutate editedBy.
+              if (input.body === post.current_body) {
+                response = {
+                  post: toPostView(post, { needsReply, work: workView }),
+                  revision: currentRev,
+                };
+                break;
+              }
+
               const nextRev = currentRev + 1;
 
               yield* tx.sql`
@@ -731,7 +792,7 @@ export function makeToolsOperations(db: AmadeusDb['Service'], options?: ToolsOpe
               };
 
               response = {
-                post: toPostView(updatedPost),
+                post: toPostView(updatedPost, { needsReply, work: workView }),
                 revision: nextRev,
               };
               break;
@@ -835,6 +896,11 @@ export function makeToolsOperations(db: AmadeusDb['Service'], options?: ToolsOpe
 
             case 'reopen_thread': {
               const thread = yield* requireProjectThreadTx(tx, input.threadId, grant.projectId);
+              if (thread.id === grant.threadId && run.published_post_id !== null) {
+                return yield* new ConflictError({
+                  message: `Cannot reopen triggering Thread "${thread.id}" after closing it with finalBody in the same run`,
+                });
+              }
               if (thread.closed_at !== null) {
                 yield* tx.sql`
                   UPDATE threads

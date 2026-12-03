@@ -7,7 +7,7 @@ export interface SchedulerConfigOptions {
 }
 
 export const DEFAULT_SCHEDULER_CONFIG: SchedulerConfigOptions = {
-  workerPrepTimeoutMs: 30_000,
+  workerPrepTimeoutMs: 120_000,
   maxPublishRetries: 2,
   pollIntervalMs: 250,
 };

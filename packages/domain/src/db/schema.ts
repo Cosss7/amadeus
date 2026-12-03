@@ -231,6 +231,7 @@ export const AMADEUS_SCHEMA_STATEMENTS: readonly string[] = [
     os_boot_id TEXT,
     os_pgid_start_time TEXT,
     native_session_id TEXT,
+    mentionable_targets_json TEXT,
     terminal_output TEXT,
     failure_code TEXT,
     failure_message TEXT,

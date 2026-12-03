@@ -208,9 +208,12 @@ describe('@amadeus/domain StartupRecovery', () => {
             });
             expect((yield* collab.getThread(tA.thread.id)).posts.length).toBe(2);
 
-            // Because Case D unlocked Thread/Session/Workspace immediately, a new assignment to taD
-            // can be scheduled and executed right away using the preserved native session handle!
+            // Because Case C requeued tC cleanly (C4) and Case D unlocked taD immediately,
+            // starting Scheduler MUST execute BOTH Case C to completion AND Case D's resumed work!
             let resumedNativeId: string | undefined;
+            env.controller.onSession(taC.sessionId, () =>
+              Effect.succeed({ kind: 'reply' as const, text: 'Case C executed cleanly after recovery!' }),
+            );
             env.controller.onSession(taD.sessionId, (ctx) =>
               Effect.sync(() => {
                 resumedNativeId = ctx.request.nativeSessionId;
@@ -227,6 +230,18 @@ describe('@amadeus/domain StartupRecovery', () => {
             yield* Effect.scoped(
               Effect.gen(function* () {
                 yield* scheduler.start;
+                yield* waitForCondition(
+                  collab
+                    .getThread(tC.thread.id)
+                    .pipe(
+                      Effect.map(
+                        (d) =>
+                          d.posts[0]?.work?.state === 'completed' &&
+                          d.posts.some((p) => p.body === 'Case C executed cleanly after recovery!'),
+                      ),
+                    ),
+                  { maxAttempts: 150, intervalMs: 20 },
+                );
                 yield* waitForCondition(
                   collab
                     .getThread(tD.thread.id)
@@ -445,5 +460,86 @@ describe('@amadeus/domain StartupRecovery', () => {
         }).pipe(Effect.provide(layerWithMockSupervisor));
       }),
     ),
+  );
+
+  it.live(
+    'uses persisted mentionable_targets_json in Case A and transitions Worker validation failures into correcting',
+    () =>
+      withTempDir((baseDir) =>
+        Effect.gen(function* () {
+          const dirA = join(baseDir, 'projects', 'p-case-a-correcting');
+          mkdirSync(dirA, { recursive: true });
+          const env = makeDomainTestEnv({ baseDir });
+
+          yield* Effect.gen(function* () {
+            const collab = yield* CollaborationService;
+            const db = yield* AmadeusDb;
+            const scheduler = yield* Scheduler;
+
+            yield* collab.setRouterAgent({ driverId: 'fake' });
+            const worker = yield* collab.createAgent({ name: 'coder', driverId: 'fake' });
+            const project = yield* collab.createProject({ name: 'CorrectingRec', path: dirA });
+            const now = new Date().toISOString();
+
+            const thread = yield* collab.createThread({
+              clientId: 'rec-case-a-corr',
+              projectId: project.id,
+              title: 'Case A correcting retry',
+              body: 'Run task',
+              mention: { kind: 'registered_agent', id: worker.id },
+            });
+            const work = thread.posts[0]!.work!;
+            const ta = thread.threadAgents[0]!;
+            yield* db.sql`UPDATE works SET state = 'completed' WHERE kind = 'worker_preparation'`;
+            yield* db.sql`UPDATE worker_initial_contexts SET resolved_at = ${now}, selection_json = '{}'`;
+            yield* db.sql`UPDATE sessions SET native_session_id = 'native-corr-a' WHERE id = ${ta.sessionId}`;
+
+            // Register a brand-new Agent AFTER the run claimed its frozen targets!
+            yield* collab.createAgent({ name: 'latecomer', driverId: 'fake' });
+            const frozenTargets = JSON.stringify({
+              registeredAgents: [{ id: worker.id, name: worker.name }],
+              threadAgents: [{ id: ta.id, name: ta.name }],
+            });
+
+            yield* db.sql`UPDATE works SET state = 'running' WHERE id = ${work.id}`;
+            yield* db.sql`
+              INSERT INTO runs (
+                id, work_id, thread_id, session_id, workspace_id, status,
+                native_session_id, mentionable_targets_json, terminal_output, published_post_id, released_at, created_at, updated_at
+              ) VALUES (
+                'run-frozen-fail', ${work.id}, ${thread.thread.id}, ${ta.sessionId}, ${thread.workspace!.id}, 'running',
+                'native-corr-a', ${frozenTargets}, 'Handing off to @latecomer', NULL, NULL, ${now}, ${now}
+              )
+            `;
+
+            const report = yield* runStartupRecovery;
+            expect(report.requeuedWorks).toBe(1);
+
+            // Because @latecomer was NOT in the frozen mentionable_targets_json, validation fails and enters correcting!
+            const afterRec = yield* collab.getThread(thread.thread.id);
+            expect(afterRec.posts[0]?.work?.state).toBe('correcting');
+            expect(afterRec.posts[0]?.work?.diagnostic?.phase).toBe('publish');
+            expect(afterRec.posts[0]?.work?.diagnostic?.message).toContain('@latecomer');
+
+            // Starting Scheduler dispatches the correction turn and finishes the Work!
+            env.controller.onSession(ta.sessionId, () =>
+              Effect.succeed({ kind: 'reply' as const, text: 'Corrected reply without invalid mention.' }),
+            );
+            yield* Effect.scoped(
+              Effect.gen(function* () {
+                yield* scheduler.start;
+                yield* waitForCondition(
+                  collab.getThread(thread.thread.id).pipe(Effect.map((d) => d.posts[0]?.work?.state === 'completed')),
+                  { maxAttempts: 150, intervalMs: 20 },
+                );
+                yield* scheduler.drain;
+              }),
+            );
+
+            const finalDetail = yield* collab.getThread(thread.thread.id);
+            expect(finalDetail.posts.some((p) => p.body === 'Corrected reply without invalid mention.')).toBe(true);
+          }).pipe(Effect.provide(env.layer));
+        }),
+      ),
   );
 });

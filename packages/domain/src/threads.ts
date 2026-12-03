@@ -25,13 +25,12 @@ import {
   LOCAL_USER_ID,
   newCommandId,
   newThreadId,
-  normalizeTags,
   nowIso,
+  validateAndNormalizeTags,
 } from './ids.ts';
 import {
   buildThreadDetailTx,
   buildWorkViewTx,
-  createWorkForMentionTx,
   getPostRevisionsTx,
   hasActiveWorkOrUnreleasedRunOnThreadTx,
   insertPostWithSideEffectsTx,
@@ -222,7 +221,7 @@ export function makeThreadsOperations(
       return yield* new BadRequestError({ message: 'Post body cannot be empty' });
     }
 
-    const tags = normalizeTags(input.tags);
+    const tags = yield* validateAndNormalizeTags(input.tags);
     const creationFingerprint = fingerprintPayload({
       projectId: trimmedProjectId,
       title: trimmedTitle,
@@ -311,7 +310,7 @@ export function makeThreadsOperations(
     if (nextTitle !== undefined && nextTitle.length === 0) {
       return yield* new BadRequestError({ message: 'Thread title cannot be empty' });
     }
-    const nextTags = changes.tags !== undefined ? normalizeTags(changes.tags) : undefined;
+    const nextTags = changes.tags !== undefined ? yield* validateAndNormalizeTags(changes.tags) : undefined;
     const now = yield* nowIso;
 
     return yield* db
@@ -445,14 +444,24 @@ export function makeThreadsOperations(
           const existing = existingRows[0];
           if (existing !== undefined) {
             const incomingReplyTo = input.replyToPostId ?? null;
-            const incomingMentionKind = input.mention?.kind ?? null;
-            const incomingMentionId = input.mention?.id ?? null;
+            let expectedMentionKind: string | null = input.mention?.kind ?? null;
+            let expectedMentionId: string | null = input.mention?.id ?? null;
+
+            if (expectedMentionKind === null && incomingReplyTo !== null) {
+              const targetRows = yield* tx.sql<{ readonly author_id: string }>`
+                SELECT author_id FROM posts WHERE id = ${incomingReplyTo} AND thread_id = ${threadId}
+              `;
+              if (targetRows[0] !== undefined) {
+                expectedMentionKind = 'thread_agent';
+                expectedMentionId = targetRows[0].author_id;
+              }
+            }
 
             const matches =
               existing.initial_body === input.body &&
               existing.reply_to_post_id === incomingReplyTo &&
-              existing.mention_kind === incomingMentionKind &&
-              existing.mention_id === incomingMentionId;
+              existing.mention_kind === expectedMentionKind &&
+              existing.mention_id === expectedMentionId;
 
             if (!matches) {
               return yield* new ConflictError({
@@ -543,7 +552,18 @@ export function makeThreadsOperations(
             `;
           }
 
-          // Insert post with the original user-provided mention (so replay comparisons stay exact).
+          // When replying to a pending question without an explicit mention, persist the derived
+          // ThreadAgent mention directly on the Post so post.mention and post.work remain consistent.
+          const effectiveMention: MentionView | undefined =
+            explicitMention ??
+            (replyTargetThreadAgent !== undefined
+              ? {
+                  kind: 'thread_agent',
+                  id: replyTargetThreadAgent.id,
+                  name: replyTargetThreadAgent.name,
+                }
+              : undefined);
+
           const inserted = yield* insertPostWithSideEffectsTx(tx, {
             projectId: thread.project_id,
             threadId,
@@ -551,28 +571,12 @@ export function makeThreadsOperations(
             body: input.body,
             now,
             clientId: trimmedClientId,
-            mention: explicitMention,
+            mention: effectiveMention,
             replyToPostId: input.replyToPostId,
             workerPrepTimeoutMs: options?.workerPrepTimeoutMs,
           });
 
-          // If replying to a pending question without an explicit mention, create the follow-up Work
-          // for the asking ThreadAgent in its existing Session.
-          let workId = inserted.workResult?.workId;
-          if (replyTargetThreadAgent !== undefined && explicitMention === undefined) {
-            const replyWork = yield* createWorkForMentionTx(tx, {
-              projectId: thread.project_id,
-              threadId,
-              postId: inserted.postRow.id,
-              mention: {
-                kind: 'thread_agent',
-                id: replyTargetThreadAgent.id,
-                name: replyTargetThreadAgent.name,
-              },
-              now,
-            });
-            workId = replyWork?.workId;
-          }
+          const workId = inserted.workResult?.workId;
 
           let workView: WorkView | undefined;
           if (workId !== undefined) {
@@ -700,7 +704,7 @@ export function makeThreadsOperations(
   const cancelWork = Effect.fn('Threads.cancelWork')(function* (threadId: string, workId: string) {
     const now = yield* nowIso;
 
-    const result = yield* db
+    const outcome = yield* db
       .transact((tx) =>
         Effect.gen(function* () {
           yield* requireRouterConfigTx(tx.sql);
@@ -719,7 +723,10 @@ export function makeThreadsOperations(
 
           // Idempotent replay of already cancelled queued work.
           if (work.state === 'cancelled' && work.stop_requested_at === null) {
-            return yield* buildWorkViewTx(tx.sql, work);
+            return {
+              view: yield* buildWorkViewTx(tx.sql, work),
+              runIdsToStop: [] as Array<string>,
+            };
           }
 
           if (work.state !== 'queued') {
@@ -743,7 +750,9 @@ export function makeThreadsOperations(
             WHERE id = ${workId}
           `;
 
-          // If this worker work had a linked preparation work, cancel it if still queued and mark context resolved.
+          const runIdsToStop: Array<string> = [];
+
+          // If this worker work had a linked preparation work, cancel it if queued OR stop it if actively running!
           const ctxRows = yield* tx.sql<WorkerInitialContextRow>`
             SELECT work_id, preparation_work_id, deadline_at, selection_json, resolved_at
             FROM worker_initial_contexts
@@ -755,7 +764,18 @@ export function makeThreadsOperations(
               const prepActiveRuns = yield* tx.sql<{ readonly id: string }>`
                 SELECT id FROM runs WHERE work_id = ${ctx.preparation_work_id} AND released_at IS NULL
               `;
-              if (prepActiveRuns[0] === undefined) {
+              if (prepActiveRuns[0] !== undefined) {
+                yield* tx.sql`
+                  UPDATE works
+                  SET state = 'stopping',
+                      stop_requested_at = COALESCE(stop_requested_at, ${now}),
+                      diagnostic_phase = 'stop',
+                      diagnostic_message = 'Stopped because target Worker work was cancelled',
+                      updated_at = ${now}
+                  WHERE id = ${ctx.preparation_work_id}
+                `;
+                runIdsToStop.push(prepActiveRuns[0].id);
+              } else {
                 yield* tx.sql`
                   UPDATE works
                   SET state = 'cancelled', updated_at = ${now}
@@ -774,17 +794,24 @@ export function makeThreadsOperations(
 
           yield* tx.notify({ threads: true, threadIds: [threadId] });
 
-          return yield* buildWorkViewTx(tx.sql, {
-            ...work,
-            state: 'cancelled',
-            updated_at: now,
-          });
+          return {
+            view: yield* buildWorkViewTx(tx.sql, {
+              ...work,
+              state: 'cancelled',
+              updated_at: now,
+            }),
+            runIdsToStop,
+          };
         }),
       )
       .pipe(Effect.catchTag('SqlError', (e) => Effect.die(e)));
 
+    for (const runId of outcome.runIdsToStop) {
+      yield* executor.stopRun(runId);
+    }
+
     yield* notifyScheduler;
-    return result;
+    return outcome.view;
   });
 
   const stopWork = Effect.fn('Threads.stopWork')(function* (threadId: string, workId: string) {
@@ -809,7 +836,7 @@ export function makeThreadsOperations(
 
           const activeRuns = yield* tx.sql<RunRow>`
             SELECT id, work_id, thread_id, session_id, workspace_id, status, os_pgid, os_boot_id, os_pgid_start_time,
-                   native_session_id, terminal_output, failure_code, failure_message,
+                   native_session_id, mentionable_targets_json, terminal_output, failure_code, failure_message,
                    published_post_id, released_at, created_at, updated_at
             FROM runs
             WHERE work_id = ${workId} AND released_at IS NULL

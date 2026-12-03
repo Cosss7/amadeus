@@ -1014,4 +1014,279 @@ describe('@amadeus/domain Scheduler', () => {
         }),
       ),
   );
+
+  it.live(
+    'cuts off follow-up undelivered posts before later same-session work (A2) and includes reply_to_post_id in prompts',
+    () =>
+      withTempDir((baseDir) =>
+        Effect.gen(function* () {
+          const projDir = join(baseDir, 'projects', 'a2-boundary');
+          mkdirSync(projDir, { recursive: true });
+
+          const controller = new FakeDriverController();
+          const questionReady = Deferred.makeUnsafe<void>();
+          const releaseTurn1 = Deferred.makeUnsafe<void>();
+          const capturedWorkerPrompts: Array<string> = [];
+
+          const env = makeDomainTestEnv({
+            baseDir,
+            controller,
+            schedulerConfig: { pollIntervalMs: 15 },
+          });
+
+          yield* Effect.scoped(
+            Effect.gen(function* () {
+              const collab = yield* CollaborationService;
+              const scheduler = yield* Scheduler;
+
+              yield* collab.setRouterAgent({ driverId: 'fake' });
+              const worker = yield* collab.createAgent({ name: 'coder', driverId: 'fake' });
+              const project = yield* collab.createProject({ name: 'BoundaryProj', path: projDir });
+
+              controller.setDefaultHandler((ctx) =>
+                Effect.gen(function* () {
+                  if (ctx.request.role === 'router') {
+                    return { kind: 'reply' as const, text: 'prep done' };
+                  }
+                  capturedWorkerPrompts.push(ctx.request.prompt);
+                  yield* ctx.emitSessionOpened();
+                  yield* ctx.emitInputAccepted();
+                  if (capturedWorkerPrompts.length === 1) {
+                    // Publish an intermediate pending question while Turn 1 still holds the Thread lock!
+                    yield* ctx.request.workerToolInvoker!({
+                      action: 'post',
+                      requestId: 'req-a2-question',
+                      body: 'Need confirmation before next steps? @你',
+                    });
+                    yield* Deferred.succeed(questionReady, undefined);
+                    yield* Deferred.await(releaseTurn1);
+                    return { kind: 'reply' as const, text: 'Turn 1 complete.' };
+                  }
+                  return { kind: 'reply' as const, text: `Done turn ${capturedWorkerPrompts.length}` };
+                }),
+              );
+
+              yield* scheduler.start;
+              yield* waitForCondition(
+                collab.getProjectDirectory(project.id).pipe(Effect.map((d) => d.state === 'ready')),
+              );
+
+              const t1 = yield* collab.createThread({
+                clientId: 'thr-a2-1',
+                projectId: project.id,
+                title: 'A2 Boundary',
+                body: 'Initial task',
+                mention: { kind: 'registered_agent', id: worker.id },
+              });
+              const ta = t1.threadAgents[0]!;
+              yield* Deferred.await(questionReady);
+
+              const duringT1 = yield* collab.getThread(t1.thread.id);
+              const questionPost = duringT1.posts.find((p) => p.needsReply)!;
+
+              // Queue Task A (answering question) + unmentioned note + Task B while Turn 1 holds the lock!
+              const postTaskA = yield* collab.createPost(t1.thread.id, {
+                clientId: 'post-task-a',
+                body: 'Task A answer to question',
+                replyToPostId: questionPost.id,
+              });
+              yield* collab.createPost(t1.thread.id, {
+                clientId: 'post-note-between',
+                body: 'Background context note between A and B',
+              });
+              const postTaskB = yield* collab.createPost(t1.thread.id, {
+                clientId: 'post-task-b',
+                body: 'Task B separate follow-up assignment',
+                mention: { kind: 'thread_agent', id: ta.id },
+              });
+
+              // Release Turn 1 -> Work A runs (Turn 2), then Work B runs (Turn 3)!
+              yield* Deferred.succeed(releaseTurn1, undefined);
+
+              yield* waitForCondition(
+                collab
+                  .getThread(t1.thread.id)
+                  .pipe(
+                    Effect.map(
+                      (d) =>
+                        d.posts.find((p) => p.id === postTaskA.id)?.work?.state === 'completed' &&
+                        d.posts.find((p) => p.id === postTaskB.id)?.work?.state === 'completed',
+                    ),
+                  ),
+              );
+
+              expect(capturedWorkerPrompts).toHaveLength(3);
+              const turn2Prompt = capturedWorkerPrompts[1]!;
+              const turn3Prompt = capturedWorkerPrompts[2]!;
+
+              // Turn 2 (Work A): includes reply_to_post_id & background note, and MUST NOT prematurely consume Task B!
+              expect(turn2Prompt).toContain(`reply_to_post_id="${questionPost.id}"`);
+              expect(turn2Prompt).toContain('Task A answer to question');
+              expect(turn2Prompt).toContain('Background context note between A and B');
+              expect(turn2Prompt).not.toContain('Task B separate follow-up assignment');
+
+              // Turn 3 (Work B): receives Task B as triggering post and does NOT duplicate the already-delivered background note!
+              expect(turn3Prompt).toContain('Task B separate follow-up assignment');
+              expect(turn3Prompt).not.toContain('Background context note between A and B');
+
+              yield* scheduler.drain;
+            }).pipe(Effect.provide(env.layer)),
+          );
+        }),
+      ),
+  );
+
+  it.live(
+    'stops running worker_preparation on cancelWork (H6), converges defects via onExit (C6), and preserves case-variant directory ownership (H8)',
+    () =>
+      withTempDir((baseDir) =>
+        Effect.gen(function* () {
+          const projDir = join(baseDir, 'projects', 'h6-c6-h8');
+          const projDir2 = join(baseDir, 'projects', 'h8-other');
+          mkdirSync(projDir, { recursive: true });
+          mkdirSync(projDir2, { recursive: true });
+
+          const controller = new FakeDriverController();
+          const prepRunning = Deferred.makeUnsafe<void>();
+          const releasePrepStop = Deferred.makeUnsafe<void>();
+          let verifyCallCount = 0;
+
+          const env = makeDomainTestEnv({
+            baseDir,
+            controller,
+            schedulerConfig: { pollIntervalMs: 15 },
+            wrapWorkspaceManager: (wm) => ({
+              ...wm,
+              verifyAuthorizedDirectory: (requestedPath) =>
+                Effect.gen(function* () {
+                  const res = yield* wm.verifyAuthorizedDirectory(requestedPath);
+                  // Simulate case-variant resolvedPath on rebind when platform is case-insensitive (win32/darwin).
+                  verifyCallCount += 1;
+                  if (
+                    (process.platform === 'win32' || process.platform === 'darwin') &&
+                    requestedPath === projDir &&
+                    verifyCallCount === 2
+                  ) {
+                    const alt =
+                      res.resolvedPath === res.resolvedPath.toUpperCase()
+                        ? res.resolvedPath.toLowerCase()
+                        : res.resolvedPath.toUpperCase();
+                    return { ...res, resolvedPath: alt };
+                  }
+                  return res;
+                }),
+            }),
+          });
+
+          yield* Effect.scoped(
+            Effect.gen(function* () {
+              const collab = yield* CollaborationService;
+              const scheduler = yield* Scheduler;
+              const db = yield* AmadeusDb;
+              yield* scheduler.start;
+
+              yield* collab.setRouterAgent({ driverId: 'fake' });
+              const worker = yield* collab.createAgent({ name: 'coder', driverId: 'fake' });
+              const project = yield* collab.createProject({ name: 'H8Proj', path: projDir });
+
+              yield* waitForCondition(
+                collab.getProjectDirectory(project.id).pipe(Effect.map((d) => d.state === 'ready')),
+              );
+
+              // H8: Rebind project to the same directory (returning case-variant resolvedPath on win32/darwin).
+              yield* collab.setProjectDirectory(project.id, projDir);
+              yield* waitForCondition(
+                collab.getProjectDirectory(project.id).pipe(Effect.map((d) => d.state === 'ready')),
+              );
+
+              // A second project MUST still be rejected with directory_already_owned!
+              const project2 = yield* collab.createProject({ name: 'H8Project2', path: projDir });
+              yield* waitForCondition(
+                collab.getProjectDirectory(project2.id).pipe(Effect.map((d) => d.state === 'failed')),
+              );
+              const p2Dir = yield* collab.getProjectDirectory(project2.id);
+              expect(p2Dir.failure?.code).toBe('directory_already_owned');
+
+              // H6: cancelWork on queued Worker while linked worker_preparation Run is running stops the prep Run!
+              controller.setDefaultHandler((ctx) =>
+                Effect.gen(function* () {
+                  if (ctx.request.role === 'router' && ctx.request.prompt.includes('prepare_worker_context')) {
+                    yield* ctx.emitSessionOpened();
+                    yield* ctx.emitInputAccepted();
+                    yield* Deferred.succeed(prepRunning, undefined);
+                    yield* Deferred.await(ctx.stopSignal);
+                    yield* Deferred.await(releasePrepStop);
+                    return { status: 'stopped' as const, nativeSessionId: ctx.nativeSessionId, osPgid: null };
+                  }
+                  if (ctx.request.prompt.includes('TRIGGER_DEFECT')) {
+                    return yield* Effect.die(new Error('deliberate driver defect for C6'));
+                  }
+                  return { kind: 'reply' as const, text: 'ok' };
+                }),
+              );
+
+              const tCancel = yield* collab.createThread({
+                clientId: 'thr-cancel-prep',
+                projectId: project.id,
+                title: 'Cancel during prep',
+                body: 'Start worker',
+                mention: { kind: 'registered_agent', id: worker.id },
+              });
+              const workerWork = tCancel.posts[0]!.work!;
+
+              yield* Deferred.await(prepRunning);
+
+              // Cancel the queued Worker Work while Christina's prep Run is still running!
+              const cancelledView = yield* collab.cancelWork(tCancel.thread.id, workerWork.id);
+              expect(cancelledView.state).toBe('cancelled');
+              expect(cancelledView.cleanupPending).toBe(true);
+
+              // Release prep run so it finishes stopping and releases its lock!
+              yield* Deferred.succeed(releasePrepStop, undefined);
+              yield* waitForCondition(
+                collab
+                  .getThread(tCancel.thread.id)
+                  .pipe(Effect.map((d) => d.posts[0]?.work?.cleanupPending === undefined)),
+              );
+              const unreleasedPrep = yield* db.sql<{ readonly count: number }>`
+                SELECT COUNT(*) AS count FROM runs WHERE thread_id = ${tCancel.thread.id} AND released_at IS NULL
+              `;
+              expect(unreleasedPrep[0]?.count).toBe(0);
+
+              // C6: Unexpected defect in driver/run MUST NOT leak unreleased runs or kill Scheduler!
+              const tDefect = yield* collab.createThread({
+                clientId: 'thr-defect-c6',
+                projectId: project.id,
+                title: 'Defect C6',
+                body: '@Christina TRIGGER_DEFECT',
+                mention: { kind: 'router_agent', id: ROUTER_AGENT_ID },
+              });
+              yield* waitForCondition(
+                collab.getThread(tDefect.thread.id).pipe(Effect.map((d) => d.posts[0]?.work?.state === 'failed')),
+              );
+              const unreleasedDefect = yield* db.sql<{ readonly count: number }>`
+                SELECT COUNT(*) AS count FROM runs WHERE thread_id = ${tDefect.thread.id} AND released_at IS NULL
+              `;
+              expect(unreleasedDefect[0]?.count).toBe(0);
+
+              // Scheduler MUST still be alive and able to execute subsequent works!
+              const tAfterDefect = yield* collab.createThread({
+                clientId: 'thr-after-defect',
+                projectId: project.id,
+                title: 'After Defect',
+                body: '@Christina normal follow-up',
+                mention: { kind: 'router_agent', id: ROUTER_AGENT_ID },
+              });
+              yield* waitForCondition(
+                collab
+                  .getThread(tAfterDefect.thread.id)
+                  .pipe(Effect.map((d) => d.posts[0]?.work?.state === 'completed')),
+              );
+
+              yield* scheduler.drain;
+            }).pipe(Effect.provide(env.layer)),
+          );
+        }),
+      ),
+  );
 });

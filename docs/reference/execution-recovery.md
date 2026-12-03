@@ -27,7 +27,7 @@ Amadeus 采用**单账本 `runs` + 确定性启动自愈恢复**模型，移除�
 
 1. **Unix 孤儿进程组核验兜底**：扫描 `released_at IS NULL AND os_pgid IS NOT NULL` 的行，调用 `ProcessSupervisor.reapOrphanProcessGroup({ pgid, bootId, startTime })`，仅在宿主机 `boot_id` 与存活组长进程启动时间严格匹配（且排除当前进程、父进程及自身进程组）时发送终止信号并计入 `reapedProcessGroups`，无法核验或跨重启时绝不盲发信号（Windows 由 `KILL_ON_JOB_CLOSE` 保障）。
 2. **已落盘终态幂等补发（Case A / Case B）**：若未释放 Run 已有 `terminal_output`：
-   - 若 `published_post_id IS NULL`，原子校验并发布正式 Post（Worker 回复命中 `@你` 时一并登记 `pending_questions`），写回 `published_post_id`。
+   - 若 `published_post_id IS NULL`，按领取时持久化在 `runs.mentionable_targets_json` 的冻结可提及集合原子校验并发布正式 Post（Worker 回复命中 `@你` 时一并登记 `pending_questions`），写回 `published_post_id`；若 Worker 回复校验失败且未达修正重试上限，则标记 Run 失败并释放占用，同时将 Work 转入 `correcting` 待调度器自动修正。
    - 若 `published_post_id` 已存在，跳过发布绝不重复。
    - 标记 `status = 'completed'`、`works.state = 'completed'` 与 `released_at`。
 3. **未建会话自动重排（Case C）**：若 Run 停留在 `status = 'claimed'` 且 `native_session_id IS NULL`（尚未打开驱动会话），标记 Run 为 `interrupted` 并写 `released_at`，同时将对应未请求停止的 Work 重置回 `queued` 自动重排（若已请求停止则结算为 `cancelled`）。

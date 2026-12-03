@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import type { AgentExecutionConfig, PostAuthor } from '@amadeus/contract';
+import { BadRequestError, type AgentExecutionConfig, type PostAuthor } from '@amadeus/contract';
 import { DateTime, Effect } from 'effect';
 
 export const LOCAL_USER_ID = 'local-user' as const;
@@ -138,6 +138,42 @@ export function isSameExecutionConfig(
   return canonicalJson(normalizeExecutionConfig(a)) === canonicalJson(normalizeExecutionConfig(b));
 }
 
+const VALID_AGENT_NAME_PATTERN = /^[\p{L}\p{N}\p{M}_-]+(?:\.[\p{L}\p{N}\p{M}_-]+)*$/u;
+const CONTROL_CHAR_PATTERN = /[\u0000-\u001f\u007f]/;
+
+export function isValidAgentName(name: string): boolean {
+  return VALID_AGENT_NAME_PATTERN.test(name);
+}
+
+export function normalizeUnicodeNameKey(name: string): string {
+  return name.trim().normalize('NFC').toLowerCase();
+}
+
+export function validateAndNormalizeTags(
+  tags: ReadonlyArray<string> | undefined,
+): Effect.Effect<Array<string>, BadRequestError> {
+  if (tags === undefined) {
+    return Effect.succeed([]);
+  }
+  const seen = new Set<string>();
+  const result: Array<string> = [];
+  for (const raw of tags) {
+    if (CONTROL_CHAR_PATTERN.test(raw)) {
+      return Effect.fail(new BadRequestError({ message: 'Thread tags cannot contain newlines or control characters' }));
+    }
+    const trimmed = raw.trim();
+    if (trimmed.length === 0) {
+      return Effect.fail(new BadRequestError({ message: 'Thread tags cannot be empty or whitespace-only' }));
+    }
+    if (seen.has(trimmed)) {
+      continue;
+    }
+    seen.add(trimmed);
+    result.push(trimmed);
+  }
+  return Effect.succeed(result);
+}
+
 export function normalizeTags(tags: ReadonlyArray<string> | undefined): Array<string> {
   if (tags === undefined) {
     return [];
@@ -145,6 +181,9 @@ export function normalizeTags(tags: ReadonlyArray<string> | undefined): Array<st
   const seen = new Set<string>();
   const result: Array<string> = [];
   for (const raw of tags) {
+    if (CONTROL_CHAR_PATTERN.test(raw)) {
+      continue;
+    }
     const trimmed = raw.trim();
     if (trimmed.length === 0 || seen.has(trimmed)) {
       continue;

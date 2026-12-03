@@ -6,6 +6,7 @@ import { Effect, Result } from 'effect';
 import { CollaborationService } from './collaboration.ts';
 import { AmadeusDb } from './db/transactor.ts';
 import { ROUTER_AGENT_ID } from './ids.ts';
+import { publishRunTerminalReplyTx } from './internal/store.ts';
 import { Scheduler } from './scheduler.ts';
 import { makeDomainTestEnv, makeUnavailableDriver, waitForCondition, withTempDir } from './test-helpers.ts';
 
@@ -871,8 +872,311 @@ describe('@amadeus/domain CollaborationService', () => {
             note: 'Context ready',
           });
           expect(prepRes['workId']).toBe(post1.work!.id);
+
+          // Exact same operationId replay succeeds idempotently.
+          const prepReplay = yield* collab.invokeRouterTool(prepGrant, {
+            action: 'prepare_worker_context',
+            operationId: 'op-prep-ok',
+            note: 'Context ready',
+          });
+          expect(prepReplay).toEqual(prepRes);
+
+          // Overwriting an already-resolved worker context with a new operationId MUST fail with ConflictError!
+          const overwriteRes = yield* Effect.result(
+            collab.invokeRouterTool(prepGrant, {
+              action: 'prepare_worker_context',
+              operationId: 'op-prep-overwrite',
+              note: 'Late overwrite',
+            }),
+          );
+          expect(Result.isFailure(overwriteRes)).toBe(true);
+          if (Result.isFailure(overwriteRes)) {
+            expect(overwriteRes.failure._tag).toBe('ConflictError');
+          }
         }).pipe(Effect.provide(env.layer));
       }),
     ),
+  );
+
+  it.live(
+    'enforces H1 savepoint/closed-thread guards, H5 agent names, H6 unique postIds, H9 reply mention, and M5 tool/tag rules',
+    () =>
+      withTempDir((baseDir) =>
+        Effect.gen(function* () {
+          const projDir = join(baseDir, 'projects', 'invariants');
+          mkdirSync(projDir, { recursive: true });
+          const env = makeDomainTestEnv({ baseDir });
+
+          yield* Effect.gen(function* () {
+            const collab = yield* CollaborationService;
+            const db = yield* AmadeusDb;
+
+            yield* collab.setRouterAgent({ driverId: 'fake' });
+            const worker = yield* collab.createAgent({ name: 'coder', driverId: 'fake' });
+            const project = yield* collab.createProject({ name: 'Invariants', path: projDir });
+
+            // H5: invalid characters & Unicode case-insensitive duplicates rejected on createAgent
+            const badSpaceAgent = yield* Effect.result(collab.createAgent({ name: 'bad name', driverId: 'fake' }));
+            expect(Result.isFailure(badSpaceAgent)).toBe(true);
+            if (Result.isFailure(badSpaceAgent)) {
+              expect(badSpaceAgent.failure._tag).toBe('BadRequestError');
+            }
+            yield* collab.createAgent({ name: 'Ägent', driverId: 'fake' });
+            const unicodeDup = yield* Effect.result(collab.createAgent({ name: 'ägent', driverId: 'fake' }));
+            expect(Result.isFailure(unicodeDup)).toBe(true);
+            if (Result.isFailure(unicodeDup)) {
+              expect(unicodeDup.failure._tag).toBe('ConflictError');
+            }
+
+            // M5: reject blank/whitespace-only tags & newline/control chars
+            const blankTagRes = yield* Effect.result(
+              collab.createThread({
+                clientId: 'thr-bad-tag-blank',
+                projectId: project.id,
+                title: 'Bad tag',
+                tags: ['   '],
+                body: 'hello',
+              }),
+            );
+            expect(Result.isFailure(blankTagRes)).toBe(true);
+            if (Result.isFailure(blankTagRes)) {
+              expect(blankTagRes.failure._tag).toBe('BadRequestError');
+            }
+            const newlineTagRes = yield* Effect.result(
+              collab.createThread({
+                clientId: 'thr-bad-tag-nl',
+                projectId: project.id,
+                title: 'Bad tag newline',
+                tags: ['bug\nfix'],
+                body: 'hello',
+              }),
+            );
+            expect(Result.isFailure(newlineTagRes)).toBe(true);
+            if (Result.isFailure(newlineTagRes)) {
+              expect(newlineTagRes.failure._tag).toBe('BadRequestError');
+            }
+
+            // H6: validate duplicate postId & triggering post rejection in prepare_worker_context
+            const ctxThread = yield* collab.createThread({
+              clientId: 'thr-ctx-unique',
+              projectId: project.id,
+              title: 'Context Uniqueness',
+              body: 'Background post 1',
+            });
+            const bgPost = ctxThread.posts[0]!;
+            const assignPost = yield* collab.createPost(ctxThread.thread.id, {
+              clientId: 'post-assign-ctx',
+              body: 'Assign worker',
+              mention: { kind: 'registered_agent', id: worker.id },
+            });
+            const prepRows = yield* db.sql<{ readonly id: string; readonly session_id: string }>`
+              SELECT id, session_id FROM works WHERE post_id = ${assignPost.id} AND kind = 'worker_preparation'
+            `;
+            const prepWork = prepRows[0]!;
+            const now = new Date().toISOString();
+            yield* db.sql`
+              INSERT INTO runs (id, work_id, thread_id, session_id, workspace_id, status, created_at, updated_at)
+              VALUES ('run-prep-ctx', ${prepWork.id}, ${ctxThread.thread.id}, ${prepWork.session_id}, NULL, 'running', ${now}, ${now})
+            `;
+            yield* db.sql`
+              INSERT INTO post_revisions (post_id, revision_number, body, editor_kind, editor_id, editor_name, created_at)
+              VALUES (${bgPost.id}, 2, 'Background post 1 rev 2', 'agent', ${ROUTER_AGENT_ID}, 'Christina', ${now})
+            `;
+            const prepGrant: ToolTokenGrant = {
+              token: 'pt',
+              runId: 'run-prep-ctx',
+              role: 'router',
+              projectId: project.id,
+              threadId: ctxThread.thread.id,
+              sessionId: prepWork.session_id,
+            };
+
+            const dupPostRes = yield* Effect.result(
+              collab.invokeRouterTool(prepGrant, {
+                action: 'prepare_worker_context',
+                operationId: 'op-dup-post',
+                posts: [
+                  { postId: bgPost.id, revision: 1 },
+                  { postId: bgPost.id, revision: 2 },
+                ],
+              }),
+            );
+            expect(Result.isFailure(dupPostRes)).toBe(true);
+            if (Result.isFailure(dupPostRes)) {
+              expect(dupPostRes.failure._tag).toBe('BadRequestError');
+            }
+
+            const trigPostRes = yield* Effect.result(
+              collab.invokeRouterTool(prepGrant, {
+                action: 'prepare_worker_context',
+                operationId: 'op-trig-post',
+                posts: [{ postId: assignPost.id, revision: 1 }],
+              }),
+            );
+            expect(Result.isFailure(trigPostRes)).toBe(true);
+            if (Result.isFailure(trigPostRes)) {
+              expect(trigPostRes.failure._tag).toBe('BadRequestError');
+            }
+
+            // H9: replying to a pending question populates post.mention AND replays idempotently!
+            const ta = (yield* collab.getThread(ctxThread.thread.id)).threadAgents[0]!;
+            const workerWork = assignPost.work!;
+            yield* db.sql`UPDATE runs SET released_at = ${now}, status = 'completed' WHERE id = 'run-prep-ctx'`;
+            yield* db.sql`UPDATE works SET state = 'completed' WHERE id = ${prepWork.id}`;
+            yield* db.sql`
+              INSERT INTO runs (id, work_id, thread_id, session_id, workspace_id, status, created_at, updated_at)
+              VALUES ('run-q-worker', ${workerWork.id}, ${ctxThread.thread.id}, ${ta.sessionId}, NULL, 'running', ${now}, ${now})
+            `;
+            const workerGrant: ToolTokenGrant = {
+              token: 'wt',
+              runId: 'run-q-worker',
+              role: 'worker',
+              projectId: project.id,
+              threadId: ctxThread.thread.id,
+              sessionId: ta.sessionId,
+              threadAgentId: ta.id,
+            };
+            const qRes = yield* collab.invokeWorkerPost(workerGrant, {
+              requestId: 'req-ask-q',
+              body: '@你 Please confirm choice?',
+            });
+            const answerPost = yield* collab.createPost(ctxThread.thread.id, {
+              clientId: 'answer-q-1',
+              body: 'Option A',
+              replyToPostId: qRes.post.id,
+            });
+            expect(answerPost.mention).toEqual({
+              kind: 'thread_agent',
+              id: ta.id,
+              name: ta.name,
+            });
+            expect(answerPost.work?.threadAgentId).toBe(ta.id);
+            const answerReplay = yield* collab.createPost(ctxThread.thread.id, {
+              clientId: 'answer-q-1',
+              body: 'Option A',
+              replyToPostId: qRes.post.id,
+            });
+            expect(answerReplay.id).toBe(answerPost.id);
+
+            // H1: publishRunTerminalReplyTx rolls back orphan post via SAVEPOINT when mention side-effect fails,
+            // AND rejects publishing into a closed Thread!
+            const beforeCountRows = yield* db.sql<{ readonly count: number }>`
+              SELECT COUNT(*) AS count FROM posts WHERE thread_id = ${ctxThread.thread.id}
+            `;
+            const beforeCount = beforeCountRows[0]!.count;
+            const savepointOutcome = yield* db.transact((tx) =>
+              publishRunTerminalReplyTx(tx, {
+                runId: 'run-q-worker',
+                output: 'Delegating to @ghost-id-missing',
+                targets: {
+                  registeredAgents: [{ id: 'agent-nonexistent-id', name: 'ghost-id-missing' }],
+                  threadAgents: [{ id: ta.id, name: ta.name }],
+                },
+                now,
+              }),
+            );
+            expect(savepointOutcome.status).toBe('validation_failed');
+            const afterCountRows = yield* db.sql<{ readonly count: number }>`
+              SELECT COUNT(*) AS count FROM posts WHERE thread_id = ${ctxThread.thread.id}
+            `;
+            expect(afterCountRows[0]!.count).toBe(beforeCount);
+
+            // Closed thread rejection in publishRunTerminalReplyTx
+            yield* db.sql`UPDATE threads SET closed_at = ${now} WHERE id = ${ctxThread.thread.id}`;
+            const closedPubOutcome = yield* db.transact((tx) =>
+              publishRunTerminalReplyTx(tx, {
+                runId: 'run-q-worker',
+                output: 'Normal reply after thread closed',
+                targets: { registeredAgents: [], threadAgents: [{ id: ta.id, name: ta.name }] },
+                now,
+              }),
+            );
+            expect(closedPubOutcome.status).toBe('validation_failed');
+            expect(closedPubOutcome.status === 'validation_failed' && closedPubOutcome.message).toContain('closed');
+            yield* db.sql`UPDATE threads SET closed_at = NULL WHERE id = ${ctxThread.thread.id}`;
+            yield* db.sql`UPDATE runs SET released_at = ${now}, status = 'completed' WHERE id = 'run-q-worker'`;
+            yield* db.sql`UPDATE works SET state = 'completed' WHERE thread_id = ${ctxThread.thread.id}`;
+
+            // M5: edit_post no-op preserves revisions/editedBy & returns needsReply/work;
+            // close_thread(finalBody) blocks same-run reopen_thread; list_threads sorts pending questions first!
+            const tPending = yield* collab.createThread({
+              clientId: 'thr-m5-pending',
+              projectId: project.id,
+              title: 'Older Pending Thread',
+              body: 'Start',
+            });
+            yield* db.sql`
+              INSERT INTO pending_questions (post_id, thread_id, created_at)
+              VALUES (${tPending.posts[0]!.id}, ${tPending.thread.id}, ${now})
+            `;
+            const tRecent = yield* collab.createThread({
+              clientId: 'thr-m5-recent',
+              projectId: project.id,
+              title: 'Newer Normal Thread',
+              body: '@Christina manage',
+              mention: { kind: 'router_agent', id: ROUTER_AGENT_ID },
+            });
+            const routerWork = tRecent.posts[0]!.work!;
+            yield* db.sql`
+              INSERT INTO runs (id, work_id, thread_id, session_id, workspace_id, status, created_at, updated_at)
+              VALUES ('run-m5-router', ${routerWork.id}, ${tRecent.thread.id}, ${routerWork.sessionId}, NULL, 'running', ${now}, ${now})
+            `;
+            const routerGrant: ToolTokenGrant = {
+              token: 'rt-m5',
+              runId: 'run-m5-router',
+              role: 'router',
+              projectId: project.id,
+              threadId: tRecent.thread.id,
+              sessionId: routerWork.sessionId,
+            };
+
+            const listed = yield* collab.invokeRouterTool(routerGrant, { action: 'list_threads' });
+            const listedThreads = listed['threads'] as Array<{ id: string }>;
+            expect(listedThreads[0]?.id).toBe(tPending.thread.id);
+
+            // Unchanged edit_post MUST NOT create revision 2 or set editedBy, and MUST return needsReply & work!
+            const noopEdit = yield* collab.invokeRouterTool(routerGrant, {
+              action: 'edit_post',
+              operationId: 'op-noop-edit',
+              threadId: tPending.thread.id,
+              postId: tPending.posts[0]!.id,
+              body: 'Start',
+            });
+            expect(noopEdit['revision']).toBe(1);
+            const noopPost = noopEdit['post'] as { editedBy?: unknown; needsReply?: boolean };
+            expect(noopPost.editedBy).toBeUndefined();
+            expect(noopPost.needsReply).toBe(true);
+            expect((yield* collab.getPostRevisions(tPending.thread.id, tPending.posts[0]!.id)).length).toBe(1);
+
+            const noopWorkEdit = yield* collab.invokeRouterTool(routerGrant, {
+              action: 'edit_post',
+              operationId: 'op-noop-work-edit',
+              threadId: tRecent.thread.id,
+              postId: tRecent.posts[0]!.id,
+              body: '@Christina manage',
+            });
+            expect((noopWorkEdit['post'] as { work?: { id: string } }).work?.id).toBe(routerWork.id);
+
+            // close_thread(finalBody) followed by reopen_thread on triggering Thread in same Run MUST fail!
+            yield* collab.invokeRouterTool(routerGrant, {
+              action: 'close_thread',
+              operationId: 'op-close-trig',
+              threadId: tRecent.thread.id,
+              finalBody: 'Closing triggering thread.',
+            });
+            const reopenAfterClose = yield* Effect.result(
+              collab.invokeRouterTool(routerGrant, {
+                action: 'reopen_thread',
+                operationId: 'op-reopen-trig',
+                threadId: tRecent.thread.id,
+              }),
+            );
+            expect(Result.isFailure(reopenAfterClose)).toBe(true);
+            if (Result.isFailure(reopenAfterClose)) {
+              expect(reopenAfterClose.failure._tag).toBe('ConflictError');
+            }
+          }).pipe(Effect.provide(env.layer));
+        }),
+      ),
   );
 });

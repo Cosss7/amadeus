@@ -1,8 +1,15 @@
 import { DriverRegistry, ProcessSupervisor } from '@amadeus/execution';
 import { Effect } from 'effect';
+import { SchedulerConfig } from './config.ts';
 import { AmadeusDb } from './db/transactor.ts';
 import { nowIso } from './ids.ts';
-import { loadMentionableTargetsTx, publishRunTerminalReplyTx, type RunRow, type WorkRow } from './internal/store.ts';
+import {
+  loadMentionableTargetsTx,
+  parseMentionableTargetsJson,
+  publishRunTerminalReplyTx,
+  type RunRow,
+  type WorkRow,
+} from './internal/store.ts';
 
 export const RECOVERY_INTERRUPTED_MESSAGE = '服务重启导致执行中断，已保留会话进度并释放占用' as const;
 
@@ -18,6 +25,7 @@ export const runStartupRecovery: Effect.Effect<RecoveryReport, never, AmadeusDb 
   Effect.gen(function* () {
     const db = yield* AmadeusDb;
     const supervisor = yield* ProcessSupervisor;
+    const schedulerConfig = yield* SchedulerConfig;
     // Require DriverRegistry to be initialized before startup recovery completes.
     yield* DriverRegistry;
 
@@ -29,7 +37,7 @@ export const runStartupRecovery: Effect.Effect<RecoveryReport, never, AmadeusDb 
 
     const unreleasedRuns = yield* db.sql<RunRow>`
     SELECT id, work_id, thread_id, session_id, workspace_id, status, os_pgid, os_boot_id, os_pgid_start_time,
-           native_session_id, terminal_output, failure_code, failure_message,
+           native_session_id, mentionable_targets_json, terminal_output, failure_code, failure_message,
            published_post_id, released_at, created_at, updated_at
     FROM runs
     WHERE released_at IS NULL
@@ -63,7 +71,7 @@ export const runStartupRecovery: Effect.Effect<RecoveryReport, never, AmadeusDb 
           Effect.gen(function* () {
             const freshRunRows = yield* tx.sql<RunRow>`
             SELECT id, work_id, thread_id, session_id, workspace_id, status, os_pgid, os_boot_id, os_pgid_start_time,
-                   native_session_id, terminal_output, failure_code, failure_message,
+                   native_session_id, mentionable_targets_json, terminal_output, failure_code, failure_message,
                    published_post_id, released_at, created_at, updated_at
             FROM runs
             WHERE id = ${run.id}
@@ -111,7 +119,9 @@ export const runStartupRecovery: Effect.Effect<RecoveryReport, never, AmadeusDb 
 
             // Case A: terminal_output was persisted before crash, but reply was not yet published.
             if (freshRun.terminal_output !== null) {
-              const targets = yield* loadMentionableTargetsTx(tx.sql, freshRun.thread_id);
+              const targets =
+                parseMentionableTargetsJson(freshRun.mentionable_targets_json) ??
+                (yield* loadMentionableTargetsTx(tx.sql, freshRun.thread_id));
               const pubOutcome = yield* publishRunTerminalReplyTx(tx, {
                 runId: freshRun.id,
                 output: freshRun.terminal_output,
@@ -120,9 +130,29 @@ export const runStartupRecovery: Effect.Effect<RecoveryReport, never, AmadeusDb 
               });
 
               if (pubOutcome.status === 'validation_failed') {
+                const priorFailures = yield* tx.sql<{ readonly count: number }>`
+                  SELECT COUNT(*) AS count
+                  FROM runs
+                  WHERE work_id = ${work.id}
+                    AND id != ${freshRun.id}
+                    AND failure_code = 'publish_validation_failed'
+                `;
+                const failedCount = (priorFailures[0]?.count ?? 0) + 1;
+
+                const nextRunStatus = work.stop_requested_at !== null ? 'stopped' : 'failed';
+                const nextWorkState =
+                  work.stop_requested_at !== null
+                    ? 'cancelled'
+                    : work.kind === 'worker' && failedCount <= schedulerConfig.maxPublishRetries
+                      ? 'correcting'
+                      : 'failed';
+                const diagPhase = work.stop_requested_at !== null ? 'stop' : 'publish';
+                const diagMessage =
+                  work.stop_requested_at !== null ? 'Stopped by user before reply correction' : pubOutcome.message;
+
                 yield* tx.sql`
                 UPDATE runs
-                SET status = 'failed',
+                SET status = ${nextRunStatus},
                     failure_code = 'publish_validation_failed',
                     failure_message = ${pubOutcome.message},
                     released_at = ${now},
@@ -131,14 +161,14 @@ export const runStartupRecovery: Effect.Effect<RecoveryReport, never, AmadeusDb 
               `;
                 yield* tx.sql`
                 UPDATE works
-                SET state = 'failed',
-                    diagnostic_phase = 'publish',
-                    diagnostic_message = ${pubOutcome.message},
+                SET state = ${nextWorkState},
+                    diagnostic_phase = ${diagPhase},
+                    diagnostic_message = ${diagMessage},
                     updated_at = ${now}
                 WHERE id = ${work.id}
               `;
                 yield* tx.notify({ threads: true, threadIds: [freshRun.thread_id] });
-                return 'interrupted' as const;
+                return nextWorkState === 'correcting' ? ('requeued' as const) : ('interrupted' as const);
               }
 
               yield* tx.sql`

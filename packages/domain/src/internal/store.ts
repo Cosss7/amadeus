@@ -36,6 +36,7 @@ import { DateTime, Effect, Result } from 'effect';
 import type { SqlClient, SqlError } from 'effect/sql';
 import { SchedulerConfig } from '../config.ts';
 import type { TransactionContext } from '../db/transactor.ts';
+import type { ViewChangeInput } from '../db/view-changes.ts';
 import {
   allocateThreadAgentName,
   extractPostExcerpt,
@@ -215,6 +216,7 @@ export interface RunRow {
   readonly os_boot_id: string | null;
   readonly os_pgid_start_time: string | null;
   readonly native_session_id: string | null;
+  readonly mentionable_targets_json: string | null;
   readonly terminal_output: string | null;
   readonly failure_code: string | null;
   readonly failure_message: string | null;
@@ -277,6 +279,37 @@ export function parseTagsJson(raw: string): Array<string> {
 export function parseExecutionConfigJson(raw: string): AgentExecutionConfig {
   const parsed = JSON.parse(raw) as AgentExecutionConfig;
   return normalizeExecutionConfig(parsed);
+}
+
+export function parseMentionableTargetsJson(raw: string | null): MentionableTargets | undefined {
+  if (raw === null || raw.trim().length === 0) {
+    return undefined;
+  }
+  try {
+    const parsed = JSON.parse(raw) as {
+      readonly registeredAgents?: unknown;
+      readonly threadAgents?: unknown;
+    };
+    if (
+      parsed === null ||
+      typeof parsed !== 'object' ||
+      !Array.isArray(parsed.registeredAgents) ||
+      !Array.isArray(parsed.threadAgents)
+    ) {
+      return undefined;
+    }
+    const isTargetItem = (item: unknown): item is { readonly id: string; readonly name: string } =>
+      item !== null &&
+      typeof item === 'object' &&
+      typeof (item as Record<string, unknown>)['id'] === 'string' &&
+      typeof (item as Record<string, unknown>)['name'] === 'string';
+    return {
+      registeredAgents: parsed.registeredAgents.filter(isTargetItem),
+      threadAgents: parsed.threadAgents.filter(isTargetItem),
+    };
+  } catch {
+    return undefined;
+  }
 }
 
 export function parseWorkerContextSelectionJson(raw: string | null): WorkerContextSelection {
@@ -727,7 +760,7 @@ export const buildWorkViewTx = (sql: SqlClient.SqlClient, work: WorkRow): Effect
 
     const runRows = yield* sql<RunRow>`
       SELECT id, work_id, thread_id, session_id, workspace_id, status, os_pgid, os_boot_id, os_pgid_start_time,
-             native_session_id, terminal_output, failure_code, failure_message,
+             native_session_id, mentionable_targets_json, terminal_output, failure_code, failure_message,
              published_post_id, released_at, created_at, updated_at
       FROM runs
       WHERE work_id = ${work.id}
@@ -736,14 +769,29 @@ export const buildWorkViewTx = (sql: SqlClient.SqlClient, work: WorkRow): Effect
     `;
     const latestRun = runRows[0];
 
+    let hasUnreleasedPrepRun = false;
+    if (work.kind === 'worker') {
+      const prepRunRows = yield* sql<{ readonly id: string }>`
+        SELECT r.id
+        FROM worker_initial_contexts wic
+        JOIN runs r ON r.work_id = wic.preparation_work_id
+        WHERE wic.work_id = ${work.id}
+          AND wic.preparation_work_id IS NOT NULL
+          AND r.released_at IS NULL
+        LIMIT 1
+      `;
+      hasUnreleasedPrepRun = prepRunRows[0] !== undefined;
+    }
+
     const inputAccepted =
       latestRun !== undefined &&
       (latestRun.status === 'running' || latestRun.status === 'completed' || latestRun.terminal_output !== null);
 
     const cleanupPending =
-      latestRun !== undefined && latestRun.published_post_id !== null && latestRun.released_at === null;
+      (latestRun !== undefined && latestRun.published_post_id !== null && latestRun.released_at === null) ||
+      (isTerminalWorkState(work.state) && hasUnreleasedPrepRun);
 
-    const hasUnreleasedRun = latestRun !== undefined && latestRun.released_at === null;
+    const hasUnreleasedRun = (latestRun !== undefined && latestRun.released_at === null) || hasUnreleasedPrepRun;
     const canStop = work.stop_requested_at === null && (!isTerminalWorkState(work.state) || hasUnreleasedRun);
 
     const diagnostic: WorkDiagnostic | undefined =
@@ -874,16 +922,27 @@ export const validateWorkerContextSelectionTx = (
   sql: SqlClient.SqlClient,
   threadId: string,
   selection: WorkerContextSelection,
+  options?: { readonly excludePostId?: string | undefined },
 ): Effect.Effect<WorkerContextSelection, BadRequestError | SqlError.SqlError> =>
   Effect.gen(function* () {
     const validatedPosts: Array<{ readonly postId: string; readonly revision: number }> = [];
-    const seen = new Set<string>();
+    const seenPostIds = new Set<string>();
 
     if (selection.posts !== undefined) {
       for (const ref of selection.posts) {
         if (!Number.isInteger(ref.revision) || ref.revision < 1) {
           return yield* new BadRequestError({
             message: `Invalid revision ${ref.revision} for post "${ref.postId}"`,
+          });
+        }
+        if (options?.excludePostId !== undefined && ref.postId === options.excludePostId) {
+          return yield* new BadRequestError({
+            message: `Context post "${ref.postId}" is the triggering post and is already included automatically`,
+          });
+        }
+        if (seenPostIds.has(ref.postId)) {
+          return yield* new BadRequestError({
+            message: `Duplicate context post "${ref.postId}"; each post ID may appear at most once`,
           });
         }
         const postRows = yield* sql<{ readonly id: string }>`
@@ -900,11 +959,8 @@ export const validateWorkerContextSelectionTx = (
             message: `Post "${ref.postId}" revision ${ref.revision} exceeds current revision ${currentRevision}`,
           });
         }
-        const key = `${ref.postId}:${ref.revision}`;
-        if (!seen.has(key)) {
-          seen.add(key);
-          validatedPosts.push({ postId: ref.postId, revision: ref.revision });
-        }
+        seenPostIds.add(ref.postId);
+        validatedPosts.push({ postId: ref.postId, revision: ref.revision });
       }
     }
 
@@ -1487,6 +1543,26 @@ export type PublishTerminalReplyOutcome =
   | { readonly status: 'published'; readonly postId: string; readonly spawnedFollowUpWork: boolean }
   | { readonly status: 'validation_failed'; readonly message: string };
 
+const runInSavepointTx = <A, E, R>(
+  tx: TransactionContext,
+  body: (innerTx: TransactionContext) => Effect.Effect<A, E, R>,
+): Effect.Effect<A, E | SqlError.SqlError, R> =>
+  Effect.gen(function* () {
+    const stagedChanges: Array<ViewChangeInput> = [];
+    const innerTx: TransactionContext = {
+      sql: tx.sql,
+      notify: (change) =>
+        Effect.sync(() => {
+          stagedChanges.push(change);
+        }),
+    };
+    const result = yield* tx.sql.withTransaction(body(innerTx));
+    for (const change of stagedChanges) {
+      yield* tx.notify(change);
+    }
+    return result;
+  });
+
 /**
  * Atomically validates and publishes a Run's terminal output as its final Thread Post.
  * Shared by both normal Scheduler completion and StartupRecovery so both paths enforce
@@ -1505,7 +1581,7 @@ export const publishRunTerminalReplyTx = (
     const { sql } = tx;
     const runRows = yield* sql<RunRow>`
       SELECT id, work_id, thread_id, session_id, workspace_id, status, os_pgid, os_boot_id, os_pgid_start_time,
-             native_session_id, terminal_output, failure_code, failure_message,
+             native_session_id, mentionable_targets_json, terminal_output, failure_code, failure_message,
              published_post_id, released_at, created_at, updated_at
       FROM runs
       WHERE id = ${params.runId}
@@ -1549,17 +1625,22 @@ export const publishRunTerminalReplyTx = (
     if (thread === undefined) {
       return { status: 'validation_failed', message: `Thread "${work.thread_id}" not found` };
     }
+    if (thread.closed_at !== null) {
+      return { status: 'validation_failed', message: `Thread "${thread.id}" is closed and cannot receive new posts` };
+    }
 
     if (work.kind === 'router') {
       // Christina's final reply is published as a plain post authored by Christina.
       const insertResult = yield* Effect.result(
-        insertPostWithSideEffectsTx(tx, {
-          projectId: thread.project_id,
-          threadId: thread.id,
-          author: ROUTER_AUTHOR,
-          body: trimmedBody,
-          now: params.now,
-        }),
+        runInSavepointTx(tx, (innerTx) =>
+          insertPostWithSideEffectsTx(innerTx, {
+            projectId: thread.project_id,
+            threadId: thread.id,
+            author: ROUTER_AUTHOR,
+            body: trimmedBody,
+            now: params.now,
+          }),
+        ),
       );
       if (Result.isFailure(insertResult)) {
         const err = insertResult.failure;
@@ -1594,14 +1675,16 @@ export const publishRunTerminalReplyTx = (
     }
 
     const insertResult = yield* Effect.result(
-      insertPostWithSideEffectsTx(tx, {
-        projectId: thread.project_id,
-        threadId: thread.id,
-        author: { kind: 'agent', id: ta.id, name: ta.name },
-        body: trimmedBody,
-        now: params.now,
-        mention: parsedMention.value.mention,
-      }),
+      runInSavepointTx(tx, (innerTx) =>
+        insertPostWithSideEffectsTx(innerTx, {
+          projectId: thread.project_id,
+          threadId: thread.id,
+          author: { kind: 'agent', id: ta.id, name: ta.name },
+          body: trimmedBody,
+          now: params.now,
+          mention: parsedMention.value.mention,
+        }),
+      ),
     );
 
     if (Result.isFailure(insertResult)) {

@@ -1,6 +1,6 @@
 import type { MentionView } from '@amadeus/contract';
 import { Effect, Schema } from 'effect';
-import { LOCAL_USER_ID, LOCAL_USER_NAME, ROUTER_AGENT_ID, ROUTER_AGENT_NAME } from './ids.ts';
+import { LOCAL_USER_ID, LOCAL_USER_NAME, normalizeUnicodeNameKey, ROUTER_AGENT_ID, ROUTER_AGENT_NAME } from './ids.ts';
 
 export interface MentionableTargetItem {
   readonly id: string;
@@ -23,18 +23,28 @@ export class MentionValidationError extends Schema.TaggedError<MentionValidation
 
 interface MentionCandidate {
   readonly alias: string;
-  readonly aliasLower: string;
+  readonly aliasKey: string;
   readonly target: MentionView;
 }
 
-const PRECEDING_EMAIL_OR_WORD_CHAR = /[A-Za-z0-9._%+-]/;
-const ASCII_IDENT_CONTINUE = /[A-Za-z0-9_-]/;
-const RAW_TOKEN_PATTERN = /^[^\s@.,!?;:()[\]{}<>"'`，。！？；：（）【】《》、—…~]+/u;
+const PRECEDING_NON_MENTION_CHAR = /[A-Za-z0-9._%+\-/\\]/;
+const MENTION_TOKEN_PATTERN = /^[\p{L}\p{N}\p{M}_-]+(?:\.[\p{L}\p{N}\p{M}_-]+)*/u;
 const IGNORED_START_CHAR = /^[\s@.,!?;:()[\]{}<>"'`，。！？；：（）【】《》、—…~]/u;
 
+function countBlockquoteDepth(prefix: string): number {
+  let count = 0;
+  for (let i = 0; i < prefix.length; i += 1) {
+    if (prefix[i] === '>') {
+      count += 1;
+    }
+  }
+  return count;
+}
+
 /**
- * Replaces Markdown fenced code blocks and inline code spans with spaces while
- * preserving line structure so `@mentions` inside code are ignored.
+ * Replaces Markdown fenced code blocks (including indented/blockquoted fences),
+ * inline code spans, and backslash-escaped `\@` sequences with spaces while
+ * preserving line structure so `@mentions` inside code or escaped text are ignored.
  */
 export function stripMarkdownCode(input: string): string {
   const lines = input.split('\n');
@@ -42,29 +52,44 @@ export function stripMarkdownCode(input: string): string {
 
   let activeFenceChar: '`' | '~' | null = null;
   let activeFenceLen = 0;
+  let activeBlockquoteDepth = 0;
 
   for (const line of lines) {
     const trimmed = line.replace(/\r$/, '');
+    const bqPrefixMatch = /^((?: {0,3}> ?)*)/.exec(trimmed);
+    const bqPrefix = bqPrefixMatch?.[1] ?? '';
+    const bqDepth = countBlockquoteDepth(bqPrefix);
+    const bodyAfterBq = trimmed.slice(bqPrefix.length);
+
+    if (activeFenceChar !== null && bqDepth < activeBlockquoteDepth) {
+      // Leaving a blockquote closes any fenced code block opened inside it.
+      activeFenceChar = null;
+      activeFenceLen = 0;
+      activeBlockquoteDepth = 0;
+    }
+
     if (activeFenceChar === null) {
-      const openMatch = /^ {0,3}(`{3,}|~{3,})/.exec(trimmed);
+      const openMatch = /^[ \t]*(`{3,}|~{3,})(.*)$/.exec(bodyAfterBq);
       if (openMatch !== null) {
         const fence = openMatch[1]!;
+        const rest = openMatch[2] ?? '';
         // Backtick info strings cannot contain backticks in CommonMark.
-        const rest = trimmed.slice(openMatch[0].length);
         if (fence[0] === '~' || !rest.includes('`')) {
           activeFenceChar = fence[0] as '`' | '~';
           activeFenceLen = fence.length;
+          activeBlockquoteDepth = bqDepth;
           withoutFences.push('');
           continue;
         }
       }
       withoutFences.push(trimmed);
     } else {
-      const closePattern = activeFenceChar === '`' ? /^ {0,3}(`{3,})[ \t]*$/ : /^ {0,3}(~{3,})[ \t]*$/;
-      const closeMatch = closePattern.exec(trimmed);
+      const closePattern = activeFenceChar === '`' ? /^[ \t]*(`{3,})[ \t]*$/ : /^[ \t]*(~{3,})[ \t]*$/;
+      const closeMatch = closePattern.exec(bodyAfterBq);
       if (closeMatch !== null && closeMatch[1]!.length >= activeFenceLen) {
         activeFenceChar = null;
         activeFenceLen = 0;
+        activeBlockquoteDepth = 0;
       }
       withoutFences.push('');
     }
@@ -111,6 +136,22 @@ export function stripMarkdownCode(input: string): string {
       continue;
     }
 
+    // Handle backslash-escaped `\@` outside code spans (odd count of backslashes escapes `@`).
+    if (text[i] === '\\') {
+      let slashLen = 0;
+      while (i + slashLen < text.length && text[i + slashLen] === '\\') {
+        slashLen += 1;
+      }
+      if (slashLen % 2 === 1 && text[i + slashLen] === '@') {
+        result += '\\'.repeat(slashLen - 1) + '  ';
+        i += slashLen + 1;
+        continue;
+      }
+      result += '\\'.repeat(slashLen);
+      i += slashLen;
+      continue;
+    }
+
     result += text[i];
     i += 1;
   }
@@ -127,7 +168,7 @@ function buildCandidates(targets: MentionableTargets): ReadonlyArray<MentionCand
     name: LOCAL_USER_NAME,
   };
   for (const alias of [LOCAL_USER_NAME, 'you', LOCAL_USER_ID]) {
-    candidates.push({ alias, aliasLower: alias.toLowerCase(), target: humanTarget });
+    candidates.push({ alias, aliasKey: normalizeUnicodeNameKey(alias), target: humanTarget });
   }
 
   const routerTarget: MentionView = {
@@ -137,7 +178,7 @@ function buildCandidates(targets: MentionableTargets): ReadonlyArray<MentionCand
   };
   candidates.push({
     alias: ROUTER_AGENT_NAME,
-    aliasLower: ROUTER_AGENT_NAME.toLowerCase(),
+    aliasKey: normalizeUnicodeNameKey(ROUTER_AGENT_NAME),
     target: routerTarget,
   });
 
@@ -146,7 +187,7 @@ function buildCandidates(targets: MentionableTargets): ReadonlyArray<MentionCand
     if (trimmed.length > 0) {
       candidates.push({
         alias: trimmed,
-        aliasLower: trimmed.toLowerCase(),
+        aliasKey: normalizeUnicodeNameKey(trimmed),
         target: { kind: 'thread_agent', id: ta.id, name: ta.name },
       });
     }
@@ -157,7 +198,7 @@ function buildCandidates(targets: MentionableTargets): ReadonlyArray<MentionCand
     if (trimmed.length > 0) {
       candidates.push({
         alias: trimmed,
-        aliasLower: trimmed.toLowerCase(),
+        aliasKey: normalizeUnicodeNameKey(trimmed),
         target: { kind: 'registered_agent', id: ra.id, name: ra.name },
       });
     }
@@ -166,31 +207,25 @@ function buildCandidates(targets: MentionableTargets): ReadonlyArray<MentionCand
   return candidates;
 }
 
-function isValidMatchBoundary(text: string, endOffset: number): boolean {
-  if (endOffset >= text.length) {
-    return true;
-  }
-  const nextChar = text[endOffset]!;
-  return !ASCII_IDENT_CONTINUE.test(nextChar);
-}
-
 export function parseWorkerMentionSync(
   body: string,
   targets: MentionableTargets,
 ): { readonly ok: true; readonly value: ParsedWorkerMention } | { readonly ok: false; readonly message: string } {
   const stripped = stripMarkdownCode(body);
   const candidates = buildCandidates(targets);
-  const distinctTargets = new Map<string, MentionView>();
+  const foundMentions: Array<MentionView> = [];
 
   let i = 0;
+  let lastMentionEnd = -1;
   while (i < stripped.length) {
     if (stripped[i] !== '@') {
       i += 1;
       continue;
     }
 
-    // Ignore email-like tokens or mid-word `@` symbols (e.g. `foo@bar.com`).
-    if (i > 0 && PRECEDING_EMAIL_OR_WORD_CHAR.test(stripped[i - 1]!)) {
+    // Ignore email-like tokens, mid-word `@`, or scoped package paths (`packages/@amadeus/contract`),
+    // EXCEPT when this `@` immediately follows a previous mention (e.g. `@coder@Christina`).
+    if (i > 0 && i !== lastMentionEnd && PRECEDING_NON_MENTION_CHAR.test(stripped[i - 1]!)) {
       i += 1;
       continue;
     }
@@ -201,44 +236,27 @@ export function parseWorkerMentionSync(
       continue;
     }
 
-    const afterAtLower = afterAt.toLowerCase();
-
-    // Find longest matching candidate(s) with valid boundary.
-    let bestLen = 0;
-    const matchedCandidates: Array<MentionCandidate> = [];
-
-    for (const candidate of candidates) {
-      const len = candidate.alias.length;
-      if (len < bestLen || len > afterAt.length) {
-        continue;
-      }
-      if (!afterAtLower.startsWith(candidate.aliasLower)) {
-        continue;
-      }
-      if (!isValidMatchBoundary(stripped, i + 1 + len)) {
-        continue;
-      }
-      if (len > bestLen) {
-        bestLen = len;
-        matchedCandidates.length = 0;
-        matchedCandidates.push(candidate);
-      } else {
-        matchedCandidates.push(candidate);
-      }
+    // Extract the complete Unicode mention token first so prefixes like `@你们` or `@gpt-4.1`
+    // are never truncated into `@你` or `@gpt-4`.
+    const tokenMatch = MENTION_TOKEN_PATTERN.exec(afterAt);
+    if (tokenMatch === null) {
+      i += 1;
+      continue;
     }
 
+    const token = tokenMatch[0];
+    const tokenKey = normalizeUnicodeNameKey(token);
+    const matchedCandidates = candidates.filter((candidate) => candidate.aliasKey === tokenKey);
+
     if (matchedCandidates.length === 0) {
-      const tokenMatch = RAW_TOKEN_PATTERN.exec(afterAt);
-      const token = tokenMatch !== null ? tokenMatch[0] : afterAt.slice(0, 32);
       return {
         ok: false,
         message: `Unknown @mention target "@${token}". Use a valid participant name in this Thread, a registered Agent name, @Christina, or @你.`,
       };
     }
 
-    // Prefer exact-case matches if any exist at the longest length.
-    const rawSlice = afterAt.slice(0, bestLen);
-    const exactMatches = matchedCandidates.filter((c) => c.alias === rawSlice);
+    // Prefer exact-case matches when present.
+    const exactMatches = matchedCandidates.filter((c) => c.alias.normalize('NFC') === token.normalize('NFC'));
     const effectiveMatches = exactMatches.length > 0 ? exactMatches : matchedCandidates;
 
     const uniqueAtPos = new Map<string, MentionView>();
@@ -246,32 +264,43 @@ export function parseWorkerMentionSync(
       uniqueAtPos.set(`${m.target.kind}:${m.target.id}`, m.target);
     }
 
-    if (uniqueAtPos.size > 1) {
-      const names = [...uniqueAtPos.values()].map((t) => `${t.name} (${t.kind})`).join(', ');
-      return {
-        ok: false,
-        message: `Ambiguous @mention "@${rawSlice}" matches multiple targets: ${names}.`,
-      };
+    let resolved: MentionView | undefined;
+    if (uniqueAtPos.size === 1) {
+      resolved = [...uniqueAtPos.values()][0]!;
+    } else {
+      // If a ThreadAgent in this Thread shares a name with a global RegisteredAgent,
+      // prefer the unique ThreadAgent participant so existing Thread sessions are not shadowed.
+      const threadAgentMatches = [...uniqueAtPos.values()].filter((t) => t.kind === 'thread_agent');
+      const nonRegisteredMatches = [...uniqueAtPos.values()].filter((t) => t.kind !== 'registered_agent');
+      if (threadAgentMatches.length === 1 && nonRegisteredMatches.length === 1) {
+        resolved = threadAgentMatches[0]!;
+      } else {
+        const names = [...uniqueAtPos.values()].map((t) => `${t.name} (${t.kind})`).join(', ');
+        return {
+          ok: false,
+          message: `Ambiguous @mention "@${token}" matches multiple targets: ${names}.`,
+        };
+      }
     }
 
-    const resolved = [...uniqueAtPos.values()][0]!;
-    distinctTargets.set(`${resolved.kind}:${resolved.id}`, resolved);
-    i += 1 + bestLen;
+    foundMentions.push(resolved);
+    lastMentionEnd = i + 1 + token.length;
+    i = lastMentionEnd;
   }
 
-  if (distinctTargets.size === 0) {
+  if (foundMentions.length === 0) {
     return { ok: true, value: { targetsHumanUser: false } };
   }
 
-  if (distinctTargets.size > 1) {
-    const names = [...distinctTargets.values()].map((t) => `@${t.name}`).join(', ');
+  if (foundMentions.length > 1) {
+    const names = foundMentions.map((t) => `@${t.name}`).join(', ');
     return {
       ok: false,
-      message: `Multiple distinct @mentions are not allowed in a single post: ${names}. Mention at most one target.`,
+      message: `Multiple @mentions are not allowed in a single post: ${names}. Mention at most one target.`,
     };
   }
 
-  const mention = [...distinctTargets.values()][0]!;
+  const mention = foundMentions[0]!;
   return {
     ok: true,
     value: {

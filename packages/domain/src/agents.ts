@@ -12,7 +12,14 @@ import {
 import type { DriverError, DriverRegistry } from '@amadeus/execution';
 import { Effect } from 'effect';
 import type { AmadeusDb } from './db/transactor.ts';
-import { isSameExecutionConfig, newAgentId, normalizeExecutionConfig, nowIso } from './ids.ts';
+import {
+  isSameExecutionConfig,
+  isValidAgentName,
+  newAgentId,
+  normalizeExecutionConfig,
+  normalizeUnicodeNameKey,
+  nowIso,
+} from './ids.ts';
 import {
   buildProjectViewTx,
   hasActiveRouterWorkOrUnreleasedRunTx,
@@ -66,8 +73,13 @@ export function makeAgentsOperations(
     if (trimmedName.length === 0) {
       return yield* new BadRequestError({ message: 'Agent name cannot be empty' });
     }
-    const lowerName = trimmedName.toLowerCase();
-    if (lowerName === 'christina' || lowerName === 'you' || lowerName === 'local-user' || trimmedName === '你') {
+    if (!isValidAgentName(trimmedName)) {
+      return yield* new BadRequestError({
+        message: `Agent name "${trimmedName}" contains invalid characters; use letters, numbers, "_", "-", or internal "." without spaces`,
+      });
+    }
+    const nameKey = normalizeUnicodeNameKey(trimmedName);
+    if (nameKey === 'christina' || nameKey === 'you' || nameKey === 'local-user' || nameKey === '你') {
       return yield* new BadRequestError({ message: `Agent name "${trimmedName}" is reserved` });
     }
 
@@ -86,10 +98,10 @@ export function makeAgentsOperations(
     return yield* db
       .transact((tx) =>
         Effect.gen(function* () {
-          const existing = yield* tx.sql<{ readonly id: string }>`
-            SELECT id FROM registered_agents WHERE LOWER(name) = LOWER(${trimmedName})
+          const existingRows = yield* tx.sql<{ readonly id: string; readonly name: string }>`
+            SELECT id, name FROM registered_agents
           `;
-          if (existing[0] !== undefined) {
+          if (existingRows.some((row) => normalizeUnicodeNameKey(row.name) === nameKey)) {
             return yield* new ConflictError({ message: `An Agent named "${trimmedName}" is already registered` });
           }
 

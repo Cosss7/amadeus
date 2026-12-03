@@ -18,6 +18,7 @@ export {
   extractPostExcerpt,
   fingerprintPayload,
   isSameExecutionConfig,
+  isValidAgentName,
   LOCAL_USER_AUTHOR,
   LOCAL_USER_ID,
   LOCAL_USER_NAME,
@@ -34,10 +35,12 @@ export {
   newWorkspaceId,
   normalizeExecutionConfig,
   normalizeTags,
+  normalizeUnicodeNameKey,
   nowIso,
   ROUTER_AGENT_ID,
   ROUTER_AGENT_NAME,
   ROUTER_AUTHOR,
+  validateAndNormalizeTags,
 } from './ids.ts';
 
 export {
@@ -62,8 +65,10 @@ export {
   renderWorkerCorrectionPrompt,
   renderWorkerFirstTurnPrompt,
   renderWorkerFollowUpTurnPrompt,
+  renderWorkerFollowUpTurnPromptWithBudget,
   renderWorkerPreparationPrompt,
   type PromptPostData,
+  type RenderedWorkerFollowUpPrompt,
   type RouterTurnPromptInput,
   type WorkerCorrectionPromptInput,
   type WorkerFirstTurnPromptInput,
