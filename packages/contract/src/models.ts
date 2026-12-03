@@ -202,28 +202,6 @@ export type WorkView = typeof WorkView.Type;
 export const WorkspaceKind = Schema.Literals(['git_worktree', 'directory']);
 export type WorkspaceKind = typeof WorkspaceKind.Type;
 
-export const DeliveryFileEntry = Schema.Struct({
-  path: Schema.String,
-  sizeBytes: NonNegativeInt,
-  content: Schema.optional(Schema.String),
-  truncated: Schema.optional(Schema.Boolean),
-  missingReason: Schema.optional(Schema.String),
-});
-export type DeliveryFileEntry = typeof DeliveryFileEntry.Type;
-
-export const DeliverySnapshot = Schema.Struct({
-  workspaceKind: WorkspaceKind,
-  baseCommit: Schema.optional(Schema.String),
-  gitDiff: Schema.optional(Schema.String),
-  gitDiffTruncated: Schema.optional(Schema.Boolean),
-  files: Schema.Array(DeliveryFileEntry),
-  totalBytes: NonNegativeInt,
-  truncated: Schema.Boolean,
-  incompleteReason: Schema.optional(Schema.String),
-  capturedAt: Schema.String,
-});
-export type DeliverySnapshot = typeof DeliverySnapshot.Type;
-
 export const PostView = Schema.Struct({
   id: Schema.String,
   threadId: Schema.String,

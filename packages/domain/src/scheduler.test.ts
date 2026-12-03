@@ -729,8 +729,8 @@ describe('@amadeus/domain Scheduler', () => {
         mkdirSync(projDir, { recursive: true });
 
         const controller = new FakeDriverController();
-        const deliveryPrepEntered = Deferred.makeUnsafe<void>();
-        const releaseDeliveryPrep = Deferred.makeUnsafe<void>();
+        const verifyEntered = Deferred.makeUnsafe<void>();
+        const releaseVerify = Deferred.makeUnsafe<void>();
         let driverCalled = false;
 
         const env = makeDomainTestEnv({
@@ -739,11 +739,11 @@ describe('@amadeus/domain Scheduler', () => {
           schedulerConfig: { pollIntervalMs: 15 },
           wrapWorkspaceManager: (wm) => ({
             ...wm,
-            prepareRunDeliveryDir: (threadId, runId) =>
+            verifyThreadWorkspace: (input) =>
               Effect.gen(function* () {
-                yield* Deferred.succeed(deliveryPrepEntered, undefined);
-                yield* Deferred.await(releaseDeliveryPrep);
-                return yield* wm.prepareRunDeliveryDir(threadId, runId);
+                yield* Deferred.succeed(verifyEntered, undefined);
+                yield* Deferred.await(releaseVerify);
+                return yield* wm.verifyThreadWorkspace(input);
               }),
           }),
         });
@@ -763,7 +763,7 @@ describe('@amadeus/domain Scheduler', () => {
               collab.getProjectDirectory(project.id).pipe(Effect.map((d) => d.state === 'ready')),
             );
 
-            // Prep completes quickly, then Worker run is claimed and pauses in prepareRunDeliveryDir.
+            // Prep completes quickly, then Worker run is claimed and pauses in verifyThreadWorkspace.
             controller.enqueue(() => Effect.succeed({ kind: 'reply' as const, text: 'prep done' }));
             controller.enqueue(() =>
               Effect.sync(() => {
@@ -782,14 +782,14 @@ describe('@amadeus/domain Scheduler', () => {
             const work = detail.posts[0]!.work!;
 
             // Wait until Worker run is committed as 'claimed' and paused BEFORE Executor.executeRun!
-            yield* Deferred.await(deliveryPrepEntered);
+            yield* Deferred.await(verifyEntered);
 
             // Call stopWork RIGHT in the race window!
             const stopping = yield* collab.stopWork(detail.thread.id, work.id);
             expect(stopping.state).toBe('stopping');
 
-            // Unblock prepareRunDeliveryDir -> executeClaimedRun detects stop_requested_at and settles without launching driver!
-            yield* Deferred.succeed(releaseDeliveryPrep, undefined);
+            // Unblock verifyThreadWorkspace -> executeClaimedRun detects stop_requested_at and settles without launching driver!
+            yield* Deferred.succeed(releaseVerify, undefined);
 
             yield* waitForCondition(
               collab.getThread(detail.thread.id).pipe(Effect.map((d) => d.posts[0]?.work?.state === 'cancelled')),

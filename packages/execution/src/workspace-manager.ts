@@ -1,13 +1,10 @@
-import { randomUUID } from 'node:crypto';
-import { lstat, mkdir, open, readdir, realpath, rm, stat } from 'node:fs/promises';
+import { lstat, mkdir, realpath, rm, stat } from 'node:fs/promises';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
-import type { DeliveryFileEntry, DeliverySnapshot, WorkspaceKind } from '@amadeus/contract';
-import { Context, DateTime, Effect, Layer, Schema, Scope } from 'effect';
+import type { WorkspaceKind } from '@amadeus/contract';
+import { Context, Effect, Layer, Schema, Scope } from 'effect';
 import { ProcessSupervisor } from './process-supervisor.ts';
 import type { CollectedProcessResult, ProcessSupervisorError } from './process-supervisor.ts';
-import { trimTrailingIncompleteUtf8 } from './utf8.ts';
 
-export const DEFAULT_MAX_DELIVERY_BYTES = 2 * 1024 * 1024;
 const GIT_COMMAND_TIMEOUT_MS = 30_000;
 const GIT_ENV_KEYS_TO_STRIP = new Set([
   'GIT_DIR',
@@ -69,7 +66,6 @@ export interface PreparedThreadWorkspace {
   readonly kind: WorkspaceKind;
   readonly cwd: string;
   readonly baseCommit?: string | undefined;
-  readonly deliveryDir: string;
 }
 
 export interface VerifiedThreadWorkspace {
@@ -77,14 +73,6 @@ export interface VerifiedThreadWorkspace {
   readonly cwd: string;
   readonly baseCommit?: string | undefined;
   readonly projectResolvedPath: string;
-}
-
-export interface CollectDeliverySnapshotInput {
-  readonly kind: WorkspaceKind;
-  readonly cwd: string;
-  readonly baseCommit?: string | undefined;
-  readonly deliveryDir?: string | undefined;
-  readonly maxBytes?: number | undefined;
 }
 
 function getErrnoCode(cause: unknown): string | undefined {
@@ -109,11 +97,6 @@ export function isPathWithinRoot(candidatePath: string, rootPath: string): boole
   const normCandidate = normalizePathForCompare(candidatePath);
   const rel = relative(normRoot, normCandidate);
   return rel === '' || (rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel));
-}
-
-function toPosixRelativePath(rootPath: string, targetPath: string): string {
-  const rel = relative(rootPath, targetPath);
-  return sep === '/' ? rel : rel.split(sep).join('/');
 }
 
 function validateSafeSegment(segment: string, label: string): Effect.Effect<string, WorkspaceError> {
@@ -158,8 +141,6 @@ function buildSanitizedGitEnv(extra?: Readonly<Record<string, string>>): NodeJS.
   }
   return env;
 }
-
-const utf8FatalDecoder = new TextDecoder('utf-8', { fatal: true });
 
 async function canonicalizePath(targetPath: string): Promise<string> {
   return realpath(targetPath);
@@ -225,53 +206,6 @@ async function ensureSafeSubdirectory(root: string, targetPath: string): Promise
   return current;
 }
 
-interface DiscoveredDeliveryItem {
-  readonly relPath: string;
-  readonly fullPath: string;
-  readonly kind: 'file' | 'symlink' | 'other';
-}
-
-async function walkDeliveryDirectory(
-  rootRealPath: string,
-  currentDir: string,
-  items: Array<DiscoveredDeliveryItem>,
-  diagnostics: Array<string>,
-): Promise<void> {
-  const entries = await readdir(currentDir, { withFileTypes: true });
-  entries.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
-
-  for (const entry of entries) {
-    const fullPath = join(currentDir, entry.name);
-    const relPath = toPosixRelativePath(rootRealPath, fullPath);
-
-    if (entry.isSymbolicLink()) {
-      items.push({ relPath, fullPath, kind: 'symlink' });
-      continue;
-    }
-
-    if (entry.isDirectory()) {
-      try {
-        const realSubdir = await canonicalizePath(fullPath);
-        if (!isPathWithinRoot(realSubdir, rootRealPath)) {
-          diagnostics.push(`${relPath}: directory escapes delivery directory`);
-          continue;
-        }
-        await walkDeliveryDirectory(rootRealPath, fullPath, items, diagnostics);
-      } catch (cause) {
-        diagnostics.push(`${relPath}: failed to traverse directory (${String(cause)})`);
-      }
-      continue;
-    }
-
-    if (entry.isFile()) {
-      items.push({ relPath, fullPath, kind: 'file' });
-      continue;
-    }
-
-    items.push({ relPath, fullPath, kind: 'other' });
-  }
-}
-
 export class WorkspaceManager extends Context.Service<
   WorkspaceManager,
   {
@@ -284,11 +218,7 @@ export class WorkspaceManager extends Context.Service<
     readonly verifyThreadWorkspace: (
       binding: ThreadWorkspaceBinding,
     ) => Effect.Effect<VerifiedThreadWorkspace, WorkspaceError>;
-    readonly prepareRunDeliveryDir: (threadId: string, runId: string) => Effect.Effect<string, WorkspaceError>;
     readonly withRouterWorkspace: (runId: string) => Effect.Effect<string, WorkspaceError, Scope.Scope>;
-    readonly collectDeliverySnapshot: (
-      input: CollectDeliverySnapshotInput,
-    ) => Effect.Effect<DeliverySnapshot, WorkspaceError>;
   }
 >()('@amadeus/execution/WorkspaceManager') {
   static readonly layer = Layer.effect(
@@ -733,26 +663,13 @@ export class WorkspaceManager extends Context.Service<
       ): Effect.fn.Return<PreparedThreadWorkspace, WorkspaceError> {
         const safeThreadId = yield* validateSafeSegment(input.threadId, 'threadId');
         const threadRoot = join(storageRoot, 'threads', safeThreadId);
-        const deliveryPath = join(threadRoot, 'deliveries');
 
         if (input.existing !== undefined) {
           const verified = yield* verifyThreadWorkspace(input.existing);
-          const deliveryDir = yield* Effect.tryPromise({
-            try: () => ensureSafeSubdirectory(storageRoot, deliveryPath),
-            catch: (cause) =>
-              cause instanceof WorkspaceError
-                ? cause
-                : new WorkspaceError({
-                    code: 'io_failed',
-                    message: `Failed to ensure delivery directory "${deliveryPath}"`,
-                    cause,
-                  }),
-          });
           return {
             kind: verified.kind,
             cwd: verified.cwd,
             ...(verified.baseCommit !== undefined ? { baseCommit: verified.baseCommit } : {}),
-            deliveryDir,
           };
         }
 
@@ -765,17 +682,6 @@ export class WorkspaceManager extends Context.Service<
               : new WorkspaceError({
                   code: 'io_failed',
                   message: `Failed to prepare thread storage directory "${threadRoot}"`,
-                  cause,
-                }),
-        });
-        const deliveryDir = yield* Effect.tryPromise({
-          try: () => ensureSafeSubdirectory(storageRoot, deliveryPath),
-          catch: (cause) =>
-            cause instanceof WorkspaceError
-              ? cause
-              : new WorkspaceError({
-                  code: 'io_failed',
-                  message: `Failed to prepare delivery directory "${deliveryPath}"`,
                   cause,
                 }),
         });
@@ -842,7 +748,6 @@ export class WorkspaceManager extends Context.Service<
             kind: 'git_worktree',
             cwd: resolvedWorktree,
             baseCommit: verifiedProject.headCommit,
-            deliveryDir,
           };
         }
 
@@ -897,28 +802,7 @@ export class WorkspaceManager extends Context.Service<
         return {
           kind: 'directory',
           cwd: resolvedPlainWorkspace,
-          deliveryDir,
         };
-      });
-
-      const prepareRunDeliveryDir = Effect.fn('WorkspaceManager.prepareRunDeliveryDir')(function* (
-        threadId: string,
-        runId: string,
-      ): Effect.fn.Return<string, WorkspaceError> {
-        const safeThreadId = yield* validateSafeSegment(threadId, 'threadId');
-        const safeRunId = yield* validateSafeSegment(runId, 'runId');
-        const target = join(storageRoot, 'threads', safeThreadId, 'deliveries', safeRunId);
-        return yield* Effect.tryPromise({
-          try: () => ensureSafeSubdirectory(storageRoot, target),
-          catch: (cause) =>
-            cause instanceof WorkspaceError
-              ? cause
-              : new WorkspaceError({
-                  code: 'io_failed',
-                  message: `Failed to prepare run delivery directory "${target}"`,
-                  cause,
-                }),
-        });
       });
 
       const withRouterWorkspace = Effect.fn('WorkspaceManager.withRouterWorkspace')(function* (
@@ -947,391 +831,13 @@ export class WorkspaceManager extends Context.Service<
         );
       });
 
-      const collectGitDiffWithTempIndex = Effect.fn('WorkspaceManager.collectGitDiffWithTempIndex')(function* (
-        cwd: string,
-        baseCommit: string,
-        remainingBytes: number,
-      ): Effect.fn.Return<{ readonly diff: string; readonly truncated: boolean }, WorkspaceError> {
-        const tmpRoot = yield* Effect.tryPromise({
-          try: () => ensureSafeSubdirectory(storageRoot, join(storageRoot, 'tmp')),
-          catch: (cause) =>
-            cause instanceof WorkspaceError
-              ? cause
-              : new WorkspaceError({
-                  code: 'io_failed',
-                  message: 'Failed to prepare temporary directory for Git index snapshot',
-                  cause,
-                }),
-        });
-
-        return yield* Effect.acquireUseRelease(
-          Effect.sync(() => join(tmpRoot, `git-index-${randomUUID()}`)),
-          (indexPath) =>
-            Effect.gen(function* () {
-              const gitEnv = { GIT_INDEX_FILE: indexPath };
-
-              yield* runGitOrFail(cwd, ['read-tree', 'HEAD'], 'Failed to populate temporary Git index from HEAD', {
-                env: gitEnv,
-              });
-
-              const lsFiles = yield* runGitOrFail(
-                cwd,
-                ['ls-files', '--cached', '--others', '--exclude-standard', '-z'],
-                'Failed to enumerate files for Git delivery diff',
-                { env: gitEnv },
-              );
-
-              if (lsFiles.stdout.length > 0) {
-                yield* runGitOrFail(
-                  cwd,
-                  ['--literal-pathspecs', 'add', '--all', '--pathspec-from-file=-', '--pathspec-file-nul'],
-                  'Failed to stage working tree snapshot into temporary Git index',
-                  { env: gitEnv, input: lsFiles.stdout },
-                );
-              }
-
-              const probeLimit = Math.max(1, remainingBytes);
-              const diffResult = yield* runGitOrFail(
-                cwd,
-                ['diff', '--cached', '--no-ext-diff', '--no-textconv', baseCommit, '--'],
-                `Failed to compute Git diff against base commit "${baseCommit}"`,
-                {
-                  env: gitEnv,
-                  maxBytes: probeLimit,
-                  truncateOutput: true,
-                },
-              );
-
-              if (remainingBytes === 0) {
-                const hasDiff = diffResult.stdout.length > 0 || diffResult.stdoutTruncated;
-                return { diff: '', truncated: hasDiff };
-              }
-
-              return {
-                diff: diffResult.stdout,
-                truncated: diffResult.stdoutTruncated,
-              };
-            }),
-          (indexPath) =>
-            Effect.tryPromise({
-              try: async () => {
-                await Promise.allSettled([
-                  rm(indexPath, { force: true, maxRetries: 5, retryDelay: 25 }),
-                  rm(`${indexPath}.lock`, { force: true, maxRetries: 5, retryDelay: 25 }),
-                ]);
-              },
-              catch: () => undefined,
-            }).pipe(Effect.ignore),
-        );
-      });
-
-      const collectDeliverySnapshot = Effect.fn('WorkspaceManager.collectDeliverySnapshot')(function* (
-        input: CollectDeliverySnapshotInput,
-      ): Effect.fn.Return<DeliverySnapshot, WorkspaceError> {
-        const maxBytes = Math.max(0, Math.floor(input.maxBytes ?? DEFAULT_MAX_DELIVERY_BYTES));
-        let remainingBytes = maxBytes;
-        let totalBytes = 0;
-        let anyTruncated = false;
-        const files: Array<DeliveryFileEntry> = [];
-        const diagnostics: Array<string> = [];
-
-        // 1. Collect files from deliveryDir (if provided and present).
-        if (input.deliveryDir !== undefined) {
-          const deliveryDirCheck = yield* Effect.tryPromise({
-            try: async (): Promise<
-              { readonly exists: false } | { readonly exists: true; readonly realPath: string }
-            > => {
-              try {
-                const lst = await lstat(input.deliveryDir!);
-                if (lst.isSymbolicLink()) {
-                  throw new WorkspaceError({
-                    code: 'workspace_corrupted',
-                    message: `Delivery directory "${input.deliveryDir!}" is a symbolic link`,
-                  });
-                }
-                if (!lst.isDirectory()) {
-                  throw new WorkspaceError({
-                    code: 'not_a_directory',
-                    message: `Delivery path "${input.deliveryDir!}" is not a directory`,
-                  });
-                }
-                const realPath = await canonicalizePath(input.deliveryDir!);
-                if (!isSamePath(realPath, input.deliveryDir!)) {
-                  throw new WorkspaceError({
-                    code: 'workspace_corrupted',
-                    message: `Delivery directory "${input.deliveryDir!}" was redirected to "${realPath}"`,
-                  });
-                }
-                return { exists: true, realPath };
-              } catch (cause) {
-                if (getErrnoCode(cause) === 'ENOENT') {
-                  return { exists: false };
-                }
-                throw cause;
-              }
-            },
-            catch: (cause) =>
-              cause instanceof WorkspaceError
-                ? cause
-                : new WorkspaceError({
-                    code: 'io_failed',
-                    message: `Failed to inspect delivery directory "${input.deliveryDir!}"`,
-                    cause,
-                  }),
-          });
-
-          if (deliveryDirCheck.exists) {
-            const rootRealPath = deliveryDirCheck.realPath;
-            const discovered: Array<DiscoveredDeliveryItem> = [];
-
-            yield* Effect.tryPromise({
-              try: () => walkDeliveryDirectory(rootRealPath, rootRealPath, discovered, diagnostics),
-              catch: (cause) =>
-                new WorkspaceError({
-                  code: 'io_failed',
-                  message: `Failed to enumerate delivery directory "${rootRealPath}"`,
-                  cause,
-                }),
-            });
-
-            discovered.sort((a, b) => (a.relPath < b.relPath ? -1 : a.relPath > b.relPath ? 1 : 0));
-
-            for (const item of discovered) {
-              if (item.kind === 'other') {
-                const reason = 'Not a regular file';
-                files.push({ path: item.relPath, sizeBytes: 0, missingReason: reason });
-                diagnostics.push(`${item.relPath}: ${reason}`);
-                continue;
-              }
-
-              if (item.kind === 'symlink') {
-                const symlinkResolution = yield* Effect.tryPromise({
-                  try: async (): Promise<
-                    { readonly ok: true; readonly targetPath: string } | { readonly ok: false; readonly reason: string }
-                  > => {
-                    let targetPath: string;
-                    try {
-                      targetPath = await canonicalizePath(item.fullPath);
-                    } catch {
-                      return { ok: false, reason: 'Symlink target cannot be resolved or escapes delivery directory' };
-                    }
-                    if (!isPathWithinRoot(targetPath, rootRealPath)) {
-                      return { ok: false, reason: 'Symlink escapes delivery directory' };
-                    }
-                    const targetStat = await stat(targetPath);
-                    if (!targetStat.isFile()) {
-                      return { ok: false, reason: 'Symlink does not point to a regular file' };
-                    }
-                    return { ok: true, targetPath };
-                  },
-                  catch: (cause) => cause,
-                }).pipe(
-                  Effect.catch((cause) =>
-                    Effect.succeed({
-                      ok: false as const,
-                      reason: `Failed to validate symlink (${String(cause)})`,
-                    }),
-                  ),
-                );
-
-                if (!symlinkResolution.ok) {
-                  files.push({
-                    path: item.relPath,
-                    sizeBytes: 0,
-                    missingReason: symlinkResolution.reason,
-                  });
-                  diagnostics.push(`${item.relPath}: ${symlinkResolution.reason}`);
-                  continue;
-                }
-              }
-
-              const readOutcome = yield* Effect.tryPromise({
-                try: async (): Promise<
-                  | {
-                      readonly ok: true;
-                      readonly entry: DeliveryFileEntry;
-                      readonly bytesUsed: number;
-                      readonly truncated: boolean;
-                    }
-                  | {
-                      readonly ok: false;
-                      readonly entry: DeliveryFileEntry;
-                      readonly diagnostic: string;
-                      readonly truncated: boolean;
-                    }
-                > => {
-                  const realFile = await canonicalizePath(item.fullPath);
-                  if (!isPathWithinRoot(realFile, rootRealPath)) {
-                    const reason = 'File path escapes delivery directory';
-                    return {
-                      ok: false,
-                      entry: { path: item.relPath, sizeBytes: 0, missingReason: reason },
-                      diagnostic: `${item.relPath}: ${reason}`,
-                      truncated: false,
-                    };
-                  }
-
-                  const handle = await open(realFile, 'r');
-                  try {
-                    const fileStat = await handle.stat();
-                    if (!fileStat.isFile()) {
-                      const reason = 'Not a regular file';
-                      return {
-                        ok: false,
-                        entry: { path: item.relPath, sizeBytes: 0, missingReason: reason },
-                        diagnostic: `${item.relPath}: ${reason}`,
-                        truncated: false,
-                      };
-                    }
-
-                    const sizeBytes = fileStat.size;
-                    if (sizeBytes === 0) {
-                      return {
-                        ok: true,
-                        entry: { path: item.relPath, sizeBytes: 0, content: '' },
-                        bytesUsed: 0,
-                        truncated: false,
-                      };
-                    }
-
-                    if (remainingBytes === 0) {
-                      const reason = 'Skipped: delivery byte budget exhausted';
-                      return {
-                        ok: false,
-                        entry: { path: item.relPath, sizeBytes, truncated: true, missingReason: reason },
-                        diagnostic: `${item.relPath}: ${reason}`,
-                        truncated: true,
-                      };
-                    }
-
-                    const bytesToRead = Math.min(sizeBytes, remainingBytes);
-                    const fileTruncated = sizeBytes > remainingBytes;
-                    const buffer = Buffer.allocUnsafe(bytesToRead);
-                    let offset = 0;
-                    while (offset < bytesToRead) {
-                      const { bytesRead } = await handle.read(buffer, offset, bytesToRead - offset, offset);
-                      if (bytesRead === 0) {
-                        break;
-                      }
-                      offset += bytesRead;
-                    }
-
-                    const actualSlice = buffer.subarray(0, offset);
-                    const safeSlice = fileTruncated ? trimTrailingIncompleteUtf8(actualSlice) : actualSlice;
-
-                    if (safeSlice.includes(0)) {
-                      const reason = 'File content appears to be binary (contains NUL byte)';
-                      return {
-                        ok: false,
-                        entry: { path: item.relPath, sizeBytes, missingReason: reason },
-                        diagnostic: `${item.relPath}: ${reason}`,
-                        truncated: false,
-                      };
-                    }
-
-                    let content: string;
-                    try {
-                      content = utf8FatalDecoder.decode(safeSlice);
-                    } catch {
-                      const reason = 'File content is not valid UTF-8 text';
-                      return {
-                        ok: false,
-                        entry: { path: item.relPath, sizeBytes, missingReason: reason },
-                        diagnostic: `${item.relPath}: ${reason}`,
-                        truncated: false,
-                      };
-                    }
-
-                    const bytesUsed = Buffer.byteLength(content, 'utf8');
-                    return {
-                      ok: true,
-                      entry: {
-                        path: item.relPath,
-                        sizeBytes,
-                        content,
-                        ...(fileTruncated ? { truncated: true } : {}),
-                      },
-                      bytesUsed,
-                      truncated: fileTruncated,
-                    };
-                  } finally {
-                    await handle.close();
-                  }
-                },
-                catch: (cause) => cause,
-              }).pipe(
-                Effect.catch((cause) => {
-                  const reason = `Failed to read file: ${cause instanceof Error ? cause.message : String(cause)}`;
-                  return Effect.succeed({
-                    ok: false as const,
-                    entry: { path: item.relPath, sizeBytes: 0, missingReason: reason },
-                    diagnostic: `${item.relPath}: ${reason}`,
-                    truncated: false,
-                  });
-                }),
-              );
-
-              files.push(readOutcome.entry);
-              if (readOutcome.truncated) {
-                anyTruncated = true;
-              }
-              if (readOutcome.ok) {
-                remainingBytes -= readOutcome.bytesUsed;
-                totalBytes += readOutcome.bytesUsed;
-              } else {
-                diagnostics.push(readOutcome.diagnostic);
-              }
-            }
-          }
-        }
-
-        // 2. Collect cumulative Git diff relative to baseCommit for git_worktree workspaces.
-        let gitDiff: string | undefined;
-        let gitDiffTruncated = false;
-
-        if (input.kind === 'git_worktree' && input.baseCommit !== undefined) {
-          const diffOutcome = yield* collectGitDiffWithTempIndex(input.cwd, input.baseCommit, remainingBytes).pipe(
-            Effect.map((result) => ({ ok: true as const, result })),
-            Effect.catch((error) => Effect.succeed({ ok: false as const, error })),
-          );
-
-          if (diffOutcome.ok) {
-            const diffBytes = Buffer.byteLength(diffOutcome.result.diff, 'utf8');
-            remainingBytes -= diffBytes;
-            totalBytes += diffBytes;
-            gitDiff = diffOutcome.result.diff;
-            if (diffOutcome.result.truncated) {
-              gitDiffTruncated = true;
-              anyTruncated = true;
-            }
-          } else {
-            diagnostics.push(`git diff: ${diffOutcome.error.message}`);
-          }
-        }
-
-        const capturedAt = DateTime.formatIso(yield* DateTime.now);
-        return {
-          workspaceKind: input.kind,
-          ...(input.baseCommit !== undefined ? { baseCommit: input.baseCommit } : {}),
-          ...(gitDiff !== undefined ? { gitDiff } : {}),
-          ...(gitDiffTruncated ? { gitDiffTruncated: true } : {}),
-          files,
-          totalBytes,
-          truncated: anyTruncated,
-          ...(diagnostics.length > 0 ? { incompleteReason: diagnostics.join('\n') } : {}),
-          capturedAt,
-        };
-      });
-
       return WorkspaceManager.of({
         authorizedRoots: canonicalRoots,
         workspaceStorageRoot: storageRoot,
         verifyAuthorizedDirectory,
         prepareThreadWorkspace,
         verifyThreadWorkspace,
-        prepareRunDeliveryDir,
         withRouterWorkspace,
-        collectDeliverySnapshot,
       });
     }),
   );

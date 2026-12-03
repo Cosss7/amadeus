@@ -59,13 +59,11 @@ export {
 } from './win32-job.ts';
 
 export {
-  DEFAULT_MAX_DELIVERY_BYTES,
   isPathWithinRoot,
   isSamePath,
   WorkspaceError,
   WorkspaceManager,
   WorkspaceManagerConfig,
-  type CollectDeliverySnapshotInput,
   type PreparedThreadWorkspace,
   type PrepareThreadWorkspaceInput,
   type ThreadWorkspaceBinding,

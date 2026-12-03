@@ -234,7 +234,6 @@ export const AMADEUS_SCHEMA_STATEMENTS: readonly string[] = [
     terminal_output TEXT,
     failure_code TEXT,
     failure_message TEXT,
-    delivery_snapshot_json TEXT,
     published_post_id TEXT UNIQUE REFERENCES posts(id),
     released_at TEXT,
     created_at TEXT NOT NULL,

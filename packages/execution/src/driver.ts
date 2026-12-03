@@ -67,7 +67,6 @@ export interface DriverTurnRequest {
   readonly role: DriverRole;
   readonly logicalSessionId: string;
   readonly cwd: string;
-  readonly deliveryDir?: string | undefined;
   readonly prompt: string;
   readonly executionConfig: AgentExecutionConfig;
   readonly nativeSessionId?: string | undefined;

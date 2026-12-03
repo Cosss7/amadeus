@@ -10,7 +10,7 @@ Amadeus 采用**单账本 `runs` + 确定性启动自愈恢复**模型，移除�
 - `runs_active_session`: `UNIQUE (session_id) WHERE released_at IS NULL`
 - `runs_active_workspace`: `UNIQUE (workspace_id) WHERE workspace_id IS NOT NULL AND released_at IS NULL`
 
-每次 Run 只持久化三个决定正确性的最小关键事实：`native_session_id`（打开会话后、发输入前落盘）、`session_delivered_posts`（输入被接收时落盘）和 `terminal_output`（收到模型终态后、清理与快照采集前落盘）。正常结束时，模型终态可先发布为正式 Post，待 `ProcessSupervisor` 确认进程树退出并完成 2 MiB 快照采集后再写入 `released_at`。[执行器实现](../../packages/execution/src/executor.ts)
+每次 Run 只持久化三个决定正确性的最小关键事实：`native_session_id`（打开会话后、发输入前落盘）、`session_delivered_posts`（输入被接收时落盘）和 `terminal_output`（收到模型终态后、清理前落盘）。正常结束时，模型终态可先发布为正式 Post，待 `ProcessSupervisor` 确认进程树退出后再写入 `released_at`。[执行器实现](../../packages/execution/src/executor.ts)
 
 ## OS 级进程树隔离（`ProcessSupervisor`）
 
@@ -29,7 +29,7 @@ Amadeus 采用**单账本 `runs` + 确定性启动自愈恢复**模型，移除�
 2. **已落盘终态幂等补发（Case A / Case B）**：若未释放 Run 已有 `terminal_output`：
    - 若 `published_post_id IS NULL`，原子校验并发布正式 Post（Worker 回复命中 `@你` 时一并登记 `pending_questions`），写回 `published_post_id`。
    - 若 `published_post_id` 已存在，跳过发布绝不重复。
-   - 若为带工作区的 Worker Run 且缺少交付快照，写入带 `incompleteReason` 的快照说明，标记 `status = 'completed'`、`works.state = 'completed'` 与 `released_at`。
+   - 标记 `status = 'completed'`、`works.state = 'completed'` 与 `released_at`。
 3. **未建会话自动重排（Case C）**：若 Run 停留在 `status = 'claimed'` 且 `native_session_id IS NULL`（尚未打开驱动会话），标记 Run 为 `interrupted` 并写 `released_at`，同时将对应未请求停止的 Work 重置回 `queued` 自动重排（若已请求停止则结算为 `cancelled`）。
 4. **中途崩溃保留进度并自动解锁（Case D）**：若 Run 停留在 `session_ready` 或 `running` 且尚无 `terminal_output`，保留已落盘的 `sessions.native_session_id` 与 `session_delivered_posts`，将 Run 标记为 `interrupted`（若曾请求停止则为 `stopped` / `cancelled`）并立即写 `released_at` 释放全部独占锁，后续交办可直接接续原原生会话。
 5. **重置中断的准备任务**：将停留在 `preparing` 状态的 `project_directory_bindings` 与 `thread_workspaces` 重置为 `queued`，由调度器重新准备。

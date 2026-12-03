@@ -1,6 +1,6 @@
 # 项目目录与工作区绑定
 
-Thread 协作保存项目选定的本机目录，以及每条 Thread 使用哪个工作区。Agent 执行核实并管理这些绑定所指向的本机目录。协作根据准备结果判断 Worker Work 是否具备派发条件。[项目与目录管理](../../../packages/domain/src/projects.ts) · [执行工作区与文件交付](../execution/workspaces.md)
+Thread 协作保存项目选定的本机目录，以及每条 Thread 使用哪个工作区。Agent 执行核实并管理这些绑定所指向的本机目录。协作根据准备结果判断 Worker Work 是否具备派发条件。[项目与目录管理](../../../packages/domain/src/projects.ts) · [执行工作区](../execution/workspaces.md)
 
 ## 项目目录绑定
 

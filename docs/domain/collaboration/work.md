@@ -14,7 +14,7 @@ Worker 接续会话时收到尚未交付的讨论（基于 `session_delivered_po
 
 每个 Run 至多发表一条最终回复。驱动产出终态文本后，协作服务先落盘 `terminal_output` 并校验回复，校验通过即以 Run 的 Agent 身份写入触发 Thread。回复发布校验失败时，协作服务记录原因；可以继续修正时，原 Work 用新的 Run 接续会话，向 Agent 提供上一次的校验错误。触发 Thread 和会话的执行权优先交给这次修正，排在后面的工作继续等待。[调度器测试](../../../packages/domain/src/scheduler.test.ts)
 
-协作确认最终回复已发表，Agent 执行确认原进程树已退出并完成快照采集后再写入 `released_at`。这两件事解耦：回复已经可见时，原 Run 仍可短暂持有 Thread 或 Session 的独占索引，调度器须等 `released_at` 写入后再交接下一项工作。需要修正回复时，原 Work 在资源释放后仍有优先派发权。[协作与执行的交接](../execution-handoff.md)
+协作确认最终回复已发表，Agent 执行确认原进程树已退出后再写入 `released_at`。这两件事解耦：回复已经可见时，原 Run 仍可短暂持有 Thread 或 Session 的独占索引，调度器须等 `released_at` 写入后再交接下一项工作。需要修正回复时，原 Work 在资源释放后仍有优先派发权。[协作与执行的交接](../execution-handoff.md)
 
 ## 执行证据与自愈
 

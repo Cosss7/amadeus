@@ -649,43 +649,6 @@ export class Scheduler extends Context.Service<Scheduler, SchedulerInterface>()(
 
           runTargets.set(runId, mentionableTargets);
 
-          const releaseFailureBeforeExecute = (phase: 'prepare' | 'execute', code: string, message: string) =>
-            Effect.gen(function* () {
-              const failedAt = yield* nowIso;
-              yield* db
-                .transact((tx) =>
-                  Effect.gen(function* () {
-                    yield* tx.sql`
-                      UPDATE runs
-                      SET status = 'failed',
-                          failure_code = ${code},
-                          failure_message = ${message},
-                          released_at = ${failedAt},
-                          updated_at = ${failedAt}
-                      WHERE id = ${runId} AND released_at IS NULL
-                    `;
-                    yield* tx.sql`
-                      UPDATE works
-                      SET state = 'failed',
-                          diagnostic_phase = ${phase},
-                          diagnostic_message = ${message},
-                          updated_at = ${failedAt}
-                      WHERE id = ${work.id}
-                    `;
-                    if (work.kind === 'worker_preparation') {
-                      yield* tx.sql`
-                        UPDATE worker_initial_contexts
-                        SET resolved_at = COALESCE(resolved_at, ${failedAt}),
-                            selection_json = COALESCE(selection_json, '{}')
-                        WHERE preparation_work_id = ${work.id}
-                      `;
-                    }
-                    yield* tx.notify({ threads: true, threadIds: [work.thread_id] });
-                  }),
-                )
-                .pipe(Effect.catchTag('SqlError', (e) => Effect.die(e)));
-            });
-
           const settleIfStoppedBeforeExecute = (): Effect.Effect<boolean> =>
             Effect.gen(function* () {
               const stoppedAt = yield* nowIso;
@@ -798,43 +761,15 @@ export class Scheduler extends Context.Service<Scheduler, SchedulerInterface>()(
               return;
             }
 
-            let executeWorkspace:
-              | {
-                  readonly kind: 'git_worktree' | 'directory';
-                  readonly cwd: string;
-                  readonly baseCommit?: string | undefined;
-                  readonly projectResolvedPath: string;
-                  readonly deliveryDir: string;
-                }
-              | undefined;
-
-            if (role === 'worker' && workspace !== undefined) {
-              const deliveryDirExit = yield* Effect.exit(workspaceManager.prepareRunDeliveryDir(work.thread_id, runId));
-              if (Exit.isFailure(deliveryDirExit)) {
-                if (Cause.hasInterrupts(deliveryDirExit.cause)) {
-                  return yield* Effect.failCause(interruptCauseOf(deliveryDirExit.cause));
-                }
-                const squashed = Cause.squash(deliveryDirExit.cause);
-                const code = squashed instanceof WorkspaceError ? squashed.code : 'io_failed';
-                const message = squashed instanceof Error ? squashed.message : String(squashed);
-                yield* releaseFailureBeforeExecute('prepare', code, message);
-                return;
-              }
-              executeWorkspace = {
-                kind: workspace.kind,
-                cwd: workspace.cwd,
-                ...(workspace.baseCommit !== undefined ? { baseCommit: workspace.baseCommit } : {}),
-                projectResolvedPath: workspace.projectResolvedPath,
-                deliveryDir: deliveryDirExit.value,
-              };
-            }
-
-            if (yield* settleIfStoppedBeforeExecute()) {
-              return;
-            }
-            if (yield* settleIfShuttingDownBeforeExecute()) {
-              return;
-            }
+            const executeWorkspace =
+              role === 'worker' && workspace !== undefined
+                ? {
+                    kind: workspace.kind,
+                    cwd: workspace.cwd,
+                    ...(workspace.baseCommit !== undefined ? { baseCommit: workspace.baseCommit } : {}),
+                    projectResolvedPath: workspace.projectResolvedPath,
+                  }
+                : undefined;
 
             activeRunIds.add(runId);
 
@@ -988,7 +923,7 @@ export class Scheduler extends Context.Service<Scheduler, SchedulerInterface>()(
               },
             });
 
-            // Finalize Run (save delivery snapshot, set released_at, transition Work state).
+            // Finalize Run (set released_at, transition Work state).
             const finishedAt = yield* nowIso;
             const isShuttingDown = yield* Ref.get(shuttingDownRef);
             yield* db
@@ -997,7 +932,7 @@ export class Scheduler extends Context.Service<Scheduler, SchedulerInterface>()(
                   const runRows = yield* tx.sql<RunRow>`
                     SELECT id, work_id, thread_id, session_id, workspace_id, status, os_pgid, os_boot_id, os_pgid_start_time,
                            native_session_id, terminal_output, failure_code, failure_message,
-                           delivery_snapshot_json, published_post_id, released_at, created_at, updated_at
+                           published_post_id, released_at, created_at, updated_at
                     FROM runs
                     WHERE id = ${runId}
                   `;
@@ -1058,17 +993,12 @@ export class Scheduler extends Context.Service<Scheduler, SchedulerInterface>()(
                     const refreshed = yield* tx.sql<RunRow>`
                       SELECT id, work_id, thread_id, session_id, workspace_id, status, os_pgid, os_boot_id, os_pgid_start_time,
                              native_session_id, terminal_output, failure_code, failure_message,
-                             delivery_snapshot_json, published_post_id, released_at, created_at, updated_at
+                             published_post_id, released_at, created_at, updated_at
                       FROM runs
                       WHERE id = ${runId}
                     `;
                     currentRun = refreshed[0] ?? currentRun;
                   }
-
-                  const snapshotJson =
-                    outcome.deliverySnapshot !== undefined
-                      ? JSON.stringify(outcome.deliverySnapshot)
-                      : currentRun.delivery_snapshot_json;
 
                   const effectiveValidationError =
                     validationErrorMessage ??
@@ -1211,7 +1141,6 @@ export class Scheduler extends Context.Service<Scheduler, SchedulerInterface>()(
                     SET status = ${finalRunStatus},
                         failure_code = ${runFailureCode},
                         failure_message = ${runFailureMessage},
-                        delivery_snapshot_json = ${snapshotJson},
                         released_at = ${finishedAt},
                         updated_at = ${finishedAt}
                     WHERE id = ${runId}
@@ -1562,7 +1491,7 @@ export class Scheduler extends Context.Service<Scheduler, SchedulerInterface>()(
                     const prevFailedRuns = yield* tx.sql<RunRow>`
                       SELECT id, work_id, thread_id, session_id, workspace_id, status, os_pgid, os_boot_id, os_pgid_start_time,
                              native_session_id, terminal_output, failure_code, failure_message,
-                             delivery_snapshot_json, published_post_id, released_at, created_at, updated_at
+                             published_post_id, released_at, created_at, updated_at
                       FROM runs
                       WHERE work_id = ${work.id}
                       ORDER BY created_at DESC, rowid DESC
@@ -1729,11 +1658,11 @@ export class Scheduler extends Context.Service<Scheduler, SchedulerInterface>()(
                   INSERT INTO runs (
                     id, work_id, thread_id, session_id, workspace_id, status,
                     os_pgid, os_boot_id, os_pgid_start_time, native_session_id, terminal_output, failure_code, failure_message,
-                    delivery_snapshot_json, published_post_id, released_at, created_at, updated_at
+                    published_post_id, released_at, created_at, updated_at
                   ) VALUES (
                     ${runId}, ${work.id}, ${work.thread_id}, ${work.session_id}, ${workspacePayload?.id ?? null}, 'claimed',
                     ${null}, ${null}, ${null}, ${null}, ${null}, ${null}, ${null},
-                    ${null}, ${null}, ${null}, ${now}, ${now}
+                    ${null}, ${null}, ${now}, ${now}
                   )
                 `;
 

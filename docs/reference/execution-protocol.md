@@ -8,8 +8,8 @@
 
 1. `onSessionOpened({ nativeSessionId, osPgid })`：打开或接续原生会话后、发送首个输入前立即落盘 `runs.status = 'session_ready'`、`runs.native_session_id`、`sessions.native_session_id` 与 Unix 下的 `runs.os_pgid`。
 2. `onInputAccepted()`：驱动接受本轮输入时落盘 `runs.status = 'running'` 并写入 `session_delivered_posts`。
-3. `onTerminalOutput(output)`：收到模型终态文本后、进入进程清理与快照采集前立即落盘 `runs.terminal_output`，保证终态文本不因后续清理异常或进程崩溃丢失。
-4. 终态发布与释放：协作层校验终态输出并发表正式 Post（更新 `runs.published_post_id`），待 `ProcessSupervisor` 确认进程树退出且 2 MiB 交付快照采集完成后写入 `runs.released_at` 解除全部占用。
+3. `onTerminalOutput(output)`：收到模型终态文本后、进入进程清理前立即落盘 `runs.terminal_output`，保证终态文本不因后续清理异常或进程崩溃丢失。
+4. 终态发布与释放：协作层校验终态输出并发表正式 Post（更新 `runs.published_post_id`），待 `ProcessSupervisor` 确认进程树退出后写入 `runs.released_at` 解除全部占用。
 
 [执行器实现](../../packages/execution/src/executor.ts) · [调度器实现](../../packages/domain/src/scheduler.ts) · [执行账本与恢复](execution-recovery.md)
 

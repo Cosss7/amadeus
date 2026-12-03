@@ -34,7 +34,6 @@ export interface FakeSessionRecord {
 export interface FakeFileWrite {
   readonly path: string;
   readonly content: string;
-  readonly inDeliveryDir?: boolean | undefined;
 }
 
 export interface FakeRouterToolCall {
@@ -496,16 +495,7 @@ export function makeFakeDriver(controller: FakeDriverController = new FakeDriver
 
     if (action.writeFiles !== undefined) {
       for (const file of action.writeFiles) {
-        const baseDir = file.inDeliveryDir ? request.deliveryDir : request.cwd;
-        if (baseDir === undefined) {
-          return yield* new DriverError({
-            code: 'invalid_config',
-            phase: 'execute',
-            nativeSessionId,
-            message: `Cannot write fake file "${file.path}": target directory is unavailable`,
-          });
-        }
-        const targetPath = join(baseDir, file.path);
+        const targetPath = join(request.cwd, file.path);
         yield* Effect.tryPromise({
           try: async () => {
             await mkdir(dirname(targetPath), { recursive: true });

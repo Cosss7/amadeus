@@ -1,6 +1,6 @@
 # Agent 执行
 
-Agent 执行在用户授权的执行环境里接纳一次尝试，运行 Agent，并向协作层报告本轮关键阶段事实。当前本机版由 `packages/execution` 实现，通过并发 `Semaphore`、`WorkspaceManager` 与 `ProcessSupervisor` 管理在途活动、进程树隔离、实际工作区、2 MiB 文件交付快照与资源释放。[协作与执行的交接](../execution-handoff.md) · [US-001 执行工作并回复](../../vision.md#us-001) · [US-002 在原会话中接续](../../vision.md#us-002)
+Agent 执行在用户授权的执行环境里接纳一次尝试，运行 Agent，并向协作层报告本轮关键阶段事实。当前本机版由 `packages/execution` 实现，通过并发 `Semaphore`、`WorkspaceManager` 与 `ProcessSupervisor` 管理在途活动、进程树隔离、实际工作区与资源释放。[协作与执行的交接](../execution-handoff.md) · [US-001 执行工作并回复](../../vision.md#us-001) · [US-002 在原会话中接续](../../vision.md#us-002)
 
 ## 接纳与占用
 
@@ -12,6 +12,6 @@ Agent 执行在用户授权的执行环境里接纳一次尝试，运行 Agent�
 
 ## 停止与释放
 
-停止请求触发对应在途 Run 的 `stopSignal`，由 `ProcessSupervisor` 对 OS 级进程树执行强杀与退出确认（Windows 通过 `koffi` 调用 Job Object `TerminateJobObject` 并轮询 `ActiveProcesses === 0`；Unix 向 `-pgid` 发送信号并确认 `ESRCH`）。模型终态一经产生即优先落盘 `terminal_output`，随后再确认进程树清空、采集 2 MiB 交付快照并最终写入 `released_at` 归还名额与工作区。[进程树监管](../../../packages/execution/src/process-supervisor.ts) · [执行账本与恢复](../../reference/execution-recovery.md)
+停止请求触发对应在途 Run 的 `stopSignal`，由 `ProcessSupervisor` 对 OS 级进程树执行强杀与退出确认（Windows 通过 `koffi` 调用 Job Object `TerminateJobObject` 并轮询 `ActiveProcesses === 0`；Unix 向 `-pgid` 发送信号并确认 `ESRCH`）。模型终态一经产生即优先落盘 `terminal_output`，随后再确认进程树清空并最终写入 `released_at` 归还名额与工作区。[进程树监管](../../../packages/execution/src/process-supervisor.ts) · [执行账本与恢复](../../reference/execution-recovery.md)
 
-文件连续性、交付内容和采集条件见[执行工作区与文件交付](workspaces.md)。
+工作区路径归属与核验规则见[执行工作区](workspaces.md)。

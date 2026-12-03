@@ -1,5 +1,5 @@
-import type { AgentExecutionConfig, DeliverySnapshot, WorkspaceKind } from '@amadeus/contract';
-import { Cause, Context, DateTime, Deferred, Effect, Exit, Layer, Ref, Semaphore } from 'effect';
+import type { AgentExecutionConfig, WorkspaceKind } from '@amadeus/contract';
+import { Cause, Context, Deferred, Effect, Exit, Layer, Ref, Semaphore } from 'effect';
 import {
   DriverError,
   DriverRegistry,
@@ -33,7 +33,6 @@ export interface ExecuteRunWorkspace {
   readonly cwd: string;
   readonly baseCommit?: string | undefined;
   readonly projectResolvedPath: string;
-  readonly deliveryDir: string;
 }
 
 export interface ExecuteRunRequest {
@@ -64,7 +63,6 @@ export interface ExecuteRunOutcome {
   readonly status: 'completed' | 'stopped' | 'failed';
   readonly output?: string | undefined;
   readonly nativeSessionId?: string | undefined;
-  readonly deliverySnapshot?: DeliverySnapshot | undefined;
   readonly failure?: ExecuteRunFailure | undefined;
 }
 
@@ -312,8 +310,8 @@ export class Executor extends Context.Service<
 
                 // 4. Execute driver turn inside an inner Scope with ActiveProcessTracker attached.
                 // Exiting this Scope attempts to terminate all spawned process trees; afterwards we
-                // explicitly confirm every tracked process tree is empty before collecting snapshots
-                // or allowing the caller to write runs.released_at.
+                // explicitly confirm every tracked process tree is empty before allowing the caller
+                // to write runs.released_at.
                 const turnExit = yield* Effect.exit(
                   Effect.scoped(
                     Effect.gen(function* () {
@@ -349,9 +347,6 @@ export class Executor extends Context.Service<
                         env['AMADEUS_RUN_ID'] = request.runId;
                         env['AMADEUS_THREAD_ID'] = request.threadId;
                         env['AMADEUS_PROJECT_ID'] = request.projectId;
-                        if (request.workspace?.deliveryDir !== undefined) {
-                          env['AMADEUS_DELIVERY_DIR'] = request.workspace.deliveryDir;
-                        }
                         if (toolEndpoint !== undefined) {
                           env['AMADEUS_API_BASE_URL'] = toolEndpoint;
                           env['AMADEUS_TOOL_TOKEN'] = grant.token;
@@ -363,9 +358,6 @@ export class Executor extends Context.Service<
                         role: request.role,
                         logicalSessionId: request.sessionId,
                         cwd,
-                        ...(request.workspace?.deliveryDir !== undefined
-                          ? { deliveryDir: request.workspace.deliveryDir }
-                          : {}),
                         prompt: request.prompt,
                         executionConfig: request.executionConfig,
                         ...(request.nativeSessionId !== undefined ? { nativeSessionId: request.nativeSessionId } : {}),
@@ -386,8 +378,8 @@ export class Executor extends Context.Service<
                 yield* toolTokens.revokeByRun(request.runId);
 
                 // 4b. Confirm every spawned process tree is genuinely empty before proceeding.
-                // Never advance to snapshot collection or release runs.released_at while any
-                // child/grandchild process remains alive.
+                // Never allow the caller to release runs.released_at while any child/grandchild
+                // process remains alive.
                 const confirmTrackedProcessesCleared = Effect.gen(function* () {
                   for (const tracked of trackedProcesses) {
                     const emptyExit = yield* Effect.exit(tracked.isTreeEmpty);
@@ -432,7 +424,7 @@ export class Executor extends Context.Service<
                   }
                 });
 
-                // Propagate external fiber interruption immediately without collecting snapshots.
+                // Propagate external fiber interruption immediately.
                 if (Exit.isFailure(turnExit) && Cause.hasInterrupts(turnExit.cause)) {
                   for (const tracked of lingeringProcesses) {
                     tracked.finalizeResources();
@@ -450,44 +442,7 @@ export class Executor extends Context.Service<
                   ),
                 );
 
-                // 5. After inner Scope has closed (process tree confirmed exited) and while the
-                // semaphore permit is still held, collect the worker delivery snapshot.
-                let deliverySnapshot: DeliverySnapshot | undefined;
-                if (request.role === 'worker' && request.workspace !== undefined) {
-                  const snapshotExit = yield* Effect.exit(
-                    workspaceManager.collectDeliverySnapshot({
-                      kind: request.workspace.kind,
-                      cwd: verifiedWorkerCwd ?? request.workspace.cwd,
-                      baseCommit: request.workspace.baseCommit,
-                      deliveryDir: request.workspace.deliveryDir,
-                    }),
-                  );
-                  if (Exit.isSuccess(snapshotExit)) {
-                    deliverySnapshot = snapshotExit.value;
-                  } else {
-                    if (Cause.hasInterrupts(snapshotExit.cause)) {
-                      return yield* Effect.failCause(interruptCauseOf(snapshotExit.cause));
-                    }
-                    const err = Cause.squash(snapshotExit.cause);
-                    const now = yield* DateTime.now;
-                    deliverySnapshot = {
-                      workspaceKind: request.workspace.kind,
-                      ...(request.workspace.baseCommit !== undefined
-                        ? { baseCommit: request.workspace.baseCommit }
-                        : {}),
-                      files: [],
-                      totalBytes: 0,
-                      truncated: false,
-                      incompleteReason:
-                        err instanceof WorkspaceError
-                          ? err.message
-                          : `Failed to collect delivery snapshot: ${String(err)}`,
-                      capturedAt: DateTime.formatIso(now),
-                    };
-                  }
-                }
-
-                // 6. Synthesize final ExecuteRunOutcome, preserving already-observed terminal output
+                // 5. Synthesize final ExecuteRunOutcome, preserving already-observed terminal output
                 // even if a stop raced right as the output landed.
                 if (Exit.isSuccess(turnExit)) {
                   const outcome = turnExit.value;
@@ -499,14 +454,12 @@ export class Executor extends Context.Service<
                       status: 'completed',
                       ...(finalOutput !== undefined ? { output: finalOutput } : {}),
                       ...(finalNativeSessionId !== undefined ? { nativeSessionId: finalNativeSessionId } : {}),
-                      ...(deliverySnapshot !== undefined ? { deliverySnapshot } : {}),
                     } satisfies ExecuteRunOutcome;
                   }
 
                   return {
                     status: 'stopped',
                     ...(finalNativeSessionId !== undefined ? { nativeSessionId: finalNativeSessionId } : {}),
-                    ...(deliverySnapshot !== undefined ? { deliverySnapshot } : {}),
                   } satisfies ExecuteRunOutcome;
                 }
 
@@ -519,13 +472,11 @@ export class Executor extends Context.Service<
                         status: 'completed',
                         output: observedOutput,
                         ...(finalNativeSessionId !== undefined ? { nativeSessionId: finalNativeSessionId } : {}),
-                        ...(deliverySnapshot !== undefined ? { deliverySnapshot } : {}),
                       } satisfies ExecuteRunOutcome;
                     }
                     return {
                       status: 'stopped',
                       ...(finalNativeSessionId !== undefined ? { nativeSessionId: finalNativeSessionId } : {}),
-                      ...(deliverySnapshot !== undefined ? { deliverySnapshot } : {}),
                     } satisfies ExecuteRunOutcome;
                   }
                   if (squashed.phase === 'cleanup' && observedOutput !== undefined) {
@@ -533,13 +484,11 @@ export class Executor extends Context.Service<
                       status: 'completed',
                       output: observedOutput,
                       ...(finalNativeSessionId !== undefined ? { nativeSessionId: finalNativeSessionId } : {}),
-                      ...(deliverySnapshot !== undefined ? { deliverySnapshot } : {}),
                     } satisfies ExecuteRunOutcome;
                   }
                   return {
                     status: 'failed',
                     ...(finalNativeSessionId !== undefined ? { nativeSessionId: finalNativeSessionId } : {}),
-                    ...(deliverySnapshot !== undefined ? { deliverySnapshot } : {}),
                     failure: {
                       phase: squashed.phase,
                       code: squashed.code,
@@ -553,14 +502,12 @@ export class Executor extends Context.Service<
                     status: 'completed',
                     output: observedOutput,
                     ...(observedNativeSessionId !== undefined ? { nativeSessionId: observedNativeSessionId } : {}),
-                    ...(deliverySnapshot !== undefined ? { deliverySnapshot } : {}),
                   } satisfies ExecuteRunOutcome;
                 }
 
                 return {
                   status: 'failed',
                   ...(observedNativeSessionId !== undefined ? { nativeSessionId: observedNativeSessionId } : {}),
-                  ...(deliverySnapshot !== undefined ? { deliverySnapshot } : {}),
                   failure: {
                     phase: 'execute',
                     code: 'driver_defect',

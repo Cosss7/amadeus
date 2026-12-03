@@ -21,7 +21,7 @@ flowchart TB
 
         subgraph execution["packages/execution (Agent 执行)"]
             executor["Executor (并发 Semaphore + 在途 Run 表)"]
-            workspace["WorkspaceManager (Git worktree / 普通目录 / 2 MiB 快照)"]
+            workspace["WorkspaceManager (Git worktree / 普通目录)"]
             proc["ProcessSupervisor (Win32 koffi Job Object / Unix PGID)"]
         end
 
@@ -54,7 +54,7 @@ flowchart TB
     cli -->|"实例控制 / 内部工具 HTTP"| http
     collab -->|"规范化表 + 单账本 runs"| database
     executor -->|"阶段落盘与独占索引"| database
-    workspace -->|"核验、创建与交付采集"| fs
+    workspace -->|"核验与创建"| fs
     dsh -->|"读写"| history
     codex -->|"读写"| history
 ```

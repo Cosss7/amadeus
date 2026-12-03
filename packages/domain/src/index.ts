@@ -94,9 +94,4 @@ export {
   type SchedulerShutdownOptions,
 } from './scheduler.ts';
 
-export {
-  RECOVERY_INCOMPLETE_SNAPSHOT_REASON,
-  RECOVERY_INTERRUPTED_MESSAGE,
-  runStartupRecovery,
-  type RecoveryReport,
-} from './recovery.ts';
+export { RECOVERY_INTERRUPTED_MESSAGE, runStartupRecovery, type RecoveryReport } from './recovery.ts';

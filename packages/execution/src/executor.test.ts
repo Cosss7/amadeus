@@ -123,8 +123,6 @@ describe('@amadeus/execution Executor', () => {
             projectResolvedPath: verified.resolvedPath,
             isGit: false,
           });
-          const delivery1 = yield* wsManager.prepareRunDeliveryDir('th-1', 'run-1');
-          const delivery2 = yield* wsManager.prepareRunDeliveryDir('th-1', 'run-2');
 
           const f1 = yield* Effect.forkChild(
             executor.executeRun({
@@ -140,7 +138,6 @@ describe('@amadeus/execution Executor', () => {
                 kind: prepared.kind,
                 cwd: prepared.cwd,
                 projectResolvedPath: verified.resolvedPath,
-                deliveryDir: delivery1,
               },
             }),
           );
@@ -162,7 +159,6 @@ describe('@amadeus/execution Executor', () => {
                 kind: prepared.kind,
                 cwd: prepared.cwd,
                 projectResolvedPath: verified.resolvedPath,
-                deliveryDir: delivery2,
               },
             }),
           );
@@ -287,7 +283,7 @@ describe('@amadeus/execution Executor', () => {
     ),
   );
 
-  it.live('confirms process-tree exit BEFORE collecting worker delivery snapshot and rejects unavailable drivers', () =>
+  it.live('confirms process-tree exit BEFORE executeRun returns and rejects unavailable drivers', () =>
     withTempDir((baseDir) =>
       Effect.gen(function* () {
         const rootDir = join(baseDir, 'projects');
@@ -299,15 +295,11 @@ describe('@amadeus/execution Executor', () => {
         const supervisor = yield* ProcessSupervisor.pipe(Effect.provide(supervisorLayer));
 
         let spawnedPid = 0;
-        let childAliveDuringSnapshotCollection: boolean | undefined;
 
         const processDriver = makeTestDriver('proc-driver', true, (req, callbacks) =>
           Effect.gen(function* () {
-            // Spawn a lingering child process inside the driver's Scope that also writes a delivery artifact.
+            // Spawn a lingering child process inside the driver's Scope.
             const childScript = `
-              const fs = require('node:fs');
-              const path = require('node:path');
-              fs.writeFileSync(path.join(process.env.TARGET_DELIVERY_DIR, 'artifact.txt'), 'delivered-by-child', 'utf8');
               process.stdout.write('READY\\n');
               setInterval(() => {}, 1000);
             `;
@@ -316,7 +308,7 @@ describe('@amadeus/execution Executor', () => {
                 command: process.execPath,
                 args: ['-e', childScript],
                 cwd: req.cwd,
-                env: { ...process.env, TARGET_DELIVERY_DIR: req.deliveryDir ?? '' },
+                env: process.env,
                 stdin: 'ignore',
                 stdout: 'pipe',
                 stderr: 'pipe',
@@ -334,7 +326,7 @@ describe('@amadeus/execution Executor', () => {
               );
             spawnedPid = proc.pid;
 
-            // Wait until child prints READY so artifact.txt is written while child is still alive!
+            // Wait until child prints READY so it is actively running when the driver returns!
             yield* Effect.callback<void>((resume) => {
               let buf = '';
               const onData = (chunk: Buffer | string) => {
@@ -359,38 +351,7 @@ describe('@amadeus/execution Executor', () => {
           Effect.fail(new DriverError({ code: 'driver_unavailable', phase: 'prepare', message: 'offline' })),
         );
 
-        const base = Layer.mergeAll(
-          ProcessSupervisor.layer,
-          ToolTokenRegistry.layer,
-          DriverRegistry.makeLayer([processDriver, unavailableDriver]),
-        );
-        const realWorkspace = WorkspaceManager.makeLayer({
-          authorizedRoots: [rootDir],
-          workspaceStorageRoot: storageDir,
-        }).pipe(Layer.provide(base));
-        const spiedWorkspace = Layer.effect(
-          WorkspaceManager,
-          Effect.gen(function* () {
-            const inner = yield* WorkspaceManager;
-            return WorkspaceManager.of({
-              ...inner,
-              collectDeliverySnapshot: (input) =>
-                Effect.gen(function* () {
-                  let alive = true;
-                  try {
-                    process.kill(spawnedPid, 0);
-                  } catch {
-                    alive = false;
-                  }
-                  childAliveDuringSnapshotCollection = alive;
-                  return yield* inner.collectDeliverySnapshot(input);
-                }),
-            });
-          }),
-        ).pipe(Layer.provide(realWorkspace));
-        const layer = Executor.makeLayer({ maxConcurrent: 2, toolBaseUrl: 'http://127.0.0.1:4100' }).pipe(
-          Layer.provideMerge(Layer.mergeAll(base, spiedWorkspace)),
-        );
+        const layer = makeExecutorLayer([rootDir], storageDir, [processDriver, unavailableDriver], 2);
 
         yield* Effect.gen(function* () {
           const executor = yield* Executor;
@@ -402,7 +363,6 @@ describe('@amadeus/execution Executor', () => {
             projectResolvedPath: verified.resolvedPath,
             isGit: false,
           });
-          const deliveryDir = yield* wsManager.prepareRunDeliveryDir('th-proc', 'run-proc');
 
           const outcome = yield* executor.executeRun({
             runId: 'run-proc',
@@ -417,21 +377,20 @@ describe('@amadeus/execution Executor', () => {
               kind: prepared.kind,
               cwd: prepared.cwd,
               projectResolvedPath: verified.resolvedPath,
-              deliveryDir,
             },
           });
 
           expect(outcome.status).toBe('completed');
           expect(outcome.output).toBe('artifact ready');
           expect(spawnedPid).toBeGreaterThan(0);
-          // Process tree MUST already be dead at the moment collectDeliverySnapshot executes!
-          expect(childAliveDuringSnapshotCollection).toBe(false);
-
-          // Confirm delivery snapshot collected artifact.txt cleanly.
-          expect(outcome.deliverySnapshot).toBeDefined();
-          expect(outcome.deliverySnapshot?.files).toEqual([
-            expect.objectContaining({ path: 'artifact.txt', content: 'delivered-by-child' }),
-          ]);
+          // Process tree MUST already be dead by the time executeRun resolves!
+          let alive = true;
+          try {
+            process.kill(spawnedPid, 0);
+          } catch {
+            alive = false;
+          }
+          expect(alive).toBe(false);
 
           // Confirm unavailable driver & unknown driver are rejected cleanly without dying.
           const unavailOutcome = yield* executor.executeRun({
@@ -466,7 +425,7 @@ describe('@amadeus/execution Executor', () => {
     ),
   );
 
-  it.live('immediately wakes a semaphore-queued run on stopRun without launching driver or collecting snapshot', () =>
+  it.live('immediately wakes a semaphore-queued run on stopRun without launching driver', () =>
     withTempDir((baseDir) =>
       Effect.gen(function* () {
         const rootDir = join(baseDir, 'projects');
@@ -503,8 +462,6 @@ describe('@amadeus/execution Executor', () => {
             projectResolvedPath: verified.resolvedPath,
             isGit: false,
           });
-          const delivery1 = yield* wsManager.prepareRunDeliveryDir('th-q', 'run-holder');
-          const delivery2 = yield* wsManager.prepareRunDeliveryDir('th-q', 'run-queued');
 
           const f1 = yield* Effect.forkChild(
             executor.executeRun({
@@ -520,7 +477,6 @@ describe('@amadeus/execution Executor', () => {
                 kind: prepared.kind,
                 cwd: prepared.cwd,
                 projectResolvedPath: verified.resolvedPath,
-                deliveryDir: delivery1,
               },
             }),
           );
@@ -540,7 +496,6 @@ describe('@amadeus/execution Executor', () => {
                 kind: prepared.kind,
                 cwd: prepared.cwd,
                 projectResolvedPath: verified.resolvedPath,
-                deliveryDir: delivery2,
               },
             }),
           );
@@ -552,7 +507,6 @@ describe('@amadeus/execution Executor', () => {
           // f2 MUST resolve immediately without waiting for releaseRun1!
           const out2 = yield* Fiber.join(f2);
           expect(out2.status).toBe('stopped');
-          expect(out2.deliverySnapshot).toBeUndefined();
           expect(launchedRuns).toEqual(['run-holder']);
 
           // Release run-holder and verify semaphore permit count cleanly returns to 0.
@@ -565,130 +519,105 @@ describe('@amadeus/execution Executor', () => {
     ),
   );
 
-  it.live(
-    'always injects Worker AMADEUS_DELIVERY_DIR/identity env vars even without toolBaseUrl and propagates interruption',
-    () =>
-      withTempDir((baseDir) =>
-        Effect.gen(function* () {
-          const rootDir = join(baseDir, 'projects');
-          const storageDir = join(baseDir, 'storage');
-          const projectDir = join(rootDir, 'env-check');
-          mkdirSync(projectDir, { recursive: true });
+  it.live('always injects Worker identity env vars even without toolBaseUrl and propagates interruption', () =>
+    withTempDir((baseDir) =>
+      Effect.gen(function* () {
+        const rootDir = join(baseDir, 'projects');
+        const storageDir = join(baseDir, 'storage');
+        const projectDir = join(rootDir, 'env-check');
+        mkdirSync(projectDir, { recursive: true });
 
-          let capturedEnv: Readonly<Record<string, string>> | undefined;
-          const interruptReady = yield* Deferred.make<void>();
-          let snapshotCalledOnInterrupt = false;
+        let capturedEnv: Readonly<Record<string, string>> | undefined;
+        const interruptReady = yield* Deferred.make<void>();
 
-          const driver = makeTestDriver('test', true, (req, callbacks) =>
-            Effect.gen(function* () {
-              capturedEnv = req.env;
-              yield* callbacks.onSessionOpened?.({ nativeSessionId: `ns-${req.runId}`, osPgid: null }) ?? Effect.void;
-              yield* callbacks.onInputAccepted?.() ?? Effect.void;
-              if (req.runId === 'run-interrupt') {
-                yield* Deferred.succeed(interruptReady, undefined);
-                return yield* Effect.never;
-              }
-              yield* callbacks.onTerminalOutput?.('done') ?? Effect.void;
-              return { status: 'completed', output: 'done', nativeSessionId: `ns-${req.runId}`, osPgid: null };
-            }),
-          );
+        const driver = makeTestDriver('test', true, (req, callbacks) =>
+          Effect.gen(function* () {
+            capturedEnv = req.env;
+            yield* callbacks.onSessionOpened?.({ nativeSessionId: `ns-${req.runId}`, osPgid: null }) ?? Effect.void;
+            yield* callbacks.onInputAccepted?.() ?? Effect.void;
+            if (req.runId === 'run-interrupt') {
+              yield* Deferred.succeed(interruptReady, undefined);
+              return yield* Effect.never;
+            }
+            yield* callbacks.onTerminalOutput?.('done') ?? Effect.void;
+            return { status: 'completed', output: 'done', nativeSessionId: `ns-${req.runId}`, osPgid: null };
+          }),
+        );
 
-          const base = Layer.mergeAll(
-            ProcessSupervisor.layer,
-            ToolTokenRegistry.layer,
-            DriverRegistry.makeLayer([driver]),
-          );
-          const realWorkspace = WorkspaceManager.makeLayer({
-            authorizedRoots: [rootDir],
-            workspaceStorageRoot: storageDir,
-          }).pipe(Layer.provide(base));
-          const spiedWorkspace = Layer.effect(
-            WorkspaceManager,
-            Effect.gen(function* () {
-              const inner = yield* WorkspaceManager;
-              return WorkspaceManager.of({
-                ...inner,
-                collectDeliverySnapshot: (input) =>
-                  Effect.gen(function* () {
-                    if (input.deliveryDir?.includes('run-interrupt')) {
-                      snapshotCalledOnInterrupt = true;
-                    }
-                    return yield* inner.collectDeliverySnapshot(input);
-                  }),
-              });
-            }),
-          ).pipe(Layer.provide(realWorkspace));
-          const layer = Executor.makeLayer({ maxConcurrent: 2 }).pipe(
-            Layer.provideMerge(Layer.mergeAll(base, spiedWorkspace)),
-          );
+        const base = Layer.mergeAll(
+          ProcessSupervisor.layer,
+          ToolTokenRegistry.layer,
+          DriverRegistry.makeLayer([driver]),
+        );
+        const realWorkspace = WorkspaceManager.makeLayer({
+          authorizedRoots: [rootDir],
+          workspaceStorageRoot: storageDir,
+        }).pipe(Layer.provide(base));
+        const layer = Executor.makeLayer({ maxConcurrent: 2 }).pipe(
+          Layer.provideMerge(Layer.mergeAll(base, realWorkspace)),
+        );
 
-          yield* Effect.gen(function* () {
-            const executor = yield* Executor;
-            const wsManager = yield* WorkspaceManager;
-            const verified = yield* wsManager.verifyAuthorizedDirectory(projectDir);
-            const prepared = yield* wsManager.prepareThreadWorkspace({
-              threadId: 'th-env',
+        yield* Effect.gen(function* () {
+          const executor = yield* Executor;
+          const wsManager = yield* WorkspaceManager;
+          const verified = yield* wsManager.verifyAuthorizedDirectory(projectDir);
+          const prepared = yield* wsManager.prepareThreadWorkspace({
+            threadId: 'th-env',
+            projectResolvedPath: verified.resolvedPath,
+            isGit: false,
+          });
+
+          const outcome = yield* executor.executeRun({
+            runId: 'run-env',
+            workId: 'w-env',
+            projectId: 'p-env',
+            threadId: 'th-env',
+            sessionId: 's-env',
+            role: 'worker',
+            executionConfig: { driverId: 'test' },
+            prompt: 'check env',
+            workspace: {
+              kind: prepared.kind,
+              cwd: prepared.cwd,
               projectResolvedPath: verified.resolvedPath,
-              isGit: false,
-            });
-            const delivery1 = yield* wsManager.prepareRunDeliveryDir('th-env', 'run-env');
-            const delivery2 = yield* wsManager.prepareRunDeliveryDir('th-env', 'run-interrupt');
+            },
+          });
+          expect(outcome.status).toBe('completed');
+          expect(capturedEnv?.['AMADEUS_RUN_ID']).toBe('run-env');
+          expect(capturedEnv?.['AMADEUS_THREAD_ID']).toBe('th-env');
+          expect(capturedEnv?.['AMADEUS_PROJECT_ID']).toBe('p-env');
+          expect(capturedEnv?.['AMADEUS_API_BASE_URL']).toBeUndefined();
+          expect(capturedEnv?.['AMADEUS_TOOL_TOKEN']).toBeUndefined();
 
-            const outcome = yield* executor.executeRun({
-              runId: 'run-env',
-              workId: 'w-env',
+          // External fiber interruption propagates cleanly and releases activeRunCount.
+          const fiber = yield* Effect.forkChild(
+            executor.executeRun({
+              runId: 'run-interrupt',
+              workId: 'w-int',
               projectId: 'p-env',
               threadId: 'th-env',
-              sessionId: 's-env',
+              sessionId: 's-int',
               role: 'worker',
               executionConfig: { driverId: 'test' },
-              prompt: 'check env',
+              prompt: 'forever',
               workspace: {
                 kind: prepared.kind,
                 cwd: prepared.cwd,
                 projectResolvedPath: verified.resolvedPath,
-                deliveryDir: delivery1,
               },
-            });
-            expect(outcome.status).toBe('completed');
-            expect(capturedEnv?.['AMADEUS_DELIVERY_DIR']).toBe(delivery1);
-            expect(capturedEnv?.['AMADEUS_RUN_ID']).toBe('run-env');
-            expect(capturedEnv?.['AMADEUS_THREAD_ID']).toBe('th-env');
-            expect(capturedEnv?.['AMADEUS_PROJECT_ID']).toBe('p-env');
-            expect(capturedEnv?.['AMADEUS_API_BASE_URL']).toBeUndefined();
-            expect(capturedEnv?.['AMADEUS_TOOL_TOKEN']).toBeUndefined();
-
-            // External fiber interruption propagates cleanly and does NOT collect a delivery snapshot.
-            const fiber = yield* Effect.forkChild(
-              executor.executeRun({
-                runId: 'run-interrupt',
-                workId: 'w-int',
-                projectId: 'p-env',
-                threadId: 'th-env',
-                sessionId: 's-int',
-                role: 'worker',
-                executionConfig: { driverId: 'test' },
-                prompt: 'forever',
-                workspace: {
-                  kind: prepared.kind,
-                  cwd: prepared.cwd,
-                  projectResolvedPath: verified.resolvedPath,
-                  deliveryDir: delivery2,
-                },
-              }),
-            );
-            yield* Deferred.await(interruptReady);
-            yield* Fiber.interrupt(fiber);
-            const exit = yield* Fiber.await(fiber);
-            expect(Exit.isFailure(exit)).toBe(true);
-            if (Exit.isFailure(exit)) {
-              expect(Cause.hasInterrupts(exit.cause)).toBe(true);
-            }
-            expect(snapshotCalledOnInterrupt).toBe(false);
-            expect(yield* executor.activeRunCount).toBe(0);
-          }).pipe(Effect.provide(layer));
-        }),
-      ),
+            }),
+          );
+          yield* Deferred.await(interruptReady);
+          yield* Fiber.interrupt(fiber);
+          const exit = yield* Fiber.await(fiber);
+          expect(Exit.isFailure(exit)).toBe(true);
+          if (Exit.isFailure(exit)) {
+            expect(Cause.hasInterrupts(exit.cause)).toBe(true);
+          }
+          expect(yield* executor.activeRunCount).toBe(0);
+        }).pipe(Effect.provide(layer));
+      }),
+    ),
   );
 
   it.live('retains run lock and retries cleanup until stubborn tracked process trees confirm empty', () =>
@@ -702,7 +631,6 @@ describe('@amadeus/execution Executor', () => {
         let treeAlive = true;
         let terminateAttempts = 0;
         let finalized = false;
-        let snapshotCollectedWhileAlive: boolean | undefined;
         const retryReached = yield* Deferred.make<void>();
 
         const stubbornDriver = makeTestDriver('stubborn-driver', true, (_req, callbacks) =>
@@ -771,25 +699,11 @@ describe('@amadeus/execution Executor', () => {
           authorizedRoots: [rootDir],
           workspaceStorageRoot: storageDir,
         }).pipe(Layer.provide(base));
-        const spiedWorkspace = Layer.effect(
-          WorkspaceManager,
-          Effect.gen(function* () {
-            const inner = yield* WorkspaceManager;
-            return WorkspaceManager.of({
-              ...inner,
-              collectDeliverySnapshot: (input) =>
-                Effect.gen(function* () {
-                  snapshotCollectedWhileAlive = treeAlive;
-                  return yield* inner.collectDeliverySnapshot(input);
-                }),
-            });
-          }),
-        ).pipe(Layer.provide(realWorkspace));
         const layer = Executor.makeLayer({
           maxConcurrent: 1,
           toolBaseUrl: 'http://127.0.0.1:4100',
           cleanupRetryIntervalMs: 25,
-        }).pipe(Layer.provideMerge(Layer.mergeAll(base, spiedWorkspace)));
+        }).pipe(Layer.provideMerge(Layer.mergeAll(base, realWorkspace)));
 
         yield* Effect.gen(function* () {
           const executor = yield* Executor;
@@ -800,7 +714,6 @@ describe('@amadeus/execution Executor', () => {
             projectResolvedPath: verified.resolvedPath,
             isGit: false,
           });
-          const deliveryDir = yield* wsManager.prepareRunDeliveryDir('th-stubborn', 'run-stubborn');
 
           const runFiber = yield* Effect.forkChild(
             executor.executeRun({
@@ -816,7 +729,6 @@ describe('@amadeus/execution Executor', () => {
                 kind: prepared.kind,
                 cwd: prepared.cwd,
                 projectResolvedPath: verified.resolvedPath,
-                deliveryDir,
               },
             }),
           );
@@ -828,7 +740,6 @@ describe('@amadeus/execution Executor', () => {
           expect(runFiber.pollUnsafe()).toBeUndefined();
           expect(terminateAttempts).toBeGreaterThanOrEqual(2);
           expect(finalized).toBe(false);
-          expect(snapshotCollectedWhileAlive).toBeUndefined();
 
           // Now let the stubborn process exit; retry loop must confirm emptiness, finalize, and complete!
           treeAlive = false;
@@ -836,7 +747,6 @@ describe('@amadeus/execution Executor', () => {
           expect(outcome.status).toBe('completed');
           expect(outcome.output).toBe('reply before cleanup');
           expect(finalized).toBe(true);
-          expect(snapshotCollectedWhileAlive).toBe(false);
           expect(yield* executor.activeRunCount).toBe(0);
         }).pipe(Effect.provide(layer));
       }),

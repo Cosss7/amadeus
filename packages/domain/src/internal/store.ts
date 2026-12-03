@@ -5,7 +5,6 @@ import {
   RouterAgentRequiredError,
   type AgentExecutionConfig,
   type AgentView,
-  type DeliverySnapshot,
   type DriverOptions,
   type FailureInfo,
   type MentionInput,
@@ -219,7 +218,6 @@ export interface RunRow {
   readonly terminal_output: string | null;
   readonly failure_code: string | null;
   readonly failure_message: string | null;
-  readonly delivery_snapshot_json: string | null;
   readonly published_post_id: string | null;
   readonly released_at: string | null;
   readonly created_at: string;
@@ -730,7 +728,7 @@ export const buildWorkViewTx = (sql: SqlClient.SqlClient, work: WorkRow): Effect
     const runRows = yield* sql<RunRow>`
       SELECT id, work_id, thread_id, session_id, workspace_id, status, os_pgid, os_boot_id, os_pgid_start_time,
              native_session_id, terminal_output, failure_code, failure_message,
-             delivery_snapshot_json, published_post_id, released_at, created_at, updated_at
+             published_post_id, released_at, created_at, updated_at
       FROM runs
       WHERE work_id = ${work.id}
       ORDER BY created_at DESC, rowid DESC
@@ -1508,7 +1506,7 @@ export const publishRunTerminalReplyTx = (
     const runRows = yield* sql<RunRow>`
       SELECT id, work_id, thread_id, session_id, workspace_id, status, os_pgid, os_boot_id, os_pgid_start_time,
              native_session_id, terminal_output, failure_code, failure_message,
-             delivery_snapshot_json, published_post_id, released_at, created_at, updated_at
+             published_post_id, released_at, created_at, updated_at
       FROM runs
       WHERE id = ${params.runId}
     `;
@@ -1625,32 +1623,3 @@ export const publishRunTerminalReplyTx = (
       spawnedFollowUpWork: insertResult.success.workResult !== undefined,
     };
   });
-
-export function buildIncompleteSnapshotJson(
-  existingJson: string | null,
-  reason: string,
-  now: string,
-  workspaceInfo?: { readonly kind: WorkspaceKind; readonly baseCommit?: string | undefined },
-): string {
-  if (existingJson !== null) {
-    try {
-      const parsed = JSON.parse(existingJson) as DeliverySnapshot;
-      return JSON.stringify({
-        ...parsed,
-        incompleteReason: parsed.incompleteReason ?? reason,
-      } satisfies DeliverySnapshot);
-    } catch {
-      // Fall through to fresh incomplete snapshot.
-    }
-  }
-  const snapshot: DeliverySnapshot = {
-    workspaceKind: workspaceInfo?.kind ?? 'directory',
-    ...(workspaceInfo?.baseCommit !== undefined ? { baseCommit: workspaceInfo.baseCommit } : {}),
-    files: [],
-    totalBytes: 0,
-    truncated: false,
-    incompleteReason: reason,
-    capturedAt: now,
-  };
-  return JSON.stringify(snapshot);
-}

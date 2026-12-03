@@ -1,13 +1,12 @@
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
-import type { DeliverySnapshot } from '@amadeus/contract';
 import { ProcessSupervisor, type UnixProcessInspector } from '@amadeus/execution';
 import { describe, expect, it } from '@effect/vitest';
 import { Effect, Layer } from 'effect';
 import { CollaborationService } from './collaboration.ts';
 import { AmadeusDb } from './db/transactor.ts';
 import { ROUTER_AGENT_ID } from './ids.ts';
-import { RECOVERY_INCOMPLETE_SNAPSHOT_REASON, RECOVERY_INTERRUPTED_MESSAGE, runStartupRecovery } from './recovery.ts';
+import { RECOVERY_INTERRUPTED_MESSAGE, runStartupRecovery } from './recovery.ts';
 import { Scheduler } from './scheduler.ts';
 import { makeDomainTestEnv, waitForCondition, withTempDir } from './test-helpers.ts';
 
@@ -153,29 +152,25 @@ describe('@amadeus/domain StartupRecovery', () => {
           `;
             expect(remainingUnreleased[0]?.count).toBe(0);
 
-            // Verify Case A: reply published + pending_question registered + incomplete snapshot + completed.
+            // Verify Case A: reply published + pending_question registered + completed.
             const detailA = yield* collab.getThread(tA.thread.id);
             expect(detailA.posts.length).toBe(2);
             expect(detailA.posts[1]?.body).toBe('Recovered reply from Case A @你');
             expect(detailA.posts[1]?.needsReply).toBe(true);
             expect(detailA.posts[0]?.work?.state).toBe('completed');
-            const runA = yield* db.sql<{ readonly status: string; readonly delivery_snapshot_json: string | null }>`
-            SELECT status, delivery_snapshot_json FROM runs WHERE id = 'run-case-a'
+            const runA = yield* db.sql<{ readonly status: string }>`
+            SELECT status FROM runs WHERE id = 'run-case-a'
           `;
             expect(runA[0]?.status).toBe('completed');
-            const snapA = JSON.parse(runA[0]!.delivery_snapshot_json!) as DeliverySnapshot;
-            expect(snapA.incompleteReason).toBe(RECOVERY_INCOMPLETE_SNAPSHOT_REASON);
 
-            // Verify Case B: still exactly 2 posts (no duplicate!) + incomplete snapshot + completed.
+            // Verify Case B: still exactly 2 posts (no duplicate!) + completed.
             const detailB = yield* collab.getThread(tB.thread.id);
             expect(detailB.posts.length).toBe(2);
             expect(detailB.posts[0]?.work?.state).toBe('completed');
-            const runB = yield* db.sql<{ readonly status: string; readonly delivery_snapshot_json: string | null }>`
-            SELECT status, delivery_snapshot_json FROM runs WHERE id = 'run-case-b'
+            const runB = yield* db.sql<{ readonly status: string }>`
+            SELECT status FROM runs WHERE id = 'run-case-b'
           `;
             expect(runB[0]?.status).toBe('completed');
-            const snapB = JSON.parse(runB[0]!.delivery_snapshot_json!) as DeliverySnapshot;
-            expect(snapB.incompleteReason).toBe(RECOVERY_INCOMPLETE_SNAPSHOT_REASON);
 
             // Verify Case C: auto-requeued!
             const detailC = yield* collab.getThread(tC.thread.id);
@@ -248,45 +243,43 @@ describe('@amadeus/domain StartupRecovery', () => {
       ),
   );
 
-  it.live(
-    'handles Case C for Turn 2+ and correcting runs, preserves git_worktree metadata, and leaves Router delivery_snapshot_json NULL',
-    () =>
-      withTempDir((baseDir) =>
-        Effect.gen(function* () {
-          const dirA = join(baseDir, 'projects', 'p-rec-edge');
-          mkdirSync(dirA, { recursive: true });
-          const env = makeDomainTestEnv({ baseDir });
+  it.live('handles Case C for Turn 2+ and correcting runs, and recovers Router unpublished terminal_output', () =>
+    withTempDir((baseDir) =>
+      Effect.gen(function* () {
+        const dirA = join(baseDir, 'projects', 'p-rec-edge');
+        mkdirSync(dirA, { recursive: true });
+        const env = makeDomainTestEnv({ baseDir });
 
-          yield* Effect.gen(function* () {
-            const collab = yield* CollaborationService;
-            const db = yield* AmadeusDb;
+        yield* Effect.gen(function* () {
+          const collab = yield* CollaborationService;
+          const db = yield* AmadeusDb;
 
-            yield* collab.setRouterAgent({ driverId: 'fake' });
-            const worker = yield* collab.createAgent({ name: 'coder', driverId: 'fake' });
-            const project = yield* collab.createProject({ name: 'RecEdge', path: dirA });
-            const now = new Date().toISOString();
+          yield* collab.setRouterAgent({ driverId: 'fake' });
+          const worker = yield* collab.createAgent({ name: 'coder', driverId: 'fake' });
+          const project = yield* collab.createProject({ name: 'RecEdge', path: dirA });
+          const now = new Date().toISOString();
 
-            // 1. Turn 2+ Worker run stuck in 'claimed' (sessions.native_session_id IS NOT NULL, runs.native_session_id IS NULL).
-            const tTurn2 = yield* collab.createThread({
-              clientId: 'rec-turn2',
-              projectId: project.id,
-              title: 'Turn 2+ claimed crash',
-              body: 'Turn 1',
-              mention: { kind: 'registered_agent', id: worker.id },
-            });
-            const taTurn2 = tTurn2.threadAgents[0]!;
-            yield* db.sql`UPDATE works SET state = 'completed' WHERE thread_id = ${tTurn2.thread.id}`;
-            yield* db.sql`UPDATE worker_initial_contexts SET resolved_at = ${now}, selection_json = '{}'`;
-            yield* db.sql`UPDATE sessions SET native_session_id = 'native-turn2-existing' WHERE id = ${taTurn2.sessionId}`;
+          // 1. Turn 2+ Worker run stuck in 'claimed' (sessions.native_session_id IS NOT NULL, runs.native_session_id IS NULL).
+          const tTurn2 = yield* collab.createThread({
+            clientId: 'rec-turn2',
+            projectId: project.id,
+            title: 'Turn 2+ claimed crash',
+            body: 'Turn 1',
+            mention: { kind: 'registered_agent', id: worker.id },
+          });
+          const taTurn2 = tTurn2.threadAgents[0]!;
+          yield* db.sql`UPDATE works SET state = 'completed' WHERE thread_id = ${tTurn2.thread.id}`;
+          yield* db.sql`UPDATE worker_initial_contexts SET resolved_at = ${now}, selection_json = '{}'`;
+          yield* db.sql`UPDATE sessions SET native_session_id = 'native-turn2-existing' WHERE id = ${taTurn2.sessionId}`;
 
-            const postTurn2 = yield* collab.createPost(tTurn2.thread.id, {
-              clientId: 'post-turn2',
-              body: 'Turn 2',
-              mention: { kind: 'thread_agent', id: taTurn2.id },
-            });
-            const workTurn2 = postTurn2.work!;
-            yield* db.sql`UPDATE works SET state = 'running' WHERE id = ${workTurn2.id}`;
-            yield* db.sql`
+          const postTurn2 = yield* collab.createPost(tTurn2.thread.id, {
+            clientId: 'post-turn2',
+            body: 'Turn 2',
+            mention: { kind: 'thread_agent', id: taTurn2.id },
+          });
+          const workTurn2 = postTurn2.work!;
+          yield* db.sql`UPDATE works SET state = 'running' WHERE id = ${workTurn2.id}`;
+          yield* db.sql`
               INSERT INTO runs (
                 id, work_id, thread_id, session_id, workspace_id, status,
                 native_session_id, terminal_output, published_post_id, released_at, created_at, updated_at
@@ -296,20 +289,20 @@ describe('@amadeus/domain StartupRecovery', () => {
               )
             `;
 
-            // 2. Correcting run stuck in 'claimed' (prior run had publish_validation_failed).
-            const tCorr = yield* collab.createThread({
-              clientId: 'rec-corr',
-              projectId: project.id,
-              title: 'Correcting claimed crash',
-              body: 'Need fix',
-              mention: { kind: 'registered_agent', id: worker.id },
-            });
-            const taCorr = tCorr.threadAgents[0]!;
-            const workCorr = tCorr.posts[0]!.work!;
-            yield* db.sql`UPDATE works SET state = 'completed' WHERE kind = 'worker_preparation' AND thread_id = ${tCorr.thread.id}`;
-            yield* db.sql`UPDATE worker_initial_contexts SET resolved_at = ${now}, selection_json = '{}' WHERE work_id = ${workCorr.id}`;
-            yield* db.sql`UPDATE sessions SET native_session_id = 'native-corr' WHERE id = ${taCorr.sessionId}`;
-            yield* db.sql`
+          // 2. Correcting run stuck in 'claimed' (prior run had publish_validation_failed).
+          const tCorr = yield* collab.createThread({
+            clientId: 'rec-corr',
+            projectId: project.id,
+            title: 'Correcting claimed crash',
+            body: 'Need fix',
+            mention: { kind: 'registered_agent', id: worker.id },
+          });
+          const taCorr = tCorr.threadAgents[0]!;
+          const workCorr = tCorr.posts[0]!.work!;
+          yield* db.sql`UPDATE works SET state = 'completed' WHERE kind = 'worker_preparation' AND thread_id = ${tCorr.thread.id}`;
+          yield* db.sql`UPDATE worker_initial_contexts SET resolved_at = ${now}, selection_json = '{}' WHERE work_id = ${workCorr.id}`;
+          yield* db.sql`UPDATE sessions SET native_session_id = 'native-corr' WHERE id = ${taCorr.sessionId}`;
+          yield* db.sql`
               INSERT INTO runs (
                 id, work_id, thread_id, session_id, workspace_id, status,
                 native_session_id, terminal_output, failure_code, failure_message, released_at, created_at, updated_at
@@ -318,8 +311,8 @@ describe('@amadeus/domain StartupRecovery', () => {
                 'native-corr', '@ghost', 'publish_validation_failed', 'Unknown mention', ${now}, ${now}, ${now}
               )
             `;
-            yield* db.sql`UPDATE works SET state = 'running' WHERE id = ${workCorr.id}`;
-            yield* db.sql`
+          yield* db.sql`UPDATE works SET state = 'running' WHERE id = ${workCorr.id}`;
+          yield* db.sql`
               INSERT INTO runs (
                 id, work_id, thread_id, session_id, workspace_id, status,
                 native_session_id, terminal_output, published_post_id, released_at, created_at, updated_at
@@ -329,45 +322,17 @@ describe('@amadeus/domain StartupRecovery', () => {
               )
             `;
 
-            // 3. Git worktree worker run with unpublished terminal_output -> keeps workspaceKind: 'git_worktree' & baseCommit.
-            const tGit = yield* collab.createThread({
-              clientId: 'rec-git',
-              projectId: project.id,
-              title: 'Git worktree snapshot',
-              body: 'Git task',
-              mention: { kind: 'registered_agent', id: worker.id },
-            });
-            const taGit = tGit.threadAgents[0]!;
-            const workGit = tGit.posts[0]!.work!;
-            yield* db.sql`UPDATE works SET state = 'completed' WHERE kind = 'worker_preparation' AND thread_id = ${tGit.thread.id}`;
-            yield* db.sql`UPDATE worker_initial_contexts SET resolved_at = ${now}, selection_json = '{}' WHERE work_id = ${workGit.id}`;
-            yield* db.sql`
-              UPDATE thread_workspaces
-              SET state = 'ready', kind = 'git_worktree', base_commit = 'abc1234deadbeef'
-              WHERE id = ${tGit.workspace!.id}
-            `;
-            yield* db.sql`UPDATE works SET state = 'running' WHERE id = ${workGit.id}`;
-            yield* db.sql`
-              INSERT INTO runs (
-                id, work_id, thread_id, session_id, workspace_id, status,
-                native_session_id, terminal_output, published_post_id, released_at, created_at, updated_at
-              ) VALUES (
-                'run-git-a', ${workGit.id}, ${tGit.thread.id}, ${taGit.sessionId}, ${tGit.workspace!.id}, 'running',
-                'native-git', 'Done in git worktree', NULL, NULL, ${now}, ${now}
-              )
-            `;
-
-            // 4. Router run with unpublished terminal_output -> delivery_snapshot_json MUST stay NULL!
-            const tRouter = yield* collab.createThread({
-              clientId: 'rec-router',
-              projectId: project.id,
-              title: 'Router recovery',
-              body: '@Christina summarize',
-              mention: { kind: 'router_agent', id: ROUTER_AGENT_ID },
-            });
-            const workRouter = tRouter.posts[0]!.work!;
-            yield* db.sql`UPDATE works SET state = 'running' WHERE id = ${workRouter.id}`;
-            yield* db.sql`
+          // 3. Router run with unpublished terminal_output -> published cleanly!
+          const tRouter = yield* collab.createThread({
+            clientId: 'rec-router',
+            projectId: project.id,
+            title: 'Router recovery',
+            body: '@Christina summarize',
+            mention: { kind: 'router_agent', id: ROUTER_AGENT_ID },
+          });
+          const workRouter = tRouter.posts[0]!.work!;
+          yield* db.sql`UPDATE works SET state = 'running' WHERE id = ${workRouter.id}`;
+          yield* db.sql`
               INSERT INTO runs (
                 id, work_id, thread_id, session_id, workspace_id, status,
                 native_session_id, terminal_output, published_post_id, released_at, created_at, updated_at
@@ -377,39 +342,29 @@ describe('@amadeus/domain StartupRecovery', () => {
               )
             `;
 
-            const report = yield* runStartupRecovery;
-            expect(report.requeuedWorks).toBe(2);
-            expect(report.recoveredPublishedRuns).toBe(2);
+          const report = yield* runStartupRecovery;
+          expect(report.requeuedWorks).toBe(2);
+          expect(report.recoveredPublishedRuns).toBe(1);
 
-            // Turn 2+ claimed run requeued to 'queued' and kept native_session_id on session.
-            const detailTurn2 = yield* collab.getThread(tTurn2.thread.id);
-            expect(detailTurn2.posts.find((p) => p.id === postTurn2.id)?.work?.state).toBe('queued');
-            const sessTurn2 = yield* db.sql<{ readonly native_session_id: string | null }>`
+          // Turn 2+ claimed run requeued to 'queued' and kept native_session_id on session.
+          const detailTurn2 = yield* collab.getThread(tTurn2.thread.id);
+          expect(detailTurn2.posts.find((p) => p.id === postTurn2.id)?.work?.state).toBe('queued');
+          const sessTurn2 = yield* db.sql<{ readonly native_session_id: string | null }>`
               SELECT native_session_id FROM sessions WHERE id = ${taTurn2.sessionId}
             `;
-            expect(sessTurn2[0]?.native_session_id).toBe('native-turn2-existing');
+          expect(sessTurn2[0]?.native_session_id).toBe('native-turn2-existing');
 
-            // Correcting claimed run requeued to 'correcting'!
-            const detailCorr = yield* collab.getThread(tCorr.thread.id);
-            expect(detailCorr.posts[0]?.work?.state).toBe('correcting');
+          // Correcting claimed run requeued to 'correcting'!
+          const detailCorr = yield* collab.getThread(tCorr.thread.id);
+          expect(detailCorr.posts[0]?.work?.state).toBe('correcting');
 
-            // Git worktree snapshot preserved kind & baseCommit!
-            const runGit = yield* db.sql<{ readonly delivery_snapshot_json: string | null }>`
-              SELECT delivery_snapshot_json FROM runs WHERE id = 'run-git-a'
-            `;
-            const snapGit = JSON.parse(runGit[0]!.delivery_snapshot_json!) as DeliverySnapshot;
-            expect(snapGit.workspaceKind).toBe('git_worktree');
-            expect(snapGit.baseCommit).toBe('abc1234deadbeef');
-            expect(snapGit.incompleteReason).toBe(RECOVERY_INCOMPLETE_SNAPSHOT_REASON);
-
-            // Router run kept delivery_snapshot_json NULL!
-            const runRouter = yield* db.sql<{ readonly delivery_snapshot_json: string | null }>`
-              SELECT delivery_snapshot_json FROM runs WHERE id = 'run-router-a'
-            `;
-            expect(runRouter[0]?.delivery_snapshot_json).toBeNull();
-          }).pipe(Effect.provide(env.layer));
-        }),
-      ),
+          // Router run published its recovered reply!
+          const detailRouter = yield* collab.getThread(tRouter.thread.id);
+          expect(detailRouter.posts.some((p) => p.body === 'Christina recovered reply')).toBe(true);
+          expect(detailRouter.posts[0]?.work?.state).toBe('completed');
+        }).pipe(Effect.provide(env.layer));
+      }),
+    ),
   );
 
   it.live('counts reapedProcessGroups only when a persisted Unix PGID matches boot_id and live start_time', () =>

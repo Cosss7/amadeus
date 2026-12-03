@@ -29,7 +29,6 @@ describe('@amadeus/drivers FakeDriver', () => {
           expect(probed.worker.id).toBe(FAKE_DRIVER_ID);
           expect(probed.router.available).toBe(true);
 
-          const deliveryDir = join(dir, 'delivery');
           const hookOrder: Array<string> = [];
 
           controller.enqueue(() =>
@@ -38,7 +37,7 @@ describe('@amadeus/drivers FakeDriver', () => {
               text: 'first answer',
               writeFiles: [
                 { path: 'work.txt', content: 'workspace-data' },
-                { path: 'report.md', content: 'delivery-data', inDeliveryDir: true },
+                { path: 'nested/report.md', content: 'report-data' },
               ],
             }),
           );
@@ -50,7 +49,6 @@ describe('@amadeus/drivers FakeDriver', () => {
               role: 'worker',
               logicalSessionId: 'sess-1',
               cwd: dir,
-              deliveryDir,
               prompt: 'hello turn 1',
               executionConfig: { driverId: 'fake' },
             },
@@ -67,7 +65,7 @@ describe('@amadeus/drivers FakeDriver', () => {
           expect(turn1.nativeSessionId).toBeTruthy();
           expect(hookOrder).toEqual(['opened', 'accepted', 'output']);
           expect(readFileSync(join(dir, 'work.txt'), 'utf8')).toBe('workspace-data');
-          expect(readFileSync(join(deliveryDir, 'report.md'), 'utf8')).toBe('delivery-data');
+          expect(readFileSync(join(dir, 'nested', 'report.md'), 'utf8')).toBe('report-data');
 
           // Resume using the returned nativeSessionId and default deterministic handler.
           const stop2 = yield* Deferred.make<void>();

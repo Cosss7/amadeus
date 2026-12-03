@@ -1,19 +1,8 @@
-import type { WorkspaceKind } from '@amadeus/contract';
 import { DriverRegistry, ProcessSupervisor } from '@amadeus/execution';
 import { Effect } from 'effect';
-import type { SqlClient, SqlError } from 'effect/sql';
 import { AmadeusDb } from './db/transactor.ts';
 import { nowIso } from './ids.ts';
-import {
-  buildIncompleteSnapshotJson,
-  loadMentionableTargetsTx,
-  publishRunTerminalReplyTx,
-  type RunRow,
-  type WorkRow,
-} from './internal/store.ts';
-
-export const RECOVERY_INCOMPLETE_SNAPSHOT_REASON =
-  'Server restarted before delivery snapshot collection completed' as const;
+import { loadMentionableTargetsTx, publishRunTerminalReplyTx, type RunRow, type WorkRow } from './internal/store.ts';
 
 export const RECOVERY_INTERRUPTED_MESSAGE = '服务重启导致执行中断，已保留会话进度并释放占用' as const;
 
@@ -24,34 +13,6 @@ export interface RecoveryReport {
   readonly interruptedRuns: number;
   readonly resetPreparations: number;
 }
-
-const buildRecoverySnapshotJsonTx = (
-  sql: SqlClient.SqlClient,
-  run: RunRow,
-  now: string,
-): Effect.Effect<string | null, SqlError.SqlError> =>
-  Effect.gen(function* () {
-    if (run.workspace_id === null) {
-      return run.delivery_snapshot_json;
-    }
-    const wsRows = yield* sql<{ readonly kind: WorkspaceKind | null; readonly base_commit: string | null }>`
-      SELECT kind, base_commit FROM thread_workspaces WHERE id = ${run.workspace_id}
-    `;
-    const ws = wsRows[0];
-    const workspaceInfo =
-      ws?.kind !== null && ws?.kind !== undefined
-        ? {
-            kind: ws.kind,
-            ...(ws.base_commit !== null ? { baseCommit: ws.base_commit } : {}),
-          }
-        : undefined;
-    return buildIncompleteSnapshotJson(
-      run.delivery_snapshot_json,
-      RECOVERY_INCOMPLETE_SNAPSHOT_REASON,
-      now,
-      workspaceInfo,
-    );
-  });
 
 export const runStartupRecovery: Effect.Effect<RecoveryReport, never, AmadeusDb | ProcessSupervisor | DriverRegistry> =
   Effect.gen(function* () {
@@ -69,7 +30,7 @@ export const runStartupRecovery: Effect.Effect<RecoveryReport, never, AmadeusDb 
     const unreleasedRuns = yield* db.sql<RunRow>`
     SELECT id, work_id, thread_id, session_id, workspace_id, status, os_pgid, os_boot_id, os_pgid_start_time,
            native_session_id, terminal_output, failure_code, failure_message,
-           delivery_snapshot_json, published_post_id, released_at, created_at, updated_at
+           published_post_id, released_at, created_at, updated_at
     FROM runs
     WHERE released_at IS NULL
     ORDER BY created_at ASC, rowid ASC
@@ -103,7 +64,7 @@ export const runStartupRecovery: Effect.Effect<RecoveryReport, never, AmadeusDb 
             const freshRunRows = yield* tx.sql<RunRow>`
             SELECT id, work_id, thread_id, session_id, workspace_id, status, os_pgid, os_boot_id, os_pgid_start_time,
                    native_session_id, terminal_output, failure_code, failure_message,
-                   delivery_snapshot_json, published_post_id, released_at, created_at, updated_at
+                   published_post_id, released_at, created_at, updated_at
             FROM runs
             WHERE id = ${run.id}
           `;
@@ -129,11 +90,9 @@ export const runStartupRecovery: Effect.Effect<RecoveryReport, never, AmadeusDb 
 
             // Case B: Reply was already published before crash (including close_thread(finalBody)).
             if (freshRun.published_post_id !== null) {
-              const snapshotJson = yield* buildRecoverySnapshotJsonTx(tx.sql, freshRun, now);
               yield* tx.sql`
               UPDATE runs
               SET status = 'completed',
-                  delivery_snapshot_json = ${snapshotJson},
                   released_at = ${now},
                   updated_at = ${now}
               WHERE id = ${freshRun.id}
@@ -160,15 +119,12 @@ export const runStartupRecovery: Effect.Effect<RecoveryReport, never, AmadeusDb 
                 now,
               });
 
-              const snapshotJson = yield* buildRecoverySnapshotJsonTx(tx.sql, freshRun, now);
-
               if (pubOutcome.status === 'validation_failed') {
                 yield* tx.sql`
                 UPDATE runs
                 SET status = 'failed',
                     failure_code = 'publish_validation_failed',
                     failure_message = ${pubOutcome.message},
-                    delivery_snapshot_json = ${snapshotJson},
                     released_at = ${now},
                     updated_at = ${now}
                 WHERE id = ${freshRun.id}
@@ -188,7 +144,6 @@ export const runStartupRecovery: Effect.Effect<RecoveryReport, never, AmadeusDb 
               yield* tx.sql`
               UPDATE runs
               SET status = 'completed',
-                  delivery_snapshot_json = ${snapshotJson},
                   released_at = ${now},
                   updated_at = ${now}
               WHERE id = ${freshRun.id}

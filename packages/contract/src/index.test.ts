@@ -12,7 +12,6 @@ import {
   CreatePostInput,
   CreateProjectInput,
   CreateThreadInput,
-  DeliverySnapshot,
   DriverOptions,
   DriverUnavailableError,
   ForbiddenError,
@@ -151,18 +150,6 @@ describe('@amadeus/contract schemas & errors', () => {
 
     const decodedDetail = Schema.decodeUnknownSync(ThreadDetail)(threadDetailInput);
     expect(Schema.encodeSync(ThreadDetail)(decodedDetail)).toEqual(threadDetailInput);
-
-    const snapshotInput = {
-      workspaceKind: 'git_worktree' as const,
-      baseCommit: 'abc123',
-      gitDiff: 'diff --git a/a.ts b/a.ts',
-      gitDiffTruncated: false,
-      files: [{ path: 'a.ts', sizeBytes: 42, content: 'export const x = 1;' }],
-      totalBytes: 66,
-      truncated: false,
-      capturedAt: '2026-12-02T00:00:02.000Z',
-    };
-    expect(Schema.decodeUnknownSync(DeliverySnapshot)(snapshotInput)).toEqual(snapshotInput);
 
     const viewChange = Schema.decodeUnknownSync(ViewChangeEvent)({
       directory: true,

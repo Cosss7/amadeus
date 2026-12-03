@@ -1,21 +1,10 @@
-import {
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readdirSync,
-  realpathSync,
-  rmSync,
-  symlinkSync,
-  unlinkSync,
-  writeFileSync,
-} from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { DeliverySnapshot } from '@amadeus/contract';
 import { describe, expect, it } from '@effect/vitest';
 import { Effect, Exit, Layer, Schema } from 'effect';
 import { ProcessSupervisor } from './process-supervisor.ts';
-import { DEFAULT_MAX_DELIVERY_BYTES, isSamePath, WorkspaceError, WorkspaceManager } from './workspace-manager.ts';
+import { isSamePath, WorkspaceError, WorkspaceManager } from './workspace-manager.ts';
 
 class DeliberateRouterError extends Schema.TaggedError<DeliberateRouterError>()('DeliberateRouterError', {
   message: Schema.String,
@@ -381,193 +370,6 @@ describe('@amadeus/execution WorkspaceManager', () => {
   );
 
   it.live(
-    'collectDeliverySnapshot captures cumulative git diffs, sorted files, 2 MiB / custom budgets, and rejects escaping symlinks',
-    () =>
-      withTempDir((baseDir) =>
-        Effect.gen(function* () {
-          const rootDir = join(baseDir, 'projects');
-          const repoDir = join(rootDir, 'repo');
-          const secretOutsideFile = join(baseDir, 'secret.txt');
-          const storageDir = join(baseDir, 'storage');
-          mkdirSync(repoDir, { recursive: true });
-          writeFileSync(secretOutsideFile, 'TOP SECRET OUTSIDE DELIVERY DIR', 'utf8');
-
-          yield* Effect.gen(function* () {
-            yield* runGitCmd(repoDir, ['init']);
-            yield* runGitCmd(repoDir, ['config', 'user.name', 'Amadeus Test']);
-            yield* runGitCmd(repoDir, ['config', 'user.email', 'test@amadeus.local']);
-            writeFileSync(join(repoDir, 'tracked.txt'), 'v1\n', 'utf8');
-            writeFileSync(join(repoDir, 'obsolete.txt'), 'remove me\n', 'utf8');
-            writeFileSync(join(repoDir, '.gitignore'), 'ignored.log\n', 'utf8');
-            yield* runGitCmd(repoDir, ['add', '.']);
-            yield* runGitCmd(repoDir, ['commit', '-m', 'base commit']);
-          }).pipe(Effect.provide(ProcessSupervisor.layer));
-
-          yield* Effect.gen(function* () {
-            const manager = yield* WorkspaceManager;
-            const verified = yield* manager.verifyAuthorizedDirectory(repoDir);
-            const prepared = yield* manager.prepareThreadWorkspace({
-              threadId: 'thread-snap-1',
-              projectResolvedPath: verified.resolvedPath,
-              isGit: true,
-            });
-
-            // Simulate multi-run cumulative changes in the worktree:
-            // Run 1: commit a modification inside the detached worktree (HEAD moves past baseCommit)
-            writeFileSync(join(prepared.cwd, 'tracked.txt'), 'v2 from run 1\n', 'utf8');
-            yield* runGitCmd(prepared.cwd, ['add', 'tracked.txt']);
-            yield* runGitCmd(prepared.cwd, ['commit', '-m', 'run 1 edit']);
-
-            // Run 2: unstaged modification, deleted tracked file, new untracked file, AND an ignored file
-            writeFileSync(join(prepared.cwd, 'tracked.txt'), 'v3 from run 2\n', 'utf8');
-            unlinkSync(join(prepared.cwd, 'obsolete.txt'));
-            writeFileSync(join(prepared.cwd, 'new-feature.txt'), 'brand new file\n', 'utf8');
-            writeFileSync(join(prepared.cwd, 'ignored.log'), 'should not appear in diff\n', 'utf8');
-
-            const statusBefore = yield* runGitCmd(prepared.cwd, ['status', '--porcelain']);
-
-            // Populate run delivery directory with nested files, escaping symlink, and binary files
-            const runDeliveryDir = yield* manager.prepareRunDeliveryDir('thread-snap-1', 'run-1');
-            mkdirSync(join(runDeliveryDir, 'nested'), { recursive: true });
-            writeFileSync(join(runDeliveryDir, 'z-last.txt'), 'last file', 'utf8');
-            writeFileSync(join(runDeliveryDir, 'nested', 'a-first.md'), '# Report\n你好世界', 'utf8');
-            writeFileSync(join(runDeliveryDir, 'binary-invalid-utf8.bin'), Buffer.from([0xff, 0xfe, 0x80]));
-            writeFileSync(join(runDeliveryDir, 'binary-nul.bin'), Buffer.from('hello\0world', 'utf8'));
-            symlinkSync(secretOutsideFile, join(runDeliveryDir, 'escape.txt'), 'file');
-
-            // 1. Collect full snapshot under default 2 MiB budget
-            const snapshot = yield* manager.collectDeliverySnapshot({
-              kind: 'git_worktree',
-              cwd: prepared.cwd,
-              baseCommit: prepared.baseCommit,
-              deliveryDir: runDeliveryDir,
-            });
-
-            // Must strictly conform to @amadeus/contract DeliverySnapshot schema!
-            const decoded = Schema.decodeUnknownSync(DeliverySnapshot)(snapshot);
-            expect(decoded.workspaceKind).toBe('git_worktree');
-            expect(decoded.baseCommit).toBe(prepared.baseCommit);
-            expect(decoded.truncated).toBe(false);
-            expect(decoded.totalBytes).toBeLessThanOrEqual(DEFAULT_MAX_DELIVERY_BYTES);
-
-            // Files are sorted deterministically by relative POSIX path
-            expect(decoded.files.map((f) => f.path)).toEqual([
-              'binary-invalid-utf8.bin',
-              'binary-nul.bin',
-              'escape.txt',
-              'nested/a-first.md',
-              'z-last.txt',
-            ]);
-
-            // Escaping symlink rejected with missingReason & diagnostic without aborting snapshot
-            const escapeEntry = decoded.files.find((f) => f.path === 'escape.txt')!;
-            expect(escapeEntry.content).toBeUndefined();
-            expect(escapeEntry.missingReason).toMatch(/escapes delivery directory/i);
-
-            // Binary files (invalid UTF-8 and NUL-byte) recorded with missingReason without aborting snapshot
-            const invalidUtf8Entry = decoded.files.find((f) => f.path === 'binary-invalid-utf8.bin')!;
-            expect(invalidUtf8Entry.content).toBeUndefined();
-            expect(invalidUtf8Entry.missingReason).toMatch(/UTF-8/i);
-
-            const nulBinaryEntry = decoded.files.find((f) => f.path === 'binary-nul.bin')!;
-            expect(nulBinaryEntry.content).toBeUndefined();
-            expect(nulBinaryEntry.missingReason).toMatch(/binary|NUL/i);
-
-            // Valid files captured cleanly
-            expect(decoded.files.find((f) => f.path === 'nested/a-first.md')?.content).toBe('# Report\n你好世界');
-            expect(decoded.files.find((f) => f.path === 'z-last.txt')?.content).toBe('last file');
-            expect(decoded.incompleteReason).toBeDefined();
-            expect(decoded.incompleteReason).toContain('escape.txt');
-            expect(decoded.incompleteReason).toContain('binary-invalid-utf8.bin');
-            expect(decoded.incompleteReason).toContain('binary-nul.bin');
-
-            // Temporary git index files must be cleaned up with no leftovers in storageRoot/tmp
-            const tmpDir = join(storageDir, 'tmp');
-            const leftoverIndexes = existsSync(tmpDir)
-              ? readdirSync(tmpDir).filter((name) => name.startsWith('git-index-'))
-              : [];
-            expect(leftoverIndexes).toEqual([]);
-
-            // Cumulative git diff relative to baseCommit includes run 1 + run 2 edits, deleted file, untracked file, and excludes ignored file
-            expect(decoded.gitDiff).toBeDefined();
-            expect(decoded.gitDiff).toContain('tracked.txt');
-            expect(decoded.gitDiff).toContain('+v3 from run 2');
-            expect(decoded.gitDiff).toContain('obsolete.txt');
-            expect(decoded.gitDiff).toContain('new-feature.txt');
-            expect(decoded.gitDiff).toContain('+brand new file');
-            expect(decoded.gitDiff).not.toContain('ignored.log');
-
-            // Real worktree index / git status was NOT mutated by snapshot collection
-            const statusAfter = yield* runGitCmd(prepared.cwd, ['status', '--porcelain']);
-            expect(statusAfter).toBe(statusBefore);
-
-            // 2. Enforce custom small maxBytes budget across files + git diff (including multi-byte UTF-8 boundary)
-            const smallDeliveryDir = yield* manager.prepareRunDeliveryDir('thread-snap-1', 'run-small-budget');
-            writeFileSync(join(smallDeliveryDir, 'a.txt'), '你好世界'.repeat(10), 'utf8'); // 120 bytes (48 bytes fit before UTF-8 boundary)
-            writeFileSync(join(smallDeliveryDir, 'b.txt'), 'second file content', 'utf8'); // 2 remaining bytes fit ('se')
-            writeFileSync(join(smallDeliveryDir, 'c.txt'), 'third file skipped', 'utf8'); // 0 remaining bytes -> skipped
-
-            const smallBudget = 50;
-            const smallSnap = yield* manager.collectDeliverySnapshot({
-              kind: 'git_worktree',
-              cwd: prepared.cwd,
-              baseCommit: prepared.baseCommit,
-              deliveryDir: smallDeliveryDir,
-              maxBytes: smallBudget,
-            });
-            const decodedSmall = Schema.decodeUnknownSync(DeliverySnapshot)(smallSnap);
-            expect(decodedSmall.truncated).toBe(true);
-            expect(decodedSmall.totalBytes).toBeLessThanOrEqual(smallBudget);
-            expect(decodedSmall.gitDiffTruncated).toBe(true);
-            const firstEntry = decodedSmall.files.find((f) => f.path === 'a.txt')!;
-            expect(firstEntry.truncated).toBe(true);
-            expect(Buffer.byteLength(firstEntry.content ?? '', 'utf8')).toBe(48);
-            expect(firstEntry.content?.includes('\uFFFD')).toBe(false);
-            const secondEntry = decodedSmall.files.find((f) => f.path === 'b.txt')!;
-            expect(secondEntry.truncated).toBe(true);
-            expect(secondEntry.content).toBe('se');
-            const thirdEntry = decodedSmall.files.find((f) => f.path === 'c.txt')!;
-            expect(thirdEntry.truncated).toBe(true);
-            expect(thirdEntry.content).toBeUndefined();
-            expect(thirdEntry.missingReason).toMatch(/budget/i);
-
-            // 3. Enforce default 2 MiB budget when delivery exceeds 2 MiB
-            const hugeDeliveryDir = yield* manager.prepareRunDeliveryDir('thread-snap-1', 'run-2mib');
-            writeFileSync(join(hugeDeliveryDir, 'huge.txt'), 'A'.repeat(DEFAULT_MAX_DELIVERY_BYTES + 1024), 'utf8');
-
-            const hugeSnap = yield* manager.collectDeliverySnapshot({
-              kind: 'directory',
-              cwd: prepared.cwd,
-              deliveryDir: hugeDeliveryDir,
-            });
-            const decodedHuge = Schema.decodeUnknownSync(DeliverySnapshot)(hugeSnap);
-            expect(decodedHuge.truncated).toBe(true);
-            expect(decodedHuge.totalBytes).toBeLessThanOrEqual(DEFAULT_MAX_DELIVERY_BYTES);
-            expect(decodedHuge.totalBytes).toBe(DEFAULT_MAX_DELIVERY_BYTES);
-            expect(decodedHuge.files[0]?.truncated).toBe(true);
-
-            // 4. Reject symlinked deliveryDir itself without traversing outside
-            const outsideDeliveryTarget = join(baseDir, 'outside-delivery');
-            mkdirSync(outsideDeliveryTarget, { recursive: true });
-            writeFileSync(join(outsideDeliveryTarget, 'leaked.txt'), 'should never be read', 'utf8');
-            const symlinkedDeliveryDir = join(storageDir, 'symlinked-delivery-dir');
-            createDirLink(outsideDeliveryTarget, symlinkedDeliveryDir);
-
-            const symlinkDeliveryErr = yield* Effect.flip(
-              manager.collectDeliverySnapshot({
-                kind: 'directory',
-                cwd: prepared.cwd,
-                deliveryDir: symlinkedDeliveryDir,
-              }),
-            );
-            expect(symlinkDeliveryErr).toBeInstanceOf(WorkspaceError);
-            expect(symlinkDeliveryErr.code).toBe('workspace_corrupted');
-          }).pipe(Effect.provide(makeWorkspaceLayer([rootDir], storageDir)));
-        }),
-      ),
-  );
-
-  it.live(
     'prevents Git discovery from escaping above authorizedRoots while supporting nested Git repos',
     () =>
       withTempDir((baseDir) =>
@@ -631,16 +433,7 @@ describe('@amadeus/execution WorkspaceManager', () => {
         yield* Effect.gen(function* () {
           const manager = yield* WorkspaceManager;
 
-          // 1. Concurrent prepareRunDeliveryDir & withRouterWorkspace on a fresh storage root
-          const deliveryDirs = yield* Effect.all(
-            Array.from({ length: 10 }, (_, i) => manager.prepareRunDeliveryDir('shared-thread', `run-${i}`)),
-            { concurrency: 'unbounded' },
-          );
-          expect(deliveryDirs).toHaveLength(10);
-          for (const dir of deliveryDirs) {
-            expect(existsSync(dir)).toBe(true);
-          }
-
+          // 1. Concurrent withRouterWorkspace on a fresh storage root
           const routerDirs = yield* Effect.all(
             Array.from({ length: 10 }, (_, i) =>
               Effect.scoped(
@@ -672,13 +465,15 @@ describe('@amadeus/execution WorkspaceManager', () => {
             'nul\0id',
           ];
           for (const bad of invalidSegments) {
-            const deliveryErr = yield* Effect.flip(manager.prepareRunDeliveryDir(bad, 'valid-run'));
-            expect(deliveryErr).toBeInstanceOf(WorkspaceError);
-            expect(deliveryErr.code).toBe('workspace_corrupted');
-
-            const runErr = yield* Effect.flip(manager.prepareRunDeliveryDir('valid-thread', bad));
-            expect(runErr).toBeInstanceOf(WorkspaceError);
-            expect(runErr.code).toBe('workspace_corrupted');
+            const wsErr = yield* Effect.flip(
+              manager.prepareThreadWorkspace({
+                threadId: bad,
+                projectResolvedPath: rootDir,
+                isGit: false,
+              }),
+            );
+            expect(wsErr).toBeInstanceOf(WorkspaceError);
+            expect(wsErr.code).toBe('workspace_corrupted');
 
             const routerErr = yield* Effect.flip(Effect.scoped(manager.withRouterWorkspace(bad)));
             expect(routerErr).toBeInstanceOf(WorkspaceError);
