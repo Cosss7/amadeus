@@ -27,6 +27,7 @@ import {
   newThreadId,
   nowIso,
   validateAndNormalizeTags,
+  validatePostBodySize,
 } from './ids.ts';
 import {
   buildThreadDetailTx,
@@ -35,14 +36,13 @@ import {
   hasActiveWorkOrUnreleasedRunOnThreadTx,
   insertPostWithSideEffectsTx,
   isTerminalWorkState,
+  listThreadSummariesTx,
   loadCurrentProjectDirectoryRowTx,
   loadProjectDirectoryBindingByIdTx,
   loadProjectRowTx,
   loadThreadRowTx,
-  parseTagsJson,
   requireRouterConfigTx,
   resolveMentionInputTx,
-  toPostPreview,
   toPostView,
   toThreadView,
   toWorkspaceView,
@@ -91,13 +91,6 @@ export interface ThreadsOperations {
   ) => Effect.Effect<WorkView, RouterAgentRequiredError | NotFoundError | ConflictError>;
 }
 
-interface ThreadSummaryCandidate {
-  readonly summary: ThreadSummary;
-  readonly isOpenWithPending: boolean;
-  readonly earliestPendingOrder: number;
-  readonly latestPostOrder: number;
-}
-
 export interface ThreadsOperationsOptions {
   readonly wakeup?: SchedulerWakeupHandle | undefined;
   readonly workerPrepTimeoutMs?: number | undefined;
@@ -118,81 +111,7 @@ export function makeThreadsOperations(
   });
   const listThreads = Effect.fn('Threads.listThreads')(function* () {
     return yield* db
-      .transact((tx) =>
-        Effect.gen(function* () {
-          const threadRows = yield* tx.sql<ThreadRow & { readonly project_name: string }>`
-            SELECT t.id, t.project_id, t.client_id, t.creation_fingerprint, t.title, t.tags_json,
-                   t.closed_at, t.created_at, t.updated_at, p.name AS project_name
-            FROM threads t
-            JOIN projects p ON p.id = t.project_id
-          `;
-
-          const candidates: Array<ThreadSummaryCandidate> = [];
-
-          for (const row of threadRows) {
-            const latestPostRows = yield* tx.sql<PostRow>`
-              SELECT publication_order, id, thread_id, sequence, author_kind, author_id, author_name,
-                     client_id, initial_body, current_body, mention_kind, mention_id, mention_name,
-                     reply_to_post_id, edited_at, edited_by_kind, edited_by_id, edited_by_name, created_at
-              FROM posts
-              WHERE thread_id = ${row.id}
-              ORDER BY publication_order DESC
-              LIMIT 1
-            `;
-            const latestPost = latestPostRows[0];
-            if (latestPost === undefined) {
-              continue;
-            }
-
-            let pendingPost: PostRow | undefined;
-            if (row.closed_at === null) {
-              const pendingRows = yield* tx.sql<PostRow>`
-                SELECT p.publication_order, p.id, p.thread_id, p.sequence, p.author_kind, p.author_id, p.author_name,
-                       p.client_id, p.initial_body, p.current_body, p.mention_kind, p.mention_id, p.mention_name,
-                       p.reply_to_post_id, p.edited_at, p.edited_by_kind, p.edited_by_id, p.edited_by_name, p.created_at
-                FROM pending_questions pq
-                JOIN posts p ON p.id = pq.post_id
-                WHERE pq.thread_id = ${row.id}
-                ORDER BY p.publication_order ASC
-                LIMIT 1
-              `;
-              pendingPost = pendingRows[0];
-            }
-
-            const tags = parseTagsJson(row.tags_json);
-            const summary: ThreadSummary = {
-              id: row.id,
-              projectId: row.project_id,
-              title: row.title,
-              ...(tags.length > 0 ? { tags } : {}),
-              ...(row.closed_at !== null ? { closedAt: row.closed_at } : {}),
-              createdAt: row.created_at,
-              projectName: row.project_name,
-              lastPost: toPostPreview(latestPost),
-              ...(pendingPost !== undefined ? { pendingQuestion: toPostPreview(pendingPost) } : {}),
-            };
-
-            candidates.push({
-              summary,
-              isOpenWithPending: pendingPost !== undefined,
-              earliestPendingOrder: pendingPost?.publication_order ?? Number.MAX_SAFE_INTEGER,
-              latestPostOrder: latestPost.publication_order,
-            });
-          }
-
-          candidates.sort((a, b) => {
-            if (a.isOpenWithPending !== b.isOpenWithPending) {
-              return a.isOpenWithPending ? -1 : 1;
-            }
-            if (a.isOpenWithPending && b.isOpenWithPending) {
-              return a.earliestPendingOrder - b.earliestPendingOrder;
-            }
-            return b.latestPostOrder - a.latestPostOrder;
-          });
-
-          return candidates.map((c) => c.summary);
-        }),
-      )
+      .transact((tx) => listThreadSummariesTx(tx.sql))
       .pipe(Effect.catchTag('SqlError', (e) => Effect.die(e)));
   });
 
@@ -220,6 +139,7 @@ export function makeThreadsOperations(
     if (trimmedBody.length === 0) {
       return yield* new BadRequestError({ message: 'Post body cannot be empty' });
     }
+    yield* validatePostBodySize(input.body);
 
     const tags = yield* validateAndNormalizeTags(input.tags);
     const creationFingerprint = fingerprintPayload({
@@ -419,6 +339,7 @@ export function makeThreadsOperations(
     if (trimmedBody.length === 0) {
       return yield* new BadRequestError({ message: 'Post body cannot be empty' });
     }
+    yield* validatePostBodySize(input.body);
 
     const now = yield* nowIso;
 

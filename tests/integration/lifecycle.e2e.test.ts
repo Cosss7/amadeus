@@ -8,6 +8,7 @@ import { describe, expect, it } from '@effect/vitest';
 import { stateFilePathFor } from '../../apps/cli/src/instance-control.ts';
 import { AMADEUS_VERSION, type HealthView } from '../../packages/contract/src/index.ts';
 import { offlineEnvironment } from '../../packages/server/src/index.ts';
+import { buildWeb } from '../../scripts/build-web.ts';
 import {
   allocateLoopbackPort,
   makeApiClient,
@@ -712,6 +713,86 @@ describe('E2E Lifecycle (CLI up/down/serve & SQLite exclusivity)', () => {
             blocker.close(() => resolve());
             blocker.closeIdleConnections?.();
           });
+        }
+      });
+    },
+  );
+
+  it(
+    'serves real .build/web SPA bundle and assets with proper MIME types while returning JSON 404 for /api/* and /%61pi/*',
+    { timeout: 60_000 },
+    async () => {
+      const builtIndex = join(REPO_ROOT, '.build', 'web', 'index.html');
+      if (!existsSync(builtIndex)) {
+        await buildWeb();
+      }
+      expect(existsSync(builtIndex)).toBe(true);
+
+      await withTempDir('amadeus-e2e-web-bundle-', async (dir) => {
+        const stateDir = join(dir, 'state');
+        const rootDir = join(dir, 'root');
+        await mkdir(stateDir, { recursive: true });
+        await mkdir(rootDir, { recursive: true });
+
+        const port = await allocateLoopbackPort();
+        const addr = `127.0.0.1:${port}`;
+        const baseUrl = `http://${addr}`;
+        const configPath = join(dir, 'config.yaml');
+        await writeMinimalConfig(configPath, {
+          addr,
+          database: join(dir, 'web-bundle.db'),
+          workspaceRoot: join(dir, 'ws'),
+          rootDir,
+        });
+
+        const env: NodeJS.ProcessEnv = {
+          ...offlineEnvironment(),
+          AMADEUS_STATE_DIR: stateDir,
+        };
+
+        let needsCleanup = false;
+        try {
+          needsCleanup = true;
+          const up = await runCli(['up', '--config', configPath], { env });
+          expect(up.code, `up failed: ${up.stderr}`).toBe(0);
+
+          const indexRes = await fetch(`${baseUrl}/`);
+          expect(indexRes.status).toBe(200);
+          expect(indexRes.headers.get('content-type')).toContain('text/html');
+          const html = await indexRes.text();
+          expect(html).toContain('<div id="root">');
+
+          const jsMatch = /src="(\/assets\/[^"]+\.js)"/.exec(html);
+          expect(jsMatch, `Expected built JS asset link in index.html:\n${html}`).not.toBeNull();
+          const jsRes = await fetch(`${baseUrl}${jsMatch![1]!}`);
+          expect(jsRes.status).toBe(200);
+          expect(jsRes.headers.get('content-type')).toContain('javascript');
+          expect((await jsRes.text()).length).toBeGreaterThan(100);
+
+          const cssMatch = /href="(\/assets\/[^"]+\.css)"/.exec(html);
+          if (cssMatch !== null) {
+            const cssRes = await fetch(`${baseUrl}${cssMatch[1]!}`);
+            expect(cssRes.status).toBe(200);
+            expect(cssRes.headers.get('content-type')).toContain('text/css');
+          }
+
+          const api404 = await fetch(`${baseUrl}/api/nonexistent-endpoint`);
+          expect(api404.status).toBe(404);
+          expect(api404.headers.get('content-type')).toContain('application/json');
+          expect((await api404.json()) as Record<string, unknown>).toMatchObject({ code: 'not_found' });
+
+          const encodedApi404 = await fetch(`${baseUrl}/%61pi/nonexistent-endpoint`);
+          expect(encodedApi404.status).toBe(404);
+          expect(encodedApi404.headers.get('content-type')).toContain('application/json');
+          expect((await encodedApi404.json()) as Record<string, unknown>).toMatchObject({ code: 'not_found' });
+
+          const down = await runCli(['down', '--addr', addr], { env });
+          expect(down.code, `down failed: ${down.stderr}`).toBe(0);
+          needsCleanup = false;
+        } finally {
+          if (needsCleanup) {
+            await runCli(['down', '--addr', addr], { env }).catch(() => {});
+          }
         }
       });
     },

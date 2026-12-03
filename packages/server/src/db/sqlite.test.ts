@@ -117,12 +117,15 @@ describe('@amadeus/server SQLite infrastructure & AmadeusDb', () => {
   it.live('rejects foreign, wrong-version, and corrupt files without mutating bytes or leaking handles', () =>
     withTempDir((dir) =>
       Effect.gen(function* () {
-        // Case 1: Foreign SQLite DB with rollback journal mode (delete) and an unrelated table
+        // Case 1: Foreign SQLite DB with rollback journal mode (delete) and simulated hot journal
         const foreignPath = join(dir, 'foreign.sqlite');
         const foreignDb = new DatabaseSync(foreignPath);
         foreignDb.exec('PRAGMA journal_mode = DELETE');
         foreignDb.exec('CREATE TABLE unrelated (id TEXT PRIMARY KEY)');
         foreignDb.close();
+        const hotJournalPath = `${foreignPath}-journal`;
+        const hotJournalBytes = Buffer.from('simulated-hot-journal-payload', 'utf8');
+        writeFileSync(hotJournalPath, hotJournalBytes);
         const bytesBefore = readFileSync(foreignPath);
 
         // Open inside a long-lived parent scope to verify failed open immediately releases the handle.
@@ -135,10 +138,13 @@ describe('@amadeus/server SQLite infrastructure & AmadeusDb', () => {
         expect(foreignErr).toBeInstanceOf(DatabaseError);
         expect(foreignErr.code).toBe('invalid_database');
 
-        // Verify byte-for-byte unchanged, no -wal/-shm sidecars, journal_mode untouched
+        // Verify byte-for-byte unchanged, hot journal untouched, no -wal/-shm sidecars, journal_mode untouched
         expect(readFileSync(foreignPath).equals(bytesBefore)).toBe(true);
+        expect(existsSync(hotJournalPath)).toBe(true);
+        expect(readFileSync(hotJournalPath).equals(hotJournalBytes)).toBe(true);
         expect(existsSync(`${foreignPath}-wal`)).toBe(false);
         expect(existsSync(`${foreignPath}-shm`)).toBe(false);
+        unlinkSync(hotJournalPath);
 
         const verifyForeign = new DatabaseSync(foreignPath, { readOnly: true });
         const foreignAppId = (verifyForeign.prepare('PRAGMA application_id').get() as { application_id: number })
@@ -339,7 +345,7 @@ describe('@amadeus/server SQLite infrastructure & AmadeusDb', () => {
       // Second active run on SAME thread_id -> MUST fail (runs_active_thread)
       const sameThreadExit = yield* sql`
         INSERT INTO runs (id, work_id, thread_id, session_id, workspace_id, status, released_at, created_at, updated_at)
-        VALUES ('r_dup_thread', 'w1', 't1', 's2', 'ws2', 'claimed', NULL, ${now}, ${now})
+        VALUES ('r_dup_thread', 'w1', 't1', 's2', NULL, 'claimed', NULL, ${now}, ${now})
       `.pipe(Effect.exit);
       expect(Exit.isFailure(sameThreadExit)).toBe(true);
 
@@ -350,12 +356,36 @@ describe('@amadeus/server SQLite infrastructure & AmadeusDb', () => {
       `.pipe(Effect.exit);
       expect(Exit.isFailure(sameSessionExit)).toBe(true);
 
-      // Second active run on SAME workspace_id -> MUST fail (runs_active_workspace)
-      const sameWorkspaceExit = yield* sql`
-        INSERT INTO runs (id, work_id, thread_id, session_id, workspace_id, status, released_at, created_at, updated_at)
-        VALUES ('r_dup_ws', 'w2', 't2', 's2', 'ws1', 'claimed', NULL, ${now}, ${now})
+      // Composite (thread_id, ...) foreign keys reject cross-Thread bindings at the SQLite layer!
+      const crossThreadReply = yield* sql`
+        INSERT INTO posts (id, thread_id, sequence, author_kind, author_id, author_name, initial_body, current_body, reply_to_post_id, created_at)
+        VALUES ('post2_bad_reply', 't2', 2, 'user', 'local_user', '你', 'Cross-thread reply', 'Cross-thread reply', 'post1', ${now})
       `.pipe(Effect.exit);
-      expect(Exit.isFailure(sameWorkspaceExit)).toBe(true);
+      expect(Exit.isFailure(crossThreadReply)).toBe(true);
+
+      const crossThreadPending = yield* sql`
+        INSERT INTO pending_questions (post_id, thread_id, created_at)
+        VALUES ('post1', 't2', ${now})
+      `.pipe(Effect.exit);
+      expect(Exit.isFailure(crossThreadPending)).toBe(true);
+
+      const crossThreadWork = yield* sql`
+        INSERT INTO works (id, thread_id, post_id, kind, thread_agent_id, session_id, sequence, state, created_at, updated_at)
+        VALUES ('w_cross', 't2', 'post1', 'worker', 'ta2', 's2', 9, 'queued', ${now}, ${now})
+      `.pipe(Effect.exit);
+      expect(Exit.isFailure(crossThreadWork)).toBe(true);
+
+      const crossThreadRunWs = yield* sql`
+        INSERT INTO runs (id, work_id, thread_id, session_id, workspace_id, status, released_at, created_at, updated_at)
+        VALUES ('r_cross_ws', 'w2', 't2', 's2', 'ws1', 'claimed', NULL, ${now}, ${now})
+      `.pipe(Effect.exit);
+      expect(Exit.isFailure(crossThreadRunWs)).toBe(true);
+
+      const crossThreadRunWork = yield* sql`
+        INSERT INTO runs (id, work_id, thread_id, session_id, workspace_id, status, released_at, created_at, updated_at)
+        VALUES ('r_cross_work', 'w1', 't2', 's2', 'ws2', 'claimed', NULL, ${now}, ${now})
+      `.pipe(Effect.exit);
+      expect(Exit.isFailure(crossThreadRunWork)).toBe(true);
 
       // Sparse post delivery tracking: turn 1 delivers post1_agent_b (seq 3) without post1 (seq 1)
       yield* sql`

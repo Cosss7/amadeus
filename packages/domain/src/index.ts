@@ -22,6 +22,7 @@ export {
   LOCAL_USER_AUTHOR,
   LOCAL_USER_ID,
   LOCAL_USER_NAME,
+  MAX_POST_BODY_BYTES,
   newAgentId,
   newCommandId,
   newDirectoryBindingId,
@@ -41,6 +42,7 @@ export {
   ROUTER_AGENT_NAME,
   ROUTER_AUTHOR,
   validateAndNormalizeTags,
+  validatePostBodySize,
 } from './ids.ts';
 
 export {

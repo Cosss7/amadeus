@@ -4,6 +4,7 @@ import net from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { AMADEUS_VERSION, AmadeusApi } from '@amadeus/contract';
+import { MAX_POST_BODY_BYTES } from '@amadeus/domain';
 import { FakeDriverController } from '@amadeus/drivers';
 import { describe, expect, it } from '@effect/vitest';
 import { Deferred, Effect } from 'effect';
@@ -174,6 +175,109 @@ describe('HTTP/SSE Server', () => {
       });
       expect(bracketedIpv4.status).toBe(403);
 
+      // 2b. Wrong Host port or omitted Host port (defaults to 80) rejected even without Origin!
+      const wrongHostPort = await rawHttpRequest({
+        port,
+        method: 'GET',
+        path: '/health',
+        headers: { host: `127.0.0.1:${port === 65000 ? 65001 : port + 1}` },
+      });
+      expect(wrongHostPort.status).toBe(403);
+      expect(JSON.parse(wrongHostPort.body)).toMatchObject({ code: 'forbidden' });
+
+      const missingHostPort = await rawHttpRequest({
+        port,
+        method: 'GET',
+        path: '/health',
+        headers: { host: '127.0.0.1' },
+      });
+      expect(missingHostPort.status).toBe(403);
+
+      // 2c. Cross-site GET /api/* and GET /api/events SSE rejected with 403!
+      const crossSiteSse = await rawHttpRequest({
+        port,
+        method: 'GET',
+        path: '/api/events',
+        headers: {
+          host: `127.0.0.1:${port}`,
+          'sec-fetch-site': 'cross-site',
+        },
+      });
+      expect(crossSiteSse.status).toBe(403);
+      expect(crossSiteSse.headers['cache-control']).toBe('no-store');
+
+      const crossOriginApiGet = await rawHttpRequest({
+        port,
+        method: 'GET',
+        path: '/api/state',
+        headers: {
+          host: `127.0.0.1:${port}`,
+          origin: 'http://evil.example.com',
+        },
+      });
+      expect(crossOriginApiGet.status).toBe(403);
+
+      // 2d. Non-JSON form submission rejected unconditionally on writes (403)
+      const formPost = await rawHttpRequest({
+        port,
+        method: 'POST',
+        path: '/api/threads/thr-1/close',
+        headers: {
+          host: `127.0.0.1:${port}`,
+          'content-type': 'application/x-www-form-urlencoded',
+        },
+        body: 'a=1',
+      });
+      expect(formPost.status).toBe(403);
+
+      // 2e. Browser bodyless POST without X-Amadeus-Request or application/json rejected (403)
+      const bodylessBrowserPost = await rawHttpRequest({
+        port,
+        method: 'POST',
+        path: '/api/threads/thr-1/close',
+        headers: {
+          host: `127.0.0.1:${port}`,
+          origin: baseUrl,
+          'sec-fetch-site': 'same-origin',
+        },
+      });
+      expect(bodylessBrowserPost.status).toBe(403);
+
+      // 2f. Strict contract schema rejects unknown/excess properties (e.g. options.maxTokens) with JSON 400 invalid_argument!
+      const excessAgentOpts = await fetch(`${baseUrl}/api/agents`, {
+        method: 'POST',
+        headers: {
+          origin: baseUrl,
+          'sec-fetch-site': 'same-origin',
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify({
+          name: 'StrictWorker',
+          driverId: 'fake',
+          options: { maxTokens: 4096 },
+        }),
+      });
+      expect(excessAgentOpts.status).toBe(400);
+      expect(excessAgentOpts.headers.get('cache-control')).toBe('no-store');
+      expect((await excessAgentOpts.json()) as Record<string, unknown>).toMatchObject({
+        _tag: 'BadRequestError',
+        code: 'invalid_argument',
+      });
+
+      const excessRouterField = await fetch(`${baseUrl}/api/router-agent`, {
+        method: 'PUT',
+        headers: {
+          origin: baseUrl,
+          'sec-fetch-site': 'same-origin',
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify({ driverId: 'fake', unknownField: true }),
+      });
+      expect(excessRouterField.status).toBe(400);
+      expect((await excessRouterField.json()) as Record<string, unknown>).toMatchObject({
+        code: 'invalid_argument',
+      });
+
       // 3. Cross-origin or empty Origin header rejected on writes (403)
       const badOrigin = await rawHttpRequest({
         port,
@@ -277,7 +381,7 @@ describe('HTTP/SSE Server', () => {
     await withTempServer(async ({ port }) => {
       const oversized = JSON.stringify({ driverId: 'fake', extra: 'x'.repeat(MAX_REQUEST_BODY_BYTES + 1024) });
 
-      // Content-Length rejection -> 413
+      // Content-Length rejection -> JSON 413 payload_too_large
       const resContentLength = await rawHttpRequest({
         port,
         method: 'PUT',
@@ -290,8 +394,12 @@ describe('HTTP/SSE Server', () => {
         body: oversized,
       });
       expect(resContentLength.status).toBe(413);
+      expect(JSON.parse(resContentLength.body)).toMatchObject({
+        _tag: 'PayloadTooLarge',
+        code: 'payload_too_large',
+      });
 
-      // Chunked transfer rejection -> 413
+      // Chunked transfer rejection -> JSON 413 payload_too_large (not empty body!)
       const resChunked = await rawHttpRequest({
         port,
         method: 'PUT',
@@ -305,6 +413,32 @@ describe('HTTP/SSE Server', () => {
         chunked: true,
       });
       expect(resChunked.status).toBe(413);
+      expect(resChunked.headers['cache-control']).toBe('no-store');
+      expect(JSON.parse(resChunked.body)).toMatchObject({
+        _tag: 'PayloadTooLarge',
+        code: 'payload_too_large',
+      });
+
+      // Unified domain post body limit (MAX_POST_BODY_BYTES = 512 KiB) -> JSON 400 invalid_argument
+      await fetch(`http://127.0.0.1:${port}/api/router-agent`, {
+        method: 'PUT',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ driverId: 'fake' }),
+      });
+      const hugePostRes = await fetch(`http://127.0.0.1:${port}/api/threads`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          clientId: 'huge-post-1',
+          projectId: 'proj-any',
+          title: 'Oversized Post',
+          body: 'a'.repeat(MAX_POST_BODY_BYTES + 1),
+        }),
+      });
+      expect(hugePostRes.status).toBe(400);
+      expect((await hugePostRes.json()) as Record<string, unknown>).toMatchObject({
+        code: 'invalid_argument',
+      });
     });
   });
 
@@ -592,6 +726,28 @@ describe('HTTP/SSE Server', () => {
       expect(internal404.status).toBe(404);
       expect(internal404.headers.get('content-type')).toContain('application/json');
       expect((await internal404.json()) as Record<string, unknown>).toMatchObject({ code: 'not_found' });
+
+      // Percent-encoded /%61pi/* and /%69nternal/* -> JSON 404 (NEVER SPA index.html)
+      const encodedApi404 = await rawHttpRequest({
+        port,
+        method: 'GET',
+        path: '/%61pi/missing',
+        headers: { host: `127.0.0.1:${port}` },
+      });
+      expect(encodedApi404.status).toBe(404);
+      expect(encodedApi404.headers['content-type']).toContain('application/json');
+      expect(encodedApi404.headers['cache-control']).toBe('no-store');
+      expect(encodedApi404.body).not.toContain('Amadeus SPA');
+
+      const encodedInternal404 = await rawHttpRequest({
+        port,
+        method: 'GET',
+        path: '/%69nternal/missing',
+        headers: { host: `127.0.0.1:${port}` },
+      });
+      expect(encodedInternal404.status).toBe(404);
+      expect(encodedInternal404.headers['content-type']).toContain('application/json');
+      expect(encodedInternal404.body).not.toContain('Amadeus SPA');
     });
   });
 

@@ -14,7 +14,7 @@
 
 本机存储基于 `@effect/sql-sqlite-node` 与 Node.js 24 内置 `node:sqlite`（零 C++ 编译依赖）。打开数据库时启用 `PRAGMA locking_mode = EXCLUSIVE`、`PRAGMA journal_mode = WAL`、`PRAGMA foreign_keys = ON`、`PRAGMA busy_timeout = 5000`、`PRAGMA application_id = 0x414D4442`（`AMDB`）与 `PRAGMA user_version = 1`，并在启动期执行初始写事务以持有 OS 级排他文件锁；进程异常退出时锁由操作系统自动释放，无需独立 `.lock` 文件。[SQLite 初始化](../../packages/server/src/db/sqlite.ts) · [Schema 定义](../../packages/domain/src/db/schema.ts) · [事务与通知总线](../../packages/domain/src/db/transactor.ts)
 
-服务校验 `application_id` 与 `user_version`，拒绝打开旧版开发库或非 Amadeus 数据库。开发期间结构变更后，通过 `database` 指定新文件路径即可保留原数据并初始化空库。[SQLite 测试](../../packages/server/src/db/sqlite.test.ts) · [开发期数据库版本](../../.agents/notes/implemented/architecture/2026-11-23-pre-release-database-version.md)
+打开既有非空文件前先以只读模式（`DatabaseSync(..., { readOnly: true })`）预检 `application_id`、`user_version` 与表结构，拒绝打开旧版开发库或非 Amadeus 数据库且不触碰其字节或热日志。开发期间结构变更后，通过 `database` 指定新文件路径即可保留原数据并初始化空库。[SQLite 测试](../../packages/server/src/db/sqlite.test.ts) · [开发期数据库版本](../../.agents/notes/implemented/architecture/2026-11-23-pre-release-database-version.md)
 
 正常停机时，服务按固定顺序收尾：(1) 暂停调度器（`Scheduler.pause`）停止新派发；(2) 关闭 SSE 推送并停止接收新 HTTP 请求（宽限期后对未关闭连接调用 `closeAllConnections()`）；(3) 主动中止全部在途 Run（`Scheduler.shutdown`），确认子进程树清空并将未达终态的在途 Run 保留会话进度结算为 `interrupted` 同时写入 `released_at`；(4) 最后关闭 Effect `Scope` 释放数据库排他锁。前台 `serve` 收到第二次 `SIGINT`/`SIGTERM` 时允许强制退出。若进程遭遇强制终止（如 `SIGKILL`），下次启动时由[启动自愈恢复](execution-recovery.md)自动完成清理与解锁。[守护进程装配](../../packages/server/src/daemon.ts)
 

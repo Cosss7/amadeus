@@ -21,6 +21,7 @@ import {
   type RouterAgentView,
   type ThreadAgentView,
   type ThreadDetail,
+  type ThreadSummary,
   type ThreadView,
   type WorkerContextSelection,
   type WorkerReadThreadResponse,
@@ -748,6 +749,50 @@ export const hasActiveRouterWorkOrUnreleasedRunTx = (
     return (unreleasedRuns[0]?.count ?? 0) > 0;
   });
 
+function assembleWorkView(
+  work: WorkRow,
+  context: {
+    readonly threadAgentName: string;
+    readonly latestRun: RunRow | undefined;
+    readonly hasUnreleasedPrepRun: boolean;
+  },
+): WorkView {
+  const { threadAgentName, latestRun, hasUnreleasedPrepRun } = context;
+
+  const inputAccepted =
+    latestRun !== undefined &&
+    (latestRun.status === 'running' || latestRun.status === 'completed' || latestRun.terminal_output !== null);
+
+  const cleanupPending =
+    (latestRun !== undefined && latestRun.published_post_id !== null && latestRun.released_at === null) ||
+    (isTerminalWorkState(work.state) && hasUnreleasedPrepRun);
+
+  const hasUnreleasedRun = (latestRun !== undefined && latestRun.released_at === null) || hasUnreleasedPrepRun;
+  const canStop = work.stop_requested_at === null && (!isTerminalWorkState(work.state) || hasUnreleasedRun);
+
+  const diagnostic: WorkDiagnostic | undefined =
+    work.diagnostic_phase !== null && work.diagnostic_message !== null
+      ? { phase: work.diagnostic_phase, message: work.diagnostic_message }
+      : undefined;
+
+  return {
+    id: work.id,
+    threadId: work.thread_id,
+    postId: work.post_id,
+    ...(work.kind === 'worker' && work.thread_agent_id !== null ? { threadAgentId: work.thread_agent_id } : {}),
+    ...(work.kind !== 'worker' ? { routerAgentId: ROUTER_AGENT_ID } : {}),
+    threadAgentName,
+    sessionId: work.session_id,
+    sequence: work.sequence,
+    state: work.state,
+    ...(diagnostic !== undefined ? { diagnostic } : {}),
+    ...(inputAccepted ? { inputAccepted: true } : {}),
+    ...(cleanupPending ? { cleanupPending: true } : {}),
+    ...(canStop ? { canStop: true } : {}),
+    createdAt: work.created_at,
+  };
+}
+
 export const buildWorkViewTx = (sql: SqlClient.SqlClient, work: WorkRow): Effect.Effect<WorkView, SqlError.SqlError> =>
   Effect.gen(function* () {
     let threadAgentName: string = ROUTER_AGENT_NAME;
@@ -783,38 +828,34 @@ export const buildWorkViewTx = (sql: SqlClient.SqlClient, work: WorkRow): Effect
       hasUnreleasedPrepRun = prepRunRows[0] !== undefined;
     }
 
-    const inputAccepted =
-      latestRun !== undefined &&
-      (latestRun.status === 'running' || latestRun.status === 'completed' || latestRun.terminal_output !== null);
+    return assembleWorkView(work, { threadAgentName, latestRun, hasUnreleasedPrepRun });
+  });
 
-    const cleanupPending =
-      (latestRun !== undefined && latestRun.published_post_id !== null && latestRun.released_at === null) ||
-      (isTerminalWorkState(work.state) && hasUnreleasedPrepRun);
-
-    const hasUnreleasedRun = (latestRun !== undefined && latestRun.released_at === null) || hasUnreleasedPrepRun;
-    const canStop = work.stop_requested_at === null && (!isTerminalWorkState(work.state) || hasUnreleasedRun);
-
-    const diagnostic: WorkDiagnostic | undefined =
-      work.diagnostic_phase !== null && work.diagnostic_message !== null
-        ? { phase: work.diagnostic_phase, message: work.diagnostic_message }
-        : undefined;
-
-    return {
-      id: work.id,
-      threadId: work.thread_id,
-      postId: work.post_id,
-      ...(work.kind === 'worker' && work.thread_agent_id !== null ? { threadAgentId: work.thread_agent_id } : {}),
-      ...(work.kind !== 'worker' ? { routerAgentId: ROUTER_AGENT_ID } : {}),
-      threadAgentName,
-      sessionId: work.session_id,
-      sequence: work.sequence,
-      state: work.state,
-      ...(diagnostic !== undefined ? { diagnostic } : {}),
-      ...(inputAccepted ? { inputAccepted: true } : {}),
-      ...(cleanupPending ? { cleanupPending: true } : {}),
-      ...(canStop ? { canStop: true } : {}),
-      createdAt: work.created_at,
-    };
+export const loadMaxPostRevisionsTx = (
+  sql: SqlClient.SqlClient,
+  threadId: string,
+  range?: { readonly minSequence: number; readonly maxSequence: number },
+): Effect.Effect<ReadonlyMap<string, number>, SqlError.SqlError> =>
+  Effect.gen(function* () {
+    const rows =
+      range !== undefined
+        ? yield* sql<{ readonly post_id: string; readonly max_rev: number }>`
+            SELECT pr.post_id, MAX(pr.revision_number) AS max_rev
+            FROM post_revisions pr
+            JOIN posts p ON p.id = pr.post_id
+            WHERE p.thread_id = ${threadId}
+              AND p.sequence >= ${range.minSequence}
+              AND p.sequence <= ${range.maxSequence}
+            GROUP BY pr.post_id
+          `
+        : yield* sql<{ readonly post_id: string; readonly max_rev: number }>`
+            SELECT pr.post_id, MAX(pr.revision_number) AS max_rev
+            FROM post_revisions pr
+            JOIN posts p ON p.id = pr.post_id
+            WHERE p.thread_id = ${threadId}
+            GROUP BY pr.post_id
+          `;
+    return new Map(rows.map((row) => [row.post_id, row.max_rev]));
   });
 
 export const getCurrentPostRevisionNumberTx = (
@@ -975,6 +1016,150 @@ export const validateWorkerContextSelectionTx = (
 // Thread Detail & Paginated Read Helpers
 // ---------------------------------------------------------------------------
 
+export const listThreadSummariesTx = (
+  sql: SqlClient.SqlClient,
+  options?: { readonly projectId?: string | undefined },
+): Effect.Effect<ReadonlyArray<ThreadSummary>, SqlError.SqlError> =>
+  Effect.gen(function* () {
+    const projectId = options?.projectId;
+
+    const threadRows =
+      projectId !== undefined
+        ? yield* sql<ThreadRow & { readonly project_name: string }>`
+            SELECT t.id, t.project_id, t.client_id, t.creation_fingerprint, t.title, t.tags_json,
+                   t.closed_at, t.created_at, t.updated_at, p.name AS project_name
+            FROM threads t
+            JOIN projects p ON p.id = t.project_id
+            WHERE t.project_id = ${projectId}
+          `
+        : yield* sql<ThreadRow & { readonly project_name: string }>`
+            SELECT t.id, t.project_id, t.client_id, t.creation_fingerprint, t.title, t.tags_json,
+                   t.closed_at, t.created_at, t.updated_at, p.name AS project_name
+            FROM threads t
+            JOIN projects p ON p.id = t.project_id
+          `;
+
+    if (threadRows.length === 0) {
+      return [];
+    }
+
+    // Batch latest post per Thread in a single query via window function.
+    const latestPostRows =
+      projectId !== undefined
+        ? yield* sql<PostRow>`
+            SELECT publication_order, id, thread_id, sequence, author_kind, author_id, author_name,
+                   client_id, initial_body, current_body, mention_kind, mention_id, mention_name,
+                   reply_to_post_id, edited_at, edited_by_kind, edited_by_id, edited_by_name, created_at
+            FROM (
+              SELECT p.publication_order, p.id, p.thread_id, p.sequence, p.author_kind, p.author_id, p.author_name,
+                     p.client_id, p.initial_body, p.current_body, p.mention_kind, p.mention_id, p.mention_name,
+                     p.reply_to_post_id, p.edited_at, p.edited_by_kind, p.edited_by_id, p.edited_by_name, p.created_at,
+                     ROW_NUMBER() OVER (PARTITION BY p.thread_id ORDER BY p.publication_order DESC) AS rn
+              FROM posts p
+              JOIN threads t ON t.id = p.thread_id
+              WHERE t.project_id = ${projectId}
+            )
+            WHERE rn = 1
+          `
+        : yield* sql<PostRow>`
+            SELECT publication_order, id, thread_id, sequence, author_kind, author_id, author_name,
+                   client_id, initial_body, current_body, mention_kind, mention_id, mention_name,
+                   reply_to_post_id, edited_at, edited_by_kind, edited_by_id, edited_by_name, created_at
+            FROM (
+              SELECT p.publication_order, p.id, p.thread_id, p.sequence, p.author_kind, p.author_id, p.author_name,
+                     p.client_id, p.initial_body, p.current_body, p.mention_kind, p.mention_id, p.mention_name,
+                     p.reply_to_post_id, p.edited_at, p.edited_by_kind, p.edited_by_id, p.edited_by_name, p.created_at,
+                     ROW_NUMBER() OVER (PARTITION BY p.thread_id ORDER BY p.publication_order DESC) AS rn
+              FROM posts p
+            )
+            WHERE rn = 1
+          `;
+
+    // Batch earliest pending question per open Thread in a single query via window function.
+    const pendingPostRows =
+      projectId !== undefined
+        ? yield* sql<PostRow>`
+            SELECT publication_order, id, thread_id, sequence, author_kind, author_id, author_name,
+                   client_id, initial_body, current_body, mention_kind, mention_id, mention_name,
+                   reply_to_post_id, edited_at, edited_by_kind, edited_by_id, edited_by_name, created_at
+            FROM (
+              SELECT p.publication_order, p.id, p.thread_id, p.sequence, p.author_kind, p.author_id, p.author_name,
+                     p.client_id, p.initial_body, p.current_body, p.mention_kind, p.mention_id, p.mention_name,
+                     p.reply_to_post_id, p.edited_at, p.edited_by_kind, p.edited_by_id, p.edited_by_name, p.created_at,
+                     ROW_NUMBER() OVER (PARTITION BY pq.thread_id ORDER BY p.publication_order ASC) AS rn
+              FROM pending_questions pq
+              JOIN threads t ON t.id = pq.thread_id
+              JOIN posts p ON p.id = pq.post_id
+              WHERE t.closed_at IS NULL AND t.project_id = ${projectId}
+            )
+            WHERE rn = 1
+          `
+        : yield* sql<PostRow>`
+            SELECT publication_order, id, thread_id, sequence, author_kind, author_id, author_name,
+                   client_id, initial_body, current_body, mention_kind, mention_id, mention_name,
+                   reply_to_post_id, edited_at, edited_by_kind, edited_by_id, edited_by_name, created_at
+            FROM (
+              SELECT p.publication_order, p.id, p.thread_id, p.sequence, p.author_kind, p.author_id, p.author_name,
+                     p.client_id, p.initial_body, p.current_body, p.mention_kind, p.mention_id, p.mention_name,
+                     p.reply_to_post_id, p.edited_at, p.edited_by_kind, p.edited_by_id, p.edited_by_name, p.created_at,
+                     ROW_NUMBER() OVER (PARTITION BY pq.thread_id ORDER BY p.publication_order ASC) AS rn
+              FROM pending_questions pq
+              JOIN threads t ON t.id = pq.thread_id
+              JOIN posts p ON p.id = pq.post_id
+              WHERE t.closed_at IS NULL
+            )
+            WHERE rn = 1
+          `;
+
+    const latestByThreadId = new Map<string, PostRow>(latestPostRows.map((post) => [post.thread_id, post]));
+    const pendingByThreadId = new Map<string, PostRow>(pendingPostRows.map((post) => [post.thread_id, post]));
+
+    const candidates: Array<{
+      readonly summary: ThreadSummary;
+      readonly isOpenWithPending: boolean;
+      readonly earliestPendingOrder: number;
+      readonly latestPostOrder: number;
+    }> = [];
+
+    for (const row of threadRows) {
+      const latestPost = latestByThreadId.get(row.id);
+      if (latestPost === undefined) {
+        continue;
+      }
+      const pendingPost = row.closed_at === null ? pendingByThreadId.get(row.id) : undefined;
+      const tags = parseTagsJson(row.tags_json);
+      const summary: ThreadSummary = {
+        id: row.id,
+        projectId: row.project_id,
+        title: row.title,
+        ...(tags.length > 0 ? { tags } : {}),
+        ...(row.closed_at !== null ? { closedAt: row.closed_at } : {}),
+        createdAt: row.created_at,
+        projectName: row.project_name,
+        lastPost: toPostPreview(latestPost),
+        ...(pendingPost !== undefined ? { pendingQuestion: toPostPreview(pendingPost) } : {}),
+      };
+      candidates.push({
+        summary,
+        isOpenWithPending: pendingPost !== undefined,
+        earliestPendingOrder: pendingPost?.publication_order ?? Number.MAX_SAFE_INTEGER,
+        latestPostOrder: latestPost.publication_order,
+      });
+    }
+
+    candidates.sort((a, b) => {
+      if (a.isOpenWithPending !== b.isOpenWithPending) {
+        return a.isOpenWithPending ? -1 : 1;
+      }
+      if (a.isOpenWithPending && b.isOpenWithPending) {
+        return a.earliestPendingOrder - b.earliestPendingOrder;
+      }
+      return b.latestPostOrder - a.latestPostOrder;
+    });
+
+    return candidates.map((c) => c.summary);
+  });
+
 export const buildThreadDetailTx = (
   sql: SqlClient.SqlClient,
   threadId: string,
@@ -998,15 +1183,66 @@ export const buildThreadDetailTx = (
     `;
     const pendingSet = new Set(pendingRows.map((r) => r.post_id));
 
+    const taRows = yield* sql<ThreadAgentRow>`
+      SELECT id, thread_id, registered_agent_id, name, session_id, created_at
+      FROM thread_agents
+      WHERE thread_id = ${threadId}
+      ORDER BY created_at ASC, id ASC
+    `;
+    const threadAgents = taRows.map(toThreadAgentView);
+    const taNameById = new Map<string, string>(taRows.map((ta) => [ta.id, ta.name]));
+
     const workRows = yield* sql<WorkRow>`
       SELECT id, thread_id, post_id, kind, thread_agent_id, session_id, sequence, state,
              stop_requested_at, diagnostic_phase, diagnostic_message, created_at, updated_at
       FROM works
       WHERE thread_id = ${threadId} AND kind IN ('worker', 'router')
     `;
+
     const workByPostId = new Map<string, WorkView>();
-    for (const workRow of workRows) {
-      workByPostId.set(workRow.post_id, yield* buildWorkViewTx(sql, workRow));
+    if (workRows.length > 0) {
+      // Batch latest run per work in this Thread in a single query.
+      const latestRunRows = yield* sql<RunRow>`
+        SELECT id, work_id, thread_id, session_id, workspace_id, status, os_pgid, os_boot_id, os_pgid_start_time,
+               native_session_id, mentionable_targets_json, terminal_output, failure_code, failure_message,
+               published_post_id, released_at, created_at, updated_at
+        FROM (
+          SELECT r.id, r.work_id, r.thread_id, r.session_id, r.workspace_id, r.status, r.os_pgid, r.os_boot_id, r.os_pgid_start_time,
+                 r.native_session_id, r.mentionable_targets_json, r.terminal_output, r.failure_code, r.failure_message,
+                 r.published_post_id, r.released_at, r.created_at, r.updated_at,
+                 ROW_NUMBER() OVER (PARTITION BY r.work_id ORDER BY r.created_at DESC, r.rowid DESC) AS rn
+          FROM runs r
+          WHERE r.thread_id = ${threadId}
+        )
+        WHERE rn = 1
+      `;
+      const latestRunByWorkId = new Map<string, RunRow>(latestRunRows.map((run) => [run.work_id, run]));
+
+      // Batch unreleased worker_preparation runs linked to works in this Thread.
+      const unreleasedPrepRows = yield* sql<{ readonly work_id: string }>`
+        SELECT DISTINCT wic.work_id
+        FROM worker_initial_contexts wic
+        JOIN runs r ON r.work_id = wic.preparation_work_id
+        WHERE r.thread_id = ${threadId}
+          AND wic.preparation_work_id IS NOT NULL
+          AND r.released_at IS NULL
+      `;
+      const unreleasedPrepWorkIds = new Set<string>(unreleasedPrepRows.map((row) => row.work_id));
+
+      for (const workRow of workRows) {
+        const threadAgentName =
+          workRow.kind === 'worker' && workRow.thread_agent_id !== null
+            ? (taNameById.get(workRow.thread_agent_id) ?? workRow.thread_agent_id)
+            : ROUTER_AGENT_NAME;
+        workByPostId.set(
+          workRow.post_id,
+          assembleWorkView(workRow, {
+            threadAgentName,
+            latestRun: latestRunByWorkId.get(workRow.id),
+            hasUnreleasedPrepRun: workRow.kind === 'worker' && unreleasedPrepWorkIds.has(workRow.id),
+          }),
+        );
+      }
     }
 
     const isClosed = threadRow.closed_at !== null;
@@ -1016,14 +1252,6 @@ export const buildThreadDetailTx = (
         work: workByPostId.get(postRow.id),
       }),
     );
-
-    const taRows = yield* sql<ThreadAgentRow>`
-      SELECT id, thread_id, registered_agent_id, name, session_id, created_at
-      FROM thread_agents
-      WHERE thread_id = ${threadId}
-      ORDER BY created_at ASC, id ASC
-    `;
-    const threadAgents = taRows.map(toThreadAgentView);
 
     const wsRows = yield* sql<ThreadWorkspaceRow>`
       SELECT id, thread_id, project_id, directory_binding_id, command_id, state,
@@ -1079,15 +1307,22 @@ export const readThreadPageTx = (
     const pendingSet = new Set(pendingRows.map((r) => r.post_id));
     const isClosed = threadRow.closed_at !== null;
 
-    const posts: Array<ReadThreadPostView> = [];
-    for (const row of pageRows) {
-      const revision = yield* getCurrentPostRevisionNumberTx(sql, row.id);
+    const maxRevByPostId =
+      pageRows.length > 0
+        ? yield* loadMaxPostRevisionsTx(sql, threadId, {
+            minSequence: pageRows[0]!.sequence,
+            maxSequence: pageRows[pageRows.length - 1]!.sequence,
+          })
+        : new Map<string, number>();
+
+    const posts: Array<ReadThreadPostView> = pageRows.map((row) => {
+      const revision = maxRevByPostId.get(row.id) ?? 1;
       const mention = toMentionViewFromPost(row);
       const editedBy: PostAuthor | undefined =
         row.edited_by_kind !== null && row.edited_by_id !== null && row.edited_by_name !== null
           ? { kind: row.edited_by_kind, id: row.edited_by_id, name: row.edited_by_name }
           : undefined;
-      posts.push({
+      return {
         id: row.id,
         sequence: row.sequence,
         revision,
@@ -1103,8 +1338,8 @@ export const readThreadPageTx = (
         ...(!isClosed && pendingSet.has(row.id) ? { needsReply: true } : {}),
         ...(row.edited_at !== null ? { editedAt: row.edited_at } : {}),
         ...(editedBy !== undefined ? { editedBy } : {}),
-      });
-    }
+      };
+    });
 
     const taRows = yield* sql<ThreadAgentRow>`
       SELECT id, thread_id, registered_agent_id, name, session_id, created_at

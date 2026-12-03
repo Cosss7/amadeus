@@ -9,12 +9,13 @@ import {
 } from '@amadeus/contract';
 import { CollaborationService, ViewChangeBus } from '@amadeus/domain';
 import { isPathWithinRoot, ToolTokenRegistry, type ToolTokenGrant } from '@amadeus/execution';
-import { ByteSize, Context, Deferred, Effect, Layer, Redacted, Stream } from 'effect';
+import { ByteSize, Cause, Context, Deferred, Effect, Layer, Redacted, Stream } from 'effect';
 import { HttpIncomingMessage, HttpRouter, HttpServerError, HttpServerRequest, HttpServerResponse } from 'effect/http';
-import { HttpApiBuilder } from 'effect/http-api';
+import { HttpApiBuilder, HttpApiError } from 'effect/http-api';
 import { isLoopbackHost } from './config.ts';
 
 export const MAX_REQUEST_BODY_BYTES = 1_048_576; // 1 MiB
+export const MAX_INTERNAL_TOOL_BODY_BYTES = 2_097_152; // 2 MiB
 export const DEFAULT_SSE_KEEPALIVE_MS = 20_000;
 
 const WRITE_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
@@ -59,14 +60,25 @@ function extractPathname(url: string): string {
   return withLeadingSlash.replace(/\/{2,}/g, '/');
 }
 
+function isApiPath(pathname: string): boolean {
+  return pathname === '/api' || pathname.startsWith('/api/');
+}
+
 function isNoStorePath(pathname: string): boolean {
-  return pathname === '/health' || pathname === '/api' || pathname.startsWith('/api/');
+  return pathname === '/health' || isApiPath(pathname);
 }
 
 function isApiOrInternalPath(pathname: string): boolean {
-  return (
-    pathname === '/api' || pathname.startsWith('/api/') || pathname === '/internal' || pathname.startsWith('/internal/')
-  );
+  return isApiPath(pathname) || pathname === '/internal' || pathname.startsWith('/internal/');
+}
+
+function extractMediaType(rawContentType: string | undefined): string | undefined {
+  if (rawContentType === undefined) {
+    return undefined;
+  }
+  const semi = rawContentType.indexOf(';');
+  const media = (semi === -1 ? rawContentType : rawContentType.slice(0, semi)).trim().toLowerCase();
+  return media;
 }
 
 interface ParsedHostHeader {
@@ -175,6 +187,20 @@ function isAllowedLoopbackOrigin(
   return true;
 }
 
+function badRequestJsonResponse(message: string, pathname: string): HttpServerResponse.HttpServerResponse {
+  return HttpServerResponse.jsonUnsafe(
+    {
+      _tag: 'BadRequestError',
+      code: 'invalid_argument',
+      message,
+    },
+    {
+      status: 400,
+      ...(isNoStorePath(pathname) ? { headers: { 'cache-control': 'no-store' } } : {}),
+    },
+  );
+}
+
 function forbiddenJsonResponse(message: string, pathname: string): HttpServerResponse.HttpServerResponse {
   return HttpServerResponse.jsonUnsafe(
     {
@@ -203,12 +229,15 @@ function notFoundJsonResponse(pathname: string): HttpServerResponse.HttpServerRe
   );
 }
 
-function payloadTooLargeResponse(pathname: string): HttpServerResponse.HttpServerResponse {
+function payloadTooLargeResponse(
+  pathname: string,
+  maxBytes: number = MAX_REQUEST_BODY_BYTES,
+): HttpServerResponse.HttpServerResponse {
   return HttpServerResponse.jsonUnsafe(
     {
       _tag: 'PayloadTooLarge',
       code: 'payload_too_large',
-      message: `Request body exceeds maximum size of ${MAX_REQUEST_BODY_BYTES} bytes`,
+      message: `Request body exceeds maximum size of ${maxBytes} bytes`,
     },
     {
       status: 413,
@@ -443,7 +472,12 @@ function makeStaticUiHandler(webDistDir: string) {
       return notFoundJsonResponse(pathname);
     }
 
-    const segments = decodedPath.split('/').filter((segment) => segment.length > 0);
+    const normalizedDecodedPath = decodedPath.replace(/\/{2,}/g, '/');
+    if (isApiOrInternalPath(normalizedDecodedPath)) {
+      return notFoundJsonResponse(normalizedDecodedPath);
+    }
+
+    const segments = normalizedDecodedPath.split('/').filter((segment) => segment.length > 0);
     if (segments.some((segment) => segment === '.' || segment === '..')) {
       return notFoundJsonResponse(pathname);
     }
@@ -495,56 +529,137 @@ function makeStaticUiRoutesLayer(webDistDir: string) {
 // Security + Cache-Control + Body Limit Global Middleware
 // ---------------------------------------------------------------------------
 
+function extractRequestParseError(error: unknown): HttpServerError.RequestParseError | undefined {
+  if (error instanceof HttpServerError.RequestParseError) {
+    return error;
+  }
+  if (HttpServerError.isHttpServerError(error) && error.reason._tag === 'RequestParseError') {
+    return error.reason;
+  }
+  return undefined;
+}
+
 function makeSecurityMiddleware(options: AmadeusHttpOptions) {
   return HttpRouter.middleware(
     (httpEffect) =>
       Effect.gen(function* () {
         const request = yield* HttpServerRequest.HttpServerRequest;
         const pathname = extractPathname(request.url);
+        const boundPort = options.getBoundPort?.();
 
-        // 1. Loopback Host header validation.
+        // 1. Loopback Host header validation (including listening port match even when Origin is absent).
         const parsedHost = parseLoopbackHostHeader(request.headers['host']);
         if (parsedHost === undefined) {
           return forbiddenJsonResponse('Host header must be a loopback address', pathname);
         }
+        if (boundPort !== undefined && boundPort > 0) {
+          const effectiveHostPort = parsedHost.port ?? 80;
+          if (effectiveHostPort !== boundPort) {
+            return forbiddenJsonResponse('Host header port does not match listening port', pathname);
+          }
+        }
 
-        // 2. Cross-origin browser protection on write methods for non-/internal/tools/* routes.
+        // 2. Cross-origin browser protection for all /api/* routes (including GET /api/events SSE)
+        //    and all non-/internal/tools/* write requests.
         const method = request.method.toUpperCase();
-        if (WRITE_METHODS.has(method) && !pathname.startsWith('/internal/tools/')) {
-          const secFetchSiteRaw = request.headers['sec-fetch-site'];
+        const isInternalTool = pathname.startsWith('/internal/tools/');
+        const isWrite = WRITE_METHODS.has(method);
+        const secFetchSiteRaw = request.headers['sec-fetch-site'];
+        const origin = request.headers['origin'];
+
+        if (!isInternalTool && (isApiPath(pathname) || isWrite)) {
           if (secFetchSiteRaw !== undefined) {
             const secFetchSite = secFetchSiteRaw.trim().toLowerCase();
             if (secFetchSite !== 'same-origin' && secFetchSite !== 'none') {
               return forbiddenJsonResponse(
-                `Cross-site write request rejected (Sec-Fetch-Site: ${secFetchSite || '<empty>'})`,
+                `Cross-site request rejected (Sec-Fetch-Site: ${secFetchSite || '<empty>'})`,
                 pathname,
               );
             }
           }
 
-          const origin = request.headers['origin'];
           if (origin !== undefined) {
-            const boundPort = options.getBoundPort?.();
             if (!isAllowedLoopbackOrigin(origin, parsedHost, boundPort)) {
-              return forbiddenJsonResponse('Cross-origin write request rejected (Origin mismatch)', pathname);
+              return forbiddenJsonResponse('Cross-origin request rejected (Origin mismatch)', pathname);
             }
           }
         }
 
-        // 3. Enforce 1 MiB request body limit early via Content-Length AND via MaxBodySize ref.
+        // 3. Defense-in-depth on non-/internal/tools/* writes: reject non-JSON form submissions and
+        //    require either application/json or X-Amadeus-Request: 1 on browser-originated writes
+        //    (covering bodyless POST endpoints like close/reopen/cancel/stop).
+        if (!isInternalTool && isWrite) {
+          const mediaType = extractMediaType(request.headers['content-type']);
+          if (mediaType !== undefined && mediaType !== 'application/json') {
+            return forbiddenJsonResponse(
+              `Unsupported Content-Type "${mediaType || '<empty>'}" for write request`,
+              pathname,
+            );
+          }
+
+          const isBrowserRequest =
+            origin !== undefined || secFetchSiteRaw !== undefined || request.headers['referer'] !== undefined;
+          if (isBrowserRequest) {
+            const hasCustomHeader = request.headers['x-amadeus-request']?.trim() === '1';
+            if (mediaType !== 'application/json' && !hasCustomHeader) {
+              return forbiddenJsonResponse(
+                'Browser write request requires Content-Type: application/json or X-Amadeus-Request: 1',
+                pathname,
+              );
+            }
+          }
+        }
+
+        // 4. Enforce request body size limit early via Content-Length AND via MaxBodySize ref
+        //    (wrapping both chunked BodyTooLarge and HttpApiSchemaError defects into structured JSON).
+        const maxBodyBytes = isInternalTool ? MAX_INTERNAL_TOOL_BODY_BYTES : MAX_REQUEST_BODY_BYTES;
         const contentLengthHeader = request.headers['content-length'];
         if (contentLengthHeader !== undefined && contentLengthHeader.trim().length > 0) {
           const parsedLength = Number(contentLengthHeader.trim());
-          if (Number.isFinite(parsedLength) && parsedLength > MAX_REQUEST_BODY_BYTES) {
-            return payloadTooLargeResponse(pathname);
+          if (Number.isFinite(parsedLength) && parsedLength > maxBodyBytes) {
+            return payloadTooLargeResponse(pathname, maxBodyBytes);
           }
         }
 
         const response = yield* httpEffect.pipe(
-          Effect.provideService(HttpIncomingMessage.MaxBodySize, ByteSize.bytes(MAX_REQUEST_BODY_BYTES)),
+          Effect.provideService(HttpIncomingMessage.MaxBodySize, ByteSize.bytes(maxBodyBytes)),
+          Effect.catchCause((cause) => {
+            if (Cause.hasInterrupts(cause)) {
+              return Effect.failCause(cause);
+            }
+            const squashed = Cause.squash(cause);
+            if (HttpApiError.HttpApiPayloadTooLarge.is(squashed)) {
+              return Effect.succeed(payloadTooLargeResponse(pathname, maxBodyBytes));
+            }
+            const parseError = extractRequestParseError(squashed);
+            if (parseError !== undefined) {
+              if (parseError.reason === 'BodyTooLarge') {
+                return Effect.succeed(payloadTooLargeResponse(pathname, maxBodyBytes));
+              }
+              return Effect.succeed(
+                badRequestJsonResponse(
+                  parseError.description ?? parseError.message ?? 'Invalid request body',
+                  pathname,
+                ),
+              );
+            }
+            if (HttpApiError.HttpApiSchemaError.is(squashed)) {
+              if (
+                squashed.kind === 'Payload' ||
+                squashed.kind === 'Params' ||
+                squashed.kind === 'Query' ||
+                squashed.kind === 'Headers'
+              ) {
+                return Effect.succeed(
+                  badRequestJsonResponse(squashed.cause.message || 'Invalid request payload', pathname),
+                );
+              }
+            }
+            return Effect.failCause(cause);
+          }),
         );
 
-        // 4. Set Cache-Control: no-store on /api/* and /health responses.
+        // 5. Set Cache-Control: no-store on /api/* and /health responses.
         if (isNoStorePath(pathname)) {
           return HttpServerResponse.setHeader(response, 'cache-control', 'no-store');
         }

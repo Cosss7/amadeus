@@ -1,5 +1,6 @@
 import { ViewChangeEvent } from '@amadeus/contract';
-import { Option, Schema } from 'effect';
+import * as Option from 'effect/Option';
+import * as Schema from 'effect/Schema';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 const decodeViewChange = Schema.decodeUnknownOption(ViewChangeEvent);

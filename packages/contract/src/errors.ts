@@ -1,4 +1,4 @@
-import { Schema } from 'effect';
+import * as Schema from 'effect/Schema';
 import 'effect/http-api';
 
 export class BadRequestError extends Schema.TaggedError<BadRequestError>()(

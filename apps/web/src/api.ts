@@ -26,8 +26,12 @@ import {
   type WorkspaceView,
   type WorkView,
 } from '@amadeus/contract';
-import { Cause, Effect, Exit, Layer, Schema } from 'effect';
-import { FetchHttpClient, HttpClient, HttpClientError } from 'effect/http';
+import * as Cause from 'effect/Cause';
+import * as Effect from 'effect/Effect';
+import * as Exit from 'effect/Exit';
+import * as Layer from 'effect/Layer';
+import * as Schema from 'effect/Schema';
+import { FetchHttpClient, HttpClient, HttpClientError, HttpClientRequest } from 'effect/http';
 import { HttpApiClient } from 'effect/http-api';
 
 export type {
@@ -174,6 +178,7 @@ export function createWorkspaceAPI(options?: WorkspaceAPIOptions) {
   const client = Effect.runSync(
     HttpApiClient.make(AmadeusApi, {
       baseUrl: options?.baseUrl ?? '',
+      transformClient: HttpClient.mapRequest(HttpClientRequest.setHeader('x-amadeus-request', '1')),
     }).pipe(Effect.provide(httpClientLayer)),
   );
 

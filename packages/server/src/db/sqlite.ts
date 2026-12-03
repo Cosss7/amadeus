@@ -1,5 +1,6 @@
-import { mkdirSync } from 'node:fs';
+import { closeSync, existsSync, mkdirSync, openSync, readSync, statSync } from 'node:fs';
 import { dirname } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import {
   AMADEUS_DB_APPLICATION_ID,
   AMADEUS_DB_SCHEMA_VERSION,
@@ -106,6 +107,219 @@ function formatHexId(value: number): string {
   return `0x${(value >>> 0).toString(16).toUpperCase().padStart(8, '0')}`;
 }
 
+function isLockRawError(error: unknown): boolean {
+  const errcode = extractSqliteErrCode(error);
+  if (errcode === 5 || errcode === 6) {
+    return true;
+  }
+  const text = (error instanceof Error ? error.message : String(error)).toLowerCase();
+  return text.includes('database is locked') || text.includes('database is busy') || text.includes('sqlite_busy');
+}
+
+function isInvalidDatabaseRawError(error: unknown): boolean {
+  const errcode = extractSqliteErrCode(error);
+  if (errcode === SQLITE_NOTADB || errcode === SQLITE_CORRUPT) {
+    return true;
+  }
+  const text = (error instanceof Error ? error.message : String(error)).toLowerCase();
+  return (
+    text.includes('file is not a database') ||
+    text.includes('not a database') ||
+    text.includes('database disk image is malformed') ||
+    text.includes('sqlite_notadb') ||
+    text.includes('sqlite_corrupt')
+  );
+}
+
+const SQLITE_HEADER_MAGIC = Buffer.from('SQLite format 3\0', 'ascii');
+const SQLITE_HEADER_BYTES = 100;
+const SQLITE_READONLY = 8;
+
+function isReadOnlyRecoveryRawError(error: unknown): boolean {
+  const errcode = extractSqliteErrCode(error);
+  if (errcode !== undefined && (errcode & 0xff) === SQLITE_READONLY) {
+    return true;
+  }
+  const text = (error instanceof Error ? error.message : String(error)).toLowerCase();
+  return text.includes('readonly database') || text.includes('sqlite_readonly');
+}
+
+function readSqliteFileHeader(
+  filename: string,
+): { readonly applicationId: number; readonly userVersion: number } | 'not_sqlite' {
+  const fd = openSync(filename, 'r');
+  try {
+    const header = Buffer.alloc(SQLITE_HEADER_BYTES);
+    const bytesRead = readSync(fd, header, 0, SQLITE_HEADER_BYTES, 0);
+    if (
+      bytesRead < SQLITE_HEADER_BYTES ||
+      !header.subarray(0, SQLITE_HEADER_MAGIC.length).equals(SQLITE_HEADER_MAGIC)
+    ) {
+      return 'not_sqlite';
+    }
+    const userVersion = header.readInt32BE(60);
+    const applicationId = header.readInt32BE(68);
+    return { applicationId, userVersion };
+  } finally {
+    closeSync(fd);
+  }
+}
+
+/**
+ * Inspect an existing non-empty file in strict read-only mode BEFORE SqliteClient opens it read-write.
+ * This guarantees foreign SQLite files (even those with hot rollback journals) are never modified.
+ */
+function precheckExistingSqliteFileReadOnly(
+  filename: string,
+  busyTimeoutMs: number,
+): Effect.Effect<void, DatabaseError> {
+  return Effect.suspend(() => {
+    let existsAndNonEmpty = false;
+    try {
+      if (existsSync(filename)) {
+        const info = statSync(filename);
+        if (!info.isFile()) {
+          return Effect.fail(
+            new DatabaseError({
+              code: 'invalid_database',
+              message: `SQLite database path "${filename}" exists and is not a regular file`,
+            }),
+          );
+        }
+        existsAndNonEmpty = info.size > 0;
+      }
+    } catch (cause) {
+      return Effect.fail(
+        new DatabaseError({
+          code: 'open_failed',
+          message: `Failed to inspect SQLite database "${filename}"`,
+          cause,
+        }),
+      );
+    }
+
+    if (!existsAndNonEmpty) {
+      return Effect.void;
+    }
+
+    let header: { readonly applicationId: number; readonly userVersion: number } | 'not_sqlite';
+    try {
+      header = readSqliteFileHeader(filename);
+    } catch (cause) {
+      return Effect.fail(
+        new DatabaseError({
+          code: 'open_failed',
+          message: `Failed to read header of SQLite database "${filename}"`,
+          cause,
+        }),
+      );
+    }
+
+    if (header === 'not_sqlite') {
+      return Effect.fail(
+        new DatabaseError({
+          code: 'invalid_database',
+          message: `SQLite database "${filename}" is corrupt or not a valid SQLite file`,
+        }),
+      );
+    }
+
+    const headerIsZero = header.applicationId === 0 && header.userVersion === 0;
+    const headerMatchesAmadeus =
+      header.applicationId === AMADEUS_DB_APPLICATION_ID && header.userVersion === AMADEUS_DB_SCHEMA_VERSION;
+
+    if (!headerIsZero && !headerMatchesAmadeus) {
+      return Effect.fail(
+        new DatabaseError({
+          code: 'invalid_database',
+          message:
+            `Refusing to open incompatible SQLite database "${filename}": ` +
+            `application_id=${formatHexId(header.applicationId)} (expected ${formatHexId(AMADEUS_DB_APPLICATION_ID)}), ` +
+            `user_version=${header.userVersion} (expected ${AMADEUS_DB_SCHEMA_VERSION})`,
+        }),
+      );
+    }
+
+    let probe: DatabaseSync | undefined;
+    try {
+      probe = new DatabaseSync(filename, { readOnly: true, timeout: Math.max(0, Math.round(busyTimeoutMs)) });
+      const appIdRow = probe.prepare('PRAGMA application_id').get() as { readonly application_id?: number } | undefined;
+      const versionRow = probe.prepare('PRAGMA user_version').get() as { readonly user_version?: number } | undefined;
+      const tableRow = probe
+        .prepare("SELECT count(*) AS count FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'")
+        .get() as { readonly count?: number } | undefined;
+
+      const applicationId = Number(appIdRow?.application_id ?? 0);
+      const userVersion = Number(versionRow?.user_version ?? 0);
+      const tableCount = Number(tableRow?.count ?? 0);
+
+      const isEmptyNewDb = applicationId === 0 && userVersion === 0 && tableCount === 0;
+      const isMatchingAmadeusDb =
+        applicationId === AMADEUS_DB_APPLICATION_ID && userVersion === AMADEUS_DB_SCHEMA_VERSION;
+
+      if (!isEmptyNewDb && !isMatchingAmadeusDb) {
+        return Effect.fail(
+          new DatabaseError({
+            code: 'invalid_database',
+            message:
+              `Refusing to open incompatible SQLite database "${filename}": ` +
+              `application_id=${formatHexId(applicationId)} (expected ${formatHexId(AMADEUS_DB_APPLICATION_ID)}), ` +
+              `user_version=${userVersion} (expected ${AMADEUS_DB_SCHEMA_VERSION}), ` +
+              `user_tables=${tableCount}`,
+          }),
+        );
+      }
+      return Effect.void;
+    } catch (cause) {
+      if (isLockRawError(cause)) {
+        return Effect.fail(
+          new DatabaseError({
+            code: 'locked',
+            message: `SQLite database "${filename}" is locked by another process or connection: ${cause instanceof Error ? cause.message : String(cause)}`,
+            cause,
+          }),
+        );
+      }
+      if (isInvalidDatabaseRawError(cause)) {
+        return Effect.fail(
+          new DatabaseError({
+            code: 'invalid_database',
+            message: `SQLite database "${filename}" is corrupt or not a valid SQLite file: ${cause instanceof Error ? cause.message : String(cause)}`,
+            cause,
+          }),
+        );
+      }
+      if (isReadOnlyRecoveryRawError(cause)) {
+        // Genuine Amadeus DBs may require WAL recovery after an unclean shutdown; foreign DBs with
+        // hot journals must be rejected without replaying their journal on disk.
+        if (headerMatchesAmadeus) {
+          return Effect.void;
+        }
+        return Effect.fail(
+          new DatabaseError({
+            code: 'invalid_database',
+            message: `Refusing to open incompatible SQLite database "${filename}" with an active/hot journal`,
+            cause,
+          }),
+        );
+      }
+      return Effect.fail(
+        new DatabaseError({
+          code: 'open_failed',
+          message: `Failed to pre-inspect SQLite database "${filename}": ${cause instanceof Error ? cause.message : String(cause)}`,
+          cause,
+        }),
+      );
+    } finally {
+      try {
+        probe?.close();
+      } catch {
+        // Ignore close failures on failed probe.
+      }
+    }
+  });
+}
+
 const enableWalWithRetry = (
   client: SqliteClient.SqliteClient & SqlClient.SqlClient,
   busyTimeoutMs: number,
@@ -149,6 +363,8 @@ export const openSqliteDatabase = Effect.fn('SqliteDatabase.open')(function* (
           cause,
         }),
     });
+
+    yield* precheckExistingSqliteFileReadOnly(filename, busyTimeoutMs);
   }
 
   const parentScope = yield* Scope.Scope;

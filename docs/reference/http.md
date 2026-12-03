@@ -2,7 +2,7 @@
 
 前后端共享由 `effect/http-api` 定义的唯一契约 `AmadeusApi`（[api.ts](../../packages/contract/src/api.ts)）、领域 DTO（[models.ts](../../packages/contract/src/models.ts)）与结构化 `Schema.TaggedError`（[errors.ts](../../packages/contract/src/errors.ts)）。服务端通过 `HttpApiBuilder`（[http.ts](../../packages/server/src/http.ts)）提供接口并托管 `.build/web` 静态资源。
 
-服务仅绑定回环地址（`127.0.0.1`、`localhost` 或 `[::1]`），对请求执行回环主机校验、浏览器写请求 `Origin` / `Sec-Fetch-Site` 跨源保护、1 MiB 请求体上限，以及内部工具 Bearer Token 鉴权。用户发帖由协作服务记录固定本机人类作者 `local-user`（「你」）。[HTTP 实现](../../packages/server/src/http.ts) · [HTTP 测试](../../packages/server/src/http.test.ts) · [发帖与作者](../domain/collaboration/threads.md)
+服务仅绑定回环地址（`127.0.0.1`、`localhost` 或 `[::1]`），对请求执行回环主机及监听端口校验、全部 `/api/*`（含 `/api/events` SSE）与写接口的 `Origin` / `Sec-Fetch-Site` 跨源保护、浏览器写请求非简单头（`Content-Type: application/json` 或 `X-Amadeus-Request: 1`）纵深校验、严格契约多余字段拒绝（`400 invalid_argument`）、1 MiB `/api/*`（内部工具 2 MiB、单帖正文 512 KiB）体积上限（含分块传输统一返回 JSON `413 payload_too_large`），以及内部工具 Bearer Token 鉴权。用户发帖由协作服务记录固定本机人类作者 `local-user`（「你」）。[HTTP 实现](../../packages/server/src/http.ts) · [HTTP 测试](../../packages/server/src/http.test.ts) · [发帖与作者](../domain/collaboration/threads.md)
 
 ## 配置与提交
 

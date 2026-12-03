@@ -19,7 +19,7 @@ import {
   type WorkView,
 } from '@amadeus/contract';
 import { describe, expect, it } from '@effect/vitest';
-import { Schema } from 'effect';
+import * as Schema from 'effect/Schema';
 import { APIError, createWorkspaceAPI } from './api.ts';
 import { parseRoute } from './thread-route.ts';
 import { decodeViewChangeEvent } from './workspace-changes.ts';
@@ -325,6 +325,7 @@ describe('Web contract HttpApiClient (createWorkspaceAPI)', () => {
     for (const call of calls) {
       expect(call.cache).toBe('no-store');
       expect(call.credentials).toBe('same-origin');
+      expect(call.headers['x-amadeus-request']).toBe('1');
       expect(call.headers['traceparent']).toBeUndefined();
       expect(call.headers['b3']).toBeUndefined();
     }

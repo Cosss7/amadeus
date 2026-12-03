@@ -20,11 +20,11 @@ description: 为 Amadeus 选择 Git 提交标题的类型和模块，并撰写�
 
 | 模块 | 范围 |
 | --- | --- |
-| `webui` | `apps/web` 的界面与交互 |
-| `app` | 应用业务逻辑与应用配置，例如项目、Thread、Agent 注册规则和启动配置 |
-| `amadeusd` | 本机服务进程的生命周期及 Runtime 的工作区和执行管理 |
-| `agents` | Agent 引擎的接入、适配及专项验收，涵盖 dsh 和后续接入的引擎 |
-| `cli` | `apps/cli` 的命令、启动器与实例管理 |
-| `protocol` | `packages/protocol` 的执行消息与共享协议 |
+| `contract` | `packages/contract` 的共享数据模型、错误类型与 HTTP API 契约 |
+| `app` | `packages/domain` 的领域状态机、协作规则、调度恢复及应用配置 |
+| `amadeusd` | `packages/execution` 与 `packages/server` 的本机守护进程、HTTP/SSE 服务、SQLite 基础设施与工作区/进程管理 |
+| `agents` | `packages/drivers` 的 Agent 驱动接入、适配及专项验收（涵盖 Codex、dsh、fake 与后续驱动） |
+| `cli` | `apps/cli` 的命令、启动器、演示脚本、Worker 工具命令与实例控制 |
+| `webui` | `apps/web` 的前端界面、状态订阅与交互 |
 
 仓库级改动，以及拆分后仍无单一主模块的清单内跨模块改动，用 `type: 简述改动`。提交涉及清单之外的模块时，向维护者说明改动归属和建议模块名，由维护者定夺后再创建该提交。

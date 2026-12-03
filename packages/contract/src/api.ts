@@ -1,4 +1,4 @@
-import { Schema } from 'effect';
+import * as Schema from 'effect/Schema';
 import {
   HttpApi,
   HttpApiEndpoint,
@@ -190,4 +190,6 @@ export class AmadeusApi extends HttpApi.make('amadeus')
   .add(SystemGroup)
   .add(DirectoryGroup)
   .add(ThreadsGroup)
-  .add(InternalToolsGroup) {}
+  .add(InternalToolsGroup)
+  .annotate(HttpApi.ParseOptions, { onExcessProperty: 'error' })
+  .annotate(HttpApi.HeadersParseOptions, {}) {}

@@ -6,7 +6,6 @@ import {
   type MentionView,
   type RouterToolInput,
   type RouterToolResponse,
-  type ThreadSummary,
   type WorkerPostInput,
   type WorkerPostResponse,
   type WorkerReadThreadQuery,
@@ -24,20 +23,20 @@ import {
   ROUTER_AGENT_NAME,
   ROUTER_AUTHOR,
   validateAndNormalizeTags,
+  validatePostBodySize,
 } from './ids.ts';
 import {
   buildWorkViewTx,
   getCurrentPostRevisionNumberTx,
   hasActiveWorkOrUnreleasedRunOnThreadTx,
   insertPostWithSideEffectsTx,
+  listThreadSummariesTx,
   loadMentionableTargetsTx,
   loadThreadRowTx,
   parseMentionableTargetsJson,
-  parseTagsJson,
   readThreadPageTx,
   resolveMentionInputTx,
   toAgentView,
-  toPostPreview,
   toPostView,
   toThreadView,
   validateWorkerContextSelectionTx,
@@ -132,6 +131,7 @@ export function makeToolsOperations(db: AmadeusDb['Service'], options?: ToolsOpe
     if (trimmedBody.length === 0) {
       return yield* new BadRequestError({ message: 'Post body cannot be empty' });
     }
+    yield* validatePostBodySize(input.body);
 
     const payloadFingerprint = fingerprintPayload({ body: input.body });
     const nowInstant = yield* DateTime.now;
@@ -340,75 +340,7 @@ export function makeToolsOperations(db: AmadeusDb['Service'], options?: ToolsOpe
 
           // Read-only tools: list_threads & read_thread.
           if (input.action === 'list_threads') {
-            const threadRows = yield* tx.sql<ThreadRow & { readonly project_name: string }>`
-              SELECT t.id, t.project_id, t.client_id, t.creation_fingerprint, t.title, t.tags_json,
-                     t.closed_at, t.created_at, t.updated_at, p.name AS project_name
-              FROM threads t
-              JOIN projects p ON p.id = t.project_id
-              WHERE t.project_id = ${grant.projectId}
-              ORDER BY t.updated_at DESC, t.created_at DESC
-            `;
-
-            const rankedThreads: Array<{
-              readonly summary: ThreadSummary;
-              readonly hasPending: boolean;
-              readonly lastPostOrder: number;
-            }> = [];
-            for (const row of threadRows) {
-              const latestPosts = yield* tx.sql<PostRow>`
-                SELECT publication_order, id, thread_id, sequence, author_kind, author_id, author_name,
-                       client_id, initial_body, current_body, mention_kind, mention_id, mention_name,
-                       reply_to_post_id, edited_at, edited_by_kind, edited_by_id, edited_by_name, created_at
-                FROM posts
-                WHERE thread_id = ${row.id}
-                ORDER BY publication_order DESC
-                LIMIT 1
-              `;
-              const latestPost = latestPosts[0];
-              if (latestPost === undefined) {
-                continue;
-              }
-
-              let pendingPost: PostRow | undefined;
-              if (row.closed_at === null) {
-                const pendingRows = yield* tx.sql<PostRow>`
-                  SELECT p.publication_order, p.id, p.thread_id, p.sequence, p.author_kind, p.author_id, p.author_name,
-                         p.client_id, p.initial_body, p.current_body, p.mention_kind, p.mention_id, p.mention_name,
-                         p.reply_to_post_id, p.edited_at, p.edited_by_kind, p.edited_by_id, p.edited_by_name, p.created_at
-                  FROM pending_questions pq
-                  JOIN posts p ON p.id = pq.post_id
-                  WHERE pq.thread_id = ${row.id}
-                  ORDER BY p.publication_order ASC
-                  LIMIT 1
-                `;
-                pendingPost = pendingRows[0];
-              }
-
-              const tags = parseTagsJson(row.tags_json);
-              rankedThreads.push({
-                hasPending: pendingPost !== undefined,
-                lastPostOrder: latestPost.publication_order,
-                summary: {
-                  id: row.id,
-                  projectId: row.project_id,
-                  title: row.title,
-                  ...(tags.length > 0 ? { tags } : {}),
-                  ...(row.closed_at !== null ? { closedAt: row.closed_at } : {}),
-                  createdAt: row.created_at,
-                  projectName: row.project_name,
-                  lastPost: toPostPreview(latestPost),
-                  ...(pendingPost !== undefined ? { pendingQuestion: toPostPreview(pendingPost) } : {}),
-                },
-              });
-            }
-
-            rankedThreads.sort((a, b) => {
-              if (a.hasPending !== b.hasPending) {
-                return a.hasPending ? -1 : 1;
-              }
-              return b.lastPostOrder - a.lastPostOrder;
-            });
-            const threads = rankedThreads.map((entry) => entry.summary);
+            const threads = yield* listThreadSummariesTx(tx.sql, { projectId: grant.projectId });
 
             const agentRows = yield* tx.sql<RegisteredAgentRow>`
               SELECT id, name, driver_id, model, options_json, created_at
@@ -551,6 +483,7 @@ export function makeToolsOperations(db: AmadeusDb['Service'], options?: ToolsOpe
               if (body.length === 0) {
                 return yield* new BadRequestError({ message: 'Post body cannot be empty' });
               }
+              yield* validatePostBodySize(input.body);
               if (input.workerContext !== undefined && input.mention === undefined) {
                 return yield* new BadRequestError({
                   message: 'workerContext is only valid when mentioning a registered_agent',
@@ -661,6 +594,7 @@ export function makeToolsOperations(db: AmadeusDb['Service'], options?: ToolsOpe
               if (trimmedBody.length === 0) {
                 return yield* new BadRequestError({ message: 'Post body cannot be empty' });
               }
+              yield* validatePostBodySize(input.body);
               if (input.workerContext !== undefined && input.mention?.kind !== 'registered_agent') {
                 return yield* new BadRequestError({
                   message: 'workerContext is only valid when mentioning a registered_agent',
@@ -720,6 +654,7 @@ export function makeToolsOperations(db: AmadeusDb['Service'], options?: ToolsOpe
               if (trimmedBody.length === 0) {
                 return yield* new BadRequestError({ message: 'Edited post body cannot be empty' });
               }
+              yield* validatePostBodySize(input.body);
 
               const thread = yield* requireProjectThreadTx(tx, input.threadId, grant.projectId);
               const postRows = yield* tx.sql<PostRow>`
@@ -814,6 +749,7 @@ export function makeToolsOperations(db: AmadeusDb['Service'], options?: ToolsOpe
                     message: 'Closing the triggering Thread requires finalBody with Christina final reply',
                   });
                 }
+                yield* validatePostBodySize(finalBody);
                 if (run.published_post_id !== null) {
                   return yield* new ConflictError({
                     message: `Run "${run.id}" has already published its final reply`,

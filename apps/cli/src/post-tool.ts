@@ -103,6 +103,8 @@ function writeLine(stream: NodeJS.WritableStream, text: string): void {
   stream.write(text.endsWith('\n') ? text : `${text}\n`);
 }
 
+const CLI_FLAG_PATTERN = /^(?:--[A-Za-z][A-Za-z0-9-]*(?:=.*)?|-[A-Za-z])$/;
+
 export async function runPostTool(args: readonly string[], io: ToolCommandIo = {}): Promise<number> {
   const env = io.env ?? process.env;
   const stdin = io.stdin ?? process.stdin;
@@ -115,24 +117,28 @@ export async function runPostTool(args: readonly string[], io: ToolCommandIo = {
 
     for (let i = 0; i < args.length; i += 1) {
       const arg = args[i]!;
-      if (arg === '--request-id') {
-        const next = args[i + 1];
-        if (!next || next.trim().length === 0) {
-          throw new Error('--request-id requires a non-empty value');
+      if (bodyParts.length === 0) {
+        if (arg === '--request-id') {
+          const next = args[i + 1];
+          if (!next || next.trim().length === 0) {
+            throw new Error('--request-id requires a non-empty value');
+          }
+          requestId = next.trim();
+          i += 1;
+        } else if (arg.startsWith('--request-id=')) {
+          const value = arg.slice('--request-id='.length).trim();
+          if (value.length === 0) {
+            throw new Error('--request-id requires a non-empty value');
+          }
+          requestId = value;
+        } else if (arg === '--') {
+          bodyParts.push(...args.slice(i + 1));
+          break;
+        } else if (CLI_FLAG_PATTERN.test(arg)) {
+          throw new Error(`Unknown option for post: ${arg}`);
+        } else {
+          bodyParts.push(arg);
         }
-        requestId = next.trim();
-        i += 1;
-      } else if (arg.startsWith('--request-id=')) {
-        const value = arg.slice('--request-id='.length).trim();
-        if (value.length === 0) {
-          throw new Error('--request-id requires a non-empty value');
-        }
-        requestId = value;
-      } else if (arg === '--') {
-        bodyParts.push(...args.slice(i + 1));
-        break;
-      } else if (arg.startsWith('-')) {
-        throw new Error(`Unknown option for post: ${arg}`);
       } else {
         bodyParts.push(arg);
       }

@@ -141,6 +141,20 @@ export function isSameExecutionConfig(
 const VALID_AGENT_NAME_PATTERN = /^[\p{L}\p{N}\p{M}_-]+(?:\.[\p{L}\p{N}\p{M}_-]+)*$/u;
 const CONTROL_CHAR_PATTERN = /[\u0000-\u001f\u007f]/;
 
+export const MAX_POST_BODY_BYTES = 512 * 1024; // 512 KiB
+
+export function validatePostBodySize(body: string): Effect.Effect<void, BadRequestError> {
+  const byteLength = Buffer.byteLength(body, 'utf8');
+  if (byteLength > MAX_POST_BODY_BYTES) {
+    return Effect.fail(
+      new BadRequestError({
+        message: `Post body exceeds maximum size of ${MAX_POST_BODY_BYTES} bytes (got ${byteLength} bytes)`,
+      }),
+    );
+  }
+  return Effect.void;
+}
+
 export function isValidAgentName(name: string): boolean {
   return VALID_AGENT_NAME_PATTERN.test(name);
 }

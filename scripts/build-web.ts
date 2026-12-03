@@ -73,7 +73,7 @@ export async function buildWeb(): Promise<void> {
       await mkdir(temporary);
       env = { ...process.env, TMP: temporary, TEMP: temporary };
     }
-    await runCommand(process.execPath, ['apps/web/build.mjs', candidate], env);
+    await runCommand(process.execPath, ['apps/web/build.ts', candidate], env);
 
     let hadPrevious = true;
     try {

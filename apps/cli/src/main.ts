@@ -5,11 +5,6 @@ import { realpathSync } from 'node:fs';
 import http from 'node:http';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { formatLoopbackOrigin, loadServerConfig, parseLoopbackAddr, runManagedDaemon } from '@amadeus/server';
-import { Effect } from 'effect';
-import { runDemo } from './demo.ts';
-import { InstanceControlError, probeServiceHealth, startInstanceControl, stopInstance } from './instance-control.ts';
-import { runPostTool, runReadThreadTool } from './post-tool.ts';
 
 const REPO_ROOT = fileURLToPath(new URL('../../..', import.meta.url));
 const CLI_ENTRY = fileURLToPath(new URL('./main.ts', import.meta.url));
@@ -128,6 +123,7 @@ async function runUpCommand(args: readonly string[]): Promise<number> {
   }
 
   // Validate config early for instant feedback on bad YAML / missing explicit --config.
+  const [{ loadServerConfig }, { Effect }] = await Promise.all([import('@amadeus/server'), import('effect')]);
   const precheck = await Effect.runPromise(
     loadServerConfig({ configFile, cwd: process.cwd(), env: process.env }).pipe(Effect.result),
   );
@@ -290,6 +286,8 @@ async function readFirstLine(stream: NodeJS.ReadableStream, abortPromise: Promis
 }
 
 async function runInternalLauncher(args: readonly string[]): Promise<number> {
+  const [{ formatLoopbackOrigin, parseLoopbackAddr }, { Effect }, { probeServiceHealth, startInstanceControl }] =
+    await Promise.all([import('@amadeus/server'), import('effect'), import('./instance-control.ts')]);
   const parsed = parseOptionalFlag(args, new Set(['--repo-root', '--notify-url', '--notify-token', '--config']));
   const repoRoot = parsed.values.get('--repo-root') ?? REPO_ROOT;
   const notifyUrl = parsed.values.get('--notify-url');
@@ -534,6 +532,12 @@ async function runDownCommand(args: readonly string[]): Promise<number> {
     return 2;
   }
 
+  const [
+    { formatLoopbackOrigin, loadServerConfig, parseLoopbackAddr },
+    { Effect },
+    { InstanceControlError, stopInstance },
+  ] = await Promise.all([import('@amadeus/server'), import('effect'), import('./instance-control.ts')]);
+
   let serviceOrigin: string;
   if (addrArg !== undefined) {
     const parsedAddr = await Effect.runPromise(parseLoopbackAddr(addrArg).pipe(Effect.result));
@@ -600,6 +604,8 @@ async function runServeCommand(args: readonly string[]): Promise<number> {
     return 2;
   }
 
+  const [{ runManagedDaemon }, { Effect }] = await Promise.all([import('@amadeus/server'), import('effect')]);
+
   const result = await Effect.runPromise(
     runManagedDaemon({
       configFile,
@@ -639,15 +645,20 @@ export async function main(argv: readonly string[] = process.argv.slice(2)): Pro
       return runServeCommand(rest);
     case 'demo':
       try {
+        const { runDemo } = await import('./demo.ts');
         return await runDemo();
       } catch (error) {
         console.error(`[amadeus demo] ${error instanceof Error ? error.message : String(error)}`);
         return 1;
       }
-    case 'post':
+    case 'post': {
+      const { runPostTool } = await import('./post-tool.ts');
       return runPostTool(rest);
-    case 'read-thread':
+    }
+    case 'read-thread': {
+      const { runReadThreadTool } = await import('./post-tool.ts');
       return runReadThreadTool(rest);
+    }
     case '__launch':
       return runInternalLauncher(rest);
     default:

@@ -569,6 +569,26 @@ describe('@amadeus/drivers CodexDriver', () => {
         expect(forgedResult.contentItems[0]?.text).toContain('invalid_argument');
         expect(forgedResult.contentItems[0]?.text).toContain('reserved fields');
 
+        // Unknown excess properties on dynamic router tool input MUST be rejected!
+        const excessArgResult = yield* handleCodexDynamicToolCall(
+          {
+            threadId: 'codex-thread-1',
+            turnId: 'turn-1',
+            callId: 'call-2',
+            tool: 'publish_post',
+            arguments: { threadId: 'th-1', body: 'hi', unexpectedExtraField: true },
+          },
+          { isActiveTurn: (tid, turn) => tid === 'codex-thread-1' && turn === 'turn-1' },
+          () =>
+            Effect.sync(() => {
+              invokerCalled = true;
+              return { ok: true };
+            }),
+        );
+        expect(invokerCalled).toBe(false);
+        expect(excessArgResult.success).toBe(false);
+        expect(excessArgResult.contentItems[0]?.text).toContain('invalid_argument');
+
         // config/read with empty mcp_servers: {} succeeds
         const emptyMcpConfig = yield* buildCodexRouterSessionConfig(
           {

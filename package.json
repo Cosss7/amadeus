@@ -15,7 +15,7 @@
     "format": "node scripts/format.ts --write",
     "format:check": "node scripts/format.ts --check",
     "docs:check": "node scripts/check-docs.ts",
-    "typecheck": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json && tsc -p apps/web/tsconfig.json",
     "test": "vitest run",
     "test:browser": "pnpm build && node scripts/browser-regression.ts",
     "test:real:dsh": "node scripts/real-dsh/main.ts",

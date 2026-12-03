@@ -96,8 +96,10 @@ export const AMADEUS_SCHEMA_STATEMENTS: readonly string[] = [
     edited_by_id TEXT,
     edited_by_name TEXT,
     created_at TEXT NOT NULL,
+    UNIQUE(thread_id, id),
     UNIQUE(thread_id, sequence),
-    UNIQUE(thread_id, author_kind, author_id, client_id)
+    UNIQUE(thread_id, author_kind, author_id, client_id),
+    FOREIGN KEY(thread_id, reply_to_post_id) REFERENCES posts(thread_id, id)
   )`,
 
   `CREATE INDEX IF NOT EXISTS posts_thread_sequence_idx
@@ -118,7 +120,8 @@ export const AMADEUS_SCHEMA_STATEMENTS: readonly string[] = [
   `CREATE TABLE IF NOT EXISTS pending_questions (
     post_id TEXT PRIMARY KEY REFERENCES posts(id),
     thread_id TEXT NOT NULL REFERENCES threads(id),
-    created_at TEXT NOT NULL
+    created_at TEXT NOT NULL,
+    FOREIGN KEY(thread_id, post_id) REFERENCES posts(thread_id, id)
   )`,
 
   `CREATE INDEX IF NOT EXISTS pending_questions_thread_idx
@@ -162,6 +165,7 @@ export const AMADEUS_SCHEMA_STATEMENTS: readonly string[] = [
     name TEXT NOT NULL,
     session_id TEXT NOT NULL UNIQUE REFERENCES sessions(id),
     created_at TEXT NOT NULL,
+    UNIQUE(thread_id, id),
     UNIQUE(thread_id, name)
   )`,
 
@@ -178,7 +182,8 @@ export const AMADEUS_SCHEMA_STATEMENTS: readonly string[] = [
     failure_code TEXT,
     failure_message TEXT,
     created_at TEXT NOT NULL,
-    updated_at TEXT NOT NULL
+    updated_at TEXT NOT NULL,
+    UNIQUE(thread_id, id)
   )`,
 
   `CREATE TABLE IF NOT EXISTS works (
@@ -200,8 +205,11 @@ export const AMADEUS_SCHEMA_STATEMENTS: readonly string[] = [
       OR
       (kind IN ('router', 'worker_preparation') AND thread_agent_id IS NULL)
     ),
+    UNIQUE(thread_id, id),
     UNIQUE(post_id, kind),
-    UNIQUE(session_id, sequence)
+    UNIQUE(session_id, sequence),
+    FOREIGN KEY(thread_id, post_id) REFERENCES posts(thread_id, id),
+    FOREIGN KEY(thread_id, thread_agent_id) REFERENCES thread_agents(thread_id, id)
   )`,
 
   `CREATE UNIQUE INDEX IF NOT EXISTS works_primary_post_unique
@@ -238,7 +246,10 @@ export const AMADEUS_SCHEMA_STATEMENTS: readonly string[] = [
     published_post_id TEXT UNIQUE REFERENCES posts(id),
     released_at TEXT,
     created_at TEXT NOT NULL,
-    updated_at TEXT NOT NULL
+    updated_at TEXT NOT NULL,
+    FOREIGN KEY(thread_id, work_id) REFERENCES works(thread_id, id),
+    FOREIGN KEY(thread_id, workspace_id) REFERENCES thread_workspaces(thread_id, id),
+    FOREIGN KEY(thread_id, published_post_id) REFERENCES posts(thread_id, id)
   )`,
 
   `CREATE UNIQUE INDEX IF NOT EXISTS runs_active_thread

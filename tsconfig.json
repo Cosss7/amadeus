@@ -1,25 +1,13 @@
 {
+  "extends": "./tsconfig.base.json",
   "compilerOptions": {
-    "target": "es2023",
-    "lib": ["es2023", "dom", "dom.iterable"],
-    "module": "nodenext",
-    "moduleResolution": "nodenext",
-    "types": ["node"],
-    "strict": true,
-    "noUncheckedIndexedAccess": true,
-    "exactOptionalPropertyTypes": true,
-    "verbatimModuleSyntax": true,
-    "erasableSyntaxOnly": true,
-    "allowImportingTsExtensions": true,
-    "noEmit": true,
-    "skipLibCheck": true,
-    "forceConsistentCasingInFileNames": true,
-    "jsx": "react-jsx"
+    "lib": ["es2023"],
+    "types": ["node"]
   },
   "include": [
     "packages/*/src/**/*.ts",
-    "apps/*/src/**/*.ts",
-    "apps/*/src/**/*.tsx",
+    "apps/cli/src/**/*.ts",
+    "apps/web/build.ts",
     "scripts/**/*.ts",
     "tests/**/*.ts",
     "vitest.config.ts"

@@ -301,7 +301,7 @@ export interface ActiveCodexTurnState {
   readonly isActiveTurn: (threadId: string, turnId: string) => boolean;
 }
 
-const decodeRouterToolInput = Schema.decodeUnknownEffect(RouterToolInput);
+const decodeRouterToolInput = Schema.decodeUnknownEffect(RouterToolInput, { onExcessProperty: 'error' });
 
 function extractDriverFailureCode(err: DriverError): string {
   const cause = err.cause;

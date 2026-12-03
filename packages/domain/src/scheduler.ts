@@ -13,10 +13,10 @@ import { makeSchedulerSignal, SchedulerConfig, SchedulerWakeup } from './config.
 import { AmadeusDb } from './db/transactor.ts';
 import { newRunId, nowIso } from './ids.ts';
 import {
-  getCurrentPostRevisionNumberTx,
   getPostRevisionSnapshotTx,
   isTerminalWorkState,
   loadCurrentProjectDirectoryRowTx,
+  loadMaxPostRevisionsTx,
   loadMentionableTargetsTx,
   loadProjectDirectoryBindingByIdTx,
   loadProjectRowTx,
@@ -1471,6 +1471,14 @@ export class Scheduler extends Context.Service<Scheduler, SchedulerInterface>()(
           return;
         }
 
+        // Fast-path saturation check before scanning queued works or opening write transactions.
+        const initialActiveRows = yield* db.sql<{ readonly count: number }>`
+          SELECT COUNT(*) AS count FROM runs WHERE released_at IS NULL
+        `.pipe(Effect.catchTag('SqlError', (e) => Effect.die(e)));
+        if ((initialActiveRows[0]?.count ?? 0) >= executor.maxConcurrent) {
+          return;
+        }
+
         const candidateRows = yield* db.sql<WorkRow & { readonly publication_order: number }>`
           SELECT w.id, w.thread_id, w.post_id, w.kind, w.thread_agent_id, w.session_id,
                  w.sequence, w.state, w.stop_requested_at, w.diagnostic_phase, w.diagnostic_message,
@@ -1503,7 +1511,7 @@ export class Scheduler extends Context.Service<Scheduler, SchedulerInterface>()(
                   SELECT COUNT(*) AS count FROM runs WHERE released_at IS NULL
                 `;
                 if ((activeCountRows[0]?.count ?? 0) >= executor.maxConcurrent) {
-                  return undefined;
+                  return { kind: 'saturated' as const };
                 }
 
                 const freshRows = yield* tx.sql<WorkRow>`
@@ -1923,25 +1931,29 @@ export class Scheduler extends Context.Service<Scheduler, SchedulerInterface>()(
                               ORDER BY p.sequence ASC
                             `;
 
-                      const undeliveredPosts: Array<PromptPostData> = [];
-                      for (const postRow of undeliveredRows) {
-                        const rev = yield* getCurrentPostRevisionNumberTx(tx.sql, postRow.id);
-                        undeliveredPosts.push({
-                          id: postRow.id,
-                          sequence: postRow.sequence,
-                          revision: rev,
-                          author: {
-                            kind: postRow.author_kind,
-                            id: postRow.author_id,
-                            name: postRow.author_name,
-                          },
-                          body: postRow.current_body,
-                          ...(postRow.reply_to_post_id !== null ? { replyToPostId: postRow.reply_to_post_id } : {}),
-                          ...(postRow.edited_by_kind !== null && postRow.edited_by_name !== null
-                            ? { editedBy: { kind: postRow.edited_by_kind, name: postRow.edited_by_name } }
-                            : {}),
-                        });
-                      }
+                      const maxRevByPostId =
+                        undeliveredRows.length > 0
+                          ? yield* loadMaxPostRevisionsTx(tx.sql, work.thread_id, {
+                              minSequence: undeliveredRows[0]!.sequence,
+                              maxSequence: undeliveredRows[undeliveredRows.length - 1]!.sequence,
+                            })
+                          : new Map<string, number>();
+
+                      const undeliveredPosts: Array<PromptPostData> = undeliveredRows.map((postRow) => ({
+                        id: postRow.id,
+                        sequence: postRow.sequence,
+                        revision: maxRevByPostId.get(postRow.id) ?? 1,
+                        author: {
+                          kind: postRow.author_kind,
+                          id: postRow.author_id,
+                          name: postRow.author_name,
+                        },
+                        body: postRow.current_body,
+                        ...(postRow.reply_to_post_id !== null ? { replyToPostId: postRow.reply_to_post_id } : {}),
+                        ...(postRow.edited_by_kind !== null && postRow.edited_by_name !== null
+                          ? { editedBy: { kind: postRow.edited_by_kind, name: postRow.edited_by_name } }
+                          : {}),
+                      }));
 
                       const followUpResult = yield* Effect.result(
                         renderWorkerFollowUpTurnPromptWithBudget({
@@ -2016,21 +2028,27 @@ export class Scheduler extends Context.Service<Scheduler, SchedulerInterface>()(
                 yield* tx.notify({ threads: true, threadIds: [work.thread_id] });
 
                 return {
-                  runId,
-                  work,
-                  projectId: thread.project_id,
-                  session,
-                  ...(workspacePayload !== undefined ? { workspace: workspacePayload } : {}),
-                  prompt: promptResult.success,
-                  deliveredPostIds: [...deliveredPostIds],
-                  mentionableTargets,
-                } satisfies ClaimedRunPayload;
+                  kind: 'claimed' as const,
+                  claimed: {
+                    runId,
+                    work,
+                    projectId: thread.project_id,
+                    session,
+                    ...(workspacePayload !== undefined ? { workspace: workspacePayload } : {}),
+                    prompt: promptResult.success,
+                    deliveredPostIds: [...deliveredPostIds],
+                    mentionableTargets,
+                  } satisfies ClaimedRunPayload,
+                };
               }),
             )
             .pipe(Effect.catchTag('SqlError', (e) => Effect.die(e)));
 
-          if (claimOutcome !== undefined) {
-            yield* trackFiber(executeClaimedRun(claimOutcome));
+          if (claimOutcome?.kind === 'saturated') {
+            break;
+          }
+          if (claimOutcome?.kind === 'claimed') {
+            yield* trackFiber(executeClaimedRun(claimOutcome.claimed));
           }
         }
       });

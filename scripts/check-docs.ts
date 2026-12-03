@@ -162,8 +162,23 @@ export function checkDocs(directory: string = ROOT): CheckDocsResult {
     fail('.', `Cannot enumerate documentation: ${listing.error?.message ?? listing.stderr.trim()}`);
     return result;
   }
+  const listedPaths = new Set(listing.stdout.split('\0').filter(Boolean));
+  const knownFiles = new Set<string>();
+  const knownDirs = new Set<string>(['']);
+  for (const listed of listedPaths) {
+    const normalized = listed.replaceAll('\\', '/');
+    knownFiles.add(normalized);
+    let cursor = normalized;
+    while (true) {
+      const slash = cursor.lastIndexOf('/');
+      if (slash === -1) break;
+      cursor = cursor.slice(0, slash);
+      knownDirs.add(cursor);
+    }
+  }
+
   const documents = new Map<string, ParsedMarkdown>();
-  for (const file of new Set(listing.stdout.split('\0').filter((name) => /\.md$/i.test(name)))) {
+  for (const file of [...knownFiles].filter((name) => /\.md$/i.test(name))) {
     if (!existsSync(resolve(root, file))) continue;
     try {
       documents.set(file, markdown(readFileSync(resolve(root, file), 'utf8')));
@@ -229,8 +244,19 @@ export function checkDocs(directory: string = ROOT): CheckDocsResult {
         const target = localTarget(file, link.target);
         if (!target) continue;
         result.links++;
+        const relTarget = relative(root, target.path).replaceAll('\\', '/').replace(/\/+$/, '');
+        const isInsideRoot = relTarget === '' || (!relTarget.startsWith('../') && relTarget !== '..');
+        const caseMismatch =
+          isInsideRoot && existsSync(target.path) && !knownFiles.has(relTarget) && !knownDirs.has(relTarget);
         if (!existsSync(target.path)) {
           fail(file, `Missing local link target ${link.target}.`, document.prose, link.index);
+        } else if (caseMismatch) {
+          fail(
+            file,
+            `Case-mismatched or untracked local link target ${link.target} (resolved "${relTarget}").`,
+            document.prose,
+            link.index,
+          );
         } else if (target.fragment && extname(target.path).toLowerCase() === '.md') {
           const name = relative(root, target.path).replaceAll('\\', '/');
           const destinationDoc = documents.get(name) ?? markdown(readFileSync(target.path, 'utf8'));
