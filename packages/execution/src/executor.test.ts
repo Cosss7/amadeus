@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { delimiter, join } from 'node:path';
 import type { DriverCatalogEntry } from '@amadeus/contract';
 import { describe, expect, it } from '@effect/vitest';
 import { Cause, Deferred, Effect, Exit, Fiber, Layer, Scope } from 'effect';
@@ -21,6 +21,7 @@ import {
   type TrackedProcessEntry,
 } from './process-supervisor.ts';
 import { ToolTokenRegistry } from './tool-tokens.ts';
+import { mergeProcessEnv } from './worker-shim.ts';
 import { WorkspaceManager } from './workspace-manager.ts';
 
 function withTempDir<A, E, R>(use: (dir: string) => Effect.Effect<A, E, R>): Effect.Effect<A, E, R> {
@@ -593,7 +594,12 @@ describe('@amadeus/execution Executor', () => {
           expect(capturedEnv?.['AMADEUS_API_BASE_URL']).toBeUndefined();
           expect(capturedEnv?.['AMADEUS_TOOL_TOKEN']).toBeUndefined();
           expect(capturedBinDir).toBeDefined();
-          expect(capturedEnv?.['PATH']?.startsWith(capturedBinDir!)).toBe(true);
+          // Executor must NOT overwrite PATH with global process.env.PATH when request.env omits PATH,
+          // so drivers with custom options.env.PATH keep their custom PATH via mergeProcessEnv!
+          expect(capturedEnv?.['PATH']).toBeUndefined();
+          const customDriverPath = `/custom/driver/bin${delimiter}/usr/bin`;
+          const mergedDriverEnv = mergeProcessEnv({ PATH: customDriverPath }, capturedEnv, capturedBinDir);
+          expect(mergedDriverEnv['PATH']).toBe(`${capturedBinDir!}${delimiter}${customDriverPath}`);
           expect(existsSync(join(capturedBinDir!, 'amadeus'))).toBe(true);
           if (process.platform === 'win32') {
             expect(existsSync(join(capturedBinDir!, 'amadeus.cmd'))).toBe(true);
@@ -811,5 +817,184 @@ describe('@amadeus/execution Executor', () => {
         }).pipe(Effect.provide(layer));
       }),
     ),
+  );
+
+  it.live(
+    'releases Semaphore permit before stubborn cleanup retry loop and retains unconfirmed process tree across Fiber interruption until cleared',
+    () =>
+      withTempDir((baseDir) =>
+        Effect.gen(function* () {
+          const rootDir = join(baseDir, 'projects');
+          const storageDir = join(baseDir, 'storage');
+          const projA = join(rootDir, 'proj-a');
+          const projB = join(rootDir, 'proj-b');
+          mkdirSync(projA, { recursive: true });
+          mkdirSync(projB, { recursive: true });
+
+          let treeAlive = true;
+          let finalized = false;
+          let terminateCount = 0;
+          const enteredCleanupLoop = yield* Deferred.make<void>();
+
+          const mixedDriver: Driver = {
+            ...makeTestDriver('mixed-driver', true, (req, callbacks) =>
+              Effect.gen(function* () {
+                if (req.runId === 'run-stuck') {
+                  const tracker = yield* ActiveProcessTracker;
+                  const entry: TrackedProcessEntry = {
+                    pid: 777001,
+                    pgid: 777001,
+                    isTreeEmpty: Effect.sync(() => !treeAlive),
+                    terminate: () =>
+                      Effect.gen(function* () {
+                        terminateCount += 1;
+                        if (terminateCount >= 2) {
+                          yield* Deferred.succeed(enteredCleanupLoop, undefined);
+                        }
+                        if (treeAlive) {
+                          return yield* new ProcessSupervisorError({
+                            reason: 'terminate_failed',
+                            message: 'D-state descendant still alive',
+                          });
+                        }
+                      }),
+                    finalizeResources: () => {
+                      finalized = true;
+                    },
+                  };
+
+                  yield* Effect.acquireRelease(
+                    Effect.sync(() => {
+                      tracker?.register(entry);
+                    }),
+                    () =>
+                      Effect.sync(() => {
+                        terminateCount += 1;
+                        tracker?.recordTerminationFailure(
+                          entry,
+                          new ProcessSupervisorError({
+                            reason: 'terminate_failed',
+                            message: 'initial scope termination timed out',
+                          }),
+                        );
+                      }),
+                  );
+                }
+
+                yield* callbacks.onSessionOpened?.({ nativeSessionId: `ns-${req.runId}`, osPgid: null }) ?? Effect.void;
+                yield* callbacks.onInputAccepted?.() ?? Effect.void;
+                yield* callbacks.onTerminalOutput?.(`ok:${req.runId}`) ?? Effect.void;
+                return {
+                  status: 'completed',
+                  output: `ok:${req.runId}`,
+                  nativeSessionId: `ns-${req.runId}`,
+                  osPgid: null,
+                };
+              }),
+            ),
+            workerCollaborationMode: 'dynamic_tools',
+          };
+
+          const base = Layer.mergeAll(
+            ProcessSupervisor.layer,
+            ToolTokenRegistry.layer,
+            DriverRegistry.makeLayer([mixedDriver]),
+          );
+          const realWorkspace = WorkspaceManager.makeLayer({
+            authorizedRoots: [rootDir],
+            workspaceStorageRoot: storageDir,
+          }).pipe(Layer.provide(base));
+          // Single concurrency slot (maxConcurrent: 1)!
+          const layer = Executor.makeLayer({
+            maxConcurrent: 1,
+            toolBaseUrl: 'http://127.0.0.1:4100',
+            cleanupRetryIntervalMs: 20,
+          }).pipe(Layer.provideMerge(Layer.mergeAll(base, realWorkspace)));
+
+          yield* Effect.gen(function* () {
+            const executor = yield* Executor;
+            const registry = yield* DriverRegistry;
+            const wsManager = yield* WorkspaceManager;
+
+            expect(registry.workerCollaborationMode?.('mixed-driver')).toBe('dynamic_tools');
+            expect(registry.workerCollaborationMode?.('unknown-driver')).toBe('cli');
+
+            const verA = yield* wsManager.verifyAuthorizedDirectory(projA);
+            const prepA = yield* wsManager.prepareThreadWorkspace({
+              threadId: 'th-a',
+              projectResolvedPath: verA.resolvedPath,
+              isGit: false,
+            });
+            const verB = yield* wsManager.verifyAuthorizedDirectory(projB);
+            const prepB = yield* wsManager.prepareThreadWorkspace({
+              threadId: 'th-b',
+              projectResolvedPath: verB.resolvedPath,
+              isGit: false,
+            });
+
+            const stuckFiber = yield* Effect.forkChild(
+              executor.executeRun({
+                runId: 'run-stuck',
+                workId: 'w-stuck',
+                projectId: 'p-a',
+                threadId: 'th-a',
+                sessionId: 's-a',
+                role: 'worker',
+                executionConfig: { driverId: 'mixed-driver' },
+                prompt: 'trigger D-state child',
+                workspace: {
+                  kind: prepA.kind,
+                  cwd: prepA.cwd,
+                  projectResolvedPath: verA.resolvedPath,
+                },
+              }),
+            );
+
+            yield* Deferred.await(enteredCleanupLoop);
+            expect(stuckFiber.pollUnsafe()).toBeUndefined();
+            expect(yield* executor.hasUnconfirmedProcessTree!('run-stuck')).toBe(true);
+
+            // (a) Even though maxConcurrent === 1 and run-stuck is still blocked in confirmTrackedProcessesCleared,
+            //     its Semaphore permit MUST already be returned so healthy run-healthy completes immediately!
+            const healthyOutcome = yield* executor.executeRun({
+              runId: 'run-healthy',
+              workId: 'w-healthy',
+              projectId: 'p-b',
+              threadId: 'th-b',
+              sessionId: 's-b',
+              role: 'worker',
+              executionConfig: { driverId: 'mixed-driver' },
+              prompt: 'healthy project work',
+              env: { PATH: '/caller/explicit/bin' },
+              workspace: {
+                kind: prepB.kind,
+                cwd: prepB.cwd,
+                projectResolvedPath: verB.resolvedPath,
+              },
+            });
+            expect(healthyOutcome.status).toBe('completed');
+            expect(healthyOutcome.output).toBe('ok:run-healthy');
+            expect(yield* executor.hasUnconfirmedProcessTree!('run-healthy')).toBe(false);
+
+            // (b) Interrupt run-stuck while its process tree is STILL alive:
+            //     hasUnconfirmedProcessTree('run-stuck') MUST remain true and finalized MUST remain false!
+            yield* Fiber.interrupt(stuckFiber);
+            const stuckExit = yield* Fiber.await(stuckFiber);
+            expect(Exit.isFailure(stuckExit)).toBe(true);
+            expect(finalized).toBe(false);
+            expect(yield* executor.hasUnconfirmedProcessTree!('run-stuck')).toBe(true);
+
+            // Wait via waitForProcessTreeCleared while flipping treeAlive -> false after a short delay.
+            const waiterFiber = yield* Effect.forkChild(executor.waitForProcessTreeCleared!('run-stuck'));
+            yield* Effect.sleep('35 millis');
+            expect(waiterFiber.pollUnsafe()).toBeUndefined();
+
+            treeAlive = false;
+            yield* Fiber.join(waiterFiber);
+            expect(finalized).toBe(true);
+            expect(yield* executor.hasUnconfirmedProcessTree!('run-stuck')).toBe(false);
+          }).pipe(Effect.provide(layer));
+        }),
+      ),
   );
 });

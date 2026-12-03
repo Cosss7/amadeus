@@ -483,4 +483,33 @@ describe('@amadeus/execution WorkspaceManager', () => {
       }),
     ),
   );
+
+  it.live('sweeps stale SIGKILL residue under <workspaceRoot>/invocations and <workspaceRoot>/router on startup', () =>
+    withTempDir((baseDir) =>
+      Effect.gen(function* () {
+        const rootDir = join(baseDir, 'root');
+        const storageDir = join(baseDir, 'storage');
+        const staleInvFile = join(storageDir, 'invocations', 'run-crashed-123.json');
+        const staleRouterDir = join(storageDir, 'router', 'run-router-crashed', 'nested');
+        const preservedThreadDir = join(storageDir, 'threads', 'th-keep', 'workspace');
+
+        mkdirSync(rootDir, { recursive: true });
+        mkdirSync(join(storageDir, 'invocations'), { recursive: true });
+        mkdirSync(staleRouterDir, { recursive: true });
+        mkdirSync(preservedThreadDir, { recursive: true });
+
+        writeFileSync(staleInvFile, '{"credential":"leaked"}', 'utf8');
+        writeFileSync(join(staleRouterDir, 'leftover.txt'), 'stale', 'utf8');
+        writeFileSync(join(preservedThreadDir, 'important.txt'), 'preserve', 'utf8');
+
+        yield* Effect.gen(function* () {
+          yield* WorkspaceManager;
+          expect(existsSync(staleInvFile)).toBe(false);
+          expect(existsSync(join(storageDir, 'router', 'run-router-crashed'))).toBe(false);
+          // Thread workspaces MUST never be touched by startup temp cleanup!
+          expect(existsSync(join(preservedThreadDir, 'important.txt'))).toBe(true);
+        }).pipe(Effect.provide(makeWorkspaceLayer([rootDir], storageDir)));
+      }),
+    ),
+  );
 });

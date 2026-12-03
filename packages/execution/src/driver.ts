@@ -13,6 +13,8 @@ import type { ProcessGroupIdentity } from './process-supervisor.ts';
 
 export type DriverRole = 'worker' | 'router';
 
+export type WorkerCollaborationMode = 'cli' | 'dynamic_tools';
+
 export type DriverErrorCode =
   | 'driver_not_found'
   | 'driver_unavailable'
@@ -109,6 +111,7 @@ export interface ValidateConfigOptions {
 export interface Driver {
   readonly id: string;
   readonly defaultName: string;
+  readonly workerCollaborationMode?: WorkerCollaborationMode | undefined;
   readonly probe: Effect.Effect<DriverProbeResult>;
   readonly catalog: (role: DriverRole) => DriverCatalogEntry;
   readonly validateConfig: (
@@ -134,6 +137,7 @@ export class DriverRegistry extends Context.Service<
       config: AgentExecutionConfig,
       options?: ValidateConfigOptions,
     ) => Effect.Effect<void, DriverError>;
+    readonly workerCollaborationMode?: ((driverId: string) => WorkerCollaborationMode) | undefined;
   }
 >()('@amadeus/execution/DriverRegistry') {
   static make(drivers: ReadonlyArray<Driver>): Effect.Effect<DriverRegistry['Service']> {
@@ -206,11 +210,15 @@ export class DriverRegistry extends Context.Service<
         yield* driver.validateConfig(role, config, options);
       });
 
+      const workerCollaborationMode = (driverId: string): WorkerCollaborationMode =>
+        driverMap.get(driverId)?.workerCollaborationMode ?? 'cli';
+
       return DriverRegistry.of({
         get,
         catalog,
         isAvailable,
         validateConfig,
+        workerCollaborationMode,
       });
     });
   }

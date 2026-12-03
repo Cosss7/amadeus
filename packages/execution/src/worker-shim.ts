@@ -84,7 +84,7 @@ export async function ensureWorkerCliShimBinAsync(
   await writeFileIfChanged(join(binDir, 'amadeus'), shContent, { mode: 0o700, executable: true });
 
   if (process.platform === 'win32') {
-    const cmdContent = `@echo off\r\n"${escapeWinCmdQuoted(nodeExec)}" "${escapeWinCmdQuoted(resolvedEntry)}" %*\r\n`;
+    const cmdContent = `@echo off\r\nsetlocal DisableDelayedExpansion\r\n"${escapeWinCmdQuoted(nodeExec)}" "${escapeWinCmdQuoted(resolvedEntry)}" %*\r\n`;
     await writeFileIfChanged(join(binDir, 'amadeus.cmd'), cmdContent, { mode: 0o700 });
   }
 

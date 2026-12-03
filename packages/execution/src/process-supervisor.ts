@@ -1,6 +1,6 @@
 import { execFileSync, spawn as spawnChildProcess } from 'node:child_process';
 import type { ChildProcess, SpawnOptions } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import type { Readable, Writable } from 'node:stream';
 import { Cause, Clock, Context, Deferred, Effect, Exit, Layer, Option, Schema, Scope } from 'effect';
 import { trimTrailingIncompleteUtf8 } from './utf8.ts';
@@ -37,6 +37,7 @@ export interface SpawnProcessSpec {
   readonly stdin?: ProcessStdioMode | undefined;
   readonly stdout?: ProcessStdioMode | undefined;
   readonly stderr?: ProcessStdioMode | undefined;
+  readonly captureIdentity?: boolean | undefined;
 }
 
 export interface ProcessExit {
@@ -309,6 +310,7 @@ export interface UnixProcessInspector {
   readonly getSelfProcessGroupId: () => number | null;
   readonly getBootId: () => string | null;
   readonly getProcessStartTime: (pid: number) => string | null;
+  readonly getProcessGroupMemberStartTimes?: ((pgid: number) => ReadonlyArray<string> | null) | undefined;
   readonly isProcessGroupEmpty: (pgid: number) => boolean;
   readonly sendProcessGroupSignal: (pgid: number, signal: NodeJS.Signals) => void;
 }
@@ -332,8 +334,52 @@ function parseLinuxProcStatField(statContent: string, oneBasedField: number): st
   return value.length > 0 ? value : null;
 }
 
+function execDarwinCommand(
+  primaryBin: string,
+  fallbackBin: string,
+  args: readonly string[],
+  env?: NodeJS.ProcessEnv,
+): string {
+  const options = {
+    encoding: 'utf8' as const,
+    timeout: 1_500,
+    stdio: ['ignore', 'pipe', 'ignore'] as ['ignore', 'pipe', 'ignore'],
+    ...(env !== undefined ? { env } : {}),
+  };
+  try {
+    return execFileSync(primaryBin, [...args], options);
+  } catch (cause) {
+    if (getErrnoCode(cause) === 'ENOENT') {
+      return execFileSync(fallbackBin, [...args], options);
+    }
+    throw cause;
+  }
+}
+
+function isMemberStartTimeNotBeforeLeader(memberStart: string, leaderStart: string): boolean {
+  const member = memberStart.trim();
+  const leader = leaderStart.trim();
+  if (member.length === 0 || leader.length === 0) {
+    return false;
+  }
+  const memberIsTicks = /^\d+$/.test(member);
+  const leaderIsTicks = /^\d+$/.test(leader);
+  if (memberIsTicks && leaderIsTicks) {
+    return BigInt(member) >= BigInt(leader);
+  }
+  if (memberIsTicks !== leaderIsTicks) {
+    return false;
+  }
+  const memberEpoch = Date.parse(`${member.replace(/\s+/g, ' ')} UTC`);
+  const leaderEpoch = Date.parse(`${leader.replace(/\s+/g, ' ')} UTC`);
+  if (!Number.isFinite(memberEpoch) || !Number.isFinite(leaderEpoch)) {
+    return false;
+  }
+  return memberEpoch >= leaderEpoch;
+}
+
 function createDefaultUnixProcessInspector(): UnixProcessInspector {
-  let cachedBootId: string | null | undefined;
+  let cachedBootId: string | undefined;
 
   const getBootId = (): string | null => {
     if (cachedBootId !== undefined) {
@@ -342,29 +388,27 @@ function createDefaultUnixProcessInspector(): UnixProcessInspector {
     if (process.platform === 'linux') {
       try {
         const raw = readFileSync('/proc/sys/kernel/random/boot_id', 'utf8').trim();
-        cachedBootId = raw.length > 0 ? raw : null;
-        return cachedBootId;
+        if (raw.length > 0) {
+          cachedBootId = raw;
+          return raw;
+        }
+        return null;
       } catch {
-        cachedBootId = null;
         return null;
       }
     }
     if (process.platform === 'darwin') {
       try {
-        const raw = execFileSync('sysctl', ['-n', 'kern.boottime'], {
-          encoding: 'utf8',
-          timeout: 1_500,
-          stdio: ['ignore', 'pipe', 'ignore'],
-        }).trim();
-        const match = /sec\s*=\s*(\d+)\s*,\s*usec\s*=\s*(\d+)/.exec(raw);
-        cachedBootId = match ? `${match[1]}.${match[2]}` : raw.length > 0 ? raw : null;
-        return cachedBootId;
+        const raw = execDarwinCommand('/usr/sbin/sysctl', 'sysctl', ['-n', 'kern.bootsessionuuid']).trim();
+        if (raw.length > 0) {
+          cachedBootId = raw;
+          return raw;
+        }
+        return null;
       } catch {
-        cachedBootId = null;
         return null;
       }
     }
-    cachedBootId = null;
     return null;
   };
 
@@ -383,13 +427,81 @@ function createDefaultUnixProcessInspector(): UnixProcessInspector {
     }
     if (process.platform === 'darwin') {
       try {
-        const raw = execFileSync('ps', ['-o', 'lstart=', '-p', String(pid)], {
-          encoding: 'utf8',
-          env: { ...process.env, LC_ALL: 'C', TZ: 'UTC' },
-          timeout: 1_500,
-          stdio: ['ignore', 'pipe', 'ignore'],
+        const raw = execDarwinCommand('/bin/ps', 'ps', ['-o', 'lstart=', '-p', String(pid)], {
+          ...process.env,
+          LC_ALL: 'C',
+          TZ: 'UTC',
         }).trim();
         return raw.length > 0 ? raw.replace(/\s+/g, ' ') : null;
+      } catch {
+        return null;
+      }
+    }
+    return null;
+  };
+
+  const getProcessGroupMemberStartTimes = (pgid: number): ReadonlyArray<string> | null => {
+    if (!Number.isInteger(pgid) || pgid <= 0) {
+      return null;
+    }
+    if (process.platform === 'linux') {
+      let entries: Array<string>;
+      try {
+        entries = readdirSync('/proc');
+      } catch {
+        return null;
+      }
+      const targetPgid = String(pgid);
+      const results: Array<string> = [];
+      for (const entry of entries) {
+        if (!/^\d+$/.test(entry)) {
+          continue;
+        }
+        try {
+          const raw = readFileSync(`/proc/${entry}/stat`, 'utf8');
+          const pgrp = parseLinuxProcStatField(raw, 5);
+          if (pgrp !== targetPgid) {
+            continue;
+          }
+          const starttime = parseLinuxProcStatField(raw, 22);
+          if (starttime === null || !/^\d+$/.test(starttime)) {
+            return null;
+          }
+          results.push(starttime);
+        } catch {
+          // Process may have exited concurrently during /proc scan; ignore individual PID errors.
+        }
+      }
+      return results;
+    }
+    if (process.platform === 'darwin') {
+      try {
+        const raw = execDarwinCommand('/bin/ps', 'ps', ['-o', 'pgid=,lstart=', '-g', String(pgid)], {
+          ...process.env,
+          LC_ALL: 'C',
+          TZ: 'UTC',
+        });
+        const results: Array<string> = [];
+        for (const rawLine of raw.split(/\r?\n/)) {
+          const trimmed = rawLine.trim();
+          if (trimmed.length === 0) {
+            continue;
+          }
+          const match = /^(\d+)\s+(.+)$/.exec(trimmed);
+          if (!match) {
+            continue;
+          }
+          const linePgid = Number(match[1]);
+          if (linePgid !== pgid) {
+            continue;
+          }
+          const lstart = match[2]!.replace(/\s+/g, ' ').trim();
+          if (lstart.length === 0) {
+            return null;
+          }
+          results.push(lstart);
+        }
+        return results;
       } catch {
         return null;
       }
@@ -410,11 +522,7 @@ function createDefaultUnixProcessInspector(): UnixProcessInspector {
     }
     if (process.platform === 'darwin') {
       try {
-        const raw = execFileSync('ps', ['-o', 'pgid=', '-p', String(process.pid)], {
-          encoding: 'utf8',
-          timeout: 1_500,
-          stdio: ['ignore', 'pipe', 'ignore'],
-        }).trim();
+        const raw = execDarwinCommand('/bin/ps', 'ps', ['-o', 'pgid=', '-p', String(process.pid)]).trim();
         const parsed = Number(raw);
         return Number.isInteger(parsed) && parsed > 0 ? parsed : null;
       } catch {
@@ -431,6 +539,7 @@ function createDefaultUnixProcessInspector(): UnixProcessInspector {
     getSelfProcessGroupId,
     getBootId,
     getProcessStartTime,
+    getProcessGroupMemberStartTimes,
     isProcessGroupEmpty: isUnixProcessGroupEmpty,
     sendProcessGroupSignal: sendUnixProcessGroupSignal,
   };
@@ -649,7 +758,7 @@ function makeProcessSupervisorService(inspector: UnixProcessInspector): ProcessS
         const { child, pid, assignResult } = spawned;
         const pgid = win32 ? null : pid;
         let processIdentity: ProcessGroupIdentity | null = null;
-        if (pgid !== null) {
+        if (pgid !== null && spec.captureIdentity !== false) {
           const bootId = inspector.getBootId();
           const startTime = inspector.getProcessStartTime(pgid);
           if (bootId !== null && startTime !== null) {
@@ -835,6 +944,7 @@ function makeProcessSupervisorService(inspector: UnixProcessInspector): ProcessS
           stdin: spec.input !== undefined ? 'pipe' : (spec.stdin ?? 'ignore'),
           stdout: 'pipe',
           stderr: 'pipe',
+          captureIdentity: spec.captureIdentity ?? false,
         });
 
         if (spec.input !== undefined && proc.stdin !== null) {
@@ -922,11 +1032,26 @@ function makeProcessSupervisorService(inspector: UnixProcessInspector): ProcessS
     }
 
     const liveLeaderStartTime = inspector.getProcessStartTime(pgid);
-    if (liveLeaderStartTime === null || liveLeaderStartTime !== startTime) {
-      yield* Effect.logWarning(
-        `Skipping orphan process group -${pgid} cleanup: live leader identity does not match persisted start_time`,
-      );
-      return false;
+    if (liveLeaderStartTime !== null) {
+      if (liveLeaderStartTime !== startTime) {
+        yield* Effect.logWarning(
+          `Skipping orphan process group -${pgid} cleanup: live leader identity does not match persisted start_time`,
+        );
+        return false;
+      }
+    } else {
+      const memberStartTimes = inspector.getProcessGroupMemberStartTimes?.(pgid);
+      if (
+        memberStartTimes === undefined ||
+        memberStartTimes === null ||
+        memberStartTimes.length === 0 ||
+        !memberStartTimes.every((memberStart) => isMemberStartTimeNotBeforeLeader(memberStart, startTime))
+      ) {
+        yield* Effect.logWarning(
+          `Skipping orphan process group -${pgid} cleanup: leader exited and remaining group member start_times could not be verified against persisted start_time`,
+        );
+        return false;
+      }
     }
 
     yield* terminateUnixProcessGroup(pgid, options, inspector);

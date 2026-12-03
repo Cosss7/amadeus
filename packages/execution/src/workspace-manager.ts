@@ -1,4 +1,4 @@
-import { lstat, mkdir, realpath, rm, stat } from 'node:fs/promises';
+import { lstat, mkdir, readdir, realpath, rm, stat } from 'node:fs/promises';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import type { WorkspaceKind } from '@amadeus/contract';
 import { Context, Effect, Layer, Schema, Scope } from 'effect';
@@ -286,7 +286,27 @@ export class WorkspaceManager extends Context.Service<
               message: `Workspace storage root "${config.workspaceStorageRoot}" is not a directory`,
             });
           }
-          return canonicalizePath(config.workspaceStorageRoot);
+          const resolvedStorage = await canonicalizePath(config.workspaceStorageRoot);
+          // Sweep ephemeral per-run directories that may have survived a prior SIGKILL crash.
+          for (const ephemeralSubdir of ['invocations', 'router']) {
+            const subPath = join(resolvedStorage, ephemeralSubdir);
+            try {
+              const info = await lstat(subPath);
+              if (!info.isSymbolicLink() && info.isDirectory()) {
+                const entries = await readdir(subPath);
+                await Promise.all(
+                  entries.map((entry) =>
+                    rm(join(subPath, entry), { recursive: true, force: true, maxRetries: 3, retryDelay: 20 }).catch(
+                      () => {},
+                    ),
+                  ),
+                );
+              }
+            } catch {
+              // Ignore missing ephemeral directories or best-effort cleanup errors.
+            }
+          }
+          return resolvedStorage;
         },
         catch: (cause) =>
           cause instanceof WorkspaceError

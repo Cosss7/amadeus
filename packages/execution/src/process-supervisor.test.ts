@@ -468,4 +468,113 @@ describe('@amadeus/execution ProcessSupervisor', () => {
       }).pipe(Effect.provide(layer));
     }),
   );
+
+  it.live(
+    'reaps leaderless Unix orphan process groups when member start_time >= leader start_time and skips identity capture in runAndCollect',
+    () =>
+      Effect.gen(function* () {
+        const signaled: Array<{ readonly pgid: number; readonly signal: NodeJS.Signals }> = [];
+        const liveGroups = new Set<number>([6001, 6002, 6003, 6004]);
+        const memberStartTimes = new Map<number, ReadonlyArray<string>>([
+          [6001, ['100500', '100520']], // Linux ticks >= leader '100500'
+          [6002, ['100499', '100520']], // One member older than leader '100500' -> reject!
+          [6003, []], // Empty member list -> reject!
+          [6004, ['Thu Dec 3 12:00:00 2026', 'Thu Dec 3 12:00:05 2026']], // macOS lstart >= leader
+        ]);
+        let startTimeQueries = 0;
+
+        const mockInspector: UnixProcessInspector = {
+          isWin32: () => false,
+          selfPid: () => 5001,
+          parentPid: () => 5002,
+          getSelfProcessGroupId: () => 5000,
+          getBootId: () => 'boot-uuid-1',
+          getProcessStartTime: (_pid) => {
+            startTimeQueries += 1;
+            // Leader has already exited!
+            return null;
+          },
+          getProcessGroupMemberStartTimes: (pgid) => memberStartTimes.get(pgid) ?? null,
+          isProcessGroupEmpty: (pgid) => !liveGroups.has(pgid),
+          sendProcessGroupSignal: (pgid, signal) => {
+            signaled.push({ pgid, signal });
+            if (signal === 'SIGTERM') {
+              liveGroups.delete(pgid);
+            }
+          },
+        };
+
+        // 1. Leaderless orphan group with all memberStartTimes >= leaderStartTime (Linux ticks) -> reaped!
+        const unixLayer = ProcessSupervisor.makeLayer(mockInspector);
+        yield* Effect.gen(function* () {
+          const supervisor = yield* ProcessSupervisor;
+
+          expect(
+            yield* supervisor.reapOrphanProcessGroup(
+              { pgid: 6001, bootId: 'boot-uuid-1', startTime: '100500' },
+              { gracePeriodMs: 40, pollIntervalMs: 5, timeoutMs: 200 },
+            ),
+          ).toBe(true);
+          expect(signaled).toEqual([{ pgid: 6001, signal: 'SIGTERM' }]);
+
+          // 2. Member older than persisted leader startTime -> never signal!
+          expect(
+            yield* supervisor.reapOrphanProcessGroup({ pgid: 6002, bootId: 'boot-uuid-1', startTime: '100500' }),
+          ).toBe(false);
+          expect(signaled).toHaveLength(1);
+
+          // 3. Empty member list -> never signal!
+          expect(
+            yield* supervisor.reapOrphanProcessGroup({ pgid: 6003, bootId: 'boot-uuid-1', startTime: '100500' }),
+          ).toBe(false);
+          expect(signaled).toHaveLength(1);
+
+          // 4. macOS lstart format with memberStartTime >= leaderStartTime -> reaped!
+          expect(
+            yield* supervisor.reapOrphanProcessGroup(
+              { pgid: 6004, bootId: 'boot-uuid-1', startTime: 'Thu Dec 3 12:00:00 2026' },
+              { gracePeriodMs: 40, pollIntervalMs: 5, timeoutMs: 200 },
+            ),
+          ).toBe(true);
+          expect(signaled).toEqual([
+            { pgid: 6001, signal: 'SIGTERM' },
+            { pgid: 6004, signal: 'SIGTERM' },
+          ]);
+        }).pipe(Effect.provide(unixLayer));
+
+        // 5. runAndCollect must pass captureIdentity: false and NEVER invoke getProcessStartTime!
+        startTimeQueries = 0;
+        let runAndCollectStartTimeCalls = 0;
+        const spawnInspector: UnixProcessInspector = {
+          isWin32: isWin32Platform,
+          selfPid: () => process.pid,
+          parentPid: () => process.ppid,
+          getSelfProcessGroupId: () => null,
+          getBootId: () => 'boot-test',
+          getProcessStartTime: () => {
+            runAndCollectStartTimeCalls += 1;
+            return '12345';
+          },
+          // Even when pretending Unix for identity check, test on real platform:
+          // To verify Unix branch of spawn specifically without breaking win32 Job Object on Windows,
+          // check via a non-win32 inspector running a fast node exit!
+          isProcessGroupEmpty: () => true,
+          sendProcessGroupSignal: () => {},
+        };
+        const nonWinSpawnInspector: UnixProcessInspector = {
+          ...spawnInspector,
+          isWin32: () => false,
+        };
+        yield* Effect.gen(function* () {
+          const supervisor = yield* ProcessSupervisor;
+          const res = yield* supervisor.runAndCollect({
+            command: process.execPath,
+            args: ['-e', 'process.stdout.write("fast")'],
+          });
+          expect(res.exitCode).toBe(0);
+          expect(res.stdout).toBe('fast');
+        }).pipe(Effect.provide(ProcessSupervisor.makeLayer(nonWinSpawnInspector)));
+        expect(runAndCollectStartTimeCalls).toBe(0);
+      }),
+  );
 });

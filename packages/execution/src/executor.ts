@@ -6,6 +6,7 @@ import {
   type DriverPhase,
   type DriverRole,
   type DriverRunCallbacks,
+  type DriverTurnOutcome,
   type DriverTurnRequest,
   type RouterToolInvoker,
   type WorkerToolInvoker,
@@ -80,6 +81,23 @@ interface ActiveRunEntry {
   stopped: boolean;
 }
 
+interface RunProcessTrackerState {
+  readonly runId: string;
+  readonly trackedProcesses: Set<TrackedProcessEntry>;
+  readonly lingeringProcesses: Set<TrackedProcessEntry>;
+  readonly clearingMutex: Semaphore.Semaphore;
+}
+
+type TurnPhaseResult =
+  | { readonly kind: 'early'; readonly outcome: ExecuteRunOutcome }
+  | {
+      readonly kind: 'turn_completed';
+      readonly turnExit: Exit.Exit<DriverTurnOutcome, DriverError>;
+      readonly observedNativeSessionId: string | undefined;
+      readonly observedOutput: string | undefined;
+      readonly trackerState: RunProcessTrackerState;
+    };
+
 function interruptCauseOf(cause: Cause.Cause<unknown>): Cause.Cause<never> {
   const found = Cause.findInterrupt(cause);
   return found._tag === 'Success' ? Cause.interrupt(found.success.fiberId) : Cause.interrupt();
@@ -100,6 +118,8 @@ export class Executor extends Context.Service<
     readonly stopRun: (runId: string) => Effect.Effect<boolean>;
     readonly activeRunCount: Effect.Effect<number>;
     readonly maxConcurrent: number;
+    readonly hasUnconfirmedProcessTree?: ((runId: string) => Effect.Effect<boolean>) | undefined;
+    readonly waitForProcessTreeCleared?: ((runId: string) => Effect.Effect<void>) | undefined;
   }
 >()('@amadeus/execution/Executor') {
   static readonly layer = Layer.effect(
@@ -116,7 +136,104 @@ export class Executor extends Context.Service<
       const cleanupRetryIntervalMs = Math.max(10, Math.floor(config.cleanupRetryIntervalMs ?? 250));
       const semaphore = yield* Semaphore.make(maxConcurrent);
       const activeRuns = new Map<string, ActiveRunEntry>();
+      const unconfirmedRunTrackers = new Map<string, RunProcessTrackerState>();
       const runningCount = yield* Ref.make(0);
+
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => {
+          for (const state of unconfirmedRunTrackers.values()) {
+            for (const tracked of state.trackedProcesses) {
+              tracked.finalizeResources();
+            }
+            for (const tracked of state.lingeringProcesses) {
+              tracked.finalizeResources();
+            }
+          }
+          unconfirmedRunTrackers.clear();
+        }),
+      );
+
+      const sweepClearedProcesses = (state: RunProcessTrackerState): Effect.Effect<void> =>
+        Effect.gen(function* () {
+          for (const tracked of [...state.trackedProcesses]) {
+            const emptyExit = yield* Effect.exit(tracked.isTreeEmpty);
+            if (Exit.isSuccess(emptyExit) && emptyExit.value) {
+              tracked.finalizeResources();
+              state.lingeringProcesses.delete(tracked);
+              state.trackedProcesses.delete(tracked);
+            } else {
+              state.lingeringProcesses.add(tracked);
+            }
+          }
+          if (state.trackedProcesses.size === 0 && state.lingeringProcesses.size === 0) {
+            unconfirmedRunTrackers.delete(state.runId);
+          }
+        });
+
+      const confirmRunProcessTreesCleared = (state: RunProcessTrackerState): Effect.Effect<void> =>
+        state.clearingMutex.withPermits(1)(
+          Effect.gen(function* () {
+            yield* Effect.uninterruptible(sweepClearedProcesses(state));
+
+            while (state.lingeringProcesses.size > 0) {
+              for (const tracked of [...state.lingeringProcesses]) {
+                const retryExit = yield* Effect.exit(
+                  tracked.terminate({
+                    gracePeriodMs: 250,
+                    pollIntervalMs: 25,
+                    timeoutMs: 2_000,
+                  }),
+                );
+                if (Exit.isSuccess(retryExit)) {
+                  const verifyExit = yield* Effect.exit(tracked.isTreeEmpty);
+                  if (Exit.isSuccess(verifyExit) && verifyExit.value) {
+                    tracked.finalizeResources();
+                    state.lingeringProcesses.delete(tracked);
+                    state.trackedProcesses.delete(tracked);
+                    continue;
+                  }
+                } else if (Cause.hasInterrupts(retryExit.cause)) {
+                  return yield* Effect.failCause(interruptCauseOf(retryExit.cause));
+                }
+                yield* Effect.logWarning(
+                  `Process tree for run "${state.runId}" (pid ${tracked.pid}) still active; retaining workspace/run lock and retrying cleanup`,
+                );
+              }
+              if (state.trackedProcesses.size === 0 && state.lingeringProcesses.size === 0) {
+                unconfirmedRunTrackers.delete(state.runId);
+                break;
+              }
+              if (state.lingeringProcesses.size > 0) {
+                yield* Effect.sleep(`${cleanupRetryIntervalMs} millis`);
+              }
+            }
+
+            if (state.trackedProcesses.size === 0 && state.lingeringProcesses.size === 0) {
+              unconfirmedRunTrackers.delete(state.runId);
+            }
+          }),
+        );
+
+      const hasUnconfirmedProcessTree = Effect.fn('Executor.hasUnconfirmedProcessTree')(function* (
+        runId: string,
+      ): Effect.fn.Return<boolean> {
+        const state = unconfirmedRunTrackers.get(runId);
+        if (state === undefined) {
+          return false;
+        }
+        yield* Effect.uninterruptible(sweepClearedProcesses(state));
+        return unconfirmedRunTrackers.has(runId);
+      });
+
+      const waitForProcessTreeCleared = Effect.fn('Executor.waitForProcessTreeCleared')(function* (
+        runId: string,
+      ): Effect.fn.Return<void> {
+        const state = unconfirmedRunTrackers.get(runId);
+        if (state === undefined) {
+          return;
+        }
+        yield* confirmRunProcessTreesCleared(state);
+      });
 
       const stopRun = Effect.fn('Executor.stopRun')(function* (runId: string): Effect.fn.Return<boolean> {
         // Immediately revoke ephemeral tool credentials before signaling the live run.
@@ -143,411 +260,411 @@ export class Executor extends Context.Service<
           ...(request.nativeSessionId !== undefined ? { nativeSessionId: request.nativeSessionId } : {}),
         });
 
-        return yield* Effect.scoped(
-          Effect.gen(function* () {
-            if (isStopped()) {
-              return makeStoppedOutcome();
-            }
-
-            // Race ONLY permit acquisition against stopSignal using takeScoped so a permit can never leak on a race tie.
-            const permitRace = yield* Effect.raceFirst(
-              semaphore.takeScoped(1).pipe(Effect.as('acquired' as const)),
-              Deferred.await(stopSignal).pipe(Effect.as('stopped' as const)),
-            );
-            if (permitRace === 'stopped' || isStopped()) {
-              return makeStoppedOutcome();
-            }
-
-            yield* Ref.update(runningCount, (n) => n + 1);
-
-            return yield* Effect.gen(function* () {
-              // 1. Validate driver availability and execution config.
-              const driverExit = yield* Effect.exit(driverRegistry.get(request.executionConfig.driverId));
-              if (Exit.isFailure(driverExit)) {
-                if (Cause.hasInterrupts(driverExit.cause)) {
-                  return yield* Effect.failCause(interruptCauseOf(driverExit.cause));
-                }
-                const err = Cause.squash(driverExit.cause);
-                return {
-                  status: 'failed',
-                  ...(request.nativeSessionId !== undefined ? { nativeSessionId: request.nativeSessionId } : {}),
-                  failure:
-                    err instanceof DriverError
-                      ? { phase: err.phase, code: err.code, message: err.message }
-                      : { phase: 'prepare', code: 'driver_not_found', message: String(err) },
-                } satisfies ExecuteRunOutcome;
-              }
-              const driver = driverExit.value;
-
-              if (!driverRegistry.isAvailable(driver.id, request.role)) {
-                const catalogEntry =
-                  driverRegistry.catalog(request.role).find((item) => item.id === driver.id) ??
-                  driver.catalog(request.role);
-                return {
-                  status: 'failed',
-                  ...(request.nativeSessionId !== undefined ? { nativeSessionId: request.nativeSessionId } : {}),
-                  failure: {
-                    phase: 'prepare',
-                    code: 'driver_unavailable',
-                    message: catalogEntry.reason || `Driver "${driver.id}" is unavailable for role "${request.role}"`,
-                  },
-                } satisfies ExecuteRunOutcome;
+        return yield* Effect.gen(function* () {
+          // Hold the Executor concurrency Semaphore ONLY for validation, driver turn execution,
+          // and initial Scope teardown (5s graceful + force kill). Return the permit BEFORE
+          // entering unbounded background cleanup retries so a D-state descendant in one project
+          // never starves unrelated projects!
+          const turnPhase: TurnPhaseResult = yield* Effect.scoped(
+            Effect.gen(function* () {
+              if (isStopped()) {
+                return { kind: 'early' as const, outcome: makeStoppedOutcome() };
               }
 
-              const validateExit = yield* Effect.exit(
-                driver.validateConfig(request.role, request.executionConfig, {
-                  allowLegacyProfile: request.role === 'worker',
-                }),
+              // Race ONLY permit acquisition against stopSignal using takeScoped so a permit can never leak on a race tie.
+              const permitRace = yield* Effect.raceFirst(
+                semaphore.takeScoped(1).pipe(Effect.as('acquired' as const)),
+                Deferred.await(stopSignal).pipe(Effect.as('stopped' as const)),
               );
-              if (Exit.isFailure(validateExit)) {
-                if (Cause.hasInterrupts(validateExit.cause)) {
-                  return yield* Effect.failCause(interruptCauseOf(validateExit.cause));
-                }
-                const err = Cause.squash(validateExit.cause);
-                return {
-                  status: 'failed',
-                  ...(request.nativeSessionId !== undefined ? { nativeSessionId: request.nativeSessionId } : {}),
-                  failure:
-                    err instanceof DriverError
-                      ? { phase: err.phase, code: err.code, message: err.message }
-                      : { phase: 'prepare', code: 'invalid_config', message: String(err) },
-                } satisfies ExecuteRunOutcome;
+              if (permitRace === 'stopped' || isStopped()) {
+                return { kind: 'early' as const, outcome: makeStoppedOutcome() };
               }
 
-              // 2. Verify worker workspace integrity before launching any process.
-              let verifiedWorkerCwd: string | undefined;
-              if (request.role === 'worker') {
-                if (request.workspace !== undefined) {
-                  const verifyExit = yield* Effect.exit(
-                    workspaceManager.verifyThreadWorkspace({
-                      kind: request.workspace.kind,
-                      cwd: request.workspace.cwd,
-                      baseCommit: request.workspace.baseCommit,
-                      projectResolvedPath: request.workspace.projectResolvedPath,
-                    }),
-                  );
-                  if (Exit.isFailure(verifyExit)) {
-                    if (Cause.hasInterrupts(verifyExit.cause)) {
-                      return yield* Effect.failCause(interruptCauseOf(verifyExit.cause));
-                    }
-                    const err = Cause.squash(verifyExit.cause);
-                    return {
+              yield* Ref.update(runningCount, (n) => n + 1);
+
+              return yield* Effect.gen(function* () {
+                // 1. Validate driver availability and execution config.
+                const driverExit = yield* Effect.exit(driverRegistry.get(request.executionConfig.driverId));
+                if (Exit.isFailure(driverExit)) {
+                  if (Cause.hasInterrupts(driverExit.cause)) {
+                    return yield* Effect.failCause(interruptCauseOf(driverExit.cause));
+                  }
+                  const err = Cause.squash(driverExit.cause);
+                  return {
+                    kind: 'early' as const,
+                    outcome: {
                       status: 'failed',
                       ...(request.nativeSessionId !== undefined ? { nativeSessionId: request.nativeSessionId } : {}),
                       failure:
-                        err instanceof WorkspaceError
-                          ? { phase: 'prepare', code: err.code, message: err.message }
-                          : { phase: 'prepare', code: 'workspace_corrupted', message: String(err) },
-                    } satisfies ExecuteRunOutcome;
-                  }
-                  verifiedWorkerCwd = verifyExit.value.cwd;
-                } else if (request.cwd !== undefined && request.cwd.trim().length > 0) {
-                  verifiedWorkerCwd = request.cwd;
-                } else {
+                        err instanceof DriverError
+                          ? { phase: err.phase, code: err.code, message: err.message }
+                          : { phase: 'prepare', code: 'driver_not_found', message: String(err) },
+                    } satisfies ExecuteRunOutcome,
+                  };
+                }
+                const driver = driverExit.value;
+
+                if (!driverRegistry.isAvailable(driver.id, request.role)) {
+                  const catalogEntry =
+                    driverRegistry.catalog(request.role).find((item) => item.id === driver.id) ??
+                    driver.catalog(request.role);
                   return {
-                    status: 'failed',
-                    ...(request.nativeSessionId !== undefined ? { nativeSessionId: request.nativeSessionId } : {}),
-                    failure: {
-                      phase: 'prepare',
-                      code: 'invalid_config',
-                      message: 'Worker runs require a verified workspace or working directory',
-                    },
-                  } satisfies ExecuteRunOutcome;
-                }
-              }
-
-              // Re-check stopSignal right before issuing credentials or launching driver.
-              if (isStopped()) {
-                return makeStoppedOutcome();
-              }
-
-              // 3. Issue ephemeral run-scoped bearer token (always revoked on stop & run exit).
-              const grant = yield* toolTokens.issue({
-                runId: request.runId,
-                role: request.role,
-                projectId: request.projectId,
-                threadId: request.threadId,
-                sessionId: request.sessionId,
-                threadAgentId: request.threadAgentId,
-              });
-
-              const toolEndpoint = buildToolEndpoint(config.toolBaseUrl, request.role);
-
-              return yield* Effect.gen(function* () {
-                if (isStopped()) {
-                  return makeStoppedOutcome();
+                    kind: 'early' as const,
+                    outcome: {
+                      status: 'failed',
+                      ...(request.nativeSessionId !== undefined ? { nativeSessionId: request.nativeSessionId } : {}),
+                      failure: {
+                        phase: 'prepare',
+                        code: 'driver_unavailable',
+                        message:
+                          catalogEntry.reason || `Driver "${driver.id}" is unavailable for role "${request.role}"`,
+                      },
+                    } satisfies ExecuteRunOutcome,
+                  };
                 }
 
-                let observedNativeSessionId = request.nativeSessionId;
-                let observedOutput: string | undefined;
-
-                const wrappedCallbacks: DriverRunCallbacks = {
-                  onProcessSpawned: (info) =>
-                    request.callbacks?.onProcessSpawned !== undefined
-                      ? request.callbacks.onProcessSpawned(info)
-                      : Effect.void,
-                  onSessionOpened: (info) =>
-                    Effect.gen(function* () {
-                      observedNativeSessionId = info.nativeSessionId;
-                      if (request.callbacks?.onSessionOpened !== undefined) {
-                        yield* request.callbacks.onSessionOpened(info);
-                      }
-                    }),
-                  onInputAccepted: () =>
-                    request.callbacks?.onInputAccepted !== undefined
-                      ? request.callbacks.onInputAccepted()
-                      : Effect.void,
-                  onTerminalOutput: (output) =>
-                    Effect.gen(function* () {
-                      observedOutput = output;
-                      if (request.callbacks?.onTerminalOutput !== undefined) {
-                        yield* request.callbacks.onTerminalOutput(output);
-                      }
-                    }),
-                };
-
-                const trackedProcesses = new Set<TrackedProcessEntry>();
-                const lingeringProcesses = new Set<TrackedProcessEntry>();
-                const processTracker: ProcessTreeTracker = {
-                  register: (tracked) => {
-                    trackedProcesses.add(tracked);
-                  },
-                  recordTerminationFailure: (tracked) => {
-                    lingeringProcesses.add(tracked);
-                  },
-                };
-
-                // 4. Execute driver turn inside an inner Scope with ActiveProcessTracker attached.
-                // Exiting this Scope attempts to terminate all spawned process trees; afterwards we
-                // explicitly confirm every tracked process tree is empty before allowing the caller
-                // to write runs.released_at.
-                const turnExit = yield* Effect.exit(
-                  Effect.scoped(
-                    Effect.gen(function* () {
-                      if (isStopped()) {
-                        return {
-                          status: 'stopped' as const,
-                          ...(observedNativeSessionId !== undefined
-                            ? { nativeSessionId: observedNativeSessionId }
-                            : {}),
-                          osPgid: null,
-                        };
-                      }
-
-                      const cwd =
-                        request.role === 'router'
-                          ? yield* workspaceManager.withRouterWorkspace(request.runId).pipe(
-                              Effect.mapError(
-                                (err) =>
-                                  new DriverError({
-                                    code: 'session_open_failed',
-                                    phase: 'prepare',
-                                    message: err.message,
-                                    cause: err,
-                                  }),
-                              ),
-                            )
-                          : verifiedWorkerCwd!;
-
-                      const env: Record<string, string> = {
-                        ...(request.env ?? {}),
-                      };
-                      let workerBinDir: string | undefined;
-                      if (request.role === 'worker') {
-                        workerBinDir = yield* ensureWorkerCliShimBin(
-                          workspaceManager.workspaceStorageRoot,
-                          config.cliEntryPath,
-                        );
-                        env['AMADEUS_RUN_ID'] = request.runId;
-                        env['AMADEUS_THREAD_ID'] = request.threadId;
-                        env['AMADEUS_PROJECT_ID'] = request.projectId;
-                        const existingPath = findEnvValue(env, 'PATH') ?? findEnvValue(process.env, 'PATH');
-                        env['PATH'] = prependPathEntry(existingPath, workerBinDir);
-                        if (toolEndpoint !== undefined) {
-                          const invocationFile = yield* acquireScopedWorkerInvocationFile(
-                            workspaceManager.workspaceStorageRoot,
-                            {
-                              apiBaseUrl: toolEndpoint,
-                              credential: grant.token,
-                              runId: request.runId,
-                              threadId: request.threadId,
-                              projectId: request.projectId,
-                            },
-                          );
-                          env['AMADEUS_INVOCATION_FILE'] = invocationFile;
-                        }
-                      }
-
-                      const turnRequest: DriverTurnRequest = {
-                        runId: request.runId,
-                        role: request.role,
-                        logicalSessionId: request.sessionId,
-                        threadId: request.threadId,
-                        cwd,
-                        prompt: request.prompt,
-                        executionConfig: request.executionConfig,
-                        ...(request.nativeSessionId !== undefined ? { nativeSessionId: request.nativeSessionId } : {}),
-                        ...(toolEndpoint !== undefined ? { toolEndpoint } : {}),
-                        toolCredential: grant.token,
-                        ...(workerBinDir !== undefined ? { workerBinDir } : {}),
-                        ...(request.routerToolInvoker !== undefined
-                          ? { routerToolInvoker: request.routerToolInvoker }
-                          : {}),
-                        ...(request.workerToolInvoker !== undefined
-                          ? { workerToolInvoker: request.workerToolInvoker }
-                          : {}),
-                        env,
-                      };
-
-                      return yield* driver.executeTurn(turnRequest, wrappedCallbacks, stopSignal);
-                    }),
-                  ).pipe(Effect.provideService(ActiveProcessTracker, processTracker)),
+                const validateExit = yield* Effect.exit(
+                  driver.validateConfig(request.role, request.executionConfig, {
+                    allowLegacyProfile: request.role === 'worker',
+                  }),
                 );
-
-                // Revoke token immediately once the driver turn has ended.
-                yield* toolTokens.revokeByRun(request.runId);
-
-                // 4b. Confirm every spawned process tree is genuinely empty before proceeding.
-                // Never allow the caller to release runs.released_at while any child/grandchild
-                // process remains alive.
-                const confirmTrackedProcessesCleared = Effect.gen(function* () {
-                  for (const tracked of trackedProcesses) {
-                    const emptyExit = yield* Effect.exit(tracked.isTreeEmpty);
-                    if (Exit.isFailure(emptyExit)) {
-                      if (Cause.hasInterrupts(emptyExit.cause)) {
-                        return yield* Effect.failCause(interruptCauseOf(emptyExit.cause));
-                      }
-                      lingeringProcesses.add(tracked);
-                    } else if (!emptyExit.value) {
-                      lingeringProcesses.add(tracked);
-                    } else if (!lingeringProcesses.has(tracked)) {
-                      tracked.finalizeResources();
-                    }
+                if (Exit.isFailure(validateExit)) {
+                  if (Cause.hasInterrupts(validateExit.cause)) {
+                    return yield* Effect.failCause(interruptCauseOf(validateExit.cause));
                   }
+                  const err = Cause.squash(validateExit.cause);
+                  return {
+                    kind: 'early' as const,
+                    outcome: {
+                      status: 'failed',
+                      ...(request.nativeSessionId !== undefined ? { nativeSessionId: request.nativeSessionId } : {}),
+                      failure:
+                        err instanceof DriverError
+                          ? { phase: err.phase, code: err.code, message: err.message }
+                          : { phase: 'prepare', code: 'invalid_config', message: String(err) },
+                    } satisfies ExecuteRunOutcome,
+                  };
+                }
 
-                  while (lingeringProcesses.size > 0) {
-                    for (const tracked of [...lingeringProcesses]) {
-                      const retryExit = yield* Effect.exit(
-                        tracked.terminate({
-                          gracePeriodMs: 250,
-                          pollIntervalMs: 25,
-                          timeoutMs: 2_000,
-                        }),
-                      );
-                      if (Exit.isSuccess(retryExit)) {
-                        const verifyExit = yield* Effect.exit(tracked.isTreeEmpty);
-                        if (Exit.isSuccess(verifyExit) && verifyExit.value) {
-                          tracked.finalizeResources();
-                          lingeringProcesses.delete(tracked);
-                          continue;
-                        }
-                      } else if (Cause.hasInterrupts(retryExit.cause)) {
-                        return yield* Effect.failCause(interruptCauseOf(retryExit.cause));
+                // 2. Verify worker workspace integrity before launching any process.
+                let verifiedWorkerCwd: string | undefined;
+                if (request.role === 'worker') {
+                  if (request.workspace !== undefined) {
+                    const verifyExit = yield* Effect.exit(
+                      workspaceManager.verifyThreadWorkspace({
+                        kind: request.workspace.kind,
+                        cwd: request.workspace.cwd,
+                        baseCommit: request.workspace.baseCommit,
+                        projectResolvedPath: request.workspace.projectResolvedPath,
+                      }),
+                    );
+                    if (Exit.isFailure(verifyExit)) {
+                      if (Cause.hasInterrupts(verifyExit.cause)) {
+                        return yield* Effect.failCause(interruptCauseOf(verifyExit.cause));
                       }
-                      yield* Effect.logWarning(
-                        `Process tree for run "${request.runId}" (pid ${tracked.pid}) still active; retaining workspace/run lock and retrying cleanup`,
-                      );
+                      const err = Cause.squash(verifyExit.cause);
+                      return {
+                        kind: 'early' as const,
+                        outcome: {
+                          status: 'failed',
+                          ...(request.nativeSessionId !== undefined
+                            ? { nativeSessionId: request.nativeSessionId }
+                            : {}),
+                          failure:
+                            err instanceof WorkspaceError
+                              ? { phase: 'prepare', code: err.code, message: err.message }
+                              : { phase: 'prepare', code: 'workspace_corrupted', message: String(err) },
+                        } satisfies ExecuteRunOutcome,
+                      };
                     }
-                    if (lingeringProcesses.size > 0) {
-                      yield* Effect.sleep(`${cleanupRetryIntervalMs} millis`);
-                    }
+                    verifiedWorkerCwd = verifyExit.value.cwd;
+                  } else if (request.cwd !== undefined && request.cwd.trim().length > 0) {
+                    verifiedWorkerCwd = request.cwd;
+                  } else {
+                    return {
+                      kind: 'early' as const,
+                      outcome: {
+                        status: 'failed',
+                        ...(request.nativeSessionId !== undefined ? { nativeSessionId: request.nativeSessionId } : {}),
+                        failure: {
+                          phase: 'prepare',
+                          code: 'invalid_config',
+                          message: 'Worker runs require a verified workspace or working directory',
+                        },
+                      } satisfies ExecuteRunOutcome,
+                    };
                   }
+                }
+
+                // Re-check stopSignal right before issuing credentials or launching driver.
+                if (isStopped()) {
+                  return { kind: 'early' as const, outcome: makeStoppedOutcome() };
+                }
+
+                // 3. Issue ephemeral run-scoped bearer token (always revoked on stop & run exit).
+                const grant = yield* toolTokens.issue({
+                  runId: request.runId,
+                  role: request.role,
+                  projectId: request.projectId,
+                  threadId: request.threadId,
+                  sessionId: request.sessionId,
+                  threadAgentId: request.threadAgentId,
                 });
 
-                // Propagate external fiber interruption immediately.
-                if (Exit.isFailure(turnExit) && Cause.hasInterrupts(turnExit.cause)) {
-                  for (const tracked of lingeringProcesses) {
-                    tracked.finalizeResources();
-                  }
-                  return yield* Effect.failCause(interruptCauseOf(turnExit.cause));
-                }
+                const toolEndpoint = buildToolEndpoint(config.toolBaseUrl, request.role);
 
-                yield* confirmTrackedProcessesCleared.pipe(
-                  Effect.onInterrupt(() =>
-                    Effect.sync(() => {
-                      for (const tracked of lingeringProcesses) {
-                        tracked.finalizeResources();
-                      }
-                    }),
-                  ),
-                );
-
-                // 5. Synthesize final ExecuteRunOutcome, preserving already-observed terminal output
-                // even if a stop raced right as the output landed.
-                if (Exit.isSuccess(turnExit)) {
-                  const outcome = turnExit.value;
-                  const finalNativeSessionId = outcome.nativeSessionId ?? observedNativeSessionId;
-                  const finalOutput = outcome.output ?? observedOutput;
-
-                  if (outcome.status === 'completed' || finalOutput !== undefined) {
-                    return {
-                      status: 'completed',
-                      ...(finalOutput !== undefined ? { output: finalOutput } : {}),
-                      ...(finalNativeSessionId !== undefined ? { nativeSessionId: finalNativeSessionId } : {}),
-                    } satisfies ExecuteRunOutcome;
+                return yield* Effect.gen(function* () {
+                  if (isStopped()) {
+                    return { kind: 'early' as const, outcome: makeStoppedOutcome() };
                   }
 
-                  return {
-                    status: 'stopped',
-                    ...(finalNativeSessionId !== undefined ? { nativeSessionId: finalNativeSessionId } : {}),
-                  } satisfies ExecuteRunOutcome;
-                }
+                  let observedNativeSessionId = request.nativeSessionId;
+                  let observedOutput: string | undefined;
 
-                const squashed = Cause.squash(turnExit.cause);
-                if (squashed instanceof DriverError) {
-                  const finalNativeSessionId = squashed.nativeSessionId ?? observedNativeSessionId;
-                  if (squashed.code === 'stopped') {
-                    if (observedOutput !== undefined) {
-                      return {
-                        status: 'completed',
-                        output: observedOutput,
-                        ...(finalNativeSessionId !== undefined ? { nativeSessionId: finalNativeSessionId } : {}),
-                      } satisfies ExecuteRunOutcome;
-                    }
-                    return {
-                      status: 'stopped',
-                      ...(finalNativeSessionId !== undefined ? { nativeSessionId: finalNativeSessionId } : {}),
-                    } satisfies ExecuteRunOutcome;
-                  }
-                  if (squashed.phase === 'cleanup' && observedOutput !== undefined) {
-                    return {
-                      status: 'completed',
-                      output: observedOutput,
-                      ...(finalNativeSessionId !== undefined ? { nativeSessionId: finalNativeSessionId } : {}),
-                    } satisfies ExecuteRunOutcome;
-                  }
-                  return {
-                    status: 'failed',
-                    ...(finalNativeSessionId !== undefined ? { nativeSessionId: finalNativeSessionId } : {}),
-                    failure: {
-                      phase: squashed.phase,
-                      code: squashed.code,
-                      message: squashed.message,
+                  const wrappedCallbacks: DriverRunCallbacks = {
+                    onProcessSpawned: (info) =>
+                      request.callbacks?.onProcessSpawned !== undefined
+                        ? request.callbacks.onProcessSpawned(info)
+                        : Effect.void,
+                    onSessionOpened: (info) =>
+                      Effect.gen(function* () {
+                        observedNativeSessionId = info.nativeSessionId;
+                        if (request.callbacks?.onSessionOpened !== undefined) {
+                          yield* request.callbacks.onSessionOpened(info);
+                        }
+                      }),
+                    onInputAccepted: () =>
+                      request.callbacks?.onInputAccepted !== undefined
+                        ? request.callbacks.onInputAccepted()
+                        : Effect.void,
+                    onTerminalOutput: (output) =>
+                      Effect.gen(function* () {
+                        observedOutput = output;
+                        if (request.callbacks?.onTerminalOutput !== undefined) {
+                          yield* request.callbacks.onTerminalOutput(output);
+                        }
+                      }),
+                  };
+
+                  const trackerState: RunProcessTrackerState = {
+                    runId: request.runId,
+                    trackedProcesses: new Set<TrackedProcessEntry>(),
+                    lingeringProcesses: new Set<TrackedProcessEntry>(),
+                    clearingMutex: Semaphore.makeUnsafe(1),
+                  };
+                  const processTracker: ProcessTreeTracker = {
+                    register: (tracked) => {
+                      trackerState.trackedProcesses.add(tracked);
+                      unconfirmedRunTrackers.set(request.runId, trackerState);
                     },
-                  } satisfies ExecuteRunOutcome;
-                }
+                    recordTerminationFailure: (tracked) => {
+                      trackerState.trackedProcesses.add(tracked);
+                      trackerState.lingeringProcesses.add(tracked);
+                      unconfirmedRunTrackers.set(request.runId, trackerState);
+                    },
+                  };
 
-                if (observedOutput !== undefined) {
+                  // 4. Execute driver turn inside an inner Scope with ActiveProcessTracker attached.
+                  const turnExit = yield* Effect.exit(
+                    Effect.scoped(
+                      Effect.gen(function* () {
+                        if (isStopped()) {
+                          return {
+                            status: 'stopped' as const,
+                            ...(observedNativeSessionId !== undefined
+                              ? { nativeSessionId: observedNativeSessionId }
+                              : {}),
+                            osPgid: null,
+                          };
+                        }
+
+                        const cwd =
+                          request.role === 'router'
+                            ? yield* workspaceManager.withRouterWorkspace(request.runId).pipe(
+                                Effect.mapError(
+                                  (err) =>
+                                    new DriverError({
+                                      code: 'session_open_failed',
+                                      phase: 'prepare',
+                                      message: err.message,
+                                      cause: err,
+                                    }),
+                                ),
+                              )
+                            : verifiedWorkerCwd!;
+
+                        const env: Record<string, string> = {
+                          ...(request.env ?? {}),
+                        };
+                        let workerBinDir: string | undefined;
+                        if (request.role === 'worker') {
+                          workerBinDir = yield* ensureWorkerCliShimBin(
+                            workspaceManager.workspaceStorageRoot,
+                            config.cliEntryPath,
+                          );
+                          env['AMADEUS_RUN_ID'] = request.runId;
+                          env['AMADEUS_THREAD_ID'] = request.threadId;
+                          env['AMADEUS_PROJECT_ID'] = request.projectId;
+                          const explicitPath =
+                            request.env !== undefined ? findEnvValue(request.env, 'PATH') : undefined;
+                          if (explicitPath !== undefined) {
+                            for (const key of Object.keys(env)) {
+                              if (key.toLowerCase() === 'path') {
+                                delete env[key];
+                              }
+                            }
+                            env['PATH'] = prependPathEntry(explicitPath, workerBinDir);
+                          }
+                          if (toolEndpoint !== undefined) {
+                            const invocationFile = yield* acquireScopedWorkerInvocationFile(
+                              workspaceManager.workspaceStorageRoot,
+                              {
+                                apiBaseUrl: toolEndpoint,
+                                credential: grant.token,
+                                runId: request.runId,
+                                threadId: request.threadId,
+                                projectId: request.projectId,
+                              },
+                            );
+                            env['AMADEUS_INVOCATION_FILE'] = invocationFile;
+                          }
+                        }
+
+                        const turnRequest: DriverTurnRequest = {
+                          runId: request.runId,
+                          role: request.role,
+                          logicalSessionId: request.sessionId,
+                          threadId: request.threadId,
+                          cwd,
+                          prompt: request.prompt,
+                          executionConfig: request.executionConfig,
+                          ...(request.nativeSessionId !== undefined
+                            ? { nativeSessionId: request.nativeSessionId }
+                            : {}),
+                          ...(toolEndpoint !== undefined ? { toolEndpoint } : {}),
+                          toolCredential: grant.token,
+                          ...(workerBinDir !== undefined ? { workerBinDir } : {}),
+                          ...(request.routerToolInvoker !== undefined
+                            ? { routerToolInvoker: request.routerToolInvoker }
+                            : {}),
+                          ...(request.workerToolInvoker !== undefined
+                            ? { workerToolInvoker: request.workerToolInvoker }
+                            : {}),
+                          env,
+                        };
+
+                        return yield* driver.executeTurn(turnRequest, wrappedCallbacks, stopSignal);
+                      }),
+                    ).pipe(Effect.provideService(ActiveProcessTracker, processTracker)),
+                  );
+
+                  // Revoke token immediately once the driver turn has ended, and sweep any processes
+                  // that already exited cleanly during the inner Scope finalizer.
+                  yield* toolTokens.revokeByRun(request.runId);
+                  yield* Effect.uninterruptible(sweepClearedProcesses(trackerState));
+
                   return {
-                    status: 'completed',
-                    output: observedOutput,
-                    ...(observedNativeSessionId !== undefined ? { nativeSessionId: observedNativeSessionId } : {}),
-                  } satisfies ExecuteRunOutcome;
-                }
+                    kind: 'turn_completed' as const,
+                    turnExit,
+                    observedNativeSessionId,
+                    observedOutput,
+                    trackerState,
+                  };
+                }).pipe(Effect.ensuring(toolTokens.revokeByRun(request.runId)));
+              }).pipe(Effect.ensuring(Ref.update(runningCount, (n) => Math.max(0, n - 1))));
+            }),
+          );
 
+          if (turnPhase.kind === 'early') {
+            return turnPhase.outcome;
+          }
+
+          const { turnExit, observedNativeSessionId, observedOutput, trackerState } = turnPhase;
+
+          // Propagate external fiber interruption immediately while retaining any still-active
+          // trackerState in unconfirmedRunTrackers so Scheduler / waitForProcessTreeCleared can inspect it.
+          if (Exit.isFailure(turnExit) && Cause.hasInterrupts(turnExit.cause)) {
+            return yield* Effect.failCause(interruptCauseOf(turnExit.cause));
+          }
+
+          // 4b. Confirm every spawned process tree is genuinely empty AFTER returning the Semaphore permit.
+          if (unconfirmedRunTrackers.has(request.runId)) {
+            yield* confirmRunProcessTreesCleared(trackerState);
+          }
+
+          // 5. Synthesize final ExecuteRunOutcome, preserving already-observed terminal output
+          // even if a stop raced right as the output landed.
+          if (Exit.isSuccess(turnExit)) {
+            const outcome = turnExit.value;
+            const finalNativeSessionId = outcome.nativeSessionId ?? observedNativeSessionId;
+            const finalOutput = outcome.output ?? observedOutput;
+
+            if (outcome.status === 'completed' || finalOutput !== undefined) {
+              return {
+                status: 'completed',
+                ...(finalOutput !== undefined ? { output: finalOutput } : {}),
+                ...(finalNativeSessionId !== undefined ? { nativeSessionId: finalNativeSessionId } : {}),
+              } satisfies ExecuteRunOutcome;
+            }
+
+            return {
+              status: 'stopped',
+              ...(finalNativeSessionId !== undefined ? { nativeSessionId: finalNativeSessionId } : {}),
+            } satisfies ExecuteRunOutcome;
+          }
+
+          const squashed = Cause.squash(turnExit.cause);
+          if (squashed instanceof DriverError) {
+            const finalNativeSessionId = squashed.nativeSessionId ?? observedNativeSessionId;
+            if (squashed.code === 'stopped') {
+              if (observedOutput !== undefined) {
                 return {
-                  status: 'failed',
-                  ...(observedNativeSessionId !== undefined ? { nativeSessionId: observedNativeSessionId } : {}),
-                  failure: {
-                    phase: 'execute',
-                    code: 'driver_defect',
-                    message: squashed instanceof Error ? squashed.message : String(squashed),
-                  },
+                  status: 'completed',
+                  output: observedOutput,
+                  ...(finalNativeSessionId !== undefined ? { nativeSessionId: finalNativeSessionId } : {}),
                 } satisfies ExecuteRunOutcome;
-              }).pipe(Effect.ensuring(toolTokens.revokeByRun(request.runId)));
-            }).pipe(Effect.ensuring(Ref.update(runningCount, (n) => Math.max(0, n - 1))));
-          }),
-        ).pipe(
+              }
+              return {
+                status: 'stopped',
+                ...(finalNativeSessionId !== undefined ? { nativeSessionId: finalNativeSessionId } : {}),
+              } satisfies ExecuteRunOutcome;
+            }
+            if (squashed.phase === 'cleanup' && observedOutput !== undefined) {
+              return {
+                status: 'completed',
+                output: observedOutput,
+                ...(finalNativeSessionId !== undefined ? { nativeSessionId: finalNativeSessionId } : {}),
+              } satisfies ExecuteRunOutcome;
+            }
+            return {
+              status: 'failed',
+              ...(finalNativeSessionId !== undefined ? { nativeSessionId: finalNativeSessionId } : {}),
+              failure: {
+                phase: squashed.phase,
+                code: squashed.code,
+                message: squashed.message,
+              },
+            } satisfies ExecuteRunOutcome;
+          }
+
+          if (observedOutput !== undefined) {
+            return {
+              status: 'completed',
+              output: observedOutput,
+              ...(observedNativeSessionId !== undefined ? { nativeSessionId: observedNativeSessionId } : {}),
+            } satisfies ExecuteRunOutcome;
+          }
+
+          return {
+            status: 'failed',
+            ...(observedNativeSessionId !== undefined ? { nativeSessionId: observedNativeSessionId } : {}),
+            failure: {
+              phase: 'execute',
+              code: 'driver_defect',
+              message: squashed instanceof Error ? squashed.message : String(squashed),
+            },
+          } satisfies ExecuteRunOutcome;
+        }).pipe(
           Effect.ensuring(
             Effect.sync(() => {
               activeRuns.delete(request.runId);
@@ -561,6 +678,8 @@ export class Executor extends Context.Service<
         stopRun,
         activeRunCount: Ref.get(runningCount),
         maxConcurrent,
+        hasUnconfirmedProcessTree,
+        waitForProcessTreeCleared,
       });
     }),
   );

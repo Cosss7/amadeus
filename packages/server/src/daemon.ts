@@ -130,6 +130,7 @@ export const startDaemon = Effect.fn('Daemon.start')(function* (
     // and we populate it immediately after HTTP bind and BEFORE Scheduler.start.
     let boundBaseUrl: string | undefined;
     let boundPort: number | undefined;
+    let daemonShuttingDown = false;
 
     // 2. Open SQLite DB (exclusive lock + schema init) + ViewChangeBus.
     const dbLayer = AmadeusDbLive({ filename: config.database });
@@ -234,6 +235,7 @@ export const startDaemon = Effect.fn('Daemon.start')(function* (
       sseKeepaliveMs: options.sseKeepaliveMs,
       sseShutdownSignal,
       getBoundPort: () => boundPort,
+      isShuttingDown: () => daemonShuttingDown,
     }).pipe(Effect.provide(serviceContext), Effect.provideService(Scope.Scope, daemonScope));
 
     const nodeHttpServer = createServer();
@@ -268,11 +270,12 @@ export const startDaemon = Effect.fn('Daemon.start')(function* (
     yield* scheduler.start.pipe(Effect.provideService(Scope.Scope, daemonScope));
 
     // 7. Register deterministic ordered shutdown finalizer LAST so on LIFO teardown it runs FIRST:
-    //    (a) pause scheduler so no new work is claimed,
-    //    (b) close SSE streams & HTTP intake (enforcing closeAllConnections after grace period),
-    //    (c) actively abort in-flight runs and settle them to interrupted + released_at while SQLite is still open,
+    //    (a) mark daemonShuttingDown, pause scheduler, and close SSE streams while keeping loopback
+    //        /internal/tools/* reachable for in-flight Runs,
+    //    (b) actively abort in-flight runs and settle them to interrupted + released_at while SQLite is still open,
+    //    (c) close Node HTTP server with tight grace period,
     //    (d) let remaining daemonScope finalizers close NodeHttpServer handlers, drivers, workspaces, and SQLite LAST.
-    const httpShutdownGraceMs = Math.max(50, Math.floor(options.httpShutdownGraceMs ?? 2_000));
+    const httpShutdownGraceMs = Math.max(50, Math.floor(options.httpShutdownGraceMs ?? 1_000));
     const closeNodeHttpWithGrace = Effect.gen(function* () {
       yield* Deferred.succeed(sseShutdownSignal, undefined).pipe(Effect.asVoid);
 
@@ -314,9 +317,11 @@ export const startDaemon = Effect.fn('Daemon.start')(function* (
     yield* Scope.addFinalizer(
       daemonScope,
       Effect.gen(function* () {
+        daemonShuttingDown = true;
         yield* scheduler.pause;
+        yield* Deferred.succeed(sseShutdownSignal, undefined).pipe(Effect.asVoid);
+        yield* scheduler.shutdown({ timeoutMs: 6_000 });
         yield* closeNodeHttpWithGrace;
-        yield* scheduler.shutdown({ timeoutMs: 8_000 });
       }),
     );
 
