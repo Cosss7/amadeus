@@ -2,6 +2,8 @@ import { resolve } from 'node:path';
 import type { AgentExecutionConfig, DriverCatalogEntry } from '@amadeus/contract';
 import {
   DriverError,
+  findEnvValue,
+  mergeProcessEnv,
   type Driver,
   type DriverProbeResult,
   type DriverRole,
@@ -21,7 +23,13 @@ import {
   validateCodexReasoningEffort,
   type CodexModelCatalog,
 } from './models.ts';
-import { buildCodexRouterSessionConfig, CODEX_ROUTER_TOOL_DEFINITIONS, handleCodexDynamicToolCall } from './router.ts';
+import {
+  buildCodexRouterSessionConfig,
+  CODEX_ROUTER_TOOL_DEFINITIONS,
+  CODEX_WORKER_TOOL_DEFINITIONS,
+  handleCodexDynamicToolCall,
+  handleCodexWorkerToolCall,
+} from './router.ts';
 
 interface CodexTurnState {
   readonly id: string;
@@ -184,12 +192,16 @@ export const makeCodexDriver = Effect.fn('CodexDriver.make')(function* (
 
     const cwd = resolve(request.cwd);
     const workerEnv = isRouter ? undefined : request.env;
+    const hasWorkerDynamicTools = !isRouter && request.workerToolInvoker !== undefined;
 
-    const childEnv: NodeJS.ProcessEnv = {
-      ...options.env,
-      ...(workerEnv ?? {}),
-      ...(options.home.length > 0 ? { CODEX_HOME: options.home } : {}),
-    };
+    const childEnv = mergeProcessEnv(
+      options.env,
+      {
+        ...(workerEnv ?? {}),
+        ...(options.home.length > 0 ? { CODEX_HOME: options.home } : {}),
+      },
+      isRouter ? undefined : request.workerBinDir,
+    );
 
     const proc = yield* supervisor
       .spawn({
@@ -304,20 +316,22 @@ export const makeCodexDriver = Effect.fn('CodexDriver.make')(function* (
       if (method === 'item/commandExecution/requestApproval' || method === 'item/fileChange/requestApproval') {
         return Effect.succeed({ decision: 'decline' });
       }
-      if (method === 'item/tool/call' && isRouter && request.routerToolInvoker !== undefined) {
-        return handleCodexDynamicToolCall(
-          params,
-          {
-            isActiveTurn: (callThreadId, callTurnId) =>
-              !closing &&
-              !terminal &&
-              threadId.length > 0 &&
-              turnId.length > 0 &&
-              callThreadId === threadId &&
-              callTurnId === turnId,
-          },
-          request.routerToolInvoker,
-        );
+      if (method === 'item/tool/call') {
+        const activeTurnState = {
+          isActiveTurn: (callThreadId: string, callTurnId: string) =>
+            !closing &&
+            !terminal &&
+            threadId.length > 0 &&
+            turnId.length > 0 &&
+            callThreadId === threadId &&
+            callTurnId === turnId,
+        };
+        if (isRouter && request.routerToolInvoker !== undefined) {
+          return handleCodexDynamicToolCall(params, activeTurnState, request.routerToolInvoker);
+        }
+        if (!isRouter && request.workerToolInvoker !== undefined) {
+          return handleCodexWorkerToolCall(params, activeTurnState, request.threadId, request.workerToolInvoker);
+        }
       }
       return Effect.fail(
         new JsonRpcServerRequestError({
@@ -334,8 +348,8 @@ export const makeCodexDriver = Effect.fn('CodexDriver.make')(function* (
       onServerRequest,
     }).pipe(Effect.mapError((err) => mapCodexRpcError(err, 'prepare')));
 
-    // 1. Initialize App Server (enabling experimentalApi for Christina dynamic tools).
-    yield* initializeCodexRpc(client, isRouter, options.rpcTimeoutMs).pipe(
+    // 1. Initialize App Server (enabling experimentalApi for Christina & Worker dynamic tools).
+    yield* initializeCodexRpc(client, isRouter || hasWorkerDynamicTools, options.rpcTimeoutMs).pipe(
       Effect.mapError((err) => mapCodexRpcError(err, 'prepare')),
     );
 
@@ -350,7 +364,12 @@ export const makeCodexDriver = Effect.fn('CodexDriver.make')(function* (
     if (isRouter) {
       threadParams['config'] = yield* buildCodexRouterSessionConfig(client, cwd, options.rpcTimeoutMs);
     } else if (workerEnv !== undefined && Object.keys(workerEnv).length > 0) {
-      threadParams['config'] = { 'shell_environment_policy.set': workerEnv };
+      const mergedPath = findEnvValue(childEnv, 'PATH');
+      const shellEnv: Record<string, string> = {
+        ...workerEnv,
+        ...(mergedPath !== undefined ? { PATH: mergedPath } : {}),
+      };
+      threadParams['config'] = { 'shell_environment_policy.set': shellEnv };
     }
 
     const isResume = request.nativeSessionId !== undefined;
@@ -362,6 +381,8 @@ export const makeCodexDriver = Effect.fn('CodexDriver.make')(function* (
       threadParams['ephemeral'] = false;
       if (isRouter) {
         threadParams['dynamicTools'] = CODEX_ROUTER_TOOL_DEFINITIONS;
+      } else if (hasWorkerDynamicTools) {
+        threadParams['dynamicTools'] = CODEX_WORKER_TOOL_DEFINITIONS;
       }
     }
 
@@ -507,24 +528,16 @@ export const makeCodexDriver = Effect.fn('CodexDriver.make')(function* (
     }
 
     const answer = finalText.length > 0 ? finalText : unphasedText;
-    if (answer.length === 0) {
-      yield* client.closeStdin;
-      return yield* new DriverError({
-        code: 'turn_failed',
-        phase: 'observe',
-        nativeSessionId: threadId,
-        message: 'Codex completed without a final or unphased agent message',
-      });
-    }
+    const hasOutput = answer.trim().length > 0;
 
-    if (callbacks.onTerminalOutput !== undefined) {
+    if (hasOutput && callbacks.onTerminalOutput !== undefined) {
       yield* callbacks.onTerminalOutput(answer);
     }
 
     yield* client.closeStdin;
     return {
       status: 'completed',
-      output: answer,
+      ...(hasOutput ? { output: answer } : {}),
       nativeSessionId: threadId,
       osPgid: proc.pgid,
     };

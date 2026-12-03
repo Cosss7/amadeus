@@ -15,6 +15,8 @@ export {
   type DriverTurnRequest,
   type RouterToolInvoker,
   type ValidateConfigOptions,
+  type WorkerToolInput,
+  type WorkerToolInvoker,
 } from './driver.ts';
 
 export {
@@ -57,6 +59,17 @@ export {
   type Win32JobObject,
   type Win32JobStructLayout,
 } from './win32-job.ts';
+
+export {
+  acquireScopedWorkerInvocationFile,
+  DEFAULT_WORKER_CLI_ENTRY,
+  ensureWorkerCliShimBin,
+  ensureWorkerCliShimBinAsync,
+  findEnvValue,
+  mergeProcessEnv,
+  prependPathEntry,
+  type WorkerInvocationPayload,
+} from './worker-shim.ts';
 
 export {
   isPathWithinRoot,

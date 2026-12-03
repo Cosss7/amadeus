@@ -81,7 +81,9 @@ export {
 export {
   buildCodexRouterSessionConfig,
   CODEX_ROUTER_TOOL_DEFINITIONS,
+  CODEX_WORKER_TOOL_DEFINITIONS,
   handleCodexDynamicToolCall,
+  handleCodexWorkerToolCall,
   type ActiveCodexTurnState,
   type CodexDynamicToolDefinition,
   type CodexToolCallResult,

@@ -100,6 +100,18 @@ describe('E2E Lifecycle (CLI up/down/serve & SQLite exclusivity)', () => {
             pid: reportedPid,
           });
 
+          // Default production startup MUST NOT register the built-in fake driver!
+          const client = await makeApiClient(baseUrl);
+          const state = await runApi(client.directory.getState());
+          expect(state.drivers.map((d) => d.id)).toEqual(['codex', 'dsh']);
+          expect(state.routerDrivers.map((d) => d.id)).toEqual(['codex', 'dsh']);
+          const fakeResp = await fetch(`${baseUrl}/api/router-agent`, {
+            method: 'PUT',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ driverId: 'fake' }),
+          });
+          expect(fakeResp.status).toBe(400);
+
           const down1 = await runCli(['down', '--addr', addr], { env });
           expect(down1.code, `down1 failed: ${down1.stderr}`).toBe(0);
           expect(down1.stdout).toContain(`Stopped Amadeus at ${baseUrl}`);
@@ -427,6 +439,7 @@ describe('E2E Lifecycle (CLI up/down/serve & SQLite exclusivity)', () => {
 
         const env: NodeJS.ProcessEnv = {
           ...offlineEnvironment(),
+          AMADEUS_ENABLE_FAKE_DRIVER: '1',
           AMADEUS_STATE_DIR: stateDir,
         };
 

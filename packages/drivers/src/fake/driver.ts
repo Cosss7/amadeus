@@ -513,7 +513,9 @@ export function makeFakeDriver(controller: FakeDriverController = new FakeDriver
       }
     }
 
-    if (action.emitOutputBeforeDelay) {
+    const hasText = action.text.trim().length > 0;
+
+    if (action.emitOutputBeforeDelay && hasText) {
       yield* emitTerminalOutput(action.text);
     }
 
@@ -533,9 +535,16 @@ export function makeFakeDriver(controller: FakeDriverController = new FakeDriver
       return { status: 'stopped', nativeSessionId, osPgid: null };
     }
 
-    yield* emitTerminalOutput(action.text);
+    if (hasText) {
+      yield* emitTerminalOutput(action.text);
+    }
     session.turns.push({ runId: request.runId, prompt: request.prompt, output: action.text });
-    return { status: 'completed', output: action.text, nativeSessionId, osPgid: null };
+    return {
+      status: 'completed',
+      ...(hasText ? { output: action.text } : {}),
+      nativeSessionId,
+      osPgid: null,
+    };
   });
 
   return {

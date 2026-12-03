@@ -6,6 +6,7 @@ export function offlineEnvironment(source: NodeJS.ProcessEnv = process.env): Nod
     const name = key.toUpperCase();
     if (
       name === disableDriverDiscovery ||
+      name === 'AMADEUS_ENABLE_FAKE_DRIVER' ||
       name === 'DSH_HOME' ||
       name === 'AMADEUS_ADDR' ||
       name === 'AMADEUS_DB' ||

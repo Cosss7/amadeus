@@ -1,3 +1,4 @@
+import { spawn } from 'node:child_process';
 import { writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { describe, expect, it } from '@effect/vitest';
@@ -5,17 +6,42 @@ import { Deferred, Effect } from 'effect';
 import type { WorkerPostResponse, WorkerReadThreadResponse } from '../../packages/contract/src/index.ts';
 import { ROUTER_AGENT_ID } from '../../packages/domain/src/index.ts';
 import { FakeDriverController } from '../../packages/drivers/src/index.ts';
+import { mergeProcessEnv } from '../../packages/execution/src/index.ts';
 import { offlineEnvironment } from '../../packages/server/src/index.ts';
 import {
   createGitRepo,
   openSseStream,
   runApi,
-  runCli,
   startTestDaemon,
   waitFor,
   withTempDir,
   type SseClientHandle,
 } from './helpers.ts';
+
+function runInjectedAmadeus(
+  args: readonly string[],
+  env: NodeJS.ProcessEnv,
+): Promise<{ readonly code: number; readonly stdout: string; readonly stderr: string }> {
+  return new Promise((resolvePromise, reject) => {
+    const command = process.platform === 'win32' ? (process.env['ComSpec'] ?? 'cmd.exe') : 'amadeus';
+    const commandArgs = process.platform === 'win32' ? ['/d', '/c', 'amadeus', ...args] : [...args];
+    const child = spawn(command, commandArgs, {
+      env,
+      windowsHide: true,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    const out: Array<string> = [];
+    const err: Array<string> = [];
+    child.stdout?.setEncoding('utf8');
+    child.stderr?.setEncoding('utf8');
+    child.stdout?.on('data', (chunk: string) => out.push(chunk));
+    child.stderr?.on('data', (chunk: string) => err.push(chunk));
+    child.once('error', reject);
+    child.once('close', (code) => {
+      resolvePromise({ code: code ?? 1, stdout: out.join(''), stderr: err.join('') });
+    });
+  });
+}
 
 async function writeServerConfig(
   configPath: string,
@@ -174,21 +200,26 @@ describe('E2E Collaboration (HTTP API, SSE, Git worktree, CLI worker tools, Chri
                 };
               }
 
-              // Worker Turn 2 (resumed after user replyToPostId): invoke real `amadeus post` & `amadeus read-thread` CLI!
+              // Worker Turn 2 (resumed after user replyToPostId): invoke real `amadeus post` & `amadeus read-thread` via injected PATH + AMADEUS_INVOCATION_FILE!
               workerTurn2NativeSessionId = ctx.nativeSessionId;
               yield* ctx.emitSessionOpened();
               yield* ctx.emitInputAccepted();
 
-              const toolEnv: NodeJS.ProcessEnv = {
-                ...offlineEnvironment(),
-                ...(ctx.request.env ?? {}),
-              };
+              if (ctx.request.env?.['AMADEUS_TOOL_TOKEN'] !== undefined) {
+                throw new Error('AMADEUS_TOOL_TOKEN must not be exposed as a plaintext environment variable');
+              }
+              if (ctx.request.env?.['AMADEUS_INVOCATION_FILE'] === undefined) {
+                throw new Error('AMADEUS_INVOCATION_FILE must be injected for active Worker runs');
+              }
 
-              // 1) Publish progress post via real CLI `amadeus post --request-id`
+              const toolEnv = mergeProcessEnv(offlineEnvironment(), ctx.request.env, ctx.request.workerBinDir);
+
+              // 1) Publish progress post via real `amadeus` command resolved from injected PATH!
               const postRes1 = yield* Effect.promise(() =>
-                runCli(['post', '--request-id', 'cli-req-1', 'Progress note published via amadeus CLI'], {
-                  env: toolEnv,
-                }),
+                runInjectedAmadeus(
+                  ['post', '--request-id', 'cli-req-1', 'Progress note published via amadeus CLI'],
+                  toolEnv,
+                ),
               );
               if (postRes1.code !== 0) {
                 throw new Error(`amadeus post failed: ${postRes1.stderr}`);
@@ -198,9 +229,10 @@ describe('E2E Collaboration (HTTP API, SSE, Git worktree, CLI worker tools, Chri
 
               // 2) Exact idempotent replay with same --request-id -> returns identical post ID!
               const postResReplay = yield* Effect.promise(() =>
-                runCli(['post', '--request-id', 'cli-req-1', 'Progress note published via amadeus CLI'], {
-                  env: toolEnv,
-                }),
+                runInjectedAmadeus(
+                  ['post', '--request-id', 'cli-req-1', 'Progress note published via amadeus CLI'],
+                  toolEnv,
+                ),
               );
               if (postResReplay.code !== 0) {
                 throw new Error(`amadeus post idempotent replay failed: ${postResReplay.stderr}`);
@@ -210,15 +242,13 @@ describe('E2E Collaboration (HTTP API, SSE, Git worktree, CLI worker tools, Chri
 
               // 3) Conflicting payload with same --request-id -> must fail (409)
               const postResConflict = yield* Effect.promise(() =>
-                runCli(['post', '--request-id', 'cli-req-1', 'Mutated conflicting body'], {
-                  env: toolEnv,
-                }),
+                runInjectedAmadeus(['post', '--request-id', 'cli-req-1', 'Mutated conflicting body'], toolEnv),
               );
               cliConflictExitCode = postResConflict.code;
               cliConflictStderr = postResConflict.stderr;
 
-              // 4) Read full thread via real CLI `amadeus read-thread`
-              const readFullRes = yield* Effect.promise(() => runCli(['read-thread'], { env: toolEnv }));
+              // 4) Read full thread via real `amadeus read-thread` resolved from injected PATH!
+              const readFullRes = yield* Effect.promise(() => runInjectedAmadeus(['read-thread'], toolEnv));
               if (readFullRes.code !== 0) {
                 throw new Error(`amadeus read-thread failed: ${readFullRes.stderr}`);
               }
@@ -227,7 +257,7 @@ describe('E2E Collaboration (HTTP API, SSE, Git worktree, CLI worker tools, Chri
 
               // 5) Paginated read via `amadeus read-thread --after-sequence 2`
               const readAfterRes = yield* Effect.promise(() =>
-                runCli(['read-thread', '--after-sequence', '2'], { env: toolEnv }),
+                runInjectedAmadeus(['read-thread', '--after-sequence', '2'], toolEnv),
               );
               if (readAfterRes.code !== 0) {
                 throw new Error(`amadeus read-thread --after-sequence failed: ${readAfterRes.stderr}`);

@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { DriverCatalogEntry } from '@amadeus/contract';
@@ -519,7 +519,7 @@ describe('@amadeus/execution Executor', () => {
     ),
   );
 
-  it.live('always injects Worker identity env vars even without toolBaseUrl and propagates interruption', () =>
+  it.live('injects Worker CLI shim PATH + scoped invocation file and omits plaintext token env vars', () =>
     withTempDir((baseDir) =>
       Effect.gen(function* () {
         const rootDir = join(baseDir, 'projects');
@@ -528,11 +528,18 @@ describe('@amadeus/execution Executor', () => {
         mkdirSync(projectDir, { recursive: true });
 
         let capturedEnv: Readonly<Record<string, string>> | undefined;
+        let capturedBinDir: string | undefined;
+        let observedInvocationPayload: Record<string, unknown> | undefined;
         const interruptReady = yield* Deferred.make<void>();
 
         const driver = makeTestDriver('test', true, (req, callbacks) =>
           Effect.gen(function* () {
             capturedEnv = req.env;
+            capturedBinDir = req.workerBinDir;
+            const invFile = req.env?.['AMADEUS_INVOCATION_FILE'];
+            if (invFile !== undefined && existsSync(invFile)) {
+              observedInvocationPayload = JSON.parse(readFileSync(invFile, 'utf8')) as Record<string, unknown>;
+            }
             yield* callbacks.onSessionOpened?.({ nativeSessionId: `ns-${req.runId}`, osPgid: null }) ?? Effect.void;
             yield* callbacks.onInputAccepted?.() ?? Effect.void;
             if (req.runId === 'run-interrupt') {
@@ -553,6 +560,58 @@ describe('@amadeus/execution Executor', () => {
           authorizedRoots: [rootDir],
           workspaceStorageRoot: storageDir,
         }).pipe(Layer.provide(base));
+
+        // 1. With toolBaseUrl: creates scoped invocation file & bin shim, cleans up invocation file on exit!
+        const layerWithTools = Executor.makeLayer({ maxConcurrent: 2, toolBaseUrl: 'http://127.0.0.1:4100' }).pipe(
+          Layer.provideMerge(Layer.mergeAll(base, realWorkspace)),
+        );
+        yield* Effect.gen(function* () {
+          const executor = yield* Executor;
+          const wsManager = yield* WorkspaceManager;
+          const verified = yield* wsManager.verifyAuthorizedDirectory(projectDir);
+          const prepared = yield* wsManager.prepareThreadWorkspace({
+            threadId: 'th-tools',
+            projectResolvedPath: verified.resolvedPath,
+            isGit: false,
+          });
+          const outcome = yield* executor.executeRun({
+            runId: 'run-tools',
+            workId: 'w-tools',
+            projectId: 'p-tools',
+            threadId: 'th-tools',
+            sessionId: 's-tools',
+            role: 'worker',
+            executionConfig: { driverId: 'test' },
+            prompt: 'check invocation file',
+            workspace: {
+              kind: prepared.kind,
+              cwd: prepared.cwd,
+              projectResolvedPath: verified.resolvedPath,
+            },
+          });
+          expect(outcome.status).toBe('completed');
+          expect(capturedEnv?.['AMADEUS_API_BASE_URL']).toBeUndefined();
+          expect(capturedEnv?.['AMADEUS_TOOL_TOKEN']).toBeUndefined();
+          expect(capturedBinDir).toBeDefined();
+          expect(capturedEnv?.['PATH']?.startsWith(capturedBinDir!)).toBe(true);
+          expect(existsSync(join(capturedBinDir!, 'amadeus'))).toBe(true);
+          if (process.platform === 'win32') {
+            expect(existsSync(join(capturedBinDir!, 'amadeus.cmd'))).toBe(true);
+          }
+          expect(observedInvocationPayload).toMatchObject({
+            apiBaseUrl: 'http://127.0.0.1:4100',
+            runId: 'run-tools',
+            threadId: 'th-tools',
+            projectId: 'p-tools',
+          });
+          expect(typeof observedInvocationPayload?.['credential']).toBe('string');
+          expect((observedInvocationPayload?.['credential'] as string).length).toBeGreaterThan(20);
+          // Scoped invocation file MUST be deleted as soon as the run exits!
+          expect(existsSync(capturedEnv!['AMADEUS_INVOCATION_FILE']!)).toBe(false);
+        }).pipe(Effect.provide(layerWithTools));
+
+        // 2. Without toolBaseUrl: omits AMADEUS_INVOCATION_FILE while still injecting identity vars & propagating interruption.
+        capturedEnv = undefined;
         const layer = Executor.makeLayer({ maxConcurrent: 2 }).pipe(
           Layer.provideMerge(Layer.mergeAll(base, realWorkspace)),
         );
@@ -586,6 +645,7 @@ describe('@amadeus/execution Executor', () => {
           expect(capturedEnv?.['AMADEUS_RUN_ID']).toBe('run-env');
           expect(capturedEnv?.['AMADEUS_THREAD_ID']).toBe('th-env');
           expect(capturedEnv?.['AMADEUS_PROJECT_ID']).toBe('p-env');
+          expect(capturedEnv?.['AMADEUS_INVOCATION_FILE']).toBeUndefined();
           expect(capturedEnv?.['AMADEUS_API_BASE_URL']).toBeUndefined();
           expect(capturedEnv?.['AMADEUS_TOOL_TOKEN']).toBeUndefined();
 

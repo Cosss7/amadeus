@@ -143,6 +143,7 @@ export async function runDemo(options: RunDemoOptions = {}): Promise<number> {
 
   const baseEnv: NodeJS.ProcessEnv = {
     ...offlineEnvironment(options.env ?? process.env),
+    AMADEUS_ENABLE_FAKE_DRIVER: '1',
     AMADEUS_STATE_DIR: stateDir,
   };
 

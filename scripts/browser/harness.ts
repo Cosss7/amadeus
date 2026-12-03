@@ -207,6 +207,7 @@ drivers:
   const base = 'http://' + address;
   const daemonEnv: NodeJS.ProcessEnv = {
     ...offlineEnvironment(),
+    AMADEUS_ENABLE_FAKE_DRIVER: '1',
     AMADEUS_STATE_DIR: stateDir,
   };
 

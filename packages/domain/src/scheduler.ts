@@ -6,6 +6,7 @@ import {
   WorkspaceManager,
   type RouterToolInvoker,
   type ToolTokenGrant,
+  type WorkerToolInvoker,
 } from '@amadeus/execution';
 import { Cause, Context, DateTime, Effect, Exit, Fiber, Layer, Option, Ref, Result, Scope, Semaphore } from 'effect';
 import { makeSchedulerSignal, SchedulerConfig, SchedulerWakeup } from './config.ts';
@@ -800,6 +801,39 @@ export class Scheduler extends Context.Service<Scheduler, SchedulerInterface>()(
                   }
                 : undefined;
 
+            const workerToolInvoker: WorkerToolInvoker | undefined =
+              role === 'worker'
+                ? (input) => {
+                    const grant: ToolTokenGrant = {
+                      token: '',
+                      runId,
+                      role: 'worker',
+                      projectId,
+                      threadId: work.thread_id,
+                      sessionId: session.id,
+                      ...(work.thread_agent_id !== null ? { threadAgentId: work.thread_agent_id } : {}),
+                    };
+                    const mapWorkerToolError = (err: { readonly _tag: string; readonly message: string }) =>
+                      new DriverError({
+                        code: err._tag === 'BadRequestError' ? 'invalid_config' : 'turn_failed',
+                        phase: 'execute',
+                        message: err.message,
+                        cause: err,
+                      });
+                    if (input.action === 'post') {
+                      return tools
+                        .invokeWorkerPost(grant, { requestId: input.requestId, body: input.body })
+                        .pipe(Effect.mapError(mapWorkerToolError));
+                    }
+                    return tools
+                      .invokeWorkerReadThread(grant, {
+                        threadId: input.threadId,
+                        ...(input.afterSequence !== undefined ? { afterSequence: input.afterSequence } : {}),
+                      })
+                      .pipe(Effect.mapError(mapWorkerToolError));
+                  }
+                : undefined;
+
             const outcome = yield* executor.executeRun({
               runId,
               workId: work.id,
@@ -813,6 +847,7 @@ export class Scheduler extends Context.Service<Scheduler, SchedulerInterface>()(
               prompt,
               ...(executeWorkspace !== undefined ? { workspace: executeWorkspace } : {}),
               ...(routerToolInvoker !== undefined ? { routerToolInvoker } : {}),
+              ...(workerToolInvoker !== undefined ? { workerToolInvoker } : {}),
               callbacks: {
                 onProcessSpawned: (info) =>
                   Effect.gen(function* () {
@@ -887,6 +922,9 @@ export class Scheduler extends Context.Service<Scheduler, SchedulerInterface>()(
 
                 onTerminalOutput: (output) =>
                   Effect.gen(function* () {
+                    if (output.trim().length === 0) {
+                      return;
+                    }
                     const outputAt = yield* nowIso;
                     yield* db
                       .transact((tx) =>
@@ -967,8 +1005,12 @@ export class Scheduler extends Context.Service<Scheduler, SchedulerInterface>()(
                     `;
                   }
 
-                  // Safety net: if driver returned output without calling onTerminalOutput, publish now.
-                  if (outcome.output !== undefined && currentRun.terminal_output === null) {
+                  // Safety net: if driver returned non-empty output without calling onTerminalOutput, publish now.
+                  if (
+                    outcome.output !== undefined &&
+                    outcome.output.trim().length > 0 &&
+                    currentRun.terminal_output === null
+                  ) {
                     yield* tx.sql`
                       UPDATE runs
                       SET terminal_output = ${outcome.output}, updated_at = ${finishedAt}
@@ -1132,7 +1174,7 @@ export class Scheduler extends Context.Service<Scheduler, SchedulerInterface>()(
                     finalWorkState = 'failed';
                     diagPhase = 'publish';
                     diagMessage = 'Agent completed without producing a publishable reply';
-                    runFailureCode = 'publish_validation_failed';
+                    runFailureCode = 'missing_final_reply';
                     runFailureMessage = diagMessage;
                   }
 

@@ -113,7 +113,7 @@ export function renderWorkerFirstTurnPrompt(
       'Instructions:',
       '- Your final text response will be published as a formal Post in this Thread.',
       '- Include at most ONE distinct @mention in a post (use @你 to ask the human user a question, @Christina to coordinate with the Router, or another valid participant).',
-      '- Use `amadeus read-thread` to read additional Thread history if needed, or `amadeus post` to publish an intermediate Post during your work.',
+      '- Use `amadeus read-thread` (or the `read_thread` tool if provided) to read additional Thread history if needed, or `amadeus post` (or the `post` tool if provided) to publish an intermediate Post during your work.',
       `- ${formatMentionTargetsHint(input.mentionableTargets)}`,
     ].join('\n'),
   ];
@@ -152,6 +152,7 @@ export function renderWorkerFollowUpTurnPrompt(
       '- Review any previously undelivered Thread posts below and respond to the triggering post.',
       '- Your final text response will be published as a formal Post in this Thread.',
       '- Include at most ONE distinct @mention per post.',
+      '- Use `amadeus read-thread` (or the `read_thread` tool if provided) to read additional Thread history if needed, or `amadeus post` (or the `post` tool if provided) to publish an intermediate Post during your work.',
       `- ${formatMentionTargetsHint(input.mentionableTargets)}`,
     ].join('\n'),
   ];

@@ -49,6 +49,7 @@ export interface ServerExecutionConfig {
 
 export interface ServerDriversConfig {
   readonly disableAutoDiscovery: boolean;
+  readonly enableFakeDriver: boolean;
   readonly dsh?: ServerDshDriverConfig | undefined;
   readonly codex?: ServerCodexDriverConfig | undefined;
 }
@@ -233,6 +234,7 @@ export function offlineEnvironment(source: NodeJS.ProcessEnv = process.env): Nod
     const name = key.toUpperCase();
     if (
       name === disableDriverDiscovery ||
+      name === 'AMADEUS_ENABLE_FAKE_DRIVER' ||
       name === 'DSH_HOME' ||
       name === 'CODEX_HOME' ||
       name === 'AMADEUS_ADDR' ||
@@ -785,6 +787,12 @@ export const loadServerConfig = Effect.fn('ServerConfig.load')(function* (
     disableAutoDiscovery = yield* parseBoolEnv(envDisableDiscovery, 'AMADEUS_DISABLE_DRIVER_DISCOVERY');
   }
 
+  let enableFakeDriver = false;
+  const envEnableFake = getEnvValue(env, 'AMADEUS_ENABLE_FAKE_DRIVER');
+  if (envEnableFake !== undefined) {
+    enableFakeDriver = yield* parseBoolEnv(envEnableFake, 'AMADEUS_ENABLE_FAKE_DRIVER');
+  }
+
   let dshConfig: ServerDshDriverConfig | undefined = yamlConfig.drivers?.dsh
     ? { ...yamlConfig.drivers.dsh }
     : undefined;
@@ -837,6 +845,7 @@ export const loadServerConfig = Effect.fn('ServerConfig.load')(function* (
     },
     drivers: {
       disableAutoDiscovery,
+      enableFakeDriver,
       ...(dshConfig !== undefined ? { dsh: dshConfig } : {}),
       ...(codexConfig !== undefined ? { codex: codexConfig } : {}),
     },

@@ -4,7 +4,7 @@
 
 ## 驱动装配与可用性
 
-守护进程启动时加载 YAML 与环境变量配置，并由 `DriverRegistryLive` 构造 `fake`、`dsh`、`codex` 三个驱动实例，并发执行一次启动探测（`probe`），将结果供 `/api/state` 目录、Agent 注册校验与调度器共享。[配置解析](../../packages/server/src/config.ts) · [驱动注册表测试](../../packages/drivers/src/registry.test.ts)
+守护进程启动时加载 YAML 与环境变量配置，并由 `DriverRegistryLive` 构造驱动实例并发执行一次启动探测（`probe`），将结果供 `/api/state` 目录、Agent 注册校验与调度器共享。默认生产模式仅注册真实驱动 `[codex, dsh]`，不暴露内置 `fake`；`fake` 仅在 `pnpm demo`、传入 `fakeController` 的测试或显式设置 `AMADEUS_ENABLE_FAKE_DRIVER=1` 时启用。[配置解析](../../packages/server/src/config.ts) · [驱动注册表测试](../../packages/drivers/src/registry.test.ts)
 
 部署文件在顶层 `drivers.dsh` 与 `drivers.codex` 下配置驱动，遇到未知字段报错并指出行号。未显式配置命令且未开启 `AMADEUS_DISABLE_DRIVER_DISCOVERY=1` 时，驱动按 `PATH` 自动查找入口（dsh 在 Windows 查找 `dsh.exe`、Unix 查找 `dsh`；Codex 查找 `codex`）。启动探测只核验本机入口与目录配置，网络与模型认证在实际执行时验证。
 
@@ -12,7 +12,7 @@
 
 ## fake
 
-内置离线驱动（[fake/driver.ts](../../packages/drivers/src/fake/driver.ts)），无需外部依赖，常规回归、浏览器回归与 `pnpm demo` 均通过 `AMADEUS_DISABLE_DRIVER_DISCOVERY=1` 关闭真实驱动自动发现并使用 `fake`。
+内置离线驱动（[fake/driver.ts](../../packages/drivers/src/fake/driver.ts)），无需外部依赖，生产默认不注册；常规回归、浏览器回归与 `pnpm demo` 通过 `AMADEUS_DISABLE_DRIVER_DISCOVERY=1` 关闭真实驱动自动发现，并显式传入 `fakeController` 或 `AMADEUS_ENABLE_FAKE_DRIVER=1` 启用 `fake`。
 
 - 支持编程式 `FakeDriverController`（供单元与集成测试注入回复、写文件、调用 Router 工具、模拟失败与停止竞态）。
 - 在守护进程子进程中默认支持确定性测试指令（如 `test/fail-once`、`test/wait`、`test/handoff/你` 与 Router `[fake:edit_post ...]`），用于离线浏览器回归端到端覆盖。
@@ -34,8 +34,8 @@ Amadeus 通过 stdio JSON-RPC 连接 dsh 的 SDK profile（[dsh/driver.ts](../..
 默认从 `PATH` 查找 `codex` 并以 `app-server` 参数启动，可通过 `drivers.codex.command` 覆盖，认证由本机 Codex home（`drivers.codex.home`、`CODEX_HOME` 或 `~/.codex`）处理（[codex/driver.ts](../../packages/drivers/src/codex/driver.ts) · [codex/config.ts](../../packages/drivers/src/codex/config.ts) · [Codex App Server](https://learn.chatgpt.com/docs/app-server)）。
 
 - **模型目录与接续**：启动探测通过 App Server 查询可用模型与推理强度（[codex/models.ts](../../packages/drivers/src/codex/models.ts)）。每轮执行拉起独立 App Server 实例，保存并复用原生 `threadId` 接续历史，按本轮 `turnId` 收集终态输出并由 `ProcessSupervisor` 确认进程树退出。
-- **Worker 网络策略**：`drivers.codex.networkAccess` 为布尔配置，默认 `false`；若需在沙箱内通过回环 HTTP 执行 `amadeus post` / `amadeus read-thread`，可显式设为 `true`。
-- **Christina 只读沙箱与动态工具**：Christina 回合启用只读沙箱、关闭命令网络，禁用 Shell、网页搜索、应用、插件与 Hooks，读取 `config/read` 逐项禁用继承的 MCP 服务器，并注册 9 项 Amadeus 协作动态工具（[codex/router.ts](../../packages/drivers/src/codex/router.ts)）。[Codex 驱动测试](../../packages/drivers/src/codex/driver.test.ts) · [stdio 集成测试](../../tests/integration/drivers-stdio.e2e.test.ts)
+- **Worker 协作工具与网络策略**：`drivers.codex.networkAccess` 为布尔配置，默认 `false`。为在默认断网沙箱下支持中间发帖与读 Thread，Codex Worker 回合通过 App Server 动态工具提供 `post` 与 `read_thread`（经 stdio JSON-RPC 回调，不依赖回环网络），同时在 `PATH` 中注入 `amadeus` shim 与 `0600` 凭证文件供网络开启场景使用。
+- **Christina 只读沙箱与动态工具**：Christina 回合启用只读沙箱、关闭命令网络，禁用 Shell、网页搜索、应用、插件与 Hooks，读取 `config/read` 逐项禁用继承的 MCP 服务器，并注册 9 项 Amadeus 协作动态工具（[codex/router.ts](../../packages/drivers/src/codex/router.ts)）。完成 `prepare_worker_context` 或带 `finalBody` 的 `close_thread` 后允许无额外回复文本静默完成。[Codex 驱动测试](../../packages/drivers/src/codex/driver.test.ts) · [stdio 集成测试](../../tests/integration/drivers-stdio.e2e.test.ts)
 
 ## 原生历史与跨重启接续
 

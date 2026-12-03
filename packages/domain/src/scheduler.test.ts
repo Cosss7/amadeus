@@ -909,4 +909,109 @@ describe('@amadeus/domain Scheduler', () => {
       }),
     ),
   );
+
+  it.live(
+    'distinguishes missing_final_reply from publish_validation_failed and allows silent Christina prep/close_thread turns',
+    () =>
+      withTempDir((baseDir) =>
+        Effect.gen(function* () {
+          const projDir = join(baseDir, 'projects', 'empty-reply');
+          mkdirSync(projDir, { recursive: true });
+
+          const controller = new FakeDriverController();
+          const env = makeDomainTestEnv({
+            baseDir,
+            controller,
+            schedulerConfig: { pollIntervalMs: 15 },
+          });
+
+          yield* Effect.scoped(
+            Effect.gen(function* () {
+              const collab = yield* CollaborationService;
+              const scheduler = yield* Scheduler;
+              const db = yield* AmadeusDb;
+              yield* scheduler.start;
+
+              yield* collab.setRouterAgent({ driverId: 'fake' });
+              const worker = yield* collab.createAgent({ name: 'coder', driverId: 'fake' });
+              const project = yield* collab.createProject({ name: 'EmptyReply', path: projDir });
+
+              yield* waitForCondition(
+                collab.getProjectDirectory(project.id).pipe(Effect.map((d) => d.state === 'ready')),
+              );
+
+              let closeThreadId = '';
+              controller.setDefaultHandler((ctx) =>
+                Effect.gen(function* () {
+                  if (ctx.request.role === 'router' && ctx.request.prompt.includes('prepare_worker_context')) {
+                    yield* ctx.emitSessionOpened();
+                    yield* ctx.emitInputAccepted();
+                    yield* ctx.invokeRouterTool(
+                      { action: 'prepare_worker_context', operationId: `prep-${ctx.request.runId}` },
+                      `prep-${ctx.request.runId}`,
+                    );
+                    // Silent completion with empty text MUST succeed!
+                    return { kind: 'reply' as const, text: '' };
+                  }
+                  if (ctx.request.role === 'router') {
+                    yield* ctx.emitSessionOpened();
+                    yield* ctx.emitInputAccepted();
+                    yield* ctx.invokeRouterTool(
+                      {
+                        action: 'close_thread',
+                        operationId: `close-${ctx.request.runId}`,
+                        threadId: closeThreadId,
+                        finalBody: 'Closed cleanly without extra text.',
+                      },
+                      `close-${ctx.request.runId}`,
+                    );
+                    // Silent completion after close_thread(finalBody) MUST succeed!
+                    return { kind: 'reply' as const, text: '' };
+                  }
+                  // Worker returns empty output -> MUST fail cleanly with missing_final_reply (not correcting)!
+                  return { kind: 'reply' as const, text: '   ' };
+                }),
+              );
+
+              const tWorker = yield* collab.createThread({
+                clientId: 'thr-empty-worker',
+                projectId: project.id,
+                title: 'Empty worker reply',
+                body: 'Please respond',
+                mention: { kind: 'registered_agent', id: worker.id },
+              });
+              const workerWork = tWorker.posts[0]!.work!;
+
+              yield* waitForCondition(
+                collab.getThread(tWorker.thread.id).pipe(Effect.map((d) => d.posts[0]?.work?.state === 'failed')),
+              );
+              const workerRuns = yield* db.sql<{ readonly failure_code: string | null }>`
+                SELECT failure_code FROM runs WHERE work_id = ${workerWork.id}
+              `;
+              expect(workerRuns).toHaveLength(1);
+              expect(workerRuns[0]?.failure_code).toBe('missing_final_reply');
+
+              const tClose = yield* collab.createThread({
+                clientId: 'thr-silent-close',
+                projectId: project.id,
+                title: 'Silent router close',
+                body: '@Christina close this thread',
+                mention: { kind: 'router_agent', id: ROUTER_AGENT_ID },
+              });
+              closeThreadId = tClose.thread.id;
+
+              yield* waitForCondition(
+                collab
+                  .getThread(tClose.thread.id)
+                  .pipe(Effect.map((d) => d.thread.closedAt !== undefined && d.posts[0]?.work?.state === 'completed')),
+              );
+              const closedDetail = yield* collab.getThread(tClose.thread.id);
+              expect(closedDetail.posts.some((p) => p.body === 'Closed cleanly without extra text.')).toBe(true);
+
+              yield* scheduler.drain;
+            }).pipe(Effect.provide(env.layer)),
+          );
+        }),
+      ),
+  );
 });

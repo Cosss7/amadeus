@@ -27,7 +27,7 @@
 
 执行器在每轮 Run 启动前向 `ToolTokenRegistry` 注册临时 Bearer Token，并在 Run 退出时自动注销：[工具凭证实现](../../packages/execution/src/tool-tokens.ts)
 
-- **Worker 协作命令**：子进程通过环境变量 `AMADEUS_API_BASE_URL` 与 `AMADEUS_TOOL_TOKEN` 调用 `amadeus post [--request-id ID] [BODY...]`（`POST /internal/tools/worker/post`）和 `amadeus read-thread [--thread-id ID] [--after-sequence N]`（`GET /internal/tools/worker/read-thread`）。[CLI 工具实现](../../apps/cli/src/post-tool.ts)
+- **Worker 协作命令与动态工具**：执行器在 `<workspaceRoot>/bin` 生成跨平台 `amadeus` 包装器并前置到 Worker `PATH`，同时将本次 Run 的临时凭证与回环地址写入 `0600` 私有文件并通过 `AMADEUS_INVOCATION_FILE` 传入（Run 退出即删除，不经环境变量暴露明文 Token）；Worker 可直接运行 `amadeus post [--request-id ID] [BODY...]`（`POST /internal/tools/worker/post`）和 `amadeus read-thread [--thread-id ID] [--after-sequence N]`（`GET /internal/tools/worker/read-thread`）。Codex Worker 额外通过 App Server 动态工具提供 `post` 与 `read_thread`，在默认 `networkAccess: false` 沙箱下亦可协作。[CLI 工具实现](../../apps/cli/src/post-tool.ts) · [Worker 包装器](../../packages/execution/src/worker-shim.ts)
 - **Christina（Router）9 项协作工具**：支持 `list_threads`、`read_thread`、`prepare_worker_context`、`create_thread`、`update_thread`、`publish_post`、`edit_post`、`close_thread`（含 `finalBody` 原子发布并关闭）与 `reopen_thread`。[工具契约](../../packages/contract/src/models.ts) · [工具实现](../../packages/domain/src/tools.ts)
   - `dsh` Router 通过隔离临时 home 中的 `router-tool.mjs` 调用 `POST /internal/tools/router/invoke`（携带 Bearer Token）。
   - `codex` Router 通过 App Server stdio JSON-RPC 动态工具回调，校验原生 `threadId`/`turnId` 后直接调用执行器提供的 `routerToolInvoker`。

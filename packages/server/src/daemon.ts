@@ -151,6 +151,7 @@ export const startDaemon = Effect.fn('Daemon.start')(function* (
 
     const driverRegistryLayer = DriverRegistryLive({
       disableAutoDiscovery: config.drivers.disableAutoDiscovery,
+      enableFakeDriver: config.drivers.enableFakeDriver,
       ...(options.fakeController !== undefined ? { fakeController: options.fakeController } : {}),
       routerHistoryRoot: join(config.execution.workspaceRoot, 'router-history'),
       dsh: {

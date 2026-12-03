@@ -6,7 +6,13 @@ import { ProcessSupervisor } from '@amadeus/execution';
 import { describe, expect, it } from '@effect/vitest';
 import { Deferred, Effect, Fiber } from 'effect';
 import { makeCodexDriver } from './driver.ts';
-import { buildCodexRouterSessionConfig, CODEX_ROUTER_TOOL_DEFINITIONS, handleCodexDynamicToolCall } from './router.ts';
+import {
+  buildCodexRouterSessionConfig,
+  CODEX_ROUTER_TOOL_DEFINITIONS,
+  CODEX_WORKER_TOOL_DEFINITIONS,
+  handleCodexDynamicToolCall,
+  handleCodexWorkerToolCall,
+} from './router.ts';
 
 function withTempDir<A, E, R>(use: (dir: string) => Effect.Effect<A, E, R>): Effect.Effect<A, E, R> {
   return Effect.acquireUseRelease(
@@ -144,6 +150,60 @@ rl.on('line', (line) => {
     });
 
     if (text.includes('WAIT_FOR_STOP')) {
+      return;
+    }
+
+    if (text.includes('SILENT_COMPLETE')) {
+      send({
+        method: 'turn/completed',
+        params: { threadId, turn: { id: activeTurnId, status: 'completed' } },
+      });
+      return;
+    }
+
+    if (text.includes('TEST_WORKER_TOOLS')) {
+      serverReplies.set('wtool-1', (reply1) => {
+        serverReplies.set('wtool-2', (reply2) => {
+          send({
+            method: 'item/completed',
+            params: {
+              threadId,
+              turnId: activeTurnId,
+              item: {
+                type: 'agentMessage',
+                phase: 'final_answer',
+                text: 'worker-tools:' + JSON.stringify({ postOk: reply1.result?.success, readOk: reply2.result?.success }),
+              },
+            },
+          });
+          send({
+            method: 'turn/completed',
+            params: { threadId, turn: { id: activeTurnId, status: 'completed' } },
+          });
+        });
+        send({
+          id: 'wtool-2',
+          method: 'item/tool/call',
+          params: {
+            threadId,
+            turnId: activeTurnId,
+            callId: 'wcall-read-1',
+            tool: 'read_thread',
+            arguments: { afterSequence: 1 },
+          },
+        });
+      });
+      send({
+        id: 'wtool-1',
+        method: 'item/tool/call',
+        params: {
+          threadId,
+          turnId: activeTurnId,
+          callId: 'wcall-post-1',
+          tool: 'post',
+          arguments: { body: 'intermediate update from offline codex worker' },
+        },
+      });
       return;
     }
 
@@ -311,7 +371,7 @@ describe('@amadeus/drivers CodexDriver', () => {
               cwd: workDir,
               prompt: 'fix bug',
               executionConfig: { driverId: 'codex', model: 'gpt-5-codex', options: { reasoningEffort: 'high' } },
-              env: { AMADEUS_TOOL_TOKEN: 'worker-tok' },
+              env: { AMADEUS_INVOCATION_FILE: '/tmp/inv.json' },
             },
             {
               onSessionOpened: (info) => Effect.sync(() => void hooks.push(`opened:${info.nativeSessionId}`)),
@@ -540,5 +600,129 @@ describe('@amadeus/drivers CodexDriver', () => {
         expect(missingMcpErr.code).toBe('session_open_failed');
         expect(missingMcpErr.message).toContain('MCP servers');
       }),
+  );
+
+  it.live('exposes Worker dynamic tools under offline sandbox and permits silent turn completion', () =>
+    withTempDir((dir) =>
+      Effect.gen(function* () {
+        const supervisor = yield* ProcessSupervisor;
+        const mockScript = createMockCodexScript(dir);
+        const codexHome = join(dir, 'codex-home');
+        const workDir = join(dir, 'worker-work');
+        const logFile = join(dir, 'codex-worker-tools.jsonl');
+        mkdirSync(codexHome, { recursive: true });
+        mkdirSync(workDir, { recursive: true });
+
+        // Default networkAccess is false!
+        const driver = yield* makeCodexDriver(supervisor, {
+          command: [process.execPath, mockScript],
+          home: codexHome,
+          disableAutoDiscovery: true,
+          env: { ...process.env, MOCK_CODEX_LOG: logFile },
+        });
+
+        const workerCalls: Array<unknown> = [];
+        const outcome = yield* Effect.scoped(
+          driver.executeTurn(
+            {
+              runId: 'run-wtools',
+              role: 'worker',
+              logicalSessionId: 'sess-wtools',
+              threadId: 'thr-offline-1',
+              cwd: workDir,
+              prompt: 'TEST_WORKER_TOOLS',
+              executionConfig: { driverId: 'codex' },
+              workerToolInvoker: (input) =>
+                Effect.sync(() => {
+                  workerCalls.push(input);
+                  if (input.action === 'post') {
+                    return {
+                      post: {
+                        id: 'post-w1',
+                        threadId: 'thr-offline-1',
+                        sequence: 2,
+                        author: { kind: 'agent', id: 'ta-1', name: 'coder-alpha' },
+                        body: input.body,
+                        createdAt: new Date().toISOString(),
+                      },
+                    };
+                  }
+                  return {
+                    thread: {
+                      id: 'thr-offline-1',
+                      projectId: 'proj-1',
+                      title: 'Offline thread',
+                      createdAt: new Date().toISOString(),
+                    },
+                    posts: [],
+                    threadAgents: [],
+                    hasMore: false,
+                  };
+                }),
+            },
+            {},
+            yield* Deferred.make<void>(),
+          ),
+        );
+
+        expect(outcome.status).toBe('completed');
+        expect(outcome.output).toBe('worker-tools:{"postOk":true,"readOk":true}');
+        expect(workerCalls).toEqual([
+          { action: 'post', requestId: 'wcall-post-1', body: 'intermediate update from offline codex worker' },
+          { action: 'read_thread', threadId: 'thr-offline-1', afterSequence: 1 },
+        ]);
+
+        const logLines = readFileSync(logFile, 'utf8')
+          .trim()
+          .split('\n')
+          .map((line) => JSON.parse(line) as Record<string, unknown>);
+        const initCall = logLines.find((entry) => entry['method'] === 'initialize');
+        expect(initCall?.['params']).toMatchObject({ capabilities: { experimentalApi: true } });
+        const startCall = logLines.find((entry) => entry['method'] === 'thread/start');
+        expect((startCall?.['params'] as Record<string, unknown>)['dynamicTools']).toEqual(
+          CODEX_WORKER_TOOL_DEFINITIONS,
+        );
+        const turnStart = logLines.find((entry) => entry['method'] === 'turn/start');
+        expect((turnStart?.['params'] as Record<string, unknown>)['sandboxPolicy']).toMatchObject({
+          type: 'workspaceWrite',
+          networkAccess: false,
+        });
+
+        // Reject reserved field or unknown tool in Worker dynamic tool handler
+        const badWorkerCall = yield* handleCodexWorkerToolCall(
+          {
+            threadId: 't1',
+            turnId: 'u1',
+            callId: 'c1',
+            tool: 'post',
+            arguments: { action: 'read_thread', body: 'x' },
+          },
+          { isActiveTurn: () => true },
+          'thr-1',
+          () => Effect.die('should not run'),
+        );
+        expect(badWorkerCall.success).toBe(false);
+        expect(badWorkerCall.contentItems[0]?.text).toContain('reserved field');
+
+        // Silent completion (e.g. Christina after prepare_worker_context or close_thread(finalBody)) succeeds with output: undefined!
+        const silentOutcome = yield* Effect.scoped(
+          driver.executeTurn(
+            {
+              runId: 'run-silent',
+              role: 'router',
+              logicalSessionId: 'sess-silent',
+              cwd: workDir,
+              prompt: 'SILENT_COMPLETE',
+              executionConfig: { driverId: 'codex' },
+              routerToolInvoker: () => Effect.succeed({}),
+            },
+            {},
+            yield* Deferred.make<void>(),
+          ),
+        );
+        expect(silentOutcome.status).toBe('completed');
+        expect(silentOutcome.output).toBeUndefined();
+      }).pipe(Effect.provide(ProcessSupervisor.layer)),
+    ),
   );
 });

@@ -8,6 +8,7 @@ import {
   type DriverRunCallbacks,
   type DriverTurnRequest,
   type RouterToolInvoker,
+  type WorkerToolInvoker,
 } from './driver.ts';
 import {
   ActiveProcessTracker,
@@ -16,12 +17,19 @@ import {
   type TrackedProcessEntry,
 } from './process-supervisor.ts';
 import { ToolTokenRegistry } from './tool-tokens.ts';
+import {
+  acquireScopedWorkerInvocationFile,
+  ensureWorkerCliShimBin,
+  findEnvValue,
+  prependPathEntry,
+} from './worker-shim.ts';
 import { WorkspaceError, WorkspaceManager } from './workspace-manager.ts';
 
 export interface ExecutorConfigOptions {
   readonly maxConcurrent: number;
   readonly toolBaseUrl?: string | undefined;
   readonly cleanupRetryIntervalMs?: number | undefined;
+  readonly cliEntryPath?: string | undefined;
 }
 
 export class ExecutorConfig extends Context.Service<ExecutorConfig, ExecutorConfigOptions>()(
@@ -50,6 +58,7 @@ export interface ExecuteRunRequest {
   readonly cwd?: string | undefined;
   readonly callbacks?: DriverRunCallbacks | undefined;
   readonly routerToolInvoker?: RouterToolInvoker | undefined;
+  readonly workerToolInvoker?: WorkerToolInvoker | undefined;
   readonly env?: Readonly<Record<string, string>> | undefined;
 }
 
@@ -343,13 +352,29 @@ export class Executor extends Context.Service<
                       const env: Record<string, string> = {
                         ...(request.env ?? {}),
                       };
+                      let workerBinDir: string | undefined;
                       if (request.role === 'worker') {
+                        workerBinDir = yield* ensureWorkerCliShimBin(
+                          workspaceManager.workspaceStorageRoot,
+                          config.cliEntryPath,
+                        );
                         env['AMADEUS_RUN_ID'] = request.runId;
                         env['AMADEUS_THREAD_ID'] = request.threadId;
                         env['AMADEUS_PROJECT_ID'] = request.projectId;
+                        const existingPath = findEnvValue(env, 'PATH') ?? findEnvValue(process.env, 'PATH');
+                        env['PATH'] = prependPathEntry(existingPath, workerBinDir);
                         if (toolEndpoint !== undefined) {
-                          env['AMADEUS_API_BASE_URL'] = toolEndpoint;
-                          env['AMADEUS_TOOL_TOKEN'] = grant.token;
+                          const invocationFile = yield* acquireScopedWorkerInvocationFile(
+                            workspaceManager.workspaceStorageRoot,
+                            {
+                              apiBaseUrl: toolEndpoint,
+                              credential: grant.token,
+                              runId: request.runId,
+                              threadId: request.threadId,
+                              projectId: request.projectId,
+                            },
+                          );
+                          env['AMADEUS_INVOCATION_FILE'] = invocationFile;
                         }
                       }
 
@@ -357,14 +382,19 @@ export class Executor extends Context.Service<
                         runId: request.runId,
                         role: request.role,
                         logicalSessionId: request.sessionId,
+                        threadId: request.threadId,
                         cwd,
                         prompt: request.prompt,
                         executionConfig: request.executionConfig,
                         ...(request.nativeSessionId !== undefined ? { nativeSessionId: request.nativeSessionId } : {}),
                         ...(toolEndpoint !== undefined ? { toolEndpoint } : {}),
                         toolCredential: grant.token,
+                        ...(workerBinDir !== undefined ? { workerBinDir } : {}),
                         ...(request.routerToolInvoker !== undefined
                           ? { routerToolInvoker: request.routerToolInvoker }
+                          : {}),
+                        ...(request.workerToolInvoker !== undefined
+                          ? { workerToolInvoker: request.workerToolInvoker }
                           : {}),
                         env,
                       };

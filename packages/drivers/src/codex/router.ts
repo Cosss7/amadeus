@@ -1,5 +1,5 @@
 import { RouterToolInput } from '@amadeus/contract';
-import { DriverError, type RouterToolInvoker } from '@amadeus/execution';
+import { DriverError, type RouterToolInvoker, type WorkerToolInput, type WorkerToolInvoker } from '@amadeus/execution';
 import { Cause, Effect, Exit, Option, Predicate, Schema } from 'effect';
 import type { StdioJsonRpcClient } from '../json-rpc.ts';
 
@@ -165,6 +165,34 @@ export const CODEX_ROUTER_TOOL_DEFINITIONS: readonly CodexDynamicToolDefinition[
   ({ type, name, description, inputSchema }) => ({ type, name, description, inputSchema }),
 );
 
+export const CODEX_WORKER_TOOL_DEFINITIONS: readonly CodexDynamicToolDefinition[] = [
+  {
+    type: 'function',
+    name: 'post',
+    description:
+      'Publish an intermediate Post to the current Thread. Include at most one @mention. Provide requestId for idempotent retries (defaults to the tool call ID).',
+    inputSchema: objectSchema(
+      {
+        body: nonemptyTextSchema(),
+        requestId: nonemptyTextSchema(),
+      },
+      ['body'],
+    ),
+  },
+  {
+    type: 'function',
+    name: 'read_thread',
+    description:
+      'Read a page of Posts and existing Workers in a Thread within the current project. Defaults to the current Thread when threadId is omitted. Pass nextAfterSequence as afterSequence to read the next page.',
+    inputSchema: objectSchema({
+      threadId: nonemptyTextSchema(),
+      afterSequence: { type: 'integer', minimum: 0 },
+    }),
+  },
+];
+
+const WORKER_TOOL_NAMES = new Set<string>(CODEX_WORKER_TOOL_DEFINITIONS.map((tool) => tool.name));
+
 const ROUTER_TOOL_BY_NAME = new Map<string, InternalToolDefinition>(
   INTERNAL_ROUTER_TOOLS.map((tool) => [tool.name, tool]),
 );
@@ -275,6 +303,17 @@ export interface ActiveCodexTurnState {
 
 const decodeRouterToolInput = Schema.decodeUnknownEffect(RouterToolInput);
 
+function extractDriverFailureCode(err: DriverError): string {
+  const cause = err.cause;
+  if (Predicate.isObject(cause) && !Array.isArray(cause)) {
+    const code = (cause as Record<string, unknown>)['code'];
+    if (typeof code === 'string' && code.length > 0) {
+      return code;
+    }
+  }
+  return err.code === 'invalid_config' ? 'invalid_argument' : err.code;
+}
+
 export const handleCodexDynamicToolCall = Effect.fn('CodexRouter.handleDynamicToolCall')(function* (
   params: unknown,
   state: ActiveCodexTurnState,
@@ -358,13 +397,122 @@ export const handleCodexDynamicToolCall = Effect.fn('CodexRouter.handleDynamicTo
     }
     const squashed = Cause.squash(invokeOptExit.cause);
     if (squashed instanceof DriverError) {
-      return makeToolFailure(squashed.code, squashed.message);
+      return makeToolFailure(extractDriverFailureCode(squashed), squashed.message);
     }
     return makeToolFailure('unavailable', 'the Thread tool result is unavailable');
   }
 
   if (Option.isNone(invokeOptExit.value)) {
     return makeToolFailure('timeout', 'the Thread tool invocation timed out');
+  }
+
+  return makeToolSuccess(invokeOptExit.value.value);
+});
+
+export const handleCodexWorkerToolCall = Effect.fn('CodexWorker.handleDynamicToolCall')(function* (
+  params: unknown,
+  state: ActiveCodexTurnState,
+  defaultThreadId: string | undefined,
+  invoker: WorkerToolInvoker,
+): Effect.fn.Return<CodexToolCallResult> {
+  if (!Predicate.isObject(params) || Array.isArray(params)) {
+    return makeToolFailure('invalid_argument', 'Worker tool arguments must be an object');
+  }
+
+  const record = params as Record<string, unknown>;
+  const threadId = typeof record['threadId'] === 'string' ? record['threadId'] : '';
+  const turnId = typeof record['turnId'] === 'string' ? record['turnId'] : '';
+  const callId = typeof record['callId'] === 'string' ? record['callId'] : '';
+  const toolName = typeof record['tool'] === 'string' ? record['tool'] : '';
+  const namespace = typeof record['namespace'] === 'string' ? record['namespace'] : '';
+  const rawArguments = record['arguments'];
+
+  if (!Predicate.isObject(rawArguments) || Array.isArray(rawArguments)) {
+    return makeToolFailure('invalid_argument', 'Worker tool arguments must be an object');
+  }
+
+  if (!state.isActiveTurn(threadId, turnId)) {
+    return makeToolFailure('activity_inactive', 'the tool call does not belong to the current Codex turn');
+  }
+
+  if (namespace.length > 0 || !WORKER_TOOL_NAMES.has(toolName)) {
+    return makeToolFailure('invalid_argument', 'unsupported Worker tool');
+  }
+
+  const argsRecord = rawArguments as Record<string, unknown>;
+  if (Object.prototype.hasOwnProperty.call(argsRecord, 'action')) {
+    return makeToolFailure('invalid_argument', 'Worker tool arguments must not contain reserved field "action"');
+  }
+
+  let input: WorkerToolInput;
+  if (toolName === 'post') {
+    for (const key of Object.keys(argsRecord)) {
+      if (key !== 'body' && key !== 'requestId') {
+        return makeToolFailure('invalid_argument', `Unknown argument "${key}" for post tool`);
+      }
+    }
+    const rawBody = argsRecord['body'];
+    if (typeof rawBody !== 'string' || rawBody.trim().length === 0) {
+      return makeToolFailure('invalid_argument', 'Post body must be a non-empty string');
+    }
+    const rawRequestId = argsRecord['requestId'];
+    if (rawRequestId !== undefined && (typeof rawRequestId !== 'string' || rawRequestId.trim().length === 0)) {
+      return makeToolFailure('invalid_argument', 'requestId must be a non-empty string when provided');
+    }
+    const effectiveRequestId = (typeof rawRequestId === 'string' ? rawRequestId : callId).trim();
+    if (effectiveRequestId.length === 0) {
+      return makeToolFailure('invalid_argument', 'a requestId or tool call ID is required');
+    }
+    input = { action: 'post', requestId: effectiveRequestId, body: rawBody };
+  } else {
+    for (const key of Object.keys(argsRecord)) {
+      if (key !== 'threadId' && key !== 'afterSequence') {
+        return makeToolFailure('invalid_argument', `Unknown argument "${key}" for read_thread tool`);
+      }
+    }
+    const rawThreadId = argsRecord['threadId'];
+    if (rawThreadId !== undefined && (typeof rawThreadId !== 'string' || rawThreadId.trim().length === 0)) {
+      return makeToolFailure('invalid_argument', 'threadId must be a non-empty string when provided');
+    }
+    const effectiveThreadId = (typeof rawThreadId === 'string' ? rawThreadId : (defaultThreadId ?? '')).trim();
+    if (effectiveThreadId.length === 0) {
+      return makeToolFailure('invalid_argument', 'threadId is required');
+    }
+    const rawAfter = argsRecord['afterSequence'];
+    let afterSequence: number | undefined;
+    if (rawAfter !== undefined) {
+      if (typeof rawAfter !== 'number' || !Number.isSafeInteger(rawAfter) || rawAfter < 0) {
+        return makeToolFailure('invalid_argument', 'afterSequence must be a safe non-negative integer');
+      }
+      afterSequence = rawAfter;
+    }
+    input = {
+      action: 'read_thread',
+      threadId: effectiveThreadId,
+      ...(afterSequence !== undefined ? { afterSequence } : {}),
+    };
+  }
+
+  const invokeOptExit = yield* Effect.exit(
+    invoker(input).pipe(Effect.timeoutOption(`${ROUTER_TOOL_CALL_TIMEOUT_MS} millis`)),
+  );
+
+  if (Exit.isFailure(invokeOptExit)) {
+    if (Cause.hasInterrupts(invokeOptExit.cause)) {
+      const found = Cause.findInterrupt(invokeOptExit.cause);
+      return yield* Effect.failCause(
+        found._tag === 'Success' ? Cause.interrupt(found.success.fiberId) : Cause.interrupt(),
+      );
+    }
+    const squashed = Cause.squash(invokeOptExit.cause);
+    if (squashed instanceof DriverError) {
+      return makeToolFailure(extractDriverFailureCode(squashed), squashed.message);
+    }
+    return makeToolFailure('unavailable', 'the Worker tool result is unavailable');
+  }
+
+  if (Option.isNone(invokeOptExit.value)) {
+    return makeToolFailure('timeout', 'the Worker tool invocation timed out');
   }
 
   return makeToolSuccess(invokeOptExit.value.value);

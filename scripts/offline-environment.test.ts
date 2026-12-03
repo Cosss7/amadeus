@@ -17,6 +17,7 @@ describe('offlineEnvironment', () => {
       AMADEUS_WORK_DIR: 'offline-test://must-not-use-configured-root',
       AMADEUS_WITH_NODE: 'false',
       amadeus_disable_driver_discovery: '0',
+      amadeus_enable_fake_driver: '1',
       PATH: 'ordinary-system-path',
       LOCALAPPDATA: 'ordinary-runtime-directory',
       TMPDIR: 'ordinary-temp-directory',

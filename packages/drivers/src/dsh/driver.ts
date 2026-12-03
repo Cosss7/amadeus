@@ -4,6 +4,7 @@ import { resolve } from 'node:path';
 import type { AgentExecutionConfig, DriverCatalogEntry, ModelOption } from '@amadeus/contract';
 import {
   DriverError,
+  mergeProcessEnv,
   type Driver,
   type DriverProbeResult,
   type DriverRole,
@@ -328,18 +329,22 @@ export const makeDshDriver = Effect.fn('DshDriver.make')(function* (
       args.push('--profile', effectiveProfile);
     }
 
-    const childEnv: NodeJS.ProcessEnv = {
-      ...options.env,
-      ...(request.env ?? {}),
-      DSH_HOME: launchHome,
-    };
-
-    if (routerHome !== undefined) {
-      childEnv['AMADEUS_THREAD_TOOL_ENDPOINT'] = request.toolEndpoint!;
-      childEnv['AMADEUS_INVOCATION_FILE'] = routerHome.invocationFile!;
-      childEnv['AMADEUS_ROUTER_HISTORY_ROOT'] = routerHome.historyRoot;
-      childEnv['AMADEUS_ROUTER_READY_FILE'] = routerHome.readyFile;
-    }
+    const childEnv = mergeProcessEnv(
+      options.env,
+      {
+        ...(request.env ?? {}),
+        DSH_HOME: launchHome,
+        ...(routerHome !== undefined
+          ? {
+              AMADEUS_THREAD_TOOL_ENDPOINT: request.toolEndpoint!,
+              AMADEUS_INVOCATION_FILE: routerHome.invocationFile!,
+              AMADEUS_ROUTER_HISTORY_ROOT: routerHome.historyRoot,
+              AMADEUS_ROUTER_READY_FILE: routerHome.readyFile,
+            }
+          : {}),
+      },
+      isRouter ? undefined : request.workerBinDir,
+    );
 
     const proc = yield* supervisor
       .spawn({
@@ -603,14 +608,15 @@ export const makeDshDriver = Effect.fn('DshDriver.make')(function* (
       });
     }
 
-    if (callbacks.onTerminalOutput !== undefined) {
+    const hasOutput = lastAssistantText.trim().length > 0;
+    if (hasOutput && callbacks.onTerminalOutput !== undefined) {
       yield* callbacks.onTerminalOutput(lastAssistantText);
     }
 
     yield* gracefulShutdown;
     return {
       status: 'completed',
-      output: lastAssistantText,
+      ...(hasOutput ? { output: lastAssistantText } : {}),
       nativeSessionId,
       osPgid: proc.pgid,
     };

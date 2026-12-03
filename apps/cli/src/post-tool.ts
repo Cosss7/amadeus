@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 
 const TOOL_TIMEOUT_MS = 5_000;
 
@@ -9,6 +10,37 @@ export interface ToolCommandIo {
   readonly stderr?: NodeJS.WritableStream | undefined;
 }
 
+interface ParsedInvocationContext {
+  readonly baseUrl: string;
+  readonly token: string;
+  readonly threadId?: string | undefined;
+}
+
+function isLoopbackHostname(rawHost: string): boolean {
+  const host = rawHost.trim().toLowerCase();
+  if (host === 'localhost' || host === '::1' || host === '[::1]') {
+    return true;
+  }
+  const parts = host.split('.');
+  if (parts.length !== 4) {
+    return false;
+  }
+  for (let i = 0; i < 4; i += 1) {
+    const part = parts[i] ?? '';
+    if (!/^(0|[1-9][0-9]{0,2})$/.test(part)) {
+      return false;
+    }
+    const num = Number(part);
+    if (num < 0 || num > 255) {
+      return false;
+    }
+    if (i === 0 && num !== 127) {
+      return false;
+    }
+  }
+  return true;
+}
+
 async function readStreamUtf8(stream: NodeJS.ReadableStream): Promise<string> {
   const chunks: Array<Buffer> = [];
   for await (const chunk of stream) {
@@ -17,16 +49,54 @@ async function readStreamUtf8(stream: NodeJS.ReadableStream): Promise<string> {
   return Buffer.concat(chunks).toString('utf8');
 }
 
-function requireToolEnv(env: NodeJS.ProcessEnv): { readonly baseUrl: string; readonly token: string } {
-  const baseUrl = env['AMADEUS_API_BASE_URL']?.trim();
-  const token = env['AMADEUS_TOOL_TOKEN']?.trim();
-  if (!baseUrl) {
-    throw new Error('AMADEUS_API_BASE_URL is not set; this command must run inside an active Amadeus Worker run');
+function requireInvocationContext(env: NodeJS.ProcessEnv): ParsedInvocationContext {
+  const invocationFile = env['AMADEUS_INVOCATION_FILE']?.trim();
+  if (!invocationFile) {
+    throw new Error('AMADEUS_INVOCATION_FILE is not set; this command must run inside an active Amadeus Worker run');
+  }
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(readFileSync(invocationFile, 'utf8'));
+  } catch (error) {
+    throw new Error(
+      `Failed to read AMADEUS_INVOCATION_FILE: ${error instanceof Error ? error.message : String(error)}`,
+    );
+  }
+
+  if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new Error('AMADEUS_INVOCATION_FILE must contain a JSON object');
+  }
+
+  const record = parsed as Record<string, unknown>;
+  const rawBaseUrl = typeof record['apiBaseUrl'] === 'string' ? record['apiBaseUrl'].trim() : '';
+  const token = typeof record['credential'] === 'string' ? record['credential'].trim() : '';
+  const threadId =
+    typeof record['threadId'] === 'string' && record['threadId'].trim().length > 0
+      ? record['threadId'].trim()
+      : undefined;
+
+  if (!rawBaseUrl) {
+    throw new Error('AMADEUS_INVOCATION_FILE is missing apiBaseUrl');
+  }
+  let url: URL;
+  try {
+    url = new URL(rawBaseUrl);
+  } catch {
+    throw new Error('AMADEUS_INVOCATION_FILE contains an invalid apiBaseUrl');
+  }
+  if (url.protocol !== 'http:' || !isLoopbackHostname(url.hostname) || url.username || url.password) {
+    throw new Error('AMADEUS_INVOCATION_FILE apiBaseUrl must be a loopback http:// endpoint');
   }
   if (!token) {
-    throw new Error('AMADEUS_TOOL_TOKEN is not set; this command must run inside an active Amadeus Worker run');
+    throw new Error('AMADEUS_INVOCATION_FILE is missing credential');
   }
-  return { baseUrl: baseUrl.replace(/\/+$/, ''), token };
+
+  return {
+    baseUrl: rawBaseUrl.replace(/\/+$/, ''),
+    token,
+    ...(threadId !== undefined ? { threadId } : {}),
+  };
 }
 
 function writeLine(stream: NodeJS.WritableStream, text: string): void {
@@ -68,7 +138,7 @@ export async function runPostTool(args: readonly string[], io: ToolCommandIo = {
       }
     }
 
-    const { baseUrl, token } = requireToolEnv(env);
+    const { baseUrl, token } = requireInvocationContext(env);
     const body = bodyParts.length > 0 ? bodyParts.join(' ') : await readStreamUtf8(stdin);
     if (body.trim().length === 0) {
       throw new Error('Post body cannot be empty; pass body as arguments or via stdin');
@@ -155,12 +225,14 @@ export async function runReadThreadTool(args: readonly string[], io: ToolCommand
       throw new Error('Usage: amadeus read-thread [--thread-id ID] [--after-sequence N]');
     }
 
-    if (!threadId || threadId.length === 0) {
+    const invocation = requireInvocationContext(env);
+    const effectiveThreadId = threadId || invocation.threadId;
+    if (!effectiveThreadId || effectiveThreadId.length === 0) {
       throw new Error('Missing threadId: pass --thread-id ID or set AMADEUS_THREAD_ID');
     }
 
-    const { baseUrl, token } = requireToolEnv(env);
-    const params = new URLSearchParams({ threadId });
+    const { baseUrl, token } = invocation;
+    const params = new URLSearchParams({ threadId: effectiveThreadId });
     if (afterSequence !== undefined) {
       params.set('afterSequence', String(afterSequence));
     }

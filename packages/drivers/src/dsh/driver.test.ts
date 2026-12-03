@@ -562,6 +562,30 @@ describe('@amadeus/drivers DshDriver', () => {
               body: { action: 'list_threads' },
             },
           ]);
+
+          // Verify full loopback host support (localhost, 127.0.0.2, [::1]) and reject non-loopback / non-http / userinfo.
+          for (const [idx, url] of [
+            `http://localhost:${address.port}/internal/tools/router/invoke`,
+            `http://127.0.0.2:${address.port}/internal/tools/router/invoke`,
+            `http://[::1]:${address.port}/internal/tools/router/invoke`,
+          ].entries()) {
+            const loopReadyFile = join(dir, `ready-loop-${idx}`);
+            process.env['AMADEUS_THREAD_TOOL_ENDPOINT'] = url;
+            process.env['AMADEUS_ROUTER_READY_FILE'] = loopReadyFile;
+            routerToolModule.apply(ctx);
+            expect(readFileSync(loopReadyFile, 'utf8')).toBe('ready');
+          }
+
+          for (const [idx, badUrl] of [
+            `https://127.0.0.1:${address.port}/internal/tools/router/invoke`,
+            `http://user:pass@127.0.0.1:${address.port}/internal/tools/router/invoke`,
+            `http://192.168.1.10:${address.port}/internal/tools/router/invoke`,
+            `http://example.com:${address.port}/internal/tools/router/invoke`,
+          ].entries()) {
+            process.env['AMADEUS_THREAD_TOOL_ENDPOINT'] = badUrl;
+            process.env['AMADEUS_ROUTER_READY_FILE'] = join(dir, `ready-bad-${idx}`);
+            expect(() => routerToolModule.apply(ctx)).toThrow(/loopback HTTP executor endpoint/);
+          }
         } finally {
           if (prevEndpoint === undefined) delete process.env['AMADEUS_THREAD_TOOL_ENDPOINT'];
           else process.env['AMADEUS_THREAD_TOOL_ENDPOINT'] = prevEndpoint;

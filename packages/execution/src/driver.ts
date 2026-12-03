@@ -1,4 +1,13 @@
-import type { AgentExecutionConfig, DriverCatalogEntry, RouterToolInput, RouterToolResponse } from '@amadeus/contract';
+import type {
+  AgentExecutionConfig,
+  DriverCatalogEntry,
+  RouterToolInput,
+  RouterToolResponse,
+  WorkerPostInput,
+  WorkerPostResponse,
+  WorkerReadThreadQuery,
+  WorkerReadThreadResponse,
+} from '@amadeus/contract';
 import { Context, Deferred, Effect, Layer, Schema, Scope } from 'effect';
 import type { ProcessGroupIdentity } from './process-supervisor.ts';
 
@@ -62,17 +71,27 @@ export type RouterToolInvoker = (
   operationId?: string,
 ) => Effect.Effect<RouterToolResponse, DriverError>;
 
+export type WorkerToolInput =
+  ({ readonly action: 'post' } & WorkerPostInput) | ({ readonly action: 'read_thread' } & WorkerReadThreadQuery);
+
+export type WorkerToolInvoker = (
+  input: WorkerToolInput,
+) => Effect.Effect<WorkerPostResponse | WorkerReadThreadResponse, DriverError>;
+
 export interface DriverTurnRequest {
   readonly runId: string;
   readonly role: DriverRole;
   readonly logicalSessionId: string;
+  readonly threadId?: string | undefined;
   readonly cwd: string;
   readonly prompt: string;
   readonly executionConfig: AgentExecutionConfig;
   readonly nativeSessionId?: string | undefined;
   readonly toolEndpoint?: string | undefined;
   readonly toolCredential?: string | undefined;
+  readonly workerBinDir?: string | undefined;
   readonly routerToolInvoker?: RouterToolInvoker | undefined;
+  readonly workerToolInvoker?: WorkerToolInvoker | undefined;
   readonly env?: Readonly<Record<string, string>> | undefined;
 }
 

@@ -160,10 +160,42 @@ function registerTool(registry, tool, endpoint, credential) {
   });
 }
 
+function isLoopbackHostname(rawHost) {
+  const host = String(rawHost || '')
+    .trim()
+    .toLowerCase();
+  if (host === 'localhost' || host === '::1' || host === '[::1]') {
+    return true;
+  }
+  const parts = host.split('.');
+  if (parts.length !== 4) {
+    return false;
+  }
+  for (let i = 0; i < 4; i += 1) {
+    const part = parts[i];
+    if (!/^(0|[1-9][0-9]{0,2})$/.test(part)) {
+      return false;
+    }
+    const num = Number(part);
+    if (num < 0 || num > 255) {
+      return false;
+    }
+    if (i === 0 && num !== 127) {
+      return false;
+    }
+  }
+  return true;
+}
+
 export function apply(ctx) {
   const endpoint = new URL(process.env.AMADEUS_THREAD_TOOL_ENDPOINT);
-  if (endpoint.protocol !== 'http:' || endpoint.hostname !== '127.0.0.1' || endpoint.username || endpoint.password) {
-    throw new Error('The Amadeus Thread tool requires the executor endpoint');
+  if (
+    endpoint.protocol !== 'http:' ||
+    !isLoopbackHostname(endpoint.hostname) ||
+    endpoint.username ||
+    endpoint.password
+  ) {
+    throw new Error('The Amadeus Thread tool requires a loopback HTTP executor endpoint');
   }
   const invocation = JSON.parse(readFileSync(process.env.AMADEUS_INVOCATION_FILE, 'utf8'));
   if (typeof invocation.credential !== 'string' || !invocation.credential) {

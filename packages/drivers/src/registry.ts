@@ -8,6 +8,7 @@ import { FakeDriverController, makeFakeDriver } from './fake/driver.ts';
 
 export interface DriversConfig {
   readonly disableAutoDiscovery?: boolean | undefined;
+  readonly enableFakeDriver?: boolean | undefined;
   readonly dsh?: DshDriverConfig | undefined;
   readonly codex?: CodexDriverConfig | undefined;
   readonly fakeController?: FakeDriverController | undefined;
@@ -22,8 +23,6 @@ export function DriverRegistryLive(
     Effect.gen(function* () {
       const supervisor = yield* ProcessSupervisor;
 
-      const fakeDriver = makeFakeDriver(config.fakeController);
-
       const dshConfig: DshDriverConfig = {
         ...config.dsh,
         disableAutoDiscovery: config.dsh?.disableAutoDiscovery ?? config.disableAutoDiscovery,
@@ -37,10 +36,14 @@ export function DriverRegistryLive(
         disableAutoDiscovery: config.codex?.disableAutoDiscovery ?? config.disableAutoDiscovery,
       };
 
-      const dshDriver = yield* makeDshDriver(supervisor, dshConfig);
       const codexDriver = yield* makeCodexDriver(supervisor, codexConfig);
+      const dshDriver = yield* makeDshDriver(supervisor, dshConfig);
+      const includeFake = config.enableFakeDriver === true || config.fakeController !== undefined;
+      const drivers = includeFake
+        ? [codexDriver, dshDriver, makeFakeDriver(config.fakeController)]
+        : [codexDriver, dshDriver];
 
-      return yield* DriverRegistry.make([fakeDriver, dshDriver, codexDriver]);
+      return yield* DriverRegistry.make(drivers);
     }),
   );
 }
