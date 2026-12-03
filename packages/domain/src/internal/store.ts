@@ -41,6 +41,9 @@ import type { ViewChangeInput } from '../db/view-changes.ts';
 import {
   allocateThreadAgentName,
   extractPostExcerpt,
+  LOCAL_USER_ID,
+  LOCAL_USER_NAME,
+  MAX_POST_BODY_BYTES,
   newCommandId,
   newPostId,
   newSessionId,
@@ -763,12 +766,18 @@ function assembleWorkView(
     latestRun !== undefined &&
     (latestRun.status === 'running' || latestRun.status === 'completed' || latestRun.terminal_output !== null);
 
+  const hasUnreleasedRun = (latestRun !== undefined && latestRun.released_at === null) || hasUnreleasedPrepRun;
+  const hasActiveRun =
+    latestRun !== undefined &&
+    latestRun.released_at === null &&
+    (latestRun.status === 'claimed' || latestRun.status === 'session_ready' || latestRun.status === 'running');
+
   const cleanupPending =
     (latestRun !== undefined && latestRun.published_post_id !== null && latestRun.released_at === null) ||
-    (isTerminalWorkState(work.state) && hasUnreleasedPrepRun);
+    (isTerminalWorkState(work.state) && hasUnreleasedRun);
 
-  const hasUnreleasedRun = (latestRun !== undefined && latestRun.released_at === null) || hasUnreleasedPrepRun;
-  const canStop = work.stop_requested_at === null && (!isTerminalWorkState(work.state) || hasUnreleasedRun);
+  const canStop =
+    work.state !== 'cancelled' && work.stop_requested_at === null && (!isTerminalWorkState(work.state) || hasActiveRun);
 
   const diagnostic: WorkDiagnostic | undefined =
     work.diagnostic_phase !== null && work.diagnostic_message !== null
@@ -959,6 +968,8 @@ export const getPostRevisionsTx = (
     return revisions;
   });
 
+export const MAX_WORKER_CONTEXT_SELECTION_BYTES = 3 * 1024 * 1024; // 3 MiB
+
 export const validateWorkerContextSelectionTx = (
   sql: SqlClient.SqlClient,
   threadId: string,
@@ -968,6 +979,7 @@ export const validateWorkerContextSelectionTx = (
   Effect.gen(function* () {
     const validatedPosts: Array<{ readonly postId: string; readonly revision: number }> = [];
     const seenPostIds = new Set<string>();
+    let totalSelectionBytes = 0;
 
     if (selection.posts !== undefined) {
       for (const ref of selection.posts) {
@@ -986,10 +998,15 @@ export const validateWorkerContextSelectionTx = (
             message: `Duplicate context post "${ref.postId}"; each post ID may appear at most once`,
           });
         }
-        const postRows = yield* sql<{ readonly id: string }>`
-          SELECT id FROM posts WHERE id = ${ref.postId} AND thread_id = ${threadId}
+        const postRows = yield* sql<PostRow>`
+          SELECT publication_order, id, thread_id, sequence, author_kind, author_id, author_name,
+                 client_id, initial_body, current_body, mention_kind, mention_id, mention_name,
+                 reply_to_post_id, edited_at, edited_by_kind, edited_by_id, edited_by_name, created_at
+          FROM posts
+          WHERE id = ${ref.postId} AND thread_id = ${threadId}
         `;
-        if (postRows[0] === undefined) {
+        const post = postRows[0];
+        if (post === undefined) {
           return yield* new BadRequestError({
             message: `Context post "${ref.postId}" does not exist in Thread "${threadId}"`,
           });
@@ -1000,12 +1017,22 @@ export const validateWorkerContextSelectionTx = (
             message: `Post "${ref.postId}" revision ${ref.revision} exceeds current revision ${currentRevision}`,
           });
         }
+        const snapshot = yield* getPostRevisionSnapshotTx(sql, post, ref.revision);
+        totalSelectionBytes += Buffer.byteLength(snapshot.body, 'utf8');
         seenPostIds.add(ref.postId);
         validatedPosts.push({ postId: ref.postId, revision: ref.revision });
       }
     }
 
     const trimmedNote = selection.note?.trim();
+    if (trimmedNote !== undefined && trimmedNote.length > 0) {
+      totalSelectionBytes += Buffer.byteLength(trimmedNote, 'utf8');
+    }
+    if (totalSelectionBytes > MAX_WORKER_CONTEXT_SELECTION_BYTES) {
+      return yield* new BadRequestError({
+        message: `Selected worker context size (${totalSelectionBytes} bytes) exceeds maximum budget of ${MAX_WORKER_CONTEXT_SELECTION_BYTES} bytes (3 MiB); select fewer posts or summarize in note`,
+      });
+    }
     return {
       ...(validatedPosts.length > 0 ? { posts: validatedPosts } : {}),
       ...(trimmedNote !== undefined && trimmedNote.length > 0 ? { note: trimmedNote } : {}),
@@ -1562,14 +1589,21 @@ export const createWorkForMentionTx = (
       validatedSelection = yield* validateWorkerContextSelectionTx(sql, threadId, inlineWorkerContext);
     }
 
-    // Allocate unique ThreadAgent name in this Thread.
-    const existingTaNames = yield* sql<{ readonly name: string }>`
+    // Allocate unique ThreadAgent name in this Thread, avoiding global RegisteredAgent names and reserved aliases.
+    const existingTaRows = yield* sql<{ readonly name: string }>`
       SELECT name FROM thread_agents WHERE thread_id = ${threadId}
     `;
-    const taName = allocateThreadAgentName(
-      ra.name,
-      existingTaNames.map((r) => r.name),
-    );
+    const existingRaRows = yield* sql<{ readonly name: string }>`
+      SELECT name FROM registered_agents
+    `;
+    const taName = allocateThreadAgentName(ra.name, [
+      ...existingTaRows.map((r) => r.name),
+      ...existingRaRows.map((r) => r.name),
+      'christina',
+      'you',
+      LOCAL_USER_ID,
+      LOCAL_USER_NAME,
+    ]);
 
     const options = parseOptionsJson(ra.options_json);
     const execConfig = normalizeExecutionConfig({
@@ -1848,6 +1882,13 @@ export const publishRunTerminalReplyTx = (
     const trimmedBody = params.output.trim();
     if (trimmedBody.length === 0) {
       return { status: 'validation_failed', message: 'Final reply body cannot be empty' };
+    }
+    const outputByteLength = Buffer.byteLength(params.output, 'utf8');
+    if (outputByteLength > MAX_POST_BODY_BYTES) {
+      return {
+        status: 'validation_failed',
+        message: `Post body exceeds maximum size of ${MAX_POST_BODY_BYTES} bytes (got ${outputByteLength} bytes)`,
+      };
     }
 
     const threadRows = yield* sql<ThreadRow>`

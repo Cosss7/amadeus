@@ -1179,4 +1179,161 @@ describe('@amadeus/domain CollaborationService', () => {
         }),
       ),
   );
+
+  it.live(
+    'avoids RegisteredAgent name collisions & normalizes NFC (R2-H5), enforces 3 MiB workerContext budget (R2-M1c), 512 KiB terminal reply limit (R2-M2), and canStop on cancelled work (R2-L2b)',
+    () =>
+      withTempDir((baseDir) =>
+        Effect.gen(function* () {
+          const projDir = join(baseDir, 'projects', 'r2-domain-guards');
+          mkdirSync(projDir, { recursive: true });
+          const env = makeDomainTestEnv({ baseDir });
+
+          yield* Effect.gen(function* () {
+            const collab = yield* CollaborationService;
+            const db = yield* AmadeusDb;
+
+            yield* collab.setRouterAgent({ driverId: 'fake' });
+
+            // 1. R2-H5: createAgent normalizes NFD name to NFC on storage, and ThreadAgent allocation avoids RegisteredAgent names!
+            const nfdAgent = yield* collab.createAgent({ name: 'café'.normalize('NFD'), driverId: 'fake' });
+            expect(nfdAgent.name).toBe('café'.normalize('NFC'));
+
+            const dshAlphaGlobal = yield* collab.createAgent({ name: 'dsh-alpha', driverId: 'fake' });
+            expect(dshAlphaGlobal.name).toBe('dsh-alpha');
+            const dshBase = yield* collab.createAgent({ name: 'dsh', driverId: 'fake' });
+
+            const project = yield* collab.createProject({ name: 'R2Guards', path: projDir });
+            const tCollision = yield* collab.createThread({
+              clientId: 'thr-r2-h5',
+              projectId: project.id,
+              title: 'Avoid global RegisteredAgent collision',
+              body: 'Invite @dsh',
+              mention: { kind: 'registered_agent', id: dshBase.id },
+            });
+            // Since global RegisteredAgent 'dsh-alpha' exists, ThreadAgent MUST receive 'dsh-bravo'!
+            expect(tCollision.threadAgents[0]?.name).toBe('dsh-bravo');
+
+            // 2. R2-L2b: cancelled Worker work with an active unreleased worker_preparation run must NOT report canStop: true!
+            const prepRows = yield* db.sql<{ readonly id: string; readonly session_id: string }>`
+              SELECT id, session_id FROM works WHERE thread_id = ${tCollision.thread.id} AND kind = 'worker_preparation'
+            `;
+            const prepWork = prepRows[0]!;
+            const now = new Date().toISOString();
+            yield* db.sql`
+              INSERT INTO runs (id, work_id, thread_id, session_id, workspace_id, status, created_at, updated_at)
+              VALUES ('run-prep-unreleased', ${prepWork.id}, ${tCollision.thread.id}, ${prepWork.session_id}, NULL, 'running', ${now}, ${now})
+            `;
+            const cancelledWorker = yield* collab.cancelWork(tCollision.thread.id, tCollision.posts[0]!.work!.id);
+            expect(cancelledWorker.state).toBe('cancelled');
+            expect(cancelledWorker.cleanupPending).toBe(true);
+            expect(cancelledWorker.canStop).toBeUndefined();
+            yield* db.sql`UPDATE runs SET status = 'stopped', released_at = ${now} WHERE id = 'run-prep-unreleased'`;
+            yield* db.sql`UPDATE works SET state = 'cancelled' WHERE id = ${prepWork.id}`;
+
+            // 3. R2-M1c: validateWorkerContextSelectionTx rejects > 3 MiB selection with BadRequestError!
+            const tBudget = yield* collab.createThread({
+              clientId: 'thr-r2-m1c',
+              projectId: project.id,
+              title: 'Context 3 MiB Budget',
+              body: 'A'.repeat(500 * 1024),
+            });
+            const bigPostIds: Array<string> = [tBudget.posts[0]!.id];
+            for (let idx = 0; idx < 6; idx += 1) {
+              const createdPost = yield* collab.createPost(tBudget.thread.id, {
+                clientId: `big-ctx-${idx}`,
+                body: 'B'.repeat(500 * 1024),
+              });
+              bigPostIds.push(createdPost.id);
+            }
+            // 7 posts * 500 KiB = 3.5 MiB (> 3 MiB)
+            const assignPost = yield* collab.createPost(tBudget.thread.id, {
+              clientId: 'assign-budget-worker',
+              body: 'Start worker',
+              mention: { kind: 'registered_agent', id: dshBase.id },
+            });
+            const budgetPrepRows = yield* db.sql<{ readonly id: string; readonly session_id: string }>`
+              SELECT id, session_id FROM works WHERE post_id = ${assignPost.id} AND kind = 'worker_preparation'
+            `;
+            const budgetPrep = budgetPrepRows[0]!;
+            yield* db.sql`
+              INSERT INTO runs (id, work_id, thread_id, session_id, workspace_id, status, created_at, updated_at)
+              VALUES ('run-prep-budget', ${budgetPrep.id}, ${tBudget.thread.id}, ${budgetPrep.session_id}, NULL, 'running', ${now}, ${now})
+            `;
+            const budgetPrepGrant: ToolTokenGrant = {
+              token: 'pt-budget',
+              runId: 'run-prep-budget',
+              role: 'router',
+              projectId: project.id,
+              threadId: tBudget.thread.id,
+              sessionId: budgetPrep.session_id,
+            };
+            const overBudgetSelection = yield* Effect.result(
+              collab.invokeRouterTool(budgetPrepGrant, {
+                action: 'prepare_worker_context',
+                operationId: 'op-over-3mib',
+                posts: bigPostIds.map((postId) => ({ postId, revision: 1 })),
+              }),
+            );
+            expect(Result.isFailure(overBudgetSelection)).toBe(true);
+            if (Result.isFailure(overBudgetSelection)) {
+              expect(overBudgetSelection.failure._tag).toBe('BadRequestError');
+            }
+            // Selecting 2 posts (1 MiB <= 3 MiB) succeeds cleanly!
+            const withinBudgetSelection = yield* collab.invokeRouterTool(budgetPrepGrant, {
+              action: 'prepare_worker_context',
+              operationId: 'op-under-3mib',
+              posts: bigPostIds.slice(0, 2).map((postId) => ({ postId, revision: 1 })),
+              note: 'Concise summary',
+            });
+            expect(withinBudgetSelection['workId']).toBe(assignPost.work!.id);
+            yield* db.sql`UPDATE runs SET status = 'completed', released_at = ${now} WHERE id = 'run-prep-budget'`;
+            yield* db.sql`UPDATE works SET state = 'completed' WHERE id = ${budgetPrep.id}`;
+
+            // 4. R2-M2: publishRunTerminalReplyTx rejects terminal output > 512 KiB with validation_failed!
+            const workerTa = (yield* collab.getThread(tBudget.thread.id)).threadAgents[0]!;
+            yield* db.sql`
+              INSERT INTO runs (id, work_id, thread_id, session_id, workspace_id, status, created_at, updated_at)
+              VALUES ('run-oversized-reply', ${assignPost.work!.id}, ${tBudget.thread.id}, ${workerTa.sessionId}, NULL, 'running', ${now}, ${now})
+            `;
+            const oversizedPub = yield* db.transact((tx) =>
+              publishRunTerminalReplyTx(tx, {
+                runId: 'run-oversized-reply',
+                output: 'R'.repeat(512 * 1024 + 64),
+                targets: { registeredAgents: [], threadAgents: [{ id: workerTa.id, name: workerTa.name }] },
+                now,
+              }),
+            );
+            expect(oversizedPub.status).toBe('validation_failed');
+            if (oversizedPub.status === 'validation_failed') {
+              expect(oversizedPub.message).toContain('524288');
+            }
+
+            // 5. Terminal unreleased Run (awaiting background D-state process-tree cleanup) reports cleanupPending
+            // without canStop on terminal Work, and stopWork on correcting Work settles directly to cancelled instead of wedging in stopping!
+            yield* db.sql`
+              UPDATE runs
+              SET status = 'failed',
+                  failure_code = 'publish_validation_failed',
+                  failure_message = 'Invalid mention',
+                  released_at = NULL
+              WHERE id = 'run-oversized-reply'
+            `;
+            yield* db.sql`UPDATE works SET state = 'failed', stop_requested_at = NULL WHERE id = ${assignPost.work!.id}`;
+            const terminalUnreleasedDetail = yield* collab.getThread(tBudget.thread.id);
+            const terminalWorkView = terminalUnreleasedDetail.posts.find((p) => p.id === assignPost.id)?.work;
+            expect(terminalWorkView?.state).toBe('failed');
+            expect(terminalWorkView?.cleanupPending).toBe(true);
+            expect(terminalWorkView?.canStop).toBeUndefined();
+
+            // Calling stopWork on a correcting Work whose prior failed Run still has released_at IS NULL settles directly to cancelled!
+            yield* db.sql`UPDATE works SET state = 'correcting', stop_requested_at = NULL WHERE id = ${assignPost.work!.id}`;
+            const stoppedCorrecting = yield* collab.stopWork(tBudget.thread.id, assignPost.work!.id);
+            expect(stoppedCorrecting.state).toBe('cancelled');
+            expect(stoppedCorrecting.cleanupPending).toBe(true);
+            expect(stoppedCorrecting.canStop).toBeUndefined();
+          }).pipe(Effect.provide(env.layer));
+        }),
+      ),
+  );
 });

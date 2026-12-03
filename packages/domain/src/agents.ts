@@ -69,7 +69,7 @@ export function makeAgentsOperations(
   });
 
   const createAgent = Effect.fn('Agents.createAgent')(function* (input: CreateAgentInput) {
-    const trimmedName = input.name.trim();
+    const trimmedName = input.name.trim().normalize('NFC');
     if (trimmedName.length === 0) {
       return yield* new BadRequestError({ message: 'Agent name cannot be empty' });
     }

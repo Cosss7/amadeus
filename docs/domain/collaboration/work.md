@@ -22,4 +22,4 @@ Worker 接续会话时收到尚未交付的讨论（基于 `session_delivered_po
 
 ## 取消与停止
 
-本机用户可以取消仍在排队且没有占用执行资源的工作。若调度器已领取该 Work，用户可以请求停止它当前占用资源的 Run。协作服务核对目标 Work 属于请求指定的 Thread，记录 `stop_requested_at` 意图，阻止该 Work 再次派发或开始回复修正。尚未运行的尝试可直接收回，运行中的尝试通过 `Executor.requestStop` 触发进程树停止并等待确认释放。停止与完成相遇时，已产生且通过校验的最终回复仍可发表。[Thread 与 Post 实现](../../../packages/domain/src/threads.ts) · [调度器实现](../../../packages/domain/src/scheduler.ts)
+本机用户可以取消仍在排队且没有占用执行资源的工作。若调度器已领取该 Work，用户可以请求停止它当前占用资源的 Run。协作服务核对目标 Work 属于请求指定的 Thread，记录 `stop_requested_at` 意图，阻止该 Work 再次派发或开始回复修正。尚未运行的尝试可直接收回，运行中的尝试通过 `Executor.stopRun` 触发进程树停止并等待确认释放。停止与完成相遇时，已产生且通过校验的最终回复仍可发表。[Thread 与 Post 实现](../../../packages/domain/src/threads.ts) · [调度器实现](../../../packages/domain/src/scheduler.ts)

@@ -107,9 +107,20 @@ export function stripMarkdownCode(input: string): string {
       }
 
       // Search for matching closing backtick run of exact length `tickLen`.
+      // Terminate at blank-line paragraph boundaries (`\n[ \t]*\n`, CommonMark §6.1)
+      // so an isolated backtick in an earlier paragraph never swallows later `@mentions`.
       let closePos = -1;
       let j = i + tickLen;
       while (j < text.length) {
+        if (text[j] === '\n') {
+          let k = j + 1;
+          while (k < text.length && (text[k] === ' ' || text[k] === '\t')) {
+            k += 1;
+          }
+          if (k < text.length && text[k] === '\n') {
+            break;
+          }
+        }
         if (text[j] === '`') {
           let runLen = 0;
           while (j + runLen < text.length && text[j + runLen] === '`') {

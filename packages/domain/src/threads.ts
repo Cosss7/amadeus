@@ -683,7 +683,10 @@ export function makeThreadsOperations(
           if (ctx !== undefined) {
             if (ctx.preparation_work_id !== null) {
               const prepActiveRuns = yield* tx.sql<{ readonly id: string }>`
-                SELECT id FROM runs WHERE work_id = ${ctx.preparation_work_id} AND released_at IS NULL
+                SELECT id FROM runs
+                WHERE work_id = ${ctx.preparation_work_id}
+                  AND released_at IS NULL
+                  AND status IN ('claimed', 'session_ready', 'running')
               `;
               if (prepActiveRuns[0] !== undefined) {
                 yield* tx.sql`
@@ -760,7 +763,9 @@ export function makeThreadsOperations(
                    native_session_id, mentionable_targets_json, terminal_output, failure_code, failure_message,
                    published_post_id, released_at, created_at, updated_at
             FROM runs
-            WHERE work_id = ${workId} AND released_at IS NULL
+            WHERE work_id = ${workId}
+              AND released_at IS NULL
+              AND status IN ('claimed', 'session_ready', 'running')
             ORDER BY created_at DESC, rowid DESC
             LIMIT 1
           `;

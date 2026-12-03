@@ -64,13 +64,13 @@ const THREAD_AGENT_CODENAMES = [
 export function allocateThreadAgentName(registeredName: string, existingNames: Iterable<string>): string {
   const taken = new Set<string>();
   for (const name of existingNames) {
-    taken.add(name.trim().toLowerCase());
+    taken.add(normalizeUnicodeNameKey(name));
   }
-  const base = registeredName.trim();
+  const base = registeredName.trim().normalize('NFC');
 
   for (const codename of THREAD_AGENT_CODENAMES) {
     const candidate = `${base}-${codename}`;
-    if (!taken.has(candidate.toLowerCase())) {
+    if (!taken.has(normalizeUnicodeNameKey(candidate))) {
       return candidate;
     }
   }
@@ -79,7 +79,7 @@ export function allocateThreadAgentName(registeredName: string, existingNames: I
   while (true) {
     for (const codename of THREAD_AGENT_CODENAMES) {
       const candidate = `${base}-${codename}-${round}`;
-      if (!taken.has(candidate.toLowerCase())) {
+      if (!taken.has(normalizeUnicodeNameKey(candidate))) {
         return candidate;
       }
     }
