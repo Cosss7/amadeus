@@ -192,4 +192,6 @@ export class AmadeusApi extends HttpApi.make('amadeus')
   .add(ThreadsGroup)
   .add(InternalToolsGroup)
   .annotate(HttpApi.ParseOptions, { onExcessProperty: 'error' })
-  .annotate(HttpApi.HeadersParseOptions, {}) {}
+  .annotate(HttpApi.HeadersParseOptions, {})
+  .annotate(HttpApi.SuccessParseOptions, {})
+  .annotate(HttpApi.ErrorParseOptions, {}) {}

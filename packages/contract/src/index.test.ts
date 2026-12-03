@@ -1,7 +1,7 @@
 import { describe, expect, it } from '@effect/vitest';
-import { Effect, Schema } from 'effect';
-import { FetchHttpClient } from 'effect/http';
-import { HttpApiClient, OpenApi } from 'effect/http-api';
+import { Context, Effect, Option, Schema } from 'effect';
+import { FetchHttpClient, HttpClient, HttpClientResponse } from 'effect/http';
+import { HttpApi, HttpApiClient, OpenApi } from 'effect/http-api';
 import {
   AgentExecutionConfig,
   AmadeusApi,
@@ -417,6 +417,31 @@ describe('@amadeus/contract schemas & errors', () => {
       expect(spec.paths['/internal/tools/worker/read-thread']?.get?.responses?.['401']).toBeDefined();
       expect(spec.paths['/internal/tools/router/invoke']?.post?.responses?.['401']).toBeDefined();
       expect(spec.paths['/internal/tools/router/invoke']?.post?.security).toBeDefined();
+
+      // Request body/query/params stay strict while headers/success/error responses strip excess fields cleanly.
+      expect(Option.getOrUndefined(Context.getOption(AmadeusApi.annotations, HttpApi.ParseOptions))).toEqual({
+        onExcessProperty: 'error',
+      });
+      expect(Option.getOrUndefined(Context.getOption(AmadeusApi.annotations, HttpApi.HeadersParseOptions))).toEqual({});
+      expect(Option.getOrUndefined(Context.getOption(AmadeusApi.annotations, HttpApi.SuccessParseOptions))).toEqual({});
+      expect(Option.getOrUndefined(Context.getOption(AmadeusApi.annotations, HttpApi.ErrorParseOptions))).toEqual({});
+
+      const stubHttpClient = HttpClient.make((request) =>
+        Effect.succeed(
+          HttpClientResponse.fromWeb(
+            request,
+            new Response(JSON.stringify({ ok: true, version: AMADEUS_VERSION, pid: 42, extraServerField: 'ignored' }), {
+              status: 200,
+              headers: { 'content-type': 'application/json' },
+            }),
+          ),
+        ),
+      );
+      const stubClient = yield* HttpApiClient.make(AmadeusApi, { baseUrl: 'http://127.0.0.1:4311' }).pipe(
+        Effect.provideService(HttpClient.HttpClient, stubHttpClient),
+      );
+      const decodedHealth = yield* stubClient.system.health();
+      expect(decodedHealth).toEqual({ ok: true, version: AMADEUS_VERSION, pid: 42 });
     }).pipe(Effect.provide(FetchHttpClient.layer)),
   );
 });
