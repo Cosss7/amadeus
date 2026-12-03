@@ -1,7 +1,9 @@
+import { execFileSync } from 'node:child_process';
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
-import { realpathSync } from 'node:fs';
+import { readFileSync, realpathSync } from 'node:fs';
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import http from 'node:http';
+import { createRequire } from 'node:module';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import type { HealthView } from '@amadeus/contract';
@@ -23,8 +25,15 @@ export interface InstanceRecord {
   readonly controlOrigin: string;
   readonly controlToken: string;
   readonly launcherPid: number;
+  readonly launcherBootId?: string | null | undefined;
+  readonly launcherStartTime?: string | null | undefined;
   readonly servicePid: number;
   readonly startedAt: string;
+}
+
+export interface LauncherProcessIdentity {
+  readonly bootId: string | null;
+  readonly startTime: string | null;
 }
 
 export interface StartInstanceControlOptions {
@@ -114,6 +123,279 @@ function isProcessAlive(pid: number): boolean {
   }
 }
 
+const WIN32_PROCESS_QUERY_LIMITED_INFORMATION = 0x1000;
+const WIN32_ERROR_ACCESS_DENIED = 5;
+const WIN32_ERROR_INVALID_PARAMETER = 87;
+
+interface Win32ProcessIdentityApi {
+  readonly OpenProcess: (desiredAccess: number, inheritHandle: number, processId: number) => unknown;
+  readonly GetProcessTimes: (
+    processHandle: unknown,
+    creationTime: Buffer,
+    exitTime: Buffer,
+    kernelTime: Buffer,
+    userTime: Buffer,
+  ) => number;
+  readonly CloseHandle: (handle: unknown) => number;
+  readonly GetLastError: () => number;
+  readonly SetLastError: (errorCode: number) => void;
+}
+
+let cachedWin32IdentityApi: Win32ProcessIdentityApi | null | undefined;
+let cachedHostBootId: string | undefined;
+
+function getWin32ProcessIdentityApi(): Win32ProcessIdentityApi | null {
+  if (process.platform !== 'win32') {
+    return null;
+  }
+  if (cachedWin32IdentityApi !== undefined) {
+    return cachedWin32IdentityApi;
+  }
+  try {
+    const cliRequire = createRequire(import.meta.url);
+    let koffi: { load: (name: string) => { func: (sig: string) => (...args: never[]) => unknown } };
+    try {
+      koffi = cliRequire('koffi') as typeof koffi;
+    } catch {
+      const serverRequire = createRequire(cliRequire.resolve('@amadeus/server'));
+      const execRequire = createRequire(serverRequire.resolve('@amadeus/execution'));
+      koffi = execRequire('koffi') as typeof koffi;
+    }
+    const kernel32 = koffi.load('kernel32.dll');
+    cachedWin32IdentityApi = {
+      OpenProcess: kernel32.func(
+        'void* __stdcall OpenProcess(uint32 dwDesiredAccess, int bInheritHandle, uint32 dwProcessId)',
+      ) as Win32ProcessIdentityApi['OpenProcess'],
+      GetProcessTimes: kernel32.func(
+        'int __stdcall GetProcessTimes(void* hProcess, void* lpCreationTime, void* lpExitTime, void* lpKernelTime, void* lpUserTime)',
+      ) as Win32ProcessIdentityApi['GetProcessTimes'],
+      CloseHandle: kernel32.func('int __stdcall CloseHandle(void* hObject)') as Win32ProcessIdentityApi['CloseHandle'],
+      GetLastError: kernel32.func('uint32 __stdcall GetLastError()') as Win32ProcessIdentityApi['GetLastError'],
+      SetLastError: kernel32.func(
+        'void __stdcall SetLastError(uint32 dwErrCode)',
+      ) as Win32ProcessIdentityApi['SetLastError'],
+    };
+    return cachedWin32IdentityApi;
+  } catch {
+    cachedWin32IdentityApi = null;
+    return null;
+  }
+}
+
+function execDarwinCommand(
+  primaryBin: string,
+  fallbackBin: string,
+  args: readonly string[],
+  env?: NodeJS.ProcessEnv,
+): string {
+  const options = {
+    encoding: 'utf8' as const,
+    timeout: 1_500,
+    stdio: ['ignore', 'pipe', 'ignore'] as ['ignore', 'pipe', 'ignore'],
+    ...(env !== undefined ? { env } : {}),
+  };
+  try {
+    return execFileSync(primaryBin, [...args], options);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+      return execFileSync(fallbackBin, [...args], options);
+    }
+    throw error;
+  }
+}
+
+function parseLinuxProcStatField(statContent: string, oneBasedField: number): string | null {
+  const closeParen = statContent.lastIndexOf(')');
+  if (closeParen < 0) {
+    return null;
+  }
+  const rest = statContent.slice(closeParen + 1).trim();
+  if (rest.length === 0) {
+    return null;
+  }
+  const fields = rest.split(/\s+/);
+  const index = oneBasedField - 3;
+  if (index < 0 || index >= fields.length) {
+    return null;
+  }
+  const value = fields[index]?.trim() ?? '';
+  return value.length > 0 ? value : null;
+}
+
+function getHostBootId(): string | null {
+  if (cachedHostBootId !== undefined) {
+    return cachedHostBootId;
+  }
+  if (process.platform === 'linux') {
+    try {
+      const raw = readFileSync('/proc/sys/kernel/random/boot_id', 'utf8').trim();
+      if (raw.length > 0) {
+        cachedHostBootId = raw;
+        return raw;
+      }
+      return null;
+    } catch {
+      return null;
+    }
+  }
+  if (process.platform === 'darwin') {
+    try {
+      const raw = execDarwinCommand('/usr/sbin/sysctl', 'sysctl', ['-n', 'kern.bootsessionuuid']).trim();
+      if (raw.length > 0) {
+        cachedHostBootId = raw;
+        return raw;
+      }
+      return null;
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+
+type PidInspectionOutcome =
+  | { readonly state: 'dead' }
+  | { readonly state: 'access_denied' }
+  | { readonly state: 'alive'; readonly startTime: string | null };
+
+function inspectPidIdentity(pid: number): PidInspectionOutcome {
+  if (!Number.isInteger(pid) || pid <= 0) {
+    return { state: 'dead' };
+  }
+  try {
+    process.kill(pid, 0);
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === 'ESRCH') {
+      return { state: 'dead' };
+    }
+    if (code === 'EPERM') {
+      return { state: 'access_denied' };
+    }
+  }
+
+  if (process.platform === 'win32') {
+    const api = getWin32ProcessIdentityApi();
+    if (api === null) {
+      return { state: 'alive', startTime: null };
+    }
+    api.SetLastError(0);
+    const handle = api.OpenProcess(WIN32_PROCESS_QUERY_LIMITED_INFORMATION, 0, pid >>> 0);
+    if (handle === null) {
+      const errCode = api.GetLastError();
+      if (errCode === WIN32_ERROR_INVALID_PARAMETER || !isProcessAlive(pid)) {
+        return { state: 'dead' };
+      }
+      if (errCode === WIN32_ERROR_ACCESS_DENIED) {
+        return { state: 'access_denied' };
+      }
+      return { state: 'alive', startTime: null };
+    }
+    try {
+      const creationBuf = Buffer.alloc(8);
+      const exitBuf = Buffer.alloc(8);
+      const kernelBuf = Buffer.alloc(8);
+      const userBuf = Buffer.alloc(8);
+      const ok = api.GetProcessTimes(handle, creationBuf, exitBuf, kernelBuf, userBuf);
+      if (ok === 0) {
+        return isProcessAlive(pid) ? { state: 'alive', startTime: null } : { state: 'dead' };
+      }
+      const exitTicks = (BigInt(exitBuf.readUInt32LE(4)) << 32n) | BigInt(exitBuf.readUInt32LE(0));
+      if (exitTicks !== 0n) {
+        return { state: 'dead' };
+      }
+      const creationTicks = (BigInt(creationBuf.readUInt32LE(4)) << 32n) | BigInt(creationBuf.readUInt32LE(0));
+      return { state: 'alive', startTime: creationTicks.toString(10) };
+    } finally {
+      api.CloseHandle(handle);
+    }
+  }
+
+  if (process.platform === 'linux') {
+    try {
+      const raw = readFileSync(`/proc/${pid}/stat`, 'utf8');
+      const starttime = parseLinuxProcStatField(raw, 22);
+      return {
+        state: 'alive',
+        startTime: starttime !== null && /^\d+$/.test(starttime) ? starttime : null,
+      };
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code === 'ENOENT' || code === 'ESRCH') {
+        return isProcessAlive(pid) ? { state: 'alive', startTime: null } : { state: 'dead' };
+      }
+      if (code === 'EACCES' || code === 'EPERM') {
+        return { state: 'access_denied' };
+      }
+      return { state: 'alive', startTime: null };
+    }
+  }
+
+  if (process.platform === 'darwin') {
+    try {
+      const raw = execDarwinCommand('/bin/ps', 'ps', ['-o', 'lstart=', '-p', String(pid)], {
+        ...process.env,
+        LC_ALL: 'C',
+        TZ: 'UTC',
+      }).trim();
+      if (raw.length === 0) {
+        return isProcessAlive(pid) ? { state: 'alive', startTime: null } : { state: 'dead' };
+      }
+      return { state: 'alive', startTime: raw.replace(/\s+/g, ' ') };
+    } catch {
+      return isProcessAlive(pid) ? { state: 'alive', startTime: null } : { state: 'dead' };
+    }
+  }
+
+  return { state: 'alive', startTime: null };
+}
+
+export function captureLauncherProcessIdentity(pid: number): LauncherProcessIdentity {
+  const bootId = getHostBootId();
+  const inspected = inspectPidIdentity(pid);
+  return {
+    bootId,
+    startTime: inspected.state === 'alive' ? inspected.startTime : null,
+  };
+}
+
+function classifyLauncherProcess(record: InstanceRecord): 'dead' | 'foreign_process' | 'same_or_unverified_live' {
+  const recordedBootId =
+    typeof record.launcherBootId === 'string' && record.launcherBootId.trim().length > 0
+      ? record.launcherBootId.trim()
+      : null;
+  const recordedStartTime =
+    typeof record.launcherStartTime === 'string' && record.launcherStartTime.trim().length > 0
+      ? record.launcherStartTime.trim()
+      : null;
+  const hasRecordedIdentity = recordedBootId !== null || recordedStartTime !== null;
+
+  if (!hasRecordedIdentity) {
+    return isProcessAlive(record.launcherPid) ? 'same_or_unverified_live' : 'dead';
+  }
+
+  const inspected = inspectPidIdentity(record.launcherPid);
+  if (inspected.state === 'dead') {
+    return 'dead';
+  }
+  if (inspected.state === 'access_denied') {
+    return 'foreign_process';
+  }
+
+  if (recordedBootId !== null) {
+    const currentBootId = getHostBootId();
+    if (currentBootId !== null && currentBootId !== recordedBootId) {
+      return 'foreign_process';
+    }
+  }
+
+  if (recordedStartTime !== null && inspected.startTime !== null && inspected.startTime !== recordedStartTime) {
+    return 'foreign_process';
+  }
+
+  return 'same_or_unverified_live';
+}
+
 function verifyBearerToken(authHeader: string | undefined, expectedToken: string): boolean {
   if (authHeader === undefined) {
     return false;
@@ -141,6 +423,12 @@ async function readInstanceRecord(stateFile: string): Promise<InstanceRecord | u
       typeof parsed.controlOrigin !== 'string' ||
       typeof parsed.controlToken !== 'string' ||
       typeof parsed.launcherPid !== 'number' ||
+      (parsed.launcherBootId !== undefined &&
+        parsed.launcherBootId !== null &&
+        typeof parsed.launcherBootId !== 'string') ||
+      (parsed.launcherStartTime !== undefined &&
+        parsed.launcherStartTime !== null &&
+        typeof parsed.launcherStartTime !== 'string') ||
       typeof parsed.servicePid !== 'number' ||
       typeof parsed.startedAt !== 'string'
     ) {
@@ -178,7 +466,10 @@ async function claimInstanceRecordAtomically(stateFile: string, record: Instance
               `Amadeus is already running for this workspace at ${record.serviceOrigin} (pid ${rechecked.servicePid})`,
             );
           }
-          if (rechecked.launcherPid !== process.pid && isProcessAlive(rechecked.launcherPid)) {
+          if (
+            rechecked.launcherPid !== process.pid &&
+            classifyLauncherProcess(rechecked) === 'same_or_unverified_live'
+          ) {
             throw new InstanceControlError(
               'already_running',
               `Another Amadeus launcher (pid ${rechecked.launcherPid}) is already starting at ${record.serviceOrigin}`,
@@ -194,14 +485,17 @@ async function claimInstanceRecordAtomically(stateFile: string, record: Instance
       }
 
       const alive = await probeControlStatus(existing, 1_000);
-      if (alive || (existing.launcherPid !== process.pid && isProcessAlive(existing.launcherPid))) {
+      if (
+        alive ||
+        (existing.launcherPid !== process.pid && classifyLauncherProcess(existing) === 'same_or_unverified_live')
+      ) {
         throw new InstanceControlError(
           'already_running',
           `Amadeus is already running for this workspace at ${record.serviceOrigin} (pid ${existing.servicePid})`,
         );
       }
 
-      // Confirmed stale record from a dead launcher -> remove only if still matching its token and retry claim.
+      // Confirmed stale record from a dead or PID-recycled launcher -> remove without signaling PID and retry claim.
       await removeStateFileIfOwned(stateFile, existing.controlToken);
     }
   }
@@ -382,6 +676,7 @@ export async function startInstanceControl(options: StartInstanceControlOptions)
   }
 
   const controlOrigin = `http://127.0.0.1:${addr.port}`;
+  const launcherIdentity = captureLauncherProcessIdentity(launcherPid);
   const record: InstanceRecord = {
     version: 1,
     repoRoot: normalizedRoot,
@@ -389,6 +684,8 @@ export async function startInstanceControl(options: StartInstanceControlOptions)
     controlOrigin,
     controlToken,
     launcherPid,
+    launcherBootId: launcherIdentity.bootId,
+    launcherStartTime: launcherIdentity.startTime,
     servicePid: options.servicePid,
     startedAt: new Date().toISOString(),
   };
@@ -417,7 +714,8 @@ async function waitForLauncherAndStateCleanup(
   while (Date.now() < deadline) {
     const remainingRecord = await readInstanceRecord(stateFile);
     const stateGone = remainingRecord === undefined || remainingRecord.controlToken !== record.controlToken;
-    const launcherDone = record.launcherPid === process.pid || !isProcessAlive(record.launcherPid);
+    const launcherDone =
+      record.launcherPid === process.pid || classifyLauncherProcess(record) !== 'same_or_unverified_live';
     if (stateGone && launcherDone) {
       return;
     }
@@ -433,7 +731,7 @@ export async function stopInstance(options: StopInstanceOptions): Promise<StopIn
   const normalizedRoot = normalizeRepoRoot(options.repoRoot);
   const normalizedOrigin = normalizeServiceOrigin(options.serviceOrigin);
   const stateFile = stateFilePathFor(normalizedRoot, normalizedOrigin, options.stateDir);
-  const timeoutMs = options.timeoutMs ?? 20_000;
+  const timeoutMs = options.timeoutMs ?? 25_000;
   const deadline = Date.now() + timeoutMs;
 
   const maxStopAttempts = 2;
@@ -500,7 +798,7 @@ export async function stopInstance(options: StopInstanceOptions): Promise<StopIn
           await waitForLauncherAndStateCleanup(stateFile, record, deadline);
           break;
         }
-        if (current.launcherPid !== process.pid && !isProcessAlive(current.launcherPid)) {
+        if (current.launcherPid !== process.pid && classifyLauncherProcess(current) !== 'same_or_unverified_live') {
           await removeStateFileIfOwned(stateFile, current.controlToken);
           break;
         }
@@ -520,7 +818,10 @@ export async function stopInstance(options: StopInstanceOptions): Promise<StopIn
 
       const afterGrace = await readInstanceRecord(stateFile);
       if (afterGrace !== undefined && afterGrace.controlToken === record.controlToken) {
-        if (afterGrace.launcherPid === process.pid || !isProcessAlive(afterGrace.launcherPid)) {
+        if (
+          afterGrace.launcherPid === process.pid ||
+          classifyLauncherProcess(afterGrace) !== 'same_or_unverified_live'
+        ) {
           await removeStateFileIfOwned(stateFile, afterGrace.controlToken);
         } else {
           throw new InstanceControlError(

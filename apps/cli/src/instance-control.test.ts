@@ -314,4 +314,86 @@ describe('InstanceControl', () => {
       }
     });
   });
+
+  it('self-heals stale state files without signaling live unrelated PIDs when launcherStartTime or launcherBootId mismatches', async () => {
+    await withTempDirs(async ({ repoRoot, stateDir }) => {
+      const sentinel = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], {
+        stdio: 'ignore',
+        windowsHide: true,
+      });
+      await new Promise<void>((resolve, reject) => {
+        sentinel.once('spawn', () => resolve());
+        sentinel.once('error', reject);
+      });
+
+      const serviceOrigin = 'http://127.0.0.1:47810';
+      const stateFile = stateFilePathFor(repoRoot, serviceOrigin, stateDir);
+
+      try {
+        // 1. Stale state file with mismatched launcherStartTime -> stopInstance self-heals to already_stopped
+        //    and deletes the stale state file WITHOUT harming sentinel!
+        await writeFile(
+          stateFile,
+          JSON.stringify({
+            version: 1,
+            repoRoot,
+            serviceOrigin,
+            controlOrigin: 'http://127.0.0.1:1',
+            controlToken: 'stale-token-start-mismatch',
+            launcherPid: sentinel.pid!,
+            launcherBootId: null,
+            launcherStartTime: '1',
+            servicePid: sentinel.pid!,
+            startedAt: new Date().toISOString(),
+          }),
+          'utf8',
+        );
+
+        const stopRes = await stopInstance({ repoRoot, serviceOrigin, stateDir, timeoutMs: 2_000 });
+        expect(stopRes.status).toBe('already_stopped');
+        expect(existsSync(stateFile)).toBe(false);
+        expect(sentinel.exitCode).toBeNull();
+        expect(sentinel.signalCode).toBeNull();
+
+        // 2. Stale state file with mismatched launcherStartTime -> startInstanceControl self-heals,
+        //    replaces the stale state file with a fresh record containing real launcherStartTime,
+        //    and leaves sentinel completely unharmed!
+        await writeFile(
+          stateFile,
+          JSON.stringify({
+            version: 1,
+            repoRoot,
+            serviceOrigin,
+            controlOrigin: 'http://127.0.0.1:1',
+            controlToken: 'stale-token-start-mismatch-2',
+            launcherPid: sentinel.pid!,
+            launcherBootId: 'boot-from-before-reboot',
+            launcherStartTime: '2',
+            servicePid: sentinel.pid!,
+            startedAt: new Date().toISOString(),
+          }),
+          'utf8',
+        );
+
+        const handle = await startInstanceControl({
+          repoRoot,
+          serviceOrigin,
+          servicePid: process.pid,
+          stateDir,
+          onStop: async () => {},
+        });
+        try {
+          expect(typeof handle.record.launcherStartTime).toBe('string');
+          expect((handle.record.launcherStartTime ?? '').length).toBeGreaterThan(0);
+          expect(sentinel.exitCode).toBeNull();
+          expect(sentinel.signalCode).toBeNull();
+        } finally {
+          await handle.cleanup();
+        }
+      } finally {
+        sentinel.kill('SIGKILL');
+        await new Promise<void>((resolve) => sentinel.once('close', () => resolve()));
+      }
+    });
+  });
 });

@@ -1,7 +1,21 @@
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 
-const TOOL_TIMEOUT_MS = 5_000;
+const TOOL_TIMEOUT_MS = 20_000;
+
+const POST_TOOL_USAGE = [
+  'Usage: amadeus post [--request-id ID] [BODY...]',
+  '',
+  'Publish a Worker post during an active run.',
+  'When BODY arguments are omitted, the post body is read from stdin (recommended for multiline Markdown).',
+].join('\n');
+
+const READ_THREAD_TOOL_USAGE = [
+  'Usage: amadeus read-thread [--thread-id ID] [--after-sequence N]',
+  '',
+  'Read a project Thread snapshot during an active Worker run.',
+  'Defaults to AMADEUS_THREAD_ID from the active run environment when --thread-id is omitted.',
+].join('\n');
 
 export interface ToolCommandIo {
   readonly env?: NodeJS.ProcessEnv | undefined;
@@ -118,7 +132,10 @@ export async function runPostTool(args: readonly string[], io: ToolCommandIo = {
     for (let i = 0; i < args.length; i += 1) {
       const arg = args[i]!;
       if (bodyParts.length === 0) {
-        if (arg === '--request-id') {
+        if (arg === '--help' || arg === '-h') {
+          writeLine(stdout, POST_TOOL_USAGE);
+          return 0;
+        } else if (arg === '--request-id') {
           const next = args[i + 1];
           if (!next || next.trim().length === 0) {
             throw new Error('--request-id requires a non-empty value');
@@ -190,7 +207,10 @@ export async function runReadThreadTool(args: readonly string[], io: ToolCommand
 
     for (let i = 0; i < args.length; i += 1) {
       const arg = args[i]!;
-      if (arg === '--thread-id') {
+      if (arg === '--help' || arg === '-h') {
+        writeLine(stdout, READ_THREAD_TOOL_USAGE);
+        return 0;
+      } else if (arg === '--thread-id') {
         const next = args[i + 1];
         if (!next || next.trim().length === 0) {
           throw new Error('--thread-id requires a non-empty value');

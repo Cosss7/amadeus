@@ -626,15 +626,55 @@ describe('E2E Lifecycle (CLI up/down/serve & SQLite exclusivity)', () => {
           const down = await runCli(['down', '--addr', addr], { env, timeoutMs: 25_000 });
           expect(down.code).not.toBe(0);
           expect(down.stderr).toContain(String(sentinel.pid!));
-          // Sentinel MUST remain alive and state file retained.
+          // Sentinel MUST remain alive and state file retained when no launcherStartTime identity is recorded.
           expect(sentinel.exitCode).toBeNull();
           expect(sentinel.signalCode).toBeNull();
           expect(existsSync(stateFile)).toBe(true);
 
+          // When the stale record DOES carry a pre-reboot/mismatched launcherStartTime, both `amadeus down`
+          // and `amadeus up` self-heal immediately without signaling the live unrelated sentinel process!
+          await writeFile(
+            stateFile,
+            JSON.stringify({
+              version: 1,
+              repoRoot: REPO_ROOT,
+              serviceOrigin: baseUrl,
+              controlOrigin: `http://127.0.0.1:${missingControlPort}`,
+              controlToken: 'stale-reused-pid-with-identity',
+              launcherPid: sentinel.pid!,
+              launcherBootId: 'pre-reboot-boot-id',
+              launcherStartTime: '1',
+              servicePid: sentinel.pid!,
+              startedAt: new Date().toISOString(),
+            }),
+            'utf8',
+          );
+          const healedDown = await runCli(['down', '--addr', addr], { env, timeoutMs: 15_000 });
+          expect(healedDown.code, `self-healing down failed: ${healedDown.stderr}`).toBe(0);
+          expect(healedDown.stdout).toContain('already stopped');
+          expect(existsSync(stateFile)).toBe(false);
+          expect(sentinel.exitCode).toBeNull();
+          expect(sentinel.signalCode).toBeNull();
+
           sentinel.kill('SIGKILL');
           await new Promise<void>((resolve) => sentinel.once('close', () => resolve()));
 
-          // Once the sentinel is dead, `amadeus up` cleanly reclaims the stale state file!
+          // Also verify legacy record with dead sentinel PID is cleanly reclaimed by `amadeus up`!
+          await writeFile(
+            stateFile,
+            JSON.stringify({
+              version: 1,
+              repoRoot: REPO_ROOT,
+              serviceOrigin: baseUrl,
+              controlOrigin: `http://127.0.0.1:${missingControlPort}`,
+              controlToken: 'stale-dead-pid-token',
+              launcherPid: sentinel.pid!,
+              servicePid: sentinel.pid!,
+              startedAt: new Date().toISOString(),
+            }),
+            'utf8',
+          );
+
           needsCleanup = true;
           const up = await runCli(['up', '--config', configPath], { env });
           expect(up.code, `up after dead stale record failed: ${up.stderr}`).toBe(0);

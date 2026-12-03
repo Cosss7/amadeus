@@ -10,7 +10,7 @@ const REPO_ROOT = fileURLToPath(new URL('../../..', import.meta.url));
 const CLI_ENTRY = fileURLToPath(new URL('./main.ts', import.meta.url));
 
 const STARTUP_TIMEOUT_MS = 30_000;
-const CHILD_SHUTDOWN_GRACE_MS = 12_000;
+const CHILD_SHUTDOWN_GRACE_MS = 18_000;
 
 function printHelp(): void {
   console.log(
