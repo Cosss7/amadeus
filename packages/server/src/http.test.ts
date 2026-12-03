@@ -3,16 +3,35 @@ import http from 'node:http';
 import net from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { AMADEUS_VERSION, AmadeusApi } from '@amadeus/contract';
-import { MAX_POST_BODY_BYTES } from '@amadeus/domain';
-import { FakeDriverController } from '@amadeus/drivers';
+import { AMADEUS_VERSION, AmadeusApi, NotFoundError } from '@amadeus/contract';
+import {
+  CollaborationService,
+  DEFAULT_SCHEDULER_CONFIG,
+  MAX_POST_BODY_BYTES,
+  RunMentionTargets,
+  RunMentionTargetsStore,
+  Scheduler,
+  SchedulerConfig,
+  SchedulerWakeupLive,
+} from '@amadeus/domain';
+import { DriverRegistryLive, FakeDriverController } from '@amadeus/drivers';
+import {
+  Executor,
+  ExecutorConfig,
+  ProcessSupervisor,
+  ToolTokenRegistry,
+  WorkspaceManager,
+  WorkspaceManagerConfig,
+} from '@amadeus/execution';
+import { NodeHttpServer } from '@effect/platform-node';
 import { describe, expect, it } from '@effect/vitest';
-import { Deferred, Effect } from 'effect';
-import { FetchHttpClient } from 'effect/http';
+import { Deferred, Effect, Exit, Layer } from 'effect';
+import { FetchHttpClient, HttpClient, HttpClientResponse } from 'effect/http';
 import { HttpApiClient } from 'effect/http-api';
 import { loadServerConfig, offlineEnvironment } from './config.ts';
 import { startDaemon } from './daemon.ts';
-import { MAX_REQUEST_BODY_BYTES } from './http.ts';
+import { AmadeusDbLive } from './db/sqlite.ts';
+import { buildAmadeusHttpEffect, MAX_REQUEST_BODY_BYTES, type AmadeusHttpOptions } from './http.ts';
 
 interface RawHttpResponse {
   readonly status: number;
@@ -817,5 +836,444 @@ describe('HTTP/SSE Server', () => {
       socket?.destroy();
       await rm(dir, { recursive: true, force: true });
     }
+  });
+
+  it('prevents cross-site bypasses via uppercase, percent-encoded, or semicolon paths and enforces canonical /api and /internal prefixes', async () => {
+    await withTempServer(async ({ baseUrl, port }) => {
+      // 1. Cross-site / cross-origin bypass attempts on uppercase, percent-encoded, and semicolon-delimited paths -> 403 + no-store
+      const crossSiteCases: ReadonlyArray<{ readonly path: string; readonly headers: Record<string, string> }> = [
+        { path: '/API/state', headers: { 'sec-fetch-site': 'cross-site' } },
+        { path: '/%61pi/state', headers: { 'sec-fetch-site': 'cross-site' } },
+        { path: '/API/events', headers: { 'sec-fetch-site': 'cross-site' } },
+        { path: '/%61pi/events', headers: { 'sec-fetch-site': 'cross-site' } },
+        { path: '/api/state;x=1', headers: { 'sec-fetch-site': 'cross-site' } },
+        { path: '/api/events;x=1', headers: { 'sec-fetch-site': 'cross-site' } },
+        { path: '/API/state', headers: { origin: 'http://evil.example.com' } },
+        { path: '/%61pi/state', headers: { origin: 'http://evil.example.com' } },
+        { path: '/api/state;x=1', headers: { origin: 'http://evil.example.com' } },
+        { path: '/%2fapi/state', headers: { origin: 'http://evil.example.com' } },
+      ];
+
+      for (const tc of crossSiteCases) {
+        const res = await rawHttpRequest({
+          port,
+          method: 'GET',
+          path: tc.path,
+          headers: {
+            host: `127.0.0.1:${port}`,
+            ...tc.headers,
+          },
+        });
+        expect(res.status, `Expected 403 for cross-site GET ${tc.path}`).toBe(403);
+        expect(res.headers['cache-control'], `Expected no-store for cross-site GET ${tc.path}`).toBe('no-store');
+        expect(JSON.parse(res.body)).toMatchObject({
+          _tag: 'ForbiddenError',
+          code: 'forbidden',
+        });
+      }
+
+      // Cross-site write to non-canonical /INTERNAL/tools/* or /%69nternal/tools/* MUST NOT be misclassified as isInternalTool
+      for (const nonCanonicalInternal of ['/INTERNAL/tools/worker/post', '/%69nternal/tools/worker/post']) {
+        const crossSiteInternal = await rawHttpRequest({
+          port,
+          method: 'POST',
+          path: nonCanonicalInternal,
+          headers: {
+            host: `127.0.0.1:${port}`,
+            origin: 'http://evil.example.com',
+            'content-type': 'application/json',
+          },
+          body: JSON.stringify({ requestId: 'r1', body: 'hi' }),
+        });
+        expect(crossSiteInternal.status, `Expected 403 for cross-site POST ${nonCanonicalInternal}`).toBe(403);
+        expect(crossSiteInternal.headers['cache-control']).toBe('no-store');
+        expect(JSON.parse(crossSiteInternal.body)).toMatchObject({ code: 'forbidden' });
+      }
+
+      // 2. Same-origin / non-cross-site requests using non-canonical case, encoded prefixes, or semicolon params -> JSON 404 + no-store
+      const sameOrigin404GetPaths = [
+        '/API/state',
+        '/%61pi/state',
+        '/API/events',
+        '/%61pi/events',
+        '/api/state;x=1',
+        '/api/events;x=1',
+        '/api;x=1/state',
+        '/%2fapi/state',
+        '/api/STATE',
+        '/api/%73tate',
+      ];
+
+      for (const path of sameOrigin404GetPaths) {
+        const res = await rawHttpRequest({
+          port,
+          method: 'GET',
+          path,
+          headers: {
+            host: `127.0.0.1:${port}`,
+            origin: baseUrl,
+            'sec-fetch-site': 'same-origin',
+          },
+        });
+        expect(res.status, `Expected 404 for same-origin GET ${path}`).toBe(404);
+        expect(res.headers['content-type']).toContain('application/json');
+        expect(res.headers['cache-control'], `Expected no-store for same-origin GET ${path}`).toBe('no-store');
+        expect(res.body).not.toContain('Amadeus SPA');
+        expect(JSON.parse(res.body)).toMatchObject({
+          _tag: 'NotFoundError',
+          code: 'not_found',
+        });
+      }
+
+      for (const postPath of ['/API/nonexistent', '/INTERNAL/tools/worker/post', '/%69nternal/tools/worker/post']) {
+        const res = await rawHttpRequest({
+          port,
+          method: 'POST',
+          path: postPath,
+          headers: {
+            host: `127.0.0.1:${port}`,
+            'content-type': 'application/json',
+          },
+          body: '{}',
+        });
+        expect(res.status, `Expected 404 for POST ${postPath}`).toBe(404);
+        expect(res.headers['content-type']).toContain('application/json');
+        expect(res.headers['cache-control'], `Expected no-store for POST ${postPath}`).toBe('no-store');
+        expect(JSON.parse(res.body)).toMatchObject({
+          _tag: 'NotFoundError',
+          code: 'not_found',
+        });
+      }
+
+      // 3. Malformed percent-encoding rejected in global middleware with JSON 400 invalid_argument + no-store
+      for (const badPath of ['/%E0%A4%A', '/api/%E0%A4%A']) {
+        const res = await rawHttpRequest({
+          port,
+          method: 'GET',
+          path: badPath,
+          headers: { host: `127.0.0.1:${port}` },
+        });
+        expect(res.status, `Expected 400 for malformed path ${badPath}`).toBe(400);
+        expect(res.headers['content-type']).toContain('application/json');
+        expect(res.headers['cache-control']).toBe('no-store');
+        expect(JSON.parse(res.body)).toMatchObject({
+          _tag: 'BadRequestError',
+          code: 'invalid_argument',
+        });
+      }
+    });
+  });
+
+  it('returns 503 shutting_down for external routes when isShuttingDown() is true while keeping /internal/tools/* reachable', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'amadeus-http-shutdown-gate-'));
+    const webDir = join(dir, 'web');
+    const projectDir = join(dir, 'project');
+    await mkdir(webDir, { recursive: true });
+    await mkdir(projectDir, { recursive: true });
+    await writeFile(join(webDir, 'index.html'), '<!doctype html><html><body>SPA</body></html>', 'utf8');
+
+    let shuttingDown = false;
+    let boundPort: number | undefined;
+    let boundBaseUrl: string | undefined;
+
+    try {
+      await Effect.runPromise(
+        Effect.scoped(
+          Effect.gen(function* () {
+            const fakeController = new FakeDriverController();
+            const workerEntered = yield* Deferred.make<void>();
+            const allowWorkerTools = yield* Deferred.make<void>();
+            const workerFinishedTools = yield* Deferred.make<{
+              readonly postStatus: number;
+              readonly readStatus: number;
+              readonly token: string;
+              readonly threadId: string;
+            }>();
+
+            fakeController.setDefaultHandler((ctx) =>
+              Effect.gen(function* () {
+                yield* ctx.emitSessionOpened();
+                yield* ctx.emitInputAccepted();
+                if (ctx.request.role === 'worker') {
+                  const endpoint = ctx.request.toolEndpoint!;
+                  const token = ctx.request.toolCredential!;
+                  const threadId = ctx.request.env?.['AMADEUS_THREAD_ID'] ?? '';
+
+                  yield* Deferred.succeed(workerEntered, undefined);
+                  yield* Deferred.await(allowWorkerTools);
+
+                  const postRes = yield* Effect.promise(() =>
+                    fetch(`${endpoint}/internal/tools/worker/post`, {
+                      method: 'POST',
+                      headers: {
+                        authorization: `Bearer ${token}`,
+                        'content-type': 'application/json',
+                      },
+                      body: JSON.stringify({
+                        requestId: 'req-during-shutdown',
+                        body: 'In-flight worker progress during shutdown',
+                      }),
+                    }),
+                  );
+
+                  const readRes = yield* Effect.promise(() =>
+                    fetch(`${endpoint}/internal/tools/worker/read-thread?threadId=${encodeURIComponent(threadId)}`, {
+                      headers: {
+                        authorization: `Bearer ${token}`,
+                      },
+                    }),
+                  );
+
+                  yield* Deferred.succeed(workerFinishedTools, {
+                    postStatus: postRes.status,
+                    readStatus: readRes.status,
+                    token,
+                    threadId,
+                  });
+                  return { kind: 'reply' as const, text: 'Completed during grace window' };
+                }
+                return { kind: 'reply' as const, text: 'Router reply' };
+              }),
+            );
+
+            const processSupervisorLayer = ProcessSupervisor.layer;
+            const workspaceLayer = WorkspaceManager.layer.pipe(
+              Layer.provide(
+                Layer.succeed(WorkspaceManagerConfig, {
+                  authorizedRoots: [projectDir],
+                  workspaceStorageRoot: join(dir, 'workspaces'),
+                }),
+              ),
+              Layer.provide(processSupervisorLayer),
+            );
+            const driverLayer = DriverRegistryLive({
+              disableAutoDiscovery: true,
+              enableFakeDriver: true,
+              fakeController,
+              routerHistoryRoot: join(dir, 'router-history'),
+              dsh: { configDir: dir, workingDir: dir, env: offlineEnvironment(), disableAutoDiscovery: true },
+              codex: { configDir: dir, workingDir: dir, env: offlineEnvironment(), disableAutoDiscovery: true },
+            }).pipe(Layer.provide(processSupervisorLayer));
+
+            const foundationLayer = Layer.mergeAll(
+              AmadeusDbLive({ filename: ':memory:' }),
+              processSupervisorLayer,
+              workspaceLayer,
+              driverLayer,
+              ToolTokenRegistry.layer,
+              Layer.succeed(RunMentionTargets, new RunMentionTargetsStore()),
+              NodeHttpServer.layerHttpServices,
+            );
+
+            const executorConfigObj = {
+              maxConcurrent: 2,
+              get toolBaseUrl(): string | undefined {
+                return boundBaseUrl;
+              },
+            };
+
+            const executorLayer = Executor.layer.pipe(
+              Layer.provide(Layer.succeed(ExecutorConfig, executorConfigObj)),
+              Layer.provideMerge(foundationLayer),
+            );
+
+            const schedulerCfg = { ...DEFAULT_SCHEDULER_CONFIG, pollIntervalMs: 25 };
+            const schedulerLayer = Scheduler.layer.pipe(
+              Layer.provide(Layer.succeed(SchedulerConfig, schedulerCfg)),
+              Layer.provideMerge(executorLayer),
+            );
+
+            const appServicesLayer = CollaborationService.layer.pipe(
+              Layer.provide(SchedulerWakeupLive),
+              Layer.provide(Layer.succeed(SchedulerConfig, schedulerCfg)),
+              Layer.provideMerge(schedulerLayer),
+            );
+
+            const ctx = yield* Layer.build(appServicesLayer);
+            const collaboration = yield* CollaborationService.pipe(Effect.provide(ctx));
+            const scheduler = yield* Scheduler.pipe(Effect.provide(ctx));
+
+            const httpOptions: AmadeusHttpOptions = {
+              webDistDir: webDir,
+              getBoundPort: () => boundPort,
+              isShuttingDown: () => shuttingDown,
+            };
+
+            const httpEffect = yield* buildAmadeusHttpEffect(httpOptions).pipe(Effect.provide(ctx));
+            const rawServer = http.createServer();
+            const httpServer = yield* NodeHttpServer.make(() => rawServer, {
+              host: '127.0.0.1',
+              port: 0,
+            });
+            if (httpServer.address._tag !== 'InetAddressV4' && httpServer.address._tag !== 'InetAddressV6') {
+              throw new Error('Expected InetAddress');
+            }
+            boundPort = httpServer.address.port;
+            boundBaseUrl = `http://127.0.0.1:${boundPort}`;
+            yield* httpServer.serve(httpEffect).pipe(Effect.provide(ctx));
+            yield* scheduler.start;
+
+            yield* collaboration.setRouterAgent({ driverId: 'fake' });
+            const worker = yield* collaboration.createAgent({ name: 'GateWorker', driverId: 'fake' });
+            const project = yield* collaboration.createProject({ name: 'GateProj', path: projectDir });
+
+            // Wait until project directory binding becomes ready
+            for (let i = 0; i < 100; i += 1) {
+              const binding = yield* collaboration.getProjectDirectory(project.id);
+              if (binding.state === 'ready') {
+                break;
+              }
+              yield* Effect.sleep('25 millis');
+            }
+
+            yield* collaboration.createThread({
+              clientId: 'gate-thread-1',
+              projectId: project.id,
+              title: 'Shutdown Gate Thread',
+              body: 'Start worker before shutdown',
+              mention: { kind: 'registered_agent', id: worker.id },
+            });
+
+            yield* Deferred.await(workerEntered);
+
+            yield* Effect.promise(async () => {
+              const port = boundPort!;
+
+              // Before shutdown: /api/state returns 200
+              const stateOk = await rawHttpRequest({
+                port,
+                method: 'GET',
+                path: '/api/state',
+                headers: { host: `127.0.0.1:${port}` },
+              });
+              expect(stateOk.status).toBe(200);
+
+              // Flip shutdown gate ON while worker is in-flight!
+              shuttingDown = true;
+
+              // External /api/*, /health, and SPA GET / return 503 shutting_down + no-store + connection: close
+              for (const extPath of ['/api/state', '/health', '/']) {
+                const res = await rawHttpRequest({
+                  port,
+                  method: 'GET',
+                  path: extPath,
+                  headers: { host: `127.0.0.1:${port}` },
+                });
+                expect(res.status, `Expected 503 for ${extPath} during shutdown`).toBe(503);
+                expect(res.headers['cache-control']).toBe('no-store');
+                expect(res.headers['connection']).toBe('close');
+                expect(JSON.parse(res.body)).toMatchObject({
+                  _tag: 'ServiceUnavailableError',
+                  code: 'shutting_down',
+                  message: 'Amadeus server is shutting down',
+                });
+              }
+
+              // Cross-site requests are STILL rejected with 403 before 503
+              const crossSiteDuringShutdown = await rawHttpRequest({
+                port,
+                method: 'GET',
+                path: '/api/state',
+                headers: {
+                  host: `127.0.0.1:${port}`,
+                  origin: 'http://evil.example.com',
+                },
+              });
+              expect(crossSiteDuringShutdown.status).toBe(403);
+            });
+
+            // Let in-flight worker invoke canonical /internal/tools/* while shuttingDown === true!
+            yield* Deferred.succeed(allowWorkerTools, undefined);
+            const toolResults = yield* Deferred.await(workerFinishedTools);
+            expect(toolResults.postStatus).toBe(200);
+            expect(toolResults.readStatus).toBe(200);
+
+            // Non-canonical /INTERNAL/tools/* is NOT exempted during shutdown -> 503
+            const nonCanonicalTool = yield* Effect.promise(() =>
+              rawHttpRequest({
+                port: boundPort!,
+                method: 'GET',
+                path: `/INTERNAL/tools/worker/read-thread?threadId=${encodeURIComponent(toolResults.threadId)}`,
+                headers: {
+                  host: `127.0.0.1:${boundPort!}`,
+                  authorization: `Bearer ${toolResults.token}`,
+                },
+              }),
+            );
+            expect(nonCanonicalTool.status).toBe(503);
+
+            yield* scheduler.shutdown({ timeoutMs: 2_000 });
+          }),
+        ),
+      );
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('keeps strict excess-property rejection on AmadeusApi requests without failing on excess response fields', async () => {
+    const mockHttpClient = HttpClient.make((request) => {
+      if (request.url.endsWith('/health')) {
+        return Effect.succeed(
+          HttpClientResponse.fromWeb(
+            request,
+            new Response(
+              JSON.stringify({
+                ok: true,
+                version: AMADEUS_VERSION,
+                pid: 1234,
+                extraSuccessField: 'tolerated-on-response',
+              }),
+              {
+                status: 200,
+                headers: { 'content-type': 'application/json' },
+              },
+            ),
+          ),
+        );
+      }
+      return Effect.succeed(
+        HttpClientResponse.fromWeb(
+          request,
+          new Response(
+            JSON.stringify({
+              _tag: 'NotFoundError',
+              code: 'not_found',
+              message: 'Thread missing',
+              extraErrorField: 'tolerated-on-error',
+            }),
+            {
+              status: 404,
+              headers: { 'content-type': 'application/json' },
+            },
+          ),
+        ),
+      );
+    });
+
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const client = yield* HttpApiClient.make(AmadeusApi, { baseUrl: 'http://127.0.0.1:7801' });
+
+        // Success body with extra property decodes cleanly without SchemaError defect
+        const health = yield* client.system.health();
+        expect(health).toEqual({
+          ok: true,
+          version: AMADEUS_VERSION,
+          pid: 1234,
+        });
+
+        // Error body with extra property decodes cleanly into typed NotFoundError
+        const threadExit = yield* client.threads.getThread({ params: { id: 'missing' } }).pipe(Effect.exit);
+        expect(Exit.isFailure(threadExit)).toBe(true);
+        if (Exit.isFailure(threadExit)) {
+          const err = Exit.findErrorOption(threadExit);
+          expect(err._tag).toBe('Some');
+          if (err._tag === 'Some') {
+            expect(err.value).toBeInstanceOf(NotFoundError);
+          }
+        }
+      }).pipe(Effect.provideService(HttpClient.HttpClient, mockHttpClient)),
+    );
   });
 });

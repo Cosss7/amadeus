@@ -1,6 +1,8 @@
-import { existsSync, mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
+import { spawn } from 'node:child_process';
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
 import { AMADEUS_DB_APPLICATION_ID, AMADEUS_DB_SCHEMA_VERSION, AmadeusDb, ViewChangeBus } from '@amadeus/domain';
 import { describe, expect, it } from '@effect/vitest';
@@ -199,6 +201,168 @@ describe('@amadeus/server SQLite infrastructure & AmadeusDb', () => {
         yield* Scope.close(parentScope, Exit.void);
       }).pipe(Effect.provide(Reactivity.layer)),
     ),
+  );
+
+  it.live('immediately checkpoints fresh file DB header to page 1 on disk and survives SIGKILL before close', () =>
+    withTempDir((dir) =>
+      Effect.gen(function* () {
+        // (a1) Without closing Scope, main .db file first 100 bytes on disk already persist AMDB + schema version 1
+        const freshPath = join(dir, 'fresh-checkpoint.sqlite');
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            yield* openSqliteDatabase({ filename: freshPath, busyTimeoutMs: 200 });
+
+            const rawHeader = readFileSync(freshPath).subarray(0, 100);
+            expect(rawHeader.length).toBe(100);
+            expect(rawHeader.subarray(0, 16).equals(Buffer.from('SQLite format 3\0', 'ascii'))).toBe(true);
+            expect(rawHeader.readInt32BE(68)).toBe(AMADEUS_DB_APPLICATION_ID);
+            expect(rawHeader.readInt32BE(60)).toBe(AMADEUS_DB_SCHEMA_VERSION);
+          }),
+        );
+
+        // Reopen succeeds cleanly
+        yield* Effect.scoped(openSqliteDatabase({ filename: freshPath, busyTimeoutMs: 200 }));
+
+        // (a2) Child process initializes fresh DB, writes uncheckpointed WAL row, and is SIGKILLed without closing
+        const crashDbPath = join(dir, 'sigkill-fresh.sqlite');
+        const sqliteModuleUrl = new URL('./sqlite.ts', import.meta.url).href;
+        const childScript = [
+          `import { Effect, Scope } from 'effect';`,
+          `import { Reactivity } from 'effect/reactivity';`,
+          `import { openSqliteDatabase } from ${JSON.stringify(sqliteModuleUrl)};`,
+          `const scope = Effect.runSync(Scope.make());`,
+          `const client = await Effect.runPromise(`,
+          `  openSqliteDatabase({ filename: ${JSON.stringify(crashDbPath)} }).pipe(`,
+          `    Effect.provideService(Scope.Scope, scope),`,
+          `    Effect.provide(Reactivity.layer),`,
+          `  ),`,
+          `);`,
+          `await Effect.runPromise(client\`INSERT INTO projects (id, name, created_at) VALUES ('p_crash', 'CrashSurvived', '2026-12-03T00:00:00.000Z')\`);`,
+          `process.stdout.write('READY\\n');`,
+          `setInterval(() => {}, 10_000);`,
+        ].join('\n');
+
+        yield* Effect.promise(
+          () =>
+            new Promise<void>((resolve, reject) => {
+              const child = spawn(process.execPath, ['--input-type=module', '-e', childScript], {
+                cwd: fileURLToPath(new URL('../../../../', import.meta.url)),
+                stdio: ['ignore', 'pipe', 'pipe'],
+              });
+              let stdout = '';
+              let stderr = '';
+              let killed = false;
+              child.stdout.on('data', (chunk: Buffer) => {
+                stdout += chunk.toString('utf8');
+                if (!killed && stdout.includes('READY')) {
+                  killed = true;
+                  child.kill('SIGKILL');
+                }
+              });
+              child.stderr.on('data', (chunk: Buffer) => {
+                stderr += chunk.toString('utf8');
+              });
+              child.on('error', reject);
+              child.on('close', () => {
+                if (!killed) {
+                  reject(new Error(`Child exited before READY. stderr:\n${stderr}`));
+                } else {
+                  resolve();
+                }
+              });
+            }),
+        );
+
+        const crashHeader = readFileSync(crashDbPath).subarray(0, 100);
+        expect(crashHeader.readInt32BE(68)).toBe(AMADEUS_DB_APPLICATION_ID);
+        expect(crashHeader.readInt32BE(60)).toBe(AMADEUS_DB_SCHEMA_VERSION);
+        expect(existsSync(`${crashDbPath}-wal`) && statSync(`${crashDbPath}-wal`).size > 0).toBe(true);
+
+        // Reopen recovers WAL cleanly without rejecting its own DB as foreign!
+        const recoveredRows = yield* Effect.scoped(
+          Effect.gen(function* () {
+            const client = yield* openSqliteDatabase({ filename: crashDbPath, busyTimeoutMs: 500 });
+            return yield* client<{ readonly id: string; readonly name: string }>`
+              SELECT id, name FROM projects WHERE id = 'p_crash'
+            `;
+          }),
+        );
+        expect(recoveredRows).toEqual([{ id: 'p_crash', name: 'CrashSurvived' }]);
+      }).pipe(Effect.provide(Reactivity.layer)),
+    ),
+  );
+
+  it.live(
+    'rejects 0-byte or missing main files paired with non-empty -wal or -journal sidecars without mutating disk',
+    () =>
+      withTempDir((dir) =>
+        Effect.scoped(
+          Effect.gen(function* () {
+            const parentScope = yield* Scope.Scope;
+            const fakeWalPayload = Buffer.from('uncheckpointed-foreign-wal-frames', 'utf8');
+            const fakeJournalPayload = Buffer.from('hot-foreign-rollback-journal-frames', 'utf8');
+
+            // 1. 0-byte main file + non-empty -wal
+            const zeroWalPath = join(dir, 'zero-with-wal.sqlite');
+            writeFileSync(zeroWalPath, new Uint8Array());
+            writeFileSync(`${zeroWalPath}-wal`, fakeWalPayload);
+
+            const zeroWalErr = yield* Effect.flip(
+              openSqliteDatabase({ filename: zeroWalPath, busyTimeoutMs: 100 }).pipe(
+                Effect.provideService(Scope.Scope, parentScope),
+              ),
+            );
+            expect(zeroWalErr).toBeInstanceOf(DatabaseError);
+            expect(zeroWalErr.code).toBe('invalid_database');
+            expect(statSync(zeroWalPath).size).toBe(0);
+            expect(readFileSync(`${zeroWalPath}-wal`).equals(fakeWalPayload)).toBe(true);
+            unlinkSync(zeroWalPath);
+            unlinkSync(`${zeroWalPath}-wal`);
+
+            // 2. 0-byte main file + non-empty -journal
+            const zeroJournalPath = join(dir, 'zero-with-journal.sqlite');
+            writeFileSync(zeroJournalPath, new Uint8Array());
+            writeFileSync(`${zeroJournalPath}-journal`, fakeJournalPayload);
+
+            const zeroJournalErr = yield* Effect.flip(
+              openSqliteDatabase({ filename: zeroJournalPath, busyTimeoutMs: 100 }).pipe(
+                Effect.provideService(Scope.Scope, parentScope),
+              ),
+            );
+            expect(zeroJournalErr).toBeInstanceOf(DatabaseError);
+            expect(zeroJournalErr.code).toBe('invalid_database');
+            expect(statSync(zeroJournalPath).size).toBe(0);
+            expect(readFileSync(`${zeroJournalPath}-journal`).equals(fakeJournalPayload)).toBe(true);
+            unlinkSync(zeroJournalPath);
+            unlinkSync(`${zeroJournalPath}-journal`);
+
+            // 3. Missing main file + non-empty -wal / -journal
+            const missingWalPath = join(dir, 'missing-with-wal.sqlite');
+            writeFileSync(`${missingWalPath}-wal`, fakeWalPayload);
+            const missingWalErr = yield* Effect.flip(
+              openSqliteDatabase({ filename: missingWalPath, busyTimeoutMs: 100 }).pipe(
+                Effect.provideService(Scope.Scope, parentScope),
+              ),
+            );
+            expect(missingWalErr).toBeInstanceOf(DatabaseError);
+            expect(missingWalErr.code).toBe('invalid_database');
+            expect(existsSync(missingWalPath)).toBe(false);
+            expect(readFileSync(`${missingWalPath}-wal`).equals(fakeWalPayload)).toBe(true);
+
+            const missingJournalPath = join(dir, 'missing-with-journal.sqlite');
+            writeFileSync(`${missingJournalPath}-journal`, fakeJournalPayload);
+            const missingJournalErr = yield* Effect.flip(
+              openSqliteDatabase({ filename: missingJournalPath, busyTimeoutMs: 100 }).pipe(
+                Effect.provideService(Scope.Scope, parentScope),
+              ),
+            );
+            expect(missingJournalErr).toBeInstanceOf(DatabaseError);
+            expect(missingJournalErr.code).toBe('invalid_database');
+            expect(existsSync(missingJournalPath)).toBe(false);
+            expect(readFileSync(`${missingJournalPath}-journal`).equals(fakeJournalPayload)).toBe(true);
+          }),
+        ).pipe(Effect.provide(Reactivity.layer)),
+      ),
   );
 
   it.live('enforces relational constraints, partial unique indexes, and sparse post delivery tracking', () =>

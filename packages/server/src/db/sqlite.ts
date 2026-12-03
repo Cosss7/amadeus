@@ -199,6 +199,30 @@ function precheckExistingSqliteFileReadOnly(
     }
 
     if (!existsAndNonEmpty) {
+      for (const suffix of ['-wal', '-journal'] as const) {
+        const sidecarPath = `${filename}${suffix}`;
+        try {
+          if (existsSync(sidecarPath)) {
+            const sidecarInfo = statSync(sidecarPath);
+            if (!sidecarInfo.isFile() || sidecarInfo.size > 0) {
+              return Effect.fail(
+                new DatabaseError({
+                  code: 'invalid_database',
+                  message: `Refusing to open empty or missing SQLite database "${filename}" paired with non-empty "${sidecarPath}"`,
+                }),
+              );
+            }
+          }
+        } catch (cause) {
+          return Effect.fail(
+            new DatabaseError({
+              code: 'open_failed',
+              message: `Failed to inspect SQLite sidecar "${sidecarPath}"`,
+              cause,
+            }),
+          );
+        }
+      }
       return Effect.void;
     }
 
@@ -391,7 +415,7 @@ export const openSqliteDatabase = Effect.fn('SqliteDatabase.open')(function* (
     }).pipe(Effect.mapError((error) => mapSqlError(error, 'open_failed', filename)));
 
     // Validate database identity in read-only mode BEFORE switching to WAL or running DDL.
-    yield* Effect.gen(function* () {
+    const wasEmptyNewDb = yield* Effect.gen(function* () {
       const appIdRows = yield* client.unsafe<{ readonly application_id: number }>('PRAGMA application_id').unprepared;
       const versionRows = yield* client.unsafe<{ readonly user_version: number }>('PRAGMA user_version').unprepared;
       const tableRows = yield* client.unsafe<{ readonly count: number }>(
@@ -416,6 +440,8 @@ export const openSqliteDatabase = Effect.fn('SqliteDatabase.open')(function* (
             `user_tables=${tableCount}`,
         });
       }
+
+      return isEmptyNewDb;
     }).pipe(
       Effect.mapError((error) =>
         error._tag === 'DatabaseError' ? error : mapSqlError(error, 'open_failed', filename),
@@ -444,6 +470,14 @@ export const openSqliteDatabase = Effect.fn('SqliteDatabase.open')(function* (
         }),
       )
       .pipe(Effect.mapError((error) => mapSqlError(error, 'schema_init_failed', filename)));
+
+    // Persist the Amadeus application_id & user_version onto page 1 of the main .db file
+    // immediately on fresh creation so an unclean SIGKILL before close never leaves page 1 zeroed.
+    if (!inMemory && wasEmptyNewDb) {
+      yield* client
+        .unsafe('PRAGMA wal_checkpoint(TRUNCATE)')
+        .unprepared.pipe(Effect.mapError((error) => mapSqlError(error, 'schema_init_failed', filename)));
+    }
 
     return client;
   });
