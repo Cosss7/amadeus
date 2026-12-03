@@ -542,4 +542,174 @@ describe('@amadeus/domain StartupRecovery', () => {
         }),
       ),
   );
+
+  it.live(
+    'preserves pre-settled terminal Runs (queued/correcting/completed) left unreleased on shutdown and retains released_at when D-state orphan PGID fails termination',
+    () =>
+      withTempDir((baseDir) =>
+        Effect.gen(function* () {
+          const dirA = join(baseDir, 'projects', 'p-presettled');
+          mkdirSync(dirA, { recursive: true });
+          const env = makeDomainTestEnv({ baseDir });
+
+          let dStateStuck = true;
+          const liveGroups = new Set<number>([8101, 8102, 8103]);
+          const mockInspector: UnixProcessInspector = {
+            isWin32: () => false,
+            selfPid: () => 9000,
+            parentPid: () => 9001,
+            getSelfProcessGroupId: () => 9000,
+            getBootId: () => 'boot-presettled',
+            getProcessStartTime: (pid) =>
+              pid === 8101 ? '2001' : pid === 8102 ? '2002' : pid === 8103 ? '2003' : null,
+            isProcessGroupEmpty: (pgid) => !liveGroups.has(pgid),
+            sendProcessGroupSignal: (pgid) => {
+              if (pgid === 8103 && dStateStuck) {
+                // Simulate unkillable kernel D-state process ignoring SIGTERM & SIGKILL!
+                return;
+              }
+              liveGroups.delete(pgid);
+            },
+          };
+          const fastReapSupervisorLayer = Layer.effect(
+            ProcessSupervisor,
+            Effect.gen(function* () {
+              const base = yield* ProcessSupervisor;
+              return ProcessSupervisor.of({
+                ...base,
+                reapOrphanProcessGroup: (target) =>
+                  base.reapOrphanProcessGroup(target, { timeoutMs: 60, gracePeriodMs: 25, pollIntervalMs: 10 }),
+              });
+            }),
+          ).pipe(Layer.provide(ProcessSupervisor.makeLayer(mockInspector)));
+          const layerWithMockSupervisor = Layer.merge(env.layer, fastReapSupervisorLayer);
+
+          yield* Effect.gen(function* () {
+            const collab = yield* CollaborationService;
+            const db = yield* AmadeusDb;
+
+            yield* collab.setRouterAgent({ driverId: 'fake' });
+            const worker = yield* collab.createAgent({ name: 'coder', driverId: 'fake' });
+            const project = yield* collab.createProject({ name: 'PreSettledRec', path: dirA });
+            const now = new Date().toISOString();
+
+            // 1. Shutdown-settled claimed run (`status = 'interrupted'`, `works.state = 'correcting'`, `released_at = NULL`).
+            const tCorr = yield* collab.createThread({
+              clientId: 'rec-presettled-corr',
+              projectId: project.id,
+              title: 'Pre-settled correcting',
+              body: 'Fix reply',
+              mention: { kind: 'registered_agent', id: worker.id },
+            });
+            const workCorr = tCorr.posts[0]!.work!;
+            const taCorr = tCorr.threadAgents[0]!;
+            yield* db.sql`UPDATE works SET state = 'completed' WHERE kind = 'worker_preparation' AND thread_id = ${tCorr.thread.id}`;
+            yield* db.sql`UPDATE worker_initial_contexts SET resolved_at = ${now}, selection_json = '{}' WHERE work_id = ${workCorr.id}`;
+            yield* db.sql`
+              UPDATE works
+              SET state = 'correcting',
+                  diagnostic_phase = 'publish',
+                  diagnostic_message = 'Unknown mention @ghost'
+              WHERE id = ${workCorr.id}
+            `;
+            yield* db.sql`
+              INSERT INTO runs (
+                id, work_id, thread_id, session_id, workspace_id, status,
+                os_pgid, os_boot_id, os_pgid_start_time, failure_code, failure_message, released_at, created_at, updated_at
+              ) VALUES (
+                'run-presettled-corr', ${workCorr.id}, ${tCorr.thread.id}, ${taCorr.sessionId}, ${tCorr.workspace!.id}, 'interrupted',
+                8101, 'boot-presettled', '2001', 'interrupted', 'Shutdown before session opened', NULL, ${now}, ${now}
+              )
+            `;
+
+            // 2. Shutdown-settled claimed run (`status = 'interrupted'`, `works.state = 'queued'`, `released_at = NULL`).
+            const tQueued = yield* collab.createThread({
+              clientId: 'rec-presettled-queued',
+              projectId: project.id,
+              title: 'Pre-settled queued',
+              body: 'Run queued',
+              mention: { kind: 'registered_agent', id: worker.id },
+            });
+            const workQueued = tQueued.posts[0]!.work!;
+            const taQueued = tQueued.threadAgents[0]!;
+            yield* db.sql`UPDATE works SET state = 'completed' WHERE kind = 'worker_preparation' AND thread_id = ${tQueued.thread.id}`;
+            yield* db.sql`UPDATE worker_initial_contexts SET resolved_at = ${now}, selection_json = '{}' WHERE work_id = ${workQueued.id}`;
+            yield* db.sql`UPDATE works SET state = 'queued' WHERE id = ${workQueued.id}`;
+            yield* db.sql`
+              INSERT INTO runs (
+                id, work_id, thread_id, session_id, workspace_id, status,
+                os_pgid, os_boot_id, os_pgid_start_time, failure_code, failure_message, released_at, created_at, updated_at
+              ) VALUES (
+                'run-presettled-queued', ${workQueued.id}, ${tQueued.thread.id}, ${taQueued.sessionId}, ${tQueued.workspace!.id}, 'interrupted',
+                8102, 'boot-presettled', '2002', 'interrupted', 'Shutdown before session opened', NULL, ${now}, ${now}
+              )
+            `;
+
+            // 3. Crashed Case A run whose Unix PGID 8103 is stuck in unkillable D-state on pass 1!
+            const tDState = yield* collab.createThread({
+              clientId: 'rec-dstate-a',
+              projectId: project.id,
+              title: 'D-state Case A',
+              body: 'Run D-state',
+              mention: { kind: 'registered_agent', id: worker.id },
+            });
+            const workDState = tDState.posts[0]!.work!;
+            const taDState = tDState.threadAgents[0]!;
+            yield* db.sql`UPDATE works SET state = 'completed' WHERE kind = 'worker_preparation' AND thread_id = ${tDState.thread.id}`;
+            yield* db.sql`UPDATE worker_initial_contexts SET resolved_at = ${now}, selection_json = '{}' WHERE work_id = ${workDState.id}`;
+            yield* db.sql`UPDATE works SET state = 'running' WHERE id = ${workDState.id}`;
+            yield* db.sql`
+              INSERT INTO runs (
+                id, work_id, thread_id, session_id, workspace_id, status,
+                os_pgid, os_boot_id, os_pgid_start_time, native_session_id, terminal_output, published_post_id, released_at, created_at, updated_at
+              ) VALUES (
+                'run-dstate-a', ${workDState.id}, ${tDState.thread.id}, ${taDState.sessionId}, ${tDState.workspace!.id}, 'running',
+                8103, 'boot-presettled', '2003', 'native-ds', 'Published despite D-state child', NULL, NULL, ${now}, ${now}
+              )
+            `;
+
+            // Pass 1: 8101 & 8102 are reaped and unlocked WITHOUT overwriting `correcting`/`queued` to `interrupted`;
+            // 8103 fails termination (D-state), publishes reply ONCE, settles status='completed', and retains released_at IS NULL!
+            const pass1 = yield* runStartupRecovery;
+            expect(pass1.reapedProcessGroups).toBe(2);
+            expect(pass1.requeuedWorks).toBe(2);
+            expect(pass1.recoveredPublishedRuns).toBe(1);
+
+            const afterCorr = yield* collab.getThread(tCorr.thread.id);
+            expect(afterCorr.posts[0]?.work?.state).toBe('correcting');
+            expect(afterCorr.posts[0]?.work?.diagnostic).toEqual({
+              phase: 'publish',
+              message: 'Unknown mention @ghost',
+            });
+
+            const afterQueued = yield* collab.getThread(tQueued.thread.id);
+            expect(afterQueued.posts[0]?.work?.state).toBe('queued');
+
+            const afterDStatePass1 = yield* collab.getThread(tDState.thread.id);
+            expect(afterDStatePass1.posts.length).toBe(2);
+            expect(afterDStatePass1.posts[1]?.body).toBe('Published despite D-state child');
+            expect(afterDStatePass1.posts[0]?.work?.state).toBe('completed');
+            expect(afterDStatePass1.posts[0]?.work?.cleanupPending).toBe(true);
+            const stillLockedRows = yield* db.sql<{ readonly id: string }>`
+              SELECT id FROM runs WHERE released_at IS NULL
+            `;
+            expect(stillLockedRows.map((r) => r.id)).toEqual(['run-dstate-a']);
+
+            // Pass 2: D-state process unblocks -> reaped and unlocked cleanly with ZERO duplicate posts!
+            dStateStuck = false;
+            const pass2 = yield* runStartupRecovery;
+            expect(pass2.reapedProcessGroups).toBe(1);
+            expect(pass2.recoveredPublishedRuns).toBe(1);
+
+            const afterDStatePass2 = yield* collab.getThread(tDState.thread.id);
+            expect(afterDStatePass2.posts.length).toBe(2);
+            expect(afterDStatePass2.posts[0]?.work?.cleanupPending).toBeUndefined();
+            const remainingUnreleased = yield* db.sql<{ readonly count: number }>`
+              SELECT COUNT(*) AS count FROM runs WHERE released_at IS NULL
+            `;
+            expect(remainingUnreleased[0]?.count).toBe(0);
+          }).pipe(Effect.provide(layerWithMockSupervisor));
+        }),
+      ),
+  );
 });

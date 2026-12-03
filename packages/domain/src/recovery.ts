@@ -45,6 +45,7 @@ export const runStartupRecovery: Effect.Effect<RecoveryReport, never, AmadeusDb 
   `.pipe(Effect.catchTag('SqlError', (e) => Effect.die(e)));
 
     for (const run of unreleasedRuns) {
+      let orphanGroupStillAlive = false;
       if (run.os_pgid !== null) {
         const reaped = yield* supervisor
           .reapOrphanProcessGroup({
@@ -53,11 +54,14 @@ export const runStartupRecovery: Effect.Effect<RecoveryReport, never, AmadeusDb 
             startTime: run.os_pgid_start_time,
           })
           .pipe(
-            Effect.catch((err) =>
-              Effect.logWarning(
+            Effect.catch((err) => {
+              if (err.reason === 'terminate_failed') {
+                orphanGroupStillAlive = true;
+              }
+              return Effect.logWarning(
                 `Startup recovery failed to reap orphan process group -${run.os_pgid}: ${err.message}`,
-              ).pipe(Effect.as(false)),
-            ),
+              ).pipe(Effect.as(false));
+            }),
           );
         if (reaped) {
           reapedProcessGroups += 1;
@@ -65,6 +69,7 @@ export const runStartupRecovery: Effect.Effect<RecoveryReport, never, AmadeusDb 
       }
 
       const now = yield* nowIso;
+      const releasedAtToWrite = orphanGroupStillAlive ? null : now;
 
       const category = yield* db
         .transact((tx) =>
@@ -90,9 +95,37 @@ export const runStartupRecovery: Effect.Effect<RecoveryReport, never, AmadeusDb 
             const work = workRows[0];
             if (work === undefined) {
               yield* tx.sql`
-              UPDATE runs SET status = 'interrupted', released_at = ${now}, updated_at = ${now}
+              UPDATE runs SET status = 'interrupted', released_at = ${releasedAtToWrite}, updated_at = ${now}
               WHERE id = ${freshRun.id}
             `;
+              return 'interrupted' as const;
+            }
+
+            // Pre-settled terminal Run: Scheduler (or a prior recovery pass blocked by a D-state process)
+            // already converged both `runs` and `works`, retaining `released_at IS NULL` solely until
+            // `reapOrphanProcessGroup` confirmed the OS process group exited.
+            if (
+              freshRun.status === 'completed' ||
+              freshRun.status === 'failed' ||
+              freshRun.status === 'stopped' ||
+              freshRun.status === 'interrupted'
+            ) {
+              if (releasedAtToWrite === null) {
+                return 'noop' as const;
+              }
+              yield* tx.sql`
+              UPDATE runs
+              SET released_at = ${releasedAtToWrite},
+                  updated_at = ${now}
+              WHERE id = ${freshRun.id}
+            `;
+              yield* tx.notify({ threads: true, threadIds: [freshRun.thread_id] });
+              if (freshRun.status === 'completed') {
+                return 'recovered_published' as const;
+              }
+              if (work.state === 'queued' || work.state === 'correcting') {
+                return 'requeued' as const;
+              }
               return 'interrupted' as const;
             }
 
@@ -101,7 +134,7 @@ export const runStartupRecovery: Effect.Effect<RecoveryReport, never, AmadeusDb 
               yield* tx.sql`
               UPDATE runs
               SET status = 'completed',
-                  released_at = ${now},
+                  released_at = ${releasedAtToWrite},
                   updated_at = ${now}
               WHERE id = ${freshRun.id}
             `;
@@ -155,7 +188,7 @@ export const runStartupRecovery: Effect.Effect<RecoveryReport, never, AmadeusDb 
                 SET status = ${nextRunStatus},
                     failure_code = 'publish_validation_failed',
                     failure_message = ${pubOutcome.message},
-                    released_at = ${now},
+                    released_at = ${releasedAtToWrite},
                     updated_at = ${now}
                 WHERE id = ${freshRun.id}
               `;
@@ -174,7 +207,7 @@ export const runStartupRecovery: Effect.Effect<RecoveryReport, never, AmadeusDb 
               yield* tx.sql`
               UPDATE runs
               SET status = 'completed',
-                  released_at = ${now},
+                  released_at = ${releasedAtToWrite},
                   updated_at = ${now}
               WHERE id = ${freshRun.id}
             `;
@@ -203,7 +236,7 @@ export const runStartupRecovery: Effect.Effect<RecoveryReport, never, AmadeusDb 
               if (work.stop_requested_at !== null) {
                 yield* tx.sql`
                 UPDATE runs
-                SET status = 'stopped', released_at = ${now}, updated_at = ${now}
+                SET status = 'stopped', released_at = ${releasedAtToWrite}, updated_at = ${now}
                 WHERE id = ${freshRun.id}
               `;
                 yield* tx.sql`
@@ -237,7 +270,7 @@ export const runStartupRecovery: Effect.Effect<RecoveryReport, never, AmadeusDb 
 
               yield* tx.sql`
               UPDATE runs
-              SET status = 'interrupted', released_at = ${now}, updated_at = ${now}
+              SET status = 'interrupted', released_at = ${releasedAtToWrite}, updated_at = ${now}
               WHERE id = ${freshRun.id}
             `;
               yield* tx.sql`
@@ -251,7 +284,7 @@ export const runStartupRecovery: Effect.Effect<RecoveryReport, never, AmadeusDb 
 
             // Case D: Run was in session_ready / running without terminal_output.
             // Preserve sessions.native_session_id and session_delivered_posts untouched,
-            // mark interrupted (or stopped if stop_requested_at was set), and unlock immediately.
+            // mark interrupted (or stopped if stop_requested_at was set), and unlock once orphan group is reaped.
             const wasStopRequested = work.stop_requested_at !== null;
             const runStatus = wasStopRequested ? 'stopped' : 'interrupted';
             const workState = wasStopRequested ? 'cancelled' : 'interrupted';
@@ -263,7 +296,7 @@ export const runStartupRecovery: Effect.Effect<RecoveryReport, never, AmadeusDb 
             SET status = ${runStatus},
                 failure_code = ${wasStopRequested ? 'stopped' : 'interrupted'},
                 failure_message = ${diagMessage},
-                released_at = ${now},
+                released_at = ${releasedAtToWrite},
                 updated_at = ${now}
             WHERE id = ${freshRun.id}
           `;

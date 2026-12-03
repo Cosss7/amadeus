@@ -1,13 +1,25 @@
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { FakeDriverController } from '@amadeus/drivers';
+import { FakeDriverController, makeFakeDriver } from '@amadeus/drivers';
+import {
+  DriverRegistry,
+  Executor,
+  ProcessSupervisor,
+  ToolTokenRegistry,
+  WorkspaceManager,
+  type Driver,
+  type UnixProcessInspector,
+} from '@amadeus/execution';
 import { describe, expect, it } from '@effect/vitest';
-import { Deferred, Effect } from 'effect';
+import { Deferred, Effect, Fiber, Layer } from 'effect';
 import { CollaborationService } from './collaboration.ts';
+import { DEFAULT_SCHEDULER_CONFIG, SchedulerConfig, type SchedulerConfigOptions } from './config.ts';
 import { AmadeusDb } from './db/transactor.ts';
 import { ROUTER_AGENT_ID } from './ids.ts';
-import { Scheduler } from './scheduler.ts';
-import { makeDomainTestEnv, waitForCondition, withTempDir } from './test-helpers.ts';
+import { runStartupRecovery } from './recovery.ts';
+import { RunMentionTargets, RunMentionTargetsStore } from './run-targets.ts';
+import { Scheduler, SchedulerWakeupLive } from './scheduler.ts';
+import { makeDomainTestEnv, makeInMemoryDbLayer, waitForCondition, withTempDir } from './test-helpers.ts';
 
 describe('@amadeus/domain Scheduler', () => {
   it.live(
@@ -1282,6 +1294,660 @@ describe('@amadeus/domain Scheduler', () => {
                   .getThread(tAfterDefect.thread.id)
                   .pipe(Effect.map((d) => d.posts[0]?.work?.state === 'completed')),
               );
+
+              yield* scheduler.drain;
+            }).pipe(Effect.provide(env.layer)),
+          );
+        }),
+      ),
+  );
+
+  it.live(
+    'preserves correcting state, rejected reply, and validation error across shutdown interruption and onExit (R2-H1 & R2-M2)',
+    () =>
+      withTempDir((baseDir) =>
+        Effect.gen(function* () {
+          const projDir = join(baseDir, 'projects', 'r2-h1');
+          mkdirSync(projDir, { recursive: true });
+
+          const controller = new FakeDriverController();
+          let pauseNextWorkerVerify = false;
+          const workerVerifyPaused = Deferred.makeUnsafe<void>();
+          const releaseWorkerVerify = Deferred.makeUnsafe<void>();
+          const cleanupBlocked = Deferred.makeUnsafe<void>();
+
+          const sharedDbLayer = makeInMemoryDbLayer();
+          const makeStack = () => {
+            const projectsRoot = join(baseDir, 'projects');
+            const storageRoot = join(baseDir, 'storage');
+            mkdirSync(projectsRoot, { recursive: true });
+            mkdirSync(storageRoot, { recursive: true });
+
+            const configLayer = Layer.mergeAll(
+              Layer.succeed(SchedulerConfig, {
+                ...DEFAULT_SCHEDULER_CONFIG,
+                pollIntervalMs: 15,
+                maxPublishRetries: 2,
+              } satisfies SchedulerConfigOptions),
+              Layer.succeed(RunMentionTargets, new RunMentionTargetsStore()),
+            );
+            const execBase = Layer.mergeAll(
+              ProcessSupervisor.layer,
+              ToolTokenRegistry.layer,
+              DriverRegistry.makeLayer([makeFakeDriver(controller)]),
+            );
+            const baseWs = WorkspaceManager.makeLayer({
+              authorizedRoots: [projectsRoot],
+              workspaceStorageRoot: storageRoot,
+            }).pipe(Layer.provide(execBase));
+            const wsLayer = Layer.effect(
+              WorkspaceManager,
+              Effect.map(WorkspaceManager, (wm) =>
+                WorkspaceManager.of({
+                  ...wm,
+                  verifyThreadWorkspace: (input) =>
+                    Effect.gen(function* () {
+                      if (pauseNextWorkerVerify) {
+                        pauseNextWorkerVerify = false;
+                        yield* Deferred.succeed(workerVerifyPaused, undefined);
+                        yield* Deferred.await(releaseWorkerVerify);
+                      }
+                      return yield* wm.verifyThreadWorkspace(input);
+                    }),
+                }),
+              ),
+            ).pipe(Layer.provide(baseWs));
+            const execLayer = Executor.makeLayer({
+              maxConcurrent: 4,
+              toolBaseUrl: 'http://127.0.0.1:4100',
+            }).pipe(Layer.provideMerge(Layer.mergeAll(execBase, wsLayer)));
+            const deps = Layer.mergeAll(sharedDbLayer, configLayer, execLayer);
+            const schedLayer = Scheduler.layer.pipe(Layer.provideMerge(deps));
+            const wakeLayer = SchedulerWakeupLive.pipe(Layer.provideMerge(schedLayer));
+            return CollaborationService.layer.pipe(Layer.provideMerge(wakeLayer));
+          };
+
+          // Use a single shared in-memory DB across two Scheduler lifecycles (simulating daemon shutdown + restart)!
+          yield* Effect.scoped(
+            Effect.gen(function* () {
+              const db = yield* AmadeusDb;
+              let threadId = '';
+              let workId = '';
+
+              // Lifecycle 1: Run 1 fails validation -> enters correcting -> Run 2 claims & is interrupted by shutdown!
+              yield* Effect.scoped(
+                Effect.gen(function* () {
+                  const collab = yield* CollaborationService;
+                  const scheduler = yield* Scheduler;
+                  yield* scheduler.start;
+
+                  yield* collab.setRouterAgent({ driverId: 'fake' });
+                  const worker = yield* collab.createAgent({ name: 'coder', driverId: 'fake' });
+                  const project = yield* collab.createProject({ name: 'R2H1Proj', path: projDir });
+
+                  yield* waitForCondition(
+                    collab.getProjectDirectory(project.id).pipe(Effect.map((d) => d.state === 'ready')),
+                  );
+
+                  // Christina prep
+                  controller.enqueue(() => Effect.succeed({ kind: 'reply' as const, text: 'prep ok' }));
+
+                  // Run 1: produces invalid multi-mention reply -> enters correcting!
+                  controller.enqueue((ctx) =>
+                    Effect.gen(function* () {
+                      yield* ctx.emitSessionOpened();
+                      yield* ctx.emitInputAccepted();
+                      // Arm pause so Run 2 (the correction run) pauses inside verifyThreadWorkspace before opening session!
+                      pauseNextWorkerVerify = true;
+                      return {
+                        kind: 'reply' as const,
+                        text: 'Draft reply with @你 and @Christina invalid double mention',
+                      };
+                    }),
+                  );
+
+                  const created = yield* collab.createThread({
+                    clientId: 'thr-r2-h1-restart',
+                    projectId: project.id,
+                    title: 'Preserve correcting across shutdown',
+                    body: 'Please implement feature',
+                    mention: { kind: 'registered_agent', id: worker.id },
+                  });
+                  threadId = created.thread.id;
+                  workId = created.posts[0]!.work!.id;
+
+                  // Wait until Run 2 has claimed the correcting work and paused in verifyThreadWorkspace!
+                  yield* Deferred.await(workerVerifyPaused);
+
+                  // Trigger graceful shutdown while Run 2 is paused before session open; unblock verify once stopRun fires.
+                  const shutdownFiber = yield* Effect.forkScoped(scheduler.shutdown({ timeoutMs: 1_000 }));
+                  yield* Effect.sleep('40 millis');
+                  yield* Deferred.succeed(releaseWorkerVerify, undefined);
+                  yield* Fiber.await(shutdownFiber);
+
+                  // Verify Run 2 settled as interrupted while Work preserved state='correcting' AND diagnostic!
+                  const afterShutdown = yield* collab.getThread(threadId);
+                  const wView = afterShutdown.posts[0]?.work;
+                  expect(wView?.state).toBe('correcting');
+                  expect(wView?.diagnostic?.phase).toBe('publish');
+                  expect(wView?.diagnostic?.message).toContain('Multiple @mentions');
+
+                  const runsAfterShutdown = yield* db.sql<{
+                    readonly status: string;
+                    readonly failure_code: string | null;
+                    readonly terminal_output: string | null;
+                  }>`
+                    SELECT status, failure_code, terminal_output
+                    FROM runs
+                    WHERE work_id = ${workId}
+                    ORDER BY created_at ASC, rowid ASC
+                  `;
+                  expect(runsAfterShutdown).toHaveLength(2);
+                  expect(runsAfterShutdown[0]?.failure_code).toBe('publish_validation_failed');
+                  expect(runsAfterShutdown[1]?.status).toBe('interrupted');
+                  expect(runsAfterShutdown[1]?.terminal_output).toBeNull();
+                }).pipe(Effect.provide(makeStack())),
+              );
+
+              // Lifecycle 2 (after restart): Run 3 claims the correcting work and MUST still see Run 1's rejected reply & error!
+              let run3Prompt = '';
+              controller.enqueue((ctx) =>
+                Effect.sync(() => {
+                  run3Prompt = ctx.request.prompt;
+                  return { kind: 'reply' as const, text: 'Clean corrected reply @你' };
+                }),
+              );
+
+              yield* Effect.scoped(
+                Effect.gen(function* () {
+                  const collab = yield* CollaborationService;
+                  const scheduler = yield* Scheduler;
+                  yield* scheduler.start;
+
+                  yield* waitForCondition(
+                    collab
+                      .getThread(threadId)
+                      .pipe(Effect.map((d) => d.posts.some((p) => p.body === 'Clean corrected reply @你'))),
+                  );
+
+                  expect(run3Prompt).toContain('Draft reply with @你 and @Christina invalid double mention');
+                  expect(run3Prompt).toContain('Multiple @mentions');
+
+                  // Also verify onExit does NOT overwrite publish_validation_failed when interrupted during post-output cleanup!
+                  controller.enqueue(() => Effect.succeed({ kind: 'reply' as const, text: 'prep 2' }));
+                  controller.enqueue((ctx) =>
+                    Effect.gen(function* () {
+                      yield* ctx.emitSessionOpened();
+                      yield* ctx.emitInputAccepted();
+                      yield* ctx.emitTerminalOutput('Bad @unknown_target_xyz mention');
+                      yield* Deferred.succeed(cleanupBlocked, undefined);
+                      // Hang forever ignoring stopSignal so shutdown({ timeoutMs: 220 }) interrupts the fiber -> triggers onExit!
+                      return yield* Effect.never;
+                    }),
+                  );
+
+                  const projects = (yield* collab.getState()).projects;
+                  const workers = (yield* collab.getState()).agents;
+                  const tOnExit = yield* collab.createThread({
+                    clientId: 'thr-r2-h1-onexit',
+                    projectId: projects[0]!.id,
+                    title: 'onExit preserves publish_validation_failed',
+                    body: 'Run task',
+                    mention: { kind: 'registered_agent', id: workers[0]!.id },
+                  });
+                  const onExitWorkId = tOnExit.posts[0]!.work!.id;
+
+                  yield* Deferred.await(cleanupBlocked);
+                  yield* scheduler.shutdown({ timeoutMs: 220 });
+
+                  const onExitDetail = yield* collab.getThread(tOnExit.thread.id);
+                  expect(onExitDetail.posts[0]?.work?.state).toBe('correcting');
+                  expect(onExitDetail.posts[0]?.work?.diagnostic?.phase).toBe('publish');
+                  expect(onExitDetail.posts[0]?.work?.diagnostic?.message).toContain('@unknown_target_xyz');
+
+                  const onExitRuns = yield* db.sql<{
+                    readonly status: string;
+                    readonly failure_code: string | null;
+                  }>`
+                    SELECT status, failure_code FROM runs WHERE work_id = ${onExitWorkId}
+                  `;
+                  expect(onExitRuns).toHaveLength(1);
+                  expect(onExitRuns[0]?.status).toBe('failed');
+                  expect(onExitRuns[0]?.failure_code).toBe('publish_validation_failed');
+                }).pipe(Effect.provide(makeStack())),
+              );
+            }).pipe(Effect.provide(sharedDbLayer)),
+          );
+        }),
+      ),
+  );
+
+  it.live(
+    'retains runs.released_at = NULL when process tree is unconfirmed on shutdown (reaped by runStartupRecovery), and releases asynchronously on runtime defect without blocking global maxConcurrent (R2-C2a & R2-M3b)',
+    () =>
+      withTempDir((baseDir) =>
+        Effect.gen(function* () {
+          const projDir1 = join(baseDir, 'projects', 'p-lock-1');
+          const projDir2 = join(baseDir, 'projects', 'p-lock-2');
+          mkdirSync(projDir1, { recursive: true });
+          mkdirSync(projDir2, { recursive: true });
+
+          const controller = new FakeDriverController();
+          const unconfirmedRunIds = new Set<string>();
+          const clearWaiters = new Map<string, Deferred.Deferred<void>>();
+
+          const sharedDbLayer = makeInMemoryDbLayer();
+          const makeEnvLayer = () => {
+            const projectsRoot = join(baseDir, 'projects');
+            const storageRoot = join(baseDir, 'storage');
+            mkdirSync(projectsRoot, { recursive: true });
+            mkdirSync(storageRoot, { recursive: true });
+
+            const configLayer = Layer.mergeAll(
+              Layer.succeed(SchedulerConfig, {
+                ...DEFAULT_SCHEDULER_CONFIG,
+                pollIntervalMs: 15,
+              } satisfies SchedulerConfigOptions),
+              Layer.succeed(RunMentionTargets, new RunMentionTargetsStore()),
+            );
+            const execBase = Layer.mergeAll(
+              ProcessSupervisor.layer,
+              ToolTokenRegistry.layer,
+              DriverRegistry.makeLayer([makeFakeDriver(controller)]),
+            );
+            const wsLayer = WorkspaceManager.makeLayer({
+              authorizedRoots: [projectsRoot],
+              workspaceStorageRoot: storageRoot,
+            }).pipe(Layer.provide(execBase));
+            const rawExecLayer = Executor.makeLayer({
+              maxConcurrent: 1,
+              toolBaseUrl: 'http://127.0.0.1:4100',
+            }).pipe(Layer.provideMerge(Layer.mergeAll(execBase, wsLayer)));
+            const wrappedExecLayer = Layer.effect(
+              Executor,
+              Effect.map(Executor, (exec) =>
+                Executor.of({
+                  ...exec,
+                  hasUnconfirmedProcessTree: (runId) => Effect.sync(() => unconfirmedRunIds.has(runId)),
+                  waitForProcessTreeCleared: (runId) =>
+                    Effect.gen(function* () {
+                      const waiter = clearWaiters.get(runId);
+                      if (waiter !== undefined) {
+                        yield* Deferred.await(waiter);
+                      }
+                      unconfirmedRunIds.delete(runId);
+                    }),
+                }),
+              ),
+            ).pipe(Layer.provide(rawExecLayer));
+
+            const deps = Layer.mergeAll(sharedDbLayer, configLayer, execBase, wsLayer, wrappedExecLayer);
+            const schedLayer = Scheduler.layer.pipe(Layer.provideMerge(deps));
+            const wakeLayer = SchedulerWakeupLive.pipe(Layer.provideMerge(schedLayer));
+            return CollaborationService.layer.pipe(Layer.provideMerge(wakeLayer));
+          };
+
+          yield* Effect.scoped(
+            Effect.gen(function* () {
+              const db = yield* AmadeusDb;
+              let shutdownRunId = '';
+
+              yield* Effect.scoped(
+                Effect.gen(function* () {
+                  const collab = yield* CollaborationService;
+                  const scheduler = yield* Scheduler;
+                  yield* scheduler.start;
+
+                  yield* collab.setRouterAgent({ driverId: 'fake' });
+                  const worker = yield* collab.createAgent({ name: 'coder', driverId: 'fake' });
+                  const p1 = yield* collab.createProject({ name: 'LockProj1', path: projDir1 });
+                  const p2 = yield* collab.createProject({ name: 'LockProj2', path: projDir2 });
+
+                  yield* waitForCondition(
+                    Effect.all([collab.getProjectDirectory(p1.id), collab.getProjectDirectory(p2.id)]).pipe(
+                      Effect.map(([d1, d2]) => d1.state === 'ready' && d2.state === 'ready'),
+                    ),
+                  );
+
+                  // --- Part 1: Runtime defect with unconfirmed D-state process tree & maxConcurrent = 1 ---
+                  const dStateWaiter = Deferred.makeUnsafe<void>();
+                  let defectRunId = '';
+                  controller.setDefaultHandler((ctx) =>
+                    Effect.gen(function* () {
+                      if (ctx.request.role === 'router') {
+                        return { kind: 'reply' as const, text: 'prep ok' };
+                      }
+                      if (ctx.request.prompt.includes('DEFECT_D_STATE')) {
+                        defectRunId = ctx.request.runId;
+                        unconfirmedRunIds.add(defectRunId);
+                        clearWaiters.set(defectRunId, dStateWaiter);
+                        yield* ctx.emitSessionOpened();
+                        yield* ctx.emitInputAccepted();
+                        return yield* Effect.die(new Error('unexpected crash with D-state child'));
+                      }
+                      if (ctx.request.prompt.includes('HEALTHY_PROJECT_2')) {
+                        return { kind: 'reply' as const, text: 'Healthy project 2 finished despite D-state!' };
+                      }
+                      if (ctx.request.prompt.includes('FOLLOWUP_AFTER_D_CLEARED')) {
+                        return { kind: 'reply' as const, text: 'Follow-up ran after D-state cleared!' };
+                      }
+                      if (ctx.request.prompt.includes('SHUTDOWN_LINGERING_PGID')) {
+                        shutdownRunId = ctx.request.runId;
+                        unconfirmedRunIds.add(shutdownRunId);
+                        if (ctx.callbacks.onProcessSpawned !== undefined) {
+                          yield* ctx.callbacks.onProcessSpawned({
+                            osPgid: 8801,
+                            osProcessIdentity: { pgid: 8801, bootId: 'boot-r2-c2', startTime: '55001' },
+                          });
+                        }
+                        yield* ctx.emitSessionOpened();
+                        yield* ctx.emitInputAccepted();
+                        // Hang ignoring stop so shutdown times out with unconfirmed process tree!
+                        return yield* Effect.never;
+                      }
+                      return { kind: 'reply' as const, text: 'ok' };
+                    }),
+                  );
+
+                  const tDefect = yield* collab.createThread({
+                    clientId: 'thr-dstate-1',
+                    projectId: p1.id,
+                    title: 'D-state defect',
+                    body: 'DEFECT_D_STATE',
+                    mention: { kind: 'registered_agent', id: worker.id },
+                  });
+                  const taDefect = tDefect.threadAgents[0]!;
+
+                  // Wait for tDefect work to transition to 'failed' while released_at stays NULL!
+                  yield* waitForCondition(
+                    collab.getThread(tDefect.thread.id).pipe(Effect.map((d) => d.posts[0]?.work?.state === 'failed')),
+                  );
+                  const defectRunBeforeClear = yield* db.sql<{
+                    readonly status: string;
+                    readonly released_at: string | null;
+                  }>`
+                    SELECT status, released_at FROM runs WHERE id = ${defectRunId}
+                  `;
+                  expect(defectRunBeforeClear[0]?.status).toBe('failed');
+                  expect(defectRunBeforeClear[0]?.released_at).toBeNull();
+
+                  // Queue a follow-up on the SAME thread (must stay blocked while released_at IS NULL!)
+                  // AND a work on Healthy Project 2 (MUST NOT be blocked by maxConcurrent = 1!).
+                  yield* collab.createPost(tDefect.thread.id, {
+                    clientId: 'post-blocked-same-thread',
+                    body: 'FOLLOWUP_AFTER_D_CLEARED',
+                    mention: { kind: 'thread_agent', id: taDefect.id },
+                  });
+                  const tHealthy2 = yield* collab.createThread({
+                    clientId: 'thr-healthy-p2',
+                    projectId: p2.id,
+                    title: 'Healthy P2',
+                    body: 'HEALTHY_PROJECT_2',
+                    mention: { kind: 'registered_agent', id: worker.id },
+                  });
+
+                  yield* waitForCondition(
+                    collab
+                      .getThread(tHealthy2.thread.id)
+                      .pipe(
+                        Effect.map((d) =>
+                          d.posts.some((p) => p.body === 'Healthy project 2 finished despite D-state!'),
+                        ),
+                      ),
+                  );
+                  // Same-thread follow-up is STILL queued while D-state child holds workspace/thread lock!
+                  const sameThreadWhileDState = yield* collab.getThread(tDefect.thread.id);
+                  expect(
+                    sameThreadWhileDState.posts.find((p) => p.body === 'FOLLOWUP_AFTER_D_CLEARED')?.work?.state,
+                  ).toBe('queued');
+
+                  // Now clear the D-state process tree -> background fiber sets released_at & wakes Scheduler!
+                  yield* Deferred.succeed(dStateWaiter, undefined);
+                  yield* waitForCondition(
+                    collab
+                      .getThread(tDefect.thread.id)
+                      .pipe(Effect.map((d) => d.posts.some((p) => p.body === 'Follow-up ran after D-state cleared!'))),
+                  );
+
+                  // --- Part 2: Shutdown timeout with unconfirmed process tree retains released_at = NULL ---
+                  const tShutdown = yield* collab.createThread({
+                    clientId: 'thr-shutdown-pgid',
+                    projectId: p2.id,
+                    title: 'Shutdown lingering PGID',
+                    body: 'SHUTDOWN_LINGERING_PGID',
+                    mention: { kind: 'registered_agent', id: worker.id },
+                  });
+                  yield* waitForCondition(Effect.sync(() => shutdownRunId.length > 0));
+                  yield* waitForCondition(
+                    db.sql<{ readonly os_pgid: number | null }>`
+                      SELECT os_pgid FROM runs WHERE id = ${shutdownRunId}
+                    `.pipe(
+                      Effect.catchTag('SqlError', (e) => Effect.die(e)),
+                      Effect.map((rows) => rows[0]?.os_pgid === 8801),
+                    ),
+                  );
+
+                  yield* scheduler.shutdown({ timeoutMs: 220 });
+
+                  const runAfterShutdown = yield* db.sql<{
+                    readonly status: string;
+                    readonly released_at: string | null;
+                    readonly os_pgid: number | null;
+                  }>`
+                    SELECT status, released_at, os_pgid FROM runs WHERE id = ${shutdownRunId}
+                  `;
+                  expect(runAfterShutdown[0]?.status).toBe('interrupted');
+                  // CRITICAL R2-C2a: released_at MUST remain NULL because process tree was not confirmed cleared!
+                  expect(runAfterShutdown[0]?.released_at).toBeNull();
+                  expect(runAfterShutdown[0]?.os_pgid).toBe(8801);
+                  expect((yield* collab.getThread(tShutdown.thread.id)).posts[0]?.work?.state).toBe('interrupted');
+                }).pipe(Effect.provide(makeEnvLayer())),
+              );
+
+              // Now simulate next daemon startup: runStartupRecovery MUST find the retained row, reap -8801, and set released_at!
+              const livePgidSet = new Set<number>([8801]);
+              const reapedPgids: Array<number> = [];
+              const mockUnixInspector: UnixProcessInspector = {
+                isWin32: () => false,
+                selfPid: () => 9999,
+                parentPid: () => 9998,
+                getSelfProcessGroupId: () => 9999,
+                getBootId: () => 'boot-r2-c2',
+                getProcessStartTime: (pid) => (pid === 8801 ? '55001' : null),
+                isProcessGroupEmpty: (pgid) => !livePgidSet.has(pgid),
+                sendProcessGroupSignal: (pgid) => {
+                  reapedPgids.push(pgid);
+                  livePgidSet.delete(pgid);
+                },
+              };
+
+              const recoveryLayer = Layer.mergeAll(
+                sharedDbLayer,
+                ProcessSupervisor.makeLayer(mockUnixInspector),
+                DriverRegistry.makeLayer([makeFakeDriver(controller)]),
+              );
+              const report = yield* runStartupRecovery.pipe(Effect.provide(recoveryLayer));
+              expect(report.reapedProcessGroups).toBe(1);
+              expect(reapedPgids).toEqual([8801]);
+
+              const runAfterRecovery = yield* db.sql<{ readonly released_at: string | null }>`
+                SELECT released_at FROM runs WHERE id = ${shutdownRunId}
+              `;
+              expect(runAfterRecovery[0]?.released_at).not.toBeNull();
+            }).pipe(Effect.provide(sharedDbLayer)),
+          );
+        }),
+      ),
+  );
+
+  it.live(
+    'passes driver collaborationMode to Worker prompts and prevents omitted >4 MiB old posts from re-injecting on later turns (R2-H2, R2-H6 & R2-M1b)',
+    () =>
+      withTempDir((baseDir) =>
+        Effect.gen(function* () {
+          const projDir = join(baseDir, 'projects', 'r2-prompts-sched');
+          mkdirSync(projDir, { recursive: true });
+
+          const controller = new FakeDriverController();
+          const fakeBase = makeFakeDriver(controller);
+          const codexEntry = { ...fakeBase.catalog('worker'), id: 'codex', defaultName: 'codex' };
+          const codexLikeDriver: Driver = {
+            ...fakeBase,
+            id: 'codex',
+            defaultName: 'codex',
+            workerCollaborationMode: 'dynamic_tools',
+            probe: Effect.succeed({ available: true, worker: codexEntry, router: codexEntry }),
+            catalog: () => codexEntry,
+            validateConfig: () => Effect.void,
+            executeTurn: (req, cb, stop) =>
+              fakeBase.executeTurn({ ...req, executionConfig: { ...req.executionConfig, driverId: 'fake' } }, cb, stop),
+          };
+          const dshEntry = { ...fakeBase.catalog('worker'), id: 'dsh', defaultName: 'dsh' };
+          const dshLikeDriver: Driver = {
+            ...fakeBase,
+            id: 'dsh',
+            defaultName: 'dsh',
+            workerCollaborationMode: 'cli',
+            probe: Effect.succeed({ available: true, worker: dshEntry, router: dshEntry }),
+            catalog: () => dshEntry,
+            validateConfig: () => Effect.void,
+            executeTurn: (req, cb, stop) =>
+              fakeBase.executeTurn({ ...req, executionConfig: { ...req.executionConfig, driverId: 'fake' } }, cb, stop),
+          };
+
+          const env = makeDomainTestEnv({
+            baseDir,
+            controller,
+            driversOverride: [fakeBase, codexLikeDriver, dshLikeDriver],
+            schedulerConfig: { pollIntervalMs: 15 },
+          });
+
+          yield* Effect.scoped(
+            Effect.gen(function* () {
+              const collab = yield* CollaborationService;
+              const scheduler = yield* Scheduler;
+              const db = yield* AmadeusDb;
+              yield* scheduler.start;
+
+              yield* collab.setRouterAgent({ driverId: 'fake' });
+              const codexWorker = yield* collab.createAgent({ name: 'codex-bot', driverId: 'codex' });
+              const dshWorker = yield* collab.createAgent({ name: 'dsh-bot', driverId: 'dsh' });
+              const project = yield* collab.createProject({ name: 'PromptModeProj', path: projDir });
+
+              yield* waitForCondition(
+                collab.getProjectDirectory(project.id).pipe(Effect.map((d) => d.state === 'ready')),
+              );
+
+              const capturedBySession = new Map<string, Array<string>>();
+              controller.setDefaultHandler((ctx) =>
+                Effect.gen(function* () {
+                  if (ctx.request.role === 'router') {
+                    return { kind: 'reply' as const, text: 'prep ok' };
+                  }
+                  const list = capturedBySession.get(ctx.request.logicalSessionId) ?? [];
+                  list.push(ctx.request.prompt);
+                  capturedBySession.set(ctx.request.logicalSessionId, list);
+                  return { kind: 'reply' as const, text: `Turn ${list.length} done` };
+                }),
+              );
+
+              // 1. Verify codex (dynamic_tools) vs dsh (cli) first-turn prompts!
+              const tCodex = yield* collab.createThread({
+                clientId: 'thr-mode-codex',
+                projectId: project.id,
+                title: 'Codex Dynamic Tools',
+                body: 'Work with dynamic tools',
+                mention: { kind: 'registered_agent', id: codexWorker.id },
+              });
+              const codexTa = tCodex.threadAgents[0]!;
+
+              const tDsh = yield* collab.createThread({
+                clientId: 'thr-mode-dsh',
+                projectId: project.id,
+                title: 'DSH CLI Tools',
+                body: 'Work with CLI tools',
+                mention: { kind: 'registered_agent', id: dshWorker.id },
+              });
+              const dshTa = tDsh.threadAgents[0]!;
+
+              yield* waitForCondition(
+                Effect.all([collab.getThread(tCodex.thread.id), collab.getThread(tDsh.thread.id)]).pipe(
+                  Effect.map(
+                    ([c, d]) =>
+                      c.posts.some((p) => p.body === 'Turn 1 done') && d.posts.some((p) => p.body === 'Turn 1 done'),
+                  ),
+                ),
+              );
+
+              const codexTurn1 = capturedBySession.get(codexTa.sessionId)?.[0] ?? '';
+              expect(codexTurn1).toContain('read_thread');
+              expect(codexTurn1).not.toContain('amadeus post');
+              expect(codexTurn1).not.toContain('amadeus read-thread');
+
+              const dshTurn1 = capturedBySession.get(dshTa.sessionId)?.[0] ?? '';
+              expect(dshTurn1).toContain('amadeus read-thread');
+              expect(dshTurn1).toContain('stdin');
+              expect(dshTurn1).toContain('amadeus post');
+
+              // 2. R2-M1b: Insert 9 large undelivered posts (~4.5 MiB total > 4 MiB budget) on tCodex before Turn 2!
+              const chunk500k = 'Z'.repeat(500 * 1024);
+              const firstOmittedMarker = `OLD_OMITTED_POST_MARKER_${chunk500k}`;
+              yield* collab.createPost(tCodex.thread.id, {
+                clientId: 'big-undeliv-0',
+                body: firstOmittedMarker.slice(0, 500 * 1024),
+              });
+              for (let i = 1; i < 9; i += 1) {
+                yield* collab.createPost(tCodex.thread.id, {
+                  clientId: `big-undeliv-${i}`,
+                  body: `RECENT_BIG_${i}_${chunk500k}`.slice(0, 500 * 1024),
+                });
+              }
+
+              // Turn 2: exceeds 4 MiB, so earliest undelivered post(s) are omitted and noted by sequence!
+              yield* collab.createPost(tCodex.thread.id, {
+                clientId: 'codex-turn-2',
+                body: 'Proceed with Turn 2',
+                mention: { kind: 'thread_agent', id: codexTa.id },
+              });
+              yield* waitForCondition(
+                collab
+                  .getThread(tCodex.thread.id)
+                  .pipe(Effect.map((d) => d.posts.some((p) => p.body === 'Turn 2 done'))),
+              );
+
+              const codexTurn2 = capturedBySession.get(codexTa.sessionId)?.[1] ?? '';
+              expect(codexTurn2).toContain('omitted to stay within the 4 MiB prompt budget');
+              expect(codexTurn2).not.toContain('OLD_OMITTED_POST_MARKER_');
+
+              // Turn 3: short follow-up MUST NOT retroactively re-inject OLD_OMITTED_POST_MARKER_ out of order!
+              yield* collab.createPost(tCodex.thread.id, {
+                clientId: 'codex-turn-3',
+                body: 'Quick Turn 3 check',
+                mention: { kind: 'thread_agent', id: codexTa.id },
+              });
+              yield* waitForCondition(
+                collab
+                  .getThread(tCodex.thread.id)
+                  .pipe(Effect.map((d) => d.posts.some((p) => p.body === 'Turn 3 done'))),
+              );
+
+              const codexTurn3 = capturedBySession.get(codexTa.sessionId)?.[2] ?? '';
+              expect(codexTurn3).toContain('Quick Turn 3 check');
+              expect(codexTurn3).not.toContain('OLD_OMITTED_POST_MARKER_');
+              expect(codexTurn3).not.toContain('RECENT_BIG_1_');
+
+              // Verify all prior posts were accounted in session_delivered_posts!
+              const unaccountedRows = yield* db.sql<{ readonly count: number }>`
+                SELECT COUNT(*) AS count
+                FROM posts p
+                WHERE p.thread_id = ${tCodex.thread.id}
+                  AND p.current_body LIKE 'OLD_OMITTED_POST_MARKER_%'
+                  AND NOT EXISTS (
+                    SELECT 1 FROM session_delivered_posts sdp
+                    WHERE sdp.session_id = ${codexTa.sessionId} AND sdp.post_id = p.id
+                  )
+              `;
+              expect(unaccountedRows[0]?.count).toBe(0);
 
               yield* scheduler.drain;
             }).pipe(Effect.provide(env.layer)),

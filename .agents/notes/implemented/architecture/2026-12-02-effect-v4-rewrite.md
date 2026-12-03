@@ -30,13 +30,13 @@ Amadeus 已转向本机优先的单机形态（见[本机优先部署与执行�
 ### 3. 跨平台 OS 级进程树隔离（`koffi` Job Object + Unix PGID）
 
 - **Windows**：仅在 `win32` 按需动态加载 `koffi` 调用 `kernel32.dll` Job Object API（[win32-job.ts](../../../../packages/execution/src/win32-job.ts)），子进程 `spawn` 后、发送首个输入前即绑定，开启 `KILL_ON_JOB_CLOSE`，停止时调用 `TerminateJobObject` 并轮询 `ActiveProcesses === 0`，句柄由 Effect `Scope` 托管。
-- **Unix（macOS / Linux）**：以 `detached: true` 创建独立进程组（[process-supervisor.ts](../../../../packages/execution/src/process-supervisor.ts)），持久化 `os_pgid`；停止时按 `-pgid` 发送 `SIGTERM`/`SIGKILL` 并确认 `ESRCH`。
+- **Unix（macOS / Linux）**：以 `detached: true` 创建独立进程组（[process-supervisor.ts](../../../../packages/execution/src/process-supervisor.ts)），持久化 `os_pgid`、`os_boot_id` 与 `os_pgid_start_time`；停止时按 `-pgid` 发送 `SIGTERM`/`SIGKILL` 并确认 `ESRCH`。
 
 ### 4. 单账本与确定性启动自愈恢复
 
 - 移除双账本、进程内 outbox 重放协议以及“重启后待核实”阻塞态，全系统只维护唯一执行账本 `runs`，并用 SQLite 部分唯一索引（`WHERE released_at IS NULL`）强制 Thread、Session 与 Workspace 的独占不变量。
-- 只持久化三个决定正确性的最小事实：`native_session_id`、`session_delivered_posts` 与 `terminal_output`。
-- 启动监听 HTTP 前同步执行确定性自愈恢复（[recovery.ts](../../../../packages/domain/src/recovery.ts)）：Unix 兜底清理遗留 `os_pgid`（Windows 由 `KILL_ON_JOB_CLOSE` 保障）；已有 `terminal_output` 但未发表的 Run 幂等补发并标注不完整交付快照后释放锁；未到终态的 Run 保留已落盘会话进度（`claimed` 阶段重排原 Work），标记 `interrupted`（若曾请求停止则标记 `cancelled`）并立即写入 `released_at` 自动解除占用。
+- 只持久化三个决定正确性的最小事实：`native_session_id`、`session_delivered_posts` 与 `terminal_output`；若停机超时中断时尚未确认子进程树清空，保留 `runs.released_at = NULL` 维持独占锁，交由下次启动自愈恢复统一核验清理后再释放。
+- 启动监听 HTTP 前同步执行确定性自愈恢复（[recovery.ts](../../../../packages/domain/src/recovery.ts)）：Unix 基于持久化的 `os_boot_id` + `os_pgid_start_time` 核验进程组身份后兜底清理遗留 `os_pgid`（Windows 由 `KILL_ON_JOB_CLOSE` 保障）；已有 `terminal_output` 但未发表的 Run 幂等补发后释放锁；未到终态的 Run 保留已落盘会话进度（`claimed` 阶段重排原 Work），标记 `interrupted`（若曾请求停止则标记 `cancelled`）并在确认进程树清空后写入 `released_at` 自动解除占用。
 - `Executor`（[executor.ts](../../../../packages/execution/src/executor.ts)）保持为独立 `Context.Service` 边界，单机实现零分布式税，同时保留未来接入远程执行节点的扩展面。
 
 ## 考虑过的方案

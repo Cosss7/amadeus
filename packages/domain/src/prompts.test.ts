@@ -445,4 +445,161 @@ describe('@amadeus/domain prompts & mentions', () => {
       }
     }),
   );
+
+  it('normalizes NFC in allocateThreadAgentName and avoids NFD/NFC collisions', () => {
+    const nfdBase = 'e\u0301coder';
+    const nfcExisting = '\u00e9coder-alpha';
+    const allocated = allocateThreadAgentName(nfdBase, [nfcExisting]);
+    expect(allocated).toBe('\u00e9coder-bravo');
+    expect(allocated).toBe(allocated.normalize('NFC'));
+  });
+
+  it('stops unmatched inline backtick spans at blank-line paragraph boundaries (CommonMark §6.1)', () => {
+    const withUnmatchedTick = [
+      'First paragraph has an stray `unclosed code tick.',
+      '',
+      'Second paragraph asks @你 to confirm the design.',
+    ].join('\n');
+    expect(parseWorkerMentionSync(withUnmatchedTick, sampleTargets)).toEqual({
+      ok: true,
+      value: {
+        mention: { kind: 'user', id: LOCAL_USER_ID, name: LOCAL_USER_NAME },
+        targetsHumanUser: true,
+      },
+    });
+
+    const withWhitespaceBlankLine = [
+      'Paragraph 1 with ``two stray ticks',
+      '   \t  ',
+      'Paragraph 2 keeps `inline @ghost` ignored and resolves @coder-alpha.',
+    ].join('\n');
+    expect(parseWorkerMentionSync(withWhitespaceBlankLine, sampleTargets)).toEqual({
+      ok: true,
+      value: {
+        mention: { kind: 'thread_agent', id: 'ta-1', name: 'coder-alpha' },
+        targetsHumanUser: false,
+      },
+    });
+  });
+
+  it.effect('renders driver-specific collaboration guidance for cli vs dynamic_tools modes', () =>
+    Effect.gen(function* () {
+      const trig = {
+        id: 'p-10',
+        sequence: 10,
+        revision: 1,
+        author: LOCAL_USER_AUTHOR,
+        body: 'Implement task',
+      };
+
+      const cliFirst = yield* renderWorkerFirstTurnPrompt({
+        projectName: 'Amadeus',
+        threadId: 'thr-1',
+        threadTitle: 'CLI Mode',
+        threadAgentName: 'dsh-alpha',
+        triggeringPost: trig,
+        collaborationMode: 'cli',
+      });
+      expect(cliFirst).toContain('amadeus read-thread');
+      expect(cliFirst).toContain('stdin');
+      expect(cliFirst).toContain('amadeus post');
+
+      const dynamicFirst = yield* renderWorkerFirstTurnPrompt({
+        projectName: 'Amadeus',
+        threadId: 'thr-1',
+        threadTitle: 'Dynamic Mode',
+        threadAgentName: 'codex-alpha',
+        triggeringPost: trig,
+        collaborationMode: 'dynamic_tools',
+      });
+      expect(dynamicFirst).toContain('read_thread');
+      expect(dynamicFirst).toContain('post');
+      expect(dynamicFirst).not.toContain('amadeus read-thread');
+      expect(dynamicFirst).not.toContain('amadeus post');
+
+      const dynamicDegraded = yield* renderWorkerFollowUpTurnPromptWithBudget(
+        {
+          projectName: 'Amadeus',
+          threadId: 'thr-1',
+          threadTitle: 'Dynamic FollowUp',
+          threadAgentName: 'codex-alpha',
+          collaborationMode: 'dynamic_tools',
+          undeliveredPosts: [
+            { id: 'p-1', sequence: 1, revision: 1, author: LOCAL_USER_AUTHOR, body: 'X'.repeat(600) },
+            { id: 'p-2', sequence: 2, revision: 1, author: LOCAL_USER_AUTHOR, body: 'Recent short' },
+          ],
+          triggeringPost: trig,
+        },
+        1_100,
+      );
+      expect(dynamicDegraded.omittedSequences).toEqual([1]);
+      expect(dynamicDegraded.prompt).toContain('read_thread');
+      expect(dynamicDegraded.prompt).not.toContain('amadeus');
+    }),
+  );
+
+  it.effect(
+    'uses binary search for >4 MiB follow-up truncation in milliseconds and returns accountedUndeliveredPostIds',
+    () =>
+      Effect.gen(function* () {
+        const bodyChunk = 'x'.repeat(4_000);
+        const undeliveredPosts = Array.from({ length: 1_500 }, (_, idx) => ({
+          id: `post-${idx + 1}`,
+          sequence: idx + 1,
+          revision: 1,
+          author: LOCAL_USER_AUTHOR,
+          body: bodyChunk,
+        }));
+
+        const startedAt = performance.now();
+        const res = yield* renderWorkerFollowUpTurnPromptWithBudget({
+          projectName: 'Amadeus',
+          threadId: 'thr-perf',
+          threadTitle: '1500 Undelivered Posts',
+          threadAgentName: 'coder-alpha',
+          undeliveredPosts,
+          triggeringPost: {
+            id: 'post-1501',
+            sequence: 1_501,
+            revision: 1,
+            author: LOCAL_USER_AUTHOR,
+            body: 'Continue work',
+          },
+        });
+        const elapsedMs = performance.now() - startedAt;
+
+        expect(Buffer.byteLength(res.prompt, 'utf8')).toBeLessThanOrEqual(MAX_PROMPT_BYTES);
+        expect(res.omittedSequences.length).toBeGreaterThan(400);
+        expect(res.deliveredUndeliveredPostIds.length).toBeGreaterThan(900);
+        expect(res.omittedSequences.length + res.deliveredUndeliveredPostIds.length).toBe(1_500);
+        expect(res.accountedUndeliveredPostIds).toHaveLength(1_500);
+        expect(res.accountedUndeliveredPostIds[0]).toBe('post-1');
+        expect(res.accountedUndeliveredPostIds[1_499]).toBe('post-1500');
+        expect(elapsedMs).toBeLessThan(1_000);
+      }),
+  );
+
+  it.effect(
+    'truncates >64 KiB previousOutput in renderWorkerCorrectionPrompt to 32 KiB head + 16 KiB tail safely',
+    () =>
+      Effect.gen(function* () {
+        const headMarker = 'HEAD_START_' + '中'.repeat(16_000);
+        const tailMarker = '尾'.repeat(10_000) + '_TAIL_END';
+        const hugeRejected = `${headMarker}${tailMarker}`;
+        expect(Buffer.byteLength(hugeRejected, 'utf8')).toBeGreaterThan(64 * 1024);
+
+        const prompt = yield* renderWorkerCorrectionPrompt({
+          threadAgentName: 'coder-alpha',
+          validationError: 'Post body exceeds maximum size of 524288 bytes',
+          previousOutput: hugeRejected,
+          mentionableTargets: sampleTargets,
+        });
+
+        expect(prompt).toContain('HEAD_START_');
+        expect(prompt).toContain('_TAIL_END');
+        expect(prompt).not.toContain('\uFFFD');
+        expect(prompt).toMatch(/truncated \d+ bytes/i);
+        expect(Buffer.byteLength(prompt, 'utf8')).toBeLessThan(56 * 1024);
+      }),
+  );
 });

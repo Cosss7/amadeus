@@ -121,6 +121,23 @@ function formatSequenceRanges(sequences: ReadonlyArray<number>): string {
   return ranges.join(', ');
 }
 
+export type WorkerCollaborationMode = 'cli' | 'dynamic_tools';
+
+function formatWorkerToolGuidance(mode: WorkerCollaborationMode): string {
+  if (mode === 'dynamic_tools') {
+    return '- Use the `read_thread` tool to read additional Thread history if needed, and use the `post` tool to publish progress updates, ask questions (`@你`), or hand off work.';
+  }
+  return "- Use `amadeus read-thread` to read additional Thread history, and pipe the post body via stdin to `amadeus post` (e.g. `printf '%s\\n' '...' | amadeus post` or PowerShell pipe) when posting progress, asking `@你`, or handing off.";
+}
+
+function formatOmittedPostsNote(omittedSequences: ReadonlyArray<number>, mode: WorkerCollaborationMode): string {
+  const ranges = formatSequenceRanges(omittedSequences);
+  if (mode === 'dynamic_tools') {
+    return `Note: ${omittedSequences.length} earlier undelivered post(s) (sequences: ${ranges}) were omitted to stay within the 4 MiB prompt budget. Use the \`read_thread\` tool with \`afterSequence\` to inspect them on demand.`;
+  }
+  return `Note: ${omittedSequences.length} earlier undelivered post(s) (sequences: ${ranges}) were omitted to stay within the 4 MiB prompt budget. Use \`amadeus read-thread --after-sequence <N>\` to inspect them on demand.`;
+}
+
 export interface WorkerFirstTurnPromptInput {
   readonly projectName: string;
   readonly threadId: string;
@@ -130,11 +147,13 @@ export interface WorkerFirstTurnPromptInput {
   readonly contextPosts?: ReadonlyArray<PromptPostData> | undefined;
   readonly christinaNote?: string | undefined;
   readonly mentionableTargets?: MentionableTargets | undefined;
+  readonly collaborationMode?: WorkerCollaborationMode | undefined;
 }
 
 export function renderWorkerFirstTurnPrompt(
   input: WorkerFirstTurnPromptInput,
 ): Effect.Effect<string, PromptBudgetError> {
+  const mode = input.collaborationMode ?? 'cli';
   const sections: Array<string> = [
     `You are "${escapePromptMetadata(input.threadAgentName)}", a Worker Agent collaborating in Amadeus.`,
     `Project: ${escapePromptMetadata(input.projectName)}`,
@@ -143,7 +162,7 @@ export function renderWorkerFirstTurnPrompt(
       'Instructions:',
       '- Your final text response will be published as a formal Post in this Thread.',
       '- Include at most ONE @mention in a post (use @你 to ask the human user a question, @Christina to coordinate with the Router, or another valid participant).',
-      '- Use `amadeus read-thread` (or the `read_thread` tool if provided) to read additional Thread history if needed, or `amadeus post` (or the `post` tool if provided) to publish an intermediate Post during your work.',
+      formatWorkerToolGuidance(mode),
       `- ${formatMentionTargetsHint(input.mentionableTargets)}`,
     ].join('\n'),
   ];
@@ -170,44 +189,37 @@ export interface WorkerFollowUpTurnPromptInput {
   readonly undeliveredPosts: ReadonlyArray<PromptPostData>;
   readonly triggeringPost: PromptPostData;
   readonly mentionableTargets?: MentionableTargets | undefined;
+  readonly collaborationMode?: WorkerCollaborationMode | undefined;
 }
 
 export interface RenderedWorkerFollowUpPrompt {
   readonly prompt: string;
   readonly deliveredUndeliveredPostIds: ReadonlyArray<string>;
+  readonly accountedUndeliveredPostIds: ReadonlyArray<string>;
   readonly omittedSequences: ReadonlyArray<number>;
 }
 
-function buildFollowUpPromptString(
-  input: WorkerFollowUpTurnPromptInput,
-  includedUndelivered: ReadonlyArray<PromptPostData>,
+export type FollowUpPromptRenderResult = RenderedWorkerFollowUpPrompt;
+
+const UNDELIVERED_SECTION_PREFIX = 'Previously undelivered posts in this Thread (latest versions):\n';
+const UNDELIVERED_SECTION_PREFIX_BYTES = Buffer.byteLength(UNDELIVERED_SECTION_PREFIX, 'utf8');
+
+function assembleFollowUpPromptFromParts(
+  headerBlock: string,
+  triggerBlock: string,
+  renderedUndeliveredXml: ReadonlyArray<string>,
+  startIdx: number,
   omittedSequences: ReadonlyArray<number>,
+  mode: WorkerCollaborationMode,
 ): string {
-  const sections: Array<string> = [
-    `Continue your work as "${escapePromptMetadata(input.threadAgentName)}" in Thread "${escapePromptMetadata(input.threadTitle)}" (id: ${escapePromptMetadata(input.threadId)}, Project: ${escapePromptMetadata(input.projectName)}).`,
-    [
-      'Instructions:',
-      '- Review any previously undelivered Thread posts below and respond to the triggering post.',
-      '- Your final text response will be published as a formal Post in this Thread.',
-      '- Include at most ONE @mention per post.',
-      '- Use `amadeus read-thread` (or the `read_thread` tool if provided) to read additional Thread history if needed, or `amadeus post` (or the `post` tool if provided) to publish an intermediate Post during your work.',
-      `- ${formatMentionTargetsHint(input.mentionableTargets)}`,
-    ].join('\n'),
-  ];
-
+  const sections: Array<string> = [headerBlock];
   if (omittedSequences.length > 0) {
-    sections.push(
-      `Note: ${omittedSequences.length} earlier undelivered post(s) (sequences: ${formatSequenceRanges(omittedSequences)}) were omitted to stay within the 4 MiB prompt budget. Use \`amadeus read-thread\` or \`read_thread\` with \`afterSequence\` to inspect them on demand.`,
-    );
+    sections.push(formatOmittedPostsNote(omittedSequences, mode));
   }
-
-  if (includedUndelivered.length > 0) {
-    const renderedUndelivered = includedUndelivered.map(renderPostXml).join('\n\n');
-    sections.push(`Previously undelivered posts in this Thread (latest versions):\n${renderedUndelivered}`);
+  if (startIdx < renderedUndeliveredXml.length) {
+    sections.push(`${UNDELIVERED_SECTION_PREFIX}${renderedUndeliveredXml.slice(startIdx).join('\n\n')}`);
   }
-
-  sections.push(`Triggering post (initial published version):\n${renderPostXml(input.triggeringPost)}`);
-
+  sections.push(triggerBlock);
   return sections.join('\n\n');
 }
 
@@ -215,43 +227,95 @@ export function renderWorkerFollowUpTurnPromptWithBudget(
   input: WorkerFollowUpTurnPromptInput,
   maxBytes: number = MAX_PROMPT_BYTES,
 ): Effect.Effect<RenderedWorkerFollowUpPrompt, PromptBudgetError> {
+  const mode = input.collaborationMode ?? 'cli';
+  const total = input.undeliveredPosts.length;
+  const allPostIds = input.undeliveredPosts.map((p) => p.id);
+  const allSequences = input.undeliveredPosts.map((p) => p.sequence);
+
+  const headerBlock = [
+    `Continue your work as "${escapePromptMetadata(input.threadAgentName)}" in Thread "${escapePromptMetadata(input.threadTitle)}" (id: ${escapePromptMetadata(input.threadId)}, Project: ${escapePromptMetadata(input.projectName)}).`,
+    [
+      'Instructions:',
+      '- Review any previously undelivered Thread posts below and respond to the triggering post.',
+      '- Your final text response will be published as a formal Post in this Thread.',
+      '- Include at most ONE @mention per post.',
+      formatWorkerToolGuidance(mode),
+      `- ${formatMentionTargetsHint(input.mentionableTargets)}`,
+    ].join('\n'),
+  ].join('\n\n');
+  const triggerBlock = `Triggering post (initial published version):\n${renderPostXml(input.triggeringPost)}`;
+  const baseBytes = Buffer.byteLength(headerBlock, 'utf8') + 2 + Buffer.byteLength(triggerBlock, 'utf8');
+
+  // Render each undelivered post XML once and precompute suffix UTF-8 byte sums in O(N).
+  const renderedUndeliveredXml = input.undeliveredPosts.map(renderPostXml);
+  const suffixXmlBytes = new Array<number>(total + 1).fill(0);
+  for (let i = total - 1; i >= 0; i -= 1) {
+    const itemBytes = Buffer.byteLength(renderedUndeliveredXml[i]!, 'utf8');
+    suffixXmlBytes[i] = itemBytes + (i + 1 < total ? 2 + suffixXmlBytes[i + 1]! : 0);
+  }
+
+  const computeCandidateBytes = (startIdx: number, omitted: ReadonlyArray<number>): number => {
+    let bytes = baseBytes;
+    if (omitted.length > 0) {
+      bytes += 2 + Buffer.byteLength(formatOmittedPostsNote(omitted, mode), 'utf8');
+    }
+    if (startIdx < total) {
+      bytes += 2 + UNDELIVERED_SECTION_PREFIX_BYTES + suffixXmlBytes[startIdx]!;
+    }
+    return bytes;
+  };
+
   // Fast path: full prompt fits within budget.
-  const fullPrompt = buildFollowUpPromptString(input, input.undeliveredPosts, []);
-  if (Buffer.byteLength(fullPrompt, 'utf8') <= maxBytes) {
+  if (computeCandidateBytes(0, []) <= maxBytes) {
     return Effect.succeed({
-      prompt: fullPrompt,
-      deliveredUndeliveredPostIds: input.undeliveredPosts.map((p) => p.id),
+      prompt: assembleFollowUpPromptFromParts(headerBlock, triggerBlock, renderedUndeliveredXml, 0, [], mode),
+      deliveredUndeliveredPostIds: allPostIds,
+      accountedUndeliveredPostIds: allPostIds,
       omittedSequences: [],
     });
   }
 
-  // Graceful degradation: preserve the triggering post and as many of the most recent
-  // undelivered posts as fit within maxBytes, explicitly noting omitted earlier sequences.
-  const total = input.undeliveredPosts.length;
-  for (let startIdx = 1; startIdx <= total; startIdx += 1) {
-    const omitted = input.undeliveredPosts.slice(0, startIdx).map((p) => p.sequence);
-    const included = input.undeliveredPosts.slice(startIdx);
-    const candidate = buildFollowUpPromptString(input, included, omitted);
-    if (Buffer.byteLength(candidate, 'utf8') <= maxBytes) {
-      return Effect.succeed({
-        prompt: candidate,
-        deliveredUndeliveredPostIds: included.map((p) => p.id),
-        omittedSequences: omitted,
-      });
+  // Graceful degradation via O(log N) binary search over [1, total] using O(1) suffix byte sums,
+  // allocating the final multi-megabyte prompt string only once.
+  let lo = 1;
+  let hi = total;
+  let bestStartIdx: number | undefined;
+
+  while (lo <= hi) {
+    const mid = (lo + hi) >>> 1;
+    const omitted = allSequences.slice(0, mid);
+    if (computeCandidateBytes(mid, omitted) <= maxBytes) {
+      bestStartIdx = mid;
+      hi = mid - 1;
+    } else {
+      lo = mid + 1;
     }
   }
 
+  if (bestStartIdx !== undefined) {
+    const omitted = allSequences.slice(0, bestStartIdx);
+    return Effect.succeed({
+      prompt: assembleFollowUpPromptFromParts(
+        headerBlock,
+        triggerBlock,
+        renderedUndeliveredXml,
+        bestStartIdx,
+        omitted,
+        mode,
+      ),
+      deliveredUndeliveredPostIds: allPostIds.slice(bestStartIdx),
+      accountedUndeliveredPostIds: allPostIds,
+      omittedSequences: omitted,
+    });
+  }
+
   // Even the triggering post alone (with all undelivered posts omitted) exceeds maxBytes.
-  const minimalPrompt = buildFollowUpPromptString(
-    input,
-    [],
-    input.undeliveredPosts.map((p) => p.sequence),
-  );
+  const minimalBytes = computeCandidateBytes(total, allSequences);
   return Effect.fail(
     new PromptBudgetError({
-      actualBytes: Buffer.byteLength(minimalPrompt, 'utf8'),
+      actualBytes: minimalBytes,
       maxBytes,
-      message: `Rendered prompt size (${Buffer.byteLength(minimalPrompt, 'utf8')} bytes) exceeds the ${maxBytes}-byte (4 MiB) budget`,
+      message: `Rendered prompt size (${minimalBytes} bytes) exceeds the ${maxBytes}-byte (4 MiB) budget`,
     }),
   );
 }
@@ -261,6 +325,30 @@ export function renderWorkerFollowUpTurnPrompt(
   maxBytes: number = MAX_PROMPT_BYTES,
 ): Effect.Effect<string, PromptBudgetError> {
   return renderWorkerFollowUpTurnPromptWithBudget(input, maxBytes).pipe(Effect.map((r) => r.prompt));
+}
+
+export const MAX_CORRECTION_REJECTED_REPLY_BYTES = 64 * 1024;
+const CORRECTION_HEAD_BYTES = 32 * 1024;
+const CORRECTION_TAIL_BYTES = 16 * 1024;
+
+function truncateRejectedReplyForCorrection(previousOutput: string): string {
+  const totalBytes = Buffer.byteLength(previousOutput, 'utf8');
+  if (totalBytes <= MAX_CORRECTION_REJECTED_REPLY_BYTES) {
+    return previousOutput;
+  }
+  const buf = Buffer.from(previousOutput, 'utf8');
+  let headEnd = CORRECTION_HEAD_BYTES;
+  while (headEnd > 0 && (buf[headEnd]! & 0xc0) === 0x80) {
+    headEnd -= 1;
+  }
+  let tailStart = buf.length - CORRECTION_TAIL_BYTES;
+  while (tailStart < buf.length && (buf[tailStart]! & 0xc0) === 0x80) {
+    tailStart += 1;
+  }
+  const head = buf.subarray(0, headEnd).toString('utf8');
+  const tail = buf.subarray(tailStart).toString('utf8');
+  const truncatedBytes = tailStart - headEnd;
+  return `${head}\n...[truncated ${truncatedBytes} bytes]...\n${tail}`;
 }
 
 export interface WorkerCorrectionPromptInput {
@@ -273,11 +361,12 @@ export interface WorkerCorrectionPromptInput {
 export function renderWorkerCorrectionPrompt(
   input: WorkerCorrectionPromptInput,
 ): Effect.Effect<string, PromptBudgetError> {
+  const safePreviousOutput = truncateRejectedReplyForCorrection(input.previousOutput);
   const sections: Array<string> = [
     `Your previous final reply as "${escapePromptMetadata(input.threadAgentName)}" could not be published because it failed validation.`,
     `Validation error:\n<validation_error>\n${escapeXmlContent(input.validationError)}\n</validation_error>`,
     formatMentionTargetsHint(input.mentionableTargets),
-    `Previous rejected reply:\n<rejected_reply>\n${escapeXmlContent(input.previousOutput)}\n</rejected_reply>`,
+    `Previous rejected reply:\n<rejected_reply>\n${escapeXmlContent(safePreviousOutput)}\n</rejected_reply>`,
     'Please provide a corrected final reply now so it can be published to the Thread. Mention at most one valid target (or none).',
   ];
   return enforcePromptBudget(sections.join('\n\n'));

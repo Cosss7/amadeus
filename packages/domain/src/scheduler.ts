@@ -148,6 +148,41 @@ export class Scheduler extends Context.Service<Scheduler, SchedulerInterface>()(
           }
         });
 
+      const scheduleBackgroundProcessTreeRelease = (runId: string): Effect.Effect<void> =>
+        trackFiber(
+          Effect.gen(function* () {
+            if (executor.waitForProcessTreeCleared !== undefined) {
+              yield* executor.waitForProcessTreeCleared(runId);
+            }
+            yield* Effect.uninterruptible(
+              Effect.gen(function* () {
+                const releasedNow = yield* nowIso;
+                yield* db
+                  .transact((tx) =>
+                    Effect.gen(function* () {
+                      const rows = yield* tx.sql<{ readonly thread_id: string; readonly released_at: string | null }>`
+                        SELECT thread_id, released_at FROM runs WHERE id = ${runId}
+                      `;
+                      const row = rows[0];
+                      if (row === undefined || row.released_at !== null) {
+                        return;
+                      }
+                      yield* tx.sql`
+                        UPDATE runs
+                        SET released_at = ${releasedNow},
+                            updated_at = ${releasedNow}
+                        WHERE id = ${runId} AND released_at IS NULL
+                      `;
+                      yield* tx.notify({ threads: true, threadIds: [row.thread_id] });
+                    }),
+                  )
+                  .pipe(Effect.catchTag('SqlError', (e) => Effect.die(e)));
+                yield* signal.notify;
+              }),
+            );
+          }),
+        );
+
       // ---------------------------------------------------------------------
       // Phase 1: Project Directory Verification
       // ---------------------------------------------------------------------
@@ -847,11 +882,23 @@ export class Scheduler extends Context.Service<Scheduler, SchedulerInterface>()(
               return yield* db
                 .transact((tx) =>
                   Effect.gen(function* () {
-                    const workRows = yield* tx.sql<{
-                      readonly state: WorkRow['state'];
-                      readonly stop_requested_at: string | null;
-                    }>`
-                      SELECT state, stop_requested_at FROM works WHERE id = ${work.id}
+                    const runRows = yield* tx.sql<RunRow>`
+                      SELECT id, work_id, thread_id, session_id, workspace_id, status, os_pgid, os_boot_id, os_pgid_start_time,
+                             native_session_id, mentionable_targets_json, terminal_output, failure_code, failure_message,
+                             published_post_id, released_at, created_at, updated_at
+                      FROM runs
+                      WHERE id = ${runId}
+                    `;
+                    const currentRun = runRows[0];
+                    if (currentRun === undefined || currentRun.released_at !== null) {
+                      return true;
+                    }
+
+                    const workRows = yield* tx.sql<WorkRow>`
+                      SELECT id, thread_id, post_id, kind, thread_agent_id, session_id, sequence, state,
+                             stop_requested_at, diagnostic_phase, diagnostic_message, created_at, updated_at
+                      FROM works
+                      WHERE id = ${work.id}
                     `;
                     const currentWork = workRows[0];
                     if (currentWork === undefined) {
@@ -861,13 +908,50 @@ export class Scheduler extends Context.Service<Scheduler, SchedulerInterface>()(
                       return false;
                     }
 
+                    if (currentRun.failure_code === 'publish_validation_failed') {
+                      const failedValidationRows = yield* tx.sql<{ readonly count: number }>`
+                        SELECT COUNT(*) AS count
+                        FROM runs
+                        WHERE work_id = ${work.id}
+                          AND failure_code = 'publish_validation_failed'
+                      `;
+                      const failedCount = failedValidationRows[0]?.count ?? 1;
+                      const validationMsg = currentRun.failure_message ?? 'Final reply failed validation';
+                      const nextState =
+                        currentWork.kind === 'worker' && failedCount <= config.maxPublishRetries
+                          ? 'correcting'
+                          : 'failed';
+                      yield* tx.sql`
+                        UPDATE runs
+                        SET status = 'failed',
+                            failure_code = 'publish_validation_failed',
+                            failure_message = ${validationMsg},
+                            released_at = ${interruptedAt},
+                            updated_at = ${interruptedAt}
+                        WHERE id = ${runId} AND released_at IS NULL
+                      `;
+                      yield* tx.sql`
+                        UPDATE works
+                        SET state = ${nextState},
+                            diagnostic_phase = 'publish',
+                            diagnostic_message = ${validationMsg},
+                            updated_at = ${interruptedAt}
+                        WHERE id = ${work.id}
+                      `;
+                      yield* tx.notify({ threads: true, threadIds: [work.thread_id] });
+                      return true;
+                    }
+
                     const priorValidationFailures = yield* tx.sql<{ readonly count: number }>`
                       SELECT COUNT(*) AS count
                       FROM runs
                       WHERE work_id = ${work.id}
                         AND failure_code = 'publish_validation_failed'
                     `;
-                    const nextWorkState = (priorValidationFailures[0]?.count ?? 0) > 0 ? 'correcting' : 'queued';
+                    const hasPriorValidationFailure = (priorValidationFailures[0]?.count ?? 0) > 0;
+                    const nextWorkState = hasPriorValidationFailure ? 'correcting' : 'queued';
+                    const diagPhase = hasPriorValidationFailure ? (currentWork.diagnostic_phase ?? 'publish') : null;
+                    const diagMessage = hasPriorValidationFailure ? currentWork.diagnostic_message : null;
 
                     yield* tx.sql`
                       UPDATE runs
@@ -880,7 +964,10 @@ export class Scheduler extends Context.Service<Scheduler, SchedulerInterface>()(
                     `;
                     yield* tx.sql`
                       UPDATE works
-                      SET state = ${nextWorkState}, updated_at = ${interruptedAt}
+                      SET state = ${nextWorkState},
+                          diagnostic_phase = ${diagPhase},
+                          diagnostic_message = ${diagMessage},
+                          updated_at = ${interruptedAt}
                       WHERE id = ${work.id}
                     `;
                     yield* tx.notify({ threads: true, threadIds: [work.thread_id] });
@@ -1097,10 +1184,16 @@ export class Scheduler extends Context.Service<Scheduler, SchedulerInterface>()(
               },
             });
 
-            // Finalize Run (set released_at, transition Work state).
+            // Finalize Run (set released_at if process tree is confirmed empty, transition Work state).
             const finishedAt = yield* nowIso;
             const isShuttingDown = yield* Ref.get(shuttingDownRef);
-            yield* db
+            const hasUnconfirmedTree =
+              executor.hasUnconfirmedProcessTree !== undefined
+                ? yield* executor.hasUnconfirmedProcessTree(runId).pipe(Effect.orElseSucceed(() => false))
+                : false;
+            const releasedAtToWrite = hasUnconfirmedTree ? null : finishedAt;
+
+            const shouldSpawnBgRelease = yield* db
               .transact((tx) =>
                 Effect.gen(function* () {
                   const runRows = yield* tx.sql<RunRow>`
@@ -1112,7 +1205,7 @@ export class Scheduler extends Context.Service<Scheduler, SchedulerInterface>()(
                   `;
                   let currentRun = runRows[0];
                   if (currentRun === undefined || currentRun.released_at !== null) {
-                    return;
+                    return false;
                   }
 
                   const workRows = yield* tx.sql<WorkRow>`
@@ -1123,10 +1216,16 @@ export class Scheduler extends Context.Service<Scheduler, SchedulerInterface>()(
                   `;
                   const currentWork = workRows[0];
                   if (currentWork === undefined) {
-                    return;
+                    return false;
                   }
 
-                  if (outcome.nativeSessionId !== undefined) {
+                  const runNeverOpenedSession =
+                    currentRun.status === 'claimed' &&
+                    currentRun.native_session_id === null &&
+                    (outcome.nativeSessionId === undefined ||
+                      (outcome.status === 'stopped' && outcome.nativeSessionId === session.native_session_id));
+
+                  if (outcome.nativeSessionId !== undefined && !runNeverOpenedSession) {
                     yield* tx.sql`
                       UPDATE sessions
                       SET native_session_id = COALESCE(native_session_id, ${outcome.nativeSessionId}),
@@ -1141,20 +1240,30 @@ export class Scheduler extends Context.Service<Scheduler, SchedulerInterface>()(
                     `;
                   }
 
-                  // Safety net: if driver returned non-empty output without calling onTerminalOutput, publish now.
-                  if (
-                    outcome.output !== undefined &&
-                    outcome.output.trim().length > 0 &&
-                    currentRun.terminal_output === null
-                  ) {
-                    yield* tx.sql`
-                      UPDATE runs
-                      SET terminal_output = ${outcome.output}, updated_at = ${finishedAt}
-                      WHERE id = ${runId}
-                    `;
+                  // Safety net: if driver returned non-empty output without calling onTerminalOutput,
+                  // or if terminal_output was persisted before publish validation completed, publish now.
+                  const pendingOutput =
+                    currentRun.terminal_output !== null &&
+                    currentRun.published_post_id === null &&
+                    currentRun.failure_code === null
+                      ? currentRun.terminal_output
+                      : outcome.output !== undefined &&
+                          outcome.output.trim().length > 0 &&
+                          currentRun.terminal_output === null
+                        ? outcome.output
+                        : undefined;
+
+                  if (pendingOutput !== undefined) {
+                    if (currentRun.terminal_output === null) {
+                      yield* tx.sql`
+                        UPDATE runs
+                        SET terminal_output = ${pendingOutput}, updated_at = ${finishedAt}
+                        WHERE id = ${runId}
+                      `;
+                    }
                     const pubResult = yield* publishRunTerminalReplyTx(tx, {
                       runId,
-                      output: outcome.output,
+                      output: pendingOutput,
                       targets: mentionableTargets,
                       now: finishedAt,
                     });
@@ -1190,11 +1299,6 @@ export class Scheduler extends Context.Service<Scheduler, SchedulerInterface>()(
                   let diagMessage: string | null = null;
                   let runFailureCode: string | null = currentRun.failure_code;
                   let runFailureMessage: string | null = currentRun.failure_message;
-
-                  const runNeverOpenedSession =
-                    currentRun.status === 'claimed' &&
-                    currentRun.native_session_id === null &&
-                    outcome.nativeSessionId === undefined;
 
                   if (currentWork.kind === 'worker_preparation') {
                     let shouldResolveInitialContext = true;
@@ -1252,9 +1356,11 @@ export class Scheduler extends Context.Service<Scheduler, SchedulerInterface>()(
                         AND failure_code = 'publish_validation_failed'
                     `;
                     const failedCount = failedValidationRows[0]?.count ?? 1;
+                    runFailureCode = 'publish_validation_failed';
+                    runFailureMessage = effectiveValidationError;
 
                     if (currentWork.stop_requested_at !== null) {
-                      finalRunStatus = 'stopped';
+                      finalRunStatus = 'failed';
                       finalWorkState = 'cancelled';
                       diagPhase = 'stop';
                       diagMessage = 'Stopped by user before reply correction';
@@ -1263,15 +1369,11 @@ export class Scheduler extends Context.Service<Scheduler, SchedulerInterface>()(
                       finalWorkState = 'correcting';
                       diagPhase = 'publish';
                       diagMessage = effectiveValidationError;
-                      runFailureCode = 'publish_validation_failed';
-                      runFailureMessage = effectiveValidationError;
                     } else {
                       finalRunStatus = 'failed';
                       finalWorkState = 'failed';
                       diagPhase = 'publish';
                       diagMessage = effectiveValidationError;
-                      runFailureCode = 'publish_validation_failed';
-                      runFailureMessage = effectiveValidationError;
                     }
                   } else if (outcome.status === 'stopped') {
                     if (currentWork.stop_requested_at === null && isShuttingDown) {
@@ -1285,7 +1387,15 @@ export class Scheduler extends Context.Service<Scheduler, SchedulerInterface>()(
                           WHERE work_id = ${currentWork.id}
                             AND failure_code = 'publish_validation_failed'
                         `;
-                        finalWorkState = (priorValidationRows[0]?.count ?? 0) > 0 ? 'correcting' : 'queued';
+                        if ((priorValidationRows[0]?.count ?? 0) > 0) {
+                          finalWorkState = 'correcting';
+                          diagPhase = currentWork.diagnostic_phase ?? 'publish';
+                          diagMessage = currentWork.diagnostic_message;
+                        } else {
+                          finalWorkState = 'queued';
+                          diagPhase = null;
+                          diagMessage = null;
+                        }
                       } else {
                         finalWorkState = 'interrupted';
                         diagPhase = 'execute';
@@ -1319,7 +1429,7 @@ export class Scheduler extends Context.Service<Scheduler, SchedulerInterface>()(
                     SET status = ${finalRunStatus},
                         failure_code = ${runFailureCode},
                         failure_message = ${runFailureMessage},
-                        released_at = ${finishedAt},
+                        released_at = ${releasedAtToWrite},
                         updated_at = ${finishedAt}
                     WHERE id = ${runId}
                   `;
@@ -1334,9 +1444,14 @@ export class Scheduler extends Context.Service<Scheduler, SchedulerInterface>()(
                   `;
 
                   yield* tx.notify({ threads: true, threadIds: [currentWork.thread_id] });
+                  return hasUnconfirmedTree && !isShuttingDown;
                 }),
               )
               .pipe(Effect.catchTag('SqlError', (e) => Effect.die(e)));
+
+            if (shouldSpawnBgRelease) {
+              yield* scheduleBackgroundProcessTreeRelease(runId);
+            }
           }).pipe(
             Effect.onExit((exit) => {
               if (Exit.isSuccess(exit)) {
@@ -1349,7 +1464,14 @@ export class Scheduler extends Context.Service<Scheduler, SchedulerInterface>()(
               return Effect.uninterruptible(
                 Effect.gen(function* () {
                   const fallbackAt = yield* nowIso;
-                  yield* db.transact((tx) =>
+                  const isShuttingDown = yield* Ref.get(shuttingDownRef);
+                  const hasUnconfirmedTree =
+                    executor.hasUnconfirmedProcessTree !== undefined
+                      ? yield* executor.hasUnconfirmedProcessTree(runId).pipe(Effect.orElseSucceed(() => false))
+                      : false;
+                  const releasedAtToWrite = hasUnconfirmedTree ? null : fallbackAt;
+
+                  const shouldSpawnBgRelease = yield* db.transact((tx) =>
                     Effect.gen(function* () {
                       const runRows = yield* tx.sql<RunRow>`
                         SELECT id, work_id, thread_id, session_id, workspace_id, status, os_pgid, os_boot_id, os_pgid_start_time,
@@ -1358,9 +1480,9 @@ export class Scheduler extends Context.Service<Scheduler, SchedulerInterface>()(
                         FROM runs
                         WHERE id = ${runId}
                       `;
-                      const currentRun = runRows[0];
+                      let currentRun = runRows[0];
                       if (currentRun === undefined || currentRun.released_at !== null) {
-                        return;
+                        return false;
                       }
                       const workRows = yield* tx.sql<WorkRow>`
                         SELECT id, thread_id, post_id, kind, thread_agent_id, session_id, sequence, state,
@@ -1375,30 +1497,97 @@ export class Scheduler extends Context.Service<Scheduler, SchedulerInterface>()(
                           SET status = ${interrupted ? 'interrupted' : 'failed'},
                               failure_code = ${interrupted ? 'interrupted' : 'internal_error'},
                               failure_message = ${detail},
-                              released_at = ${fallbackAt},
+                              released_at = ${releasedAtToWrite},
                               updated_at = ${fallbackAt}
                           WHERE id = ${runId} AND released_at IS NULL
                         `;
-                        return;
+                        return hasUnconfirmedTree && !isShuttingDown;
+                      }
+
+                      // If terminal_output was persisted right before interruption without completing publish validation,
+                      // validate and publish (or record publish_validation_failed) now so terminal output is never lost.
+                      let prepCompletedInOnExit = false;
+                      if (
+                        currentRun.terminal_output !== null &&
+                        currentRun.published_post_id === null &&
+                        currentRun.failure_code === null
+                      ) {
+                        const pubResult = yield* publishRunTerminalReplyTx(tx, {
+                          runId,
+                          output: currentRun.terminal_output,
+                          targets: mentionableTargets,
+                          now: fallbackAt,
+                        });
+                        if (pubResult.status === 'validation_failed') {
+                          yield* tx.sql`
+                            UPDATE runs
+                            SET failure_code = 'publish_validation_failed',
+                                failure_message = ${pubResult.message},
+                                updated_at = ${fallbackAt}
+                            WHERE id = ${runId}
+                          `;
+                        } else if (pubResult.status === 'skipped_preparation') {
+                          prepCompletedInOnExit = true;
+                        }
+                        const refreshed = yield* tx.sql<RunRow>`
+                          SELECT id, work_id, thread_id, session_id, workspace_id, status, os_pgid, os_boot_id, os_pgid_start_time,
+                                 native_session_id, mentionable_targets_json, terminal_output, failure_code, failure_message,
+                                 published_post_id, released_at, created_at, updated_at
+                          FROM runs
+                          WHERE id = ${runId}
+                        `;
+                        currentRun = refreshed[0] ?? currentRun;
                       }
 
                       let nextRunStatus: RunStatus;
                       let nextWorkState: WorkRow['state'];
                       let diagPhase: WorkRow['diagnostic_phase'] = 'execute';
                       let diagMessage: string | null = detail;
+                      let runFailureCode: string | null = interrupted ? 'interrupted' : 'internal_error';
+                      let runFailureMessage: string | null = detail;
                       let shouldResolvePrep = currentWork.kind === 'worker_preparation';
 
-                      if (currentRun.published_post_id !== null) {
+                      if (currentRun.published_post_id !== null || prepCompletedInOnExit) {
                         nextRunStatus = 'completed';
                         nextWorkState = 'completed';
                         diagPhase = null;
                         diagMessage = null;
+                        runFailureCode = null;
+                        runFailureMessage = null;
+                      } else if (currentRun.failure_code === 'publish_validation_failed') {
+                        const failedValidationRows = yield* tx.sql<{ readonly count: number }>`
+                          SELECT COUNT(*) AS count
+                          FROM runs
+                          WHERE work_id = ${currentWork.id}
+                            AND failure_code = 'publish_validation_failed'
+                        `;
+                        const failedCount = failedValidationRows[0]?.count ?? 1;
+                        const validationMsg = currentRun.failure_message ?? 'Final reply failed validation';
+                        nextRunStatus = 'failed';
+                        runFailureCode = 'publish_validation_failed';
+                        runFailureMessage = validationMsg;
+
+                        if (currentWork.stop_requested_at !== null) {
+                          nextWorkState = 'cancelled';
+                          diagPhase = 'stop';
+                          diagMessage = 'Stopped by user before reply correction';
+                        } else if (currentWork.kind === 'worker' && failedCount <= config.maxPublishRetries) {
+                          nextWorkState = 'correcting';
+                          diagPhase = 'publish';
+                          diagMessage = validationMsg;
+                        } else {
+                          nextWorkState = 'failed';
+                          diagPhase = 'publish';
+                          diagMessage = validationMsg;
+                        }
                       } else if (interrupted) {
                         if (currentWork.stop_requested_at !== null) {
                           nextRunStatus = 'stopped';
                           nextWorkState = 'cancelled';
-                          diagPhase = 'stop';
-                          diagMessage = 'Stopped by user';
+                          diagPhase = currentWork.diagnostic_phase ?? 'stop';
+                          diagMessage = currentWork.diagnostic_message ?? 'Stopped by user';
+                          runFailureCode = 'stopped';
+                          runFailureMessage = 'Stopped by user';
                         } else if (currentRun.status === 'claimed' && currentRun.native_session_id === null) {
                           nextRunStatus = 'interrupted';
                           const priorFailures = yield* tx.sql<{ readonly count: number }>`
@@ -1407,9 +1596,15 @@ export class Scheduler extends Context.Service<Scheduler, SchedulerInterface>()(
                             WHERE work_id = ${currentWork.id}
                               AND failure_code = 'publish_validation_failed'
                           `;
-                          nextWorkState = (priorFailures[0]?.count ?? 0) > 0 ? 'correcting' : 'queued';
-                          diagPhase = null;
-                          diagMessage = null;
+                          if ((priorFailures[0]?.count ?? 0) > 0) {
+                            nextWorkState = 'correcting';
+                            diagPhase = currentWork.diagnostic_phase ?? 'publish';
+                            diagMessage = currentWork.diagnostic_message;
+                          } else {
+                            nextWorkState = 'queued';
+                            diagPhase = null;
+                            diagMessage = null;
+                          }
                           shouldResolvePrep = false;
                         } else {
                           nextRunStatus = 'interrupted';
@@ -1423,9 +1618,9 @@ export class Scheduler extends Context.Service<Scheduler, SchedulerInterface>()(
                       yield* tx.sql`
                         UPDATE runs
                         SET status = ${nextRunStatus},
-                            failure_code = ${nextRunStatus === 'completed' ? null : interrupted ? 'interrupted' : 'internal_error'},
-                            failure_message = ${nextRunStatus === 'completed' ? null : detail},
-                            released_at = ${fallbackAt},
+                            failure_code = ${runFailureCode},
+                            failure_message = ${runFailureMessage},
+                            released_at = ${releasedAtToWrite},
                             updated_at = ${fallbackAt}
                         WHERE id = ${runId} AND released_at IS NULL
                       `;
@@ -1446,8 +1641,13 @@ export class Scheduler extends Context.Service<Scheduler, SchedulerInterface>()(
                         `;
                       }
                       yield* tx.notify({ threads: true, threadIds: [currentWork.thread_id] });
+                      return hasUnconfirmedTree && !isShuttingDown;
                     }),
                   );
+
+                  if (shouldSpawnBgRelease) {
+                    yield* scheduleBackgroundProcessTreeRelease(runId);
+                  }
                 }).pipe(
                   Effect.catchCause((fallbackCause) =>
                     Effect.logError(
@@ -1472,8 +1672,12 @@ export class Scheduler extends Context.Service<Scheduler, SchedulerInterface>()(
         }
 
         // Fast-path saturation check before scanning queued works or opening write transactions.
+        // Exclude terminal runs merely waiting for background D-state process cleanup so they only lock their own Thread/Session/Workspace.
         const initialActiveRows = yield* db.sql<{ readonly count: number }>`
-          SELECT COUNT(*) AS count FROM runs WHERE released_at IS NULL
+          SELECT COUNT(*) AS count
+          FROM runs
+          WHERE released_at IS NULL
+            AND status IN ('claimed', 'session_ready', 'running')
         `.pipe(Effect.catchTag('SqlError', (e) => Effect.die(e)));
         if ((initialActiveRows[0]?.count ?? 0) >= executor.maxConcurrent) {
           return;
@@ -1508,7 +1712,10 @@ export class Scheduler extends Context.Service<Scheduler, SchedulerInterface>()(
               Effect.gen(function* () {
                 // 0. Gate claims on Executor.maxConcurrent so excess Works stay queued & cancellable.
                 const activeCountRows = yield* tx.sql<{ readonly count: number }>`
-                  SELECT COUNT(*) AS count FROM runs WHERE released_at IS NULL
+                  SELECT COUNT(*) AS count
+                  FROM runs
+                  WHERE released_at IS NULL
+                    AND status IN ('claimed', 'session_ready', 'running')
                 `;
                 if ((activeCountRows[0]?.count ?? 0) >= executor.maxConcurrent) {
                   return { kind: 'saturated' as const };
@@ -1795,14 +2002,26 @@ export class Scheduler extends Context.Service<Scheduler, SchedulerInterface>()(
                     WHERE id = ${work.thread_agent_id}
                   `;
                   const taName = taRows[0]?.name ?? work.thread_agent_id ?? 'Worker';
+                  const driverOpt =
+                    driverRegistry.workerCollaborationMode === undefined
+                      ? yield* Effect.option(driverRegistry.get(session.driver_id))
+                      : Option.none();
+                  const collaborationMode =
+                    driverRegistry.workerCollaborationMode?.(session.driver_id) ??
+                    (Option.isSome(driverOpt) && driverOpt.value.workerCollaborationMode !== undefined
+                      ? driverOpt.value.workerCollaborationMode
+                      : session.driver_id === 'codex'
+                        ? 'dynamic_tools'
+                        : 'cli');
 
                   if (work.state === 'correcting') {
                     const prevFailedRuns = yield* tx.sql<RunRow>`
                       SELECT id, work_id, thread_id, session_id, workspace_id, status, os_pgid, os_boot_id, os_pgid_start_time,
-                             native_session_id, terminal_output, failure_code, failure_message,
+                             native_session_id, mentionable_targets_json, terminal_output, failure_code, failure_message,
                              published_post_id, released_at, created_at, updated_at
                       FROM runs
                       WHERE work_id = ${work.id}
+                        AND failure_code = 'publish_validation_failed'
                       ORDER BY created_at DESC, rowid DESC
                       LIMIT 1
                     `;
@@ -1884,6 +2103,7 @@ export class Scheduler extends Context.Service<Scheduler, SchedulerInterface>()(
                           ...(contextPosts.length > 0 ? { contextPosts } : {}),
                           ...(selection.note !== undefined ? { christinaNote: selection.note } : {}),
                           mentionableTargets,
+                          collaborationMode,
                         }),
                       );
                     } else {
@@ -1964,10 +2184,11 @@ export class Scheduler extends Context.Service<Scheduler, SchedulerInterface>()(
                           undeliveredPosts,
                           triggeringPost: triggerPromptPost,
                           mentionableTargets,
+                          collaborationMode,
                         }),
                       );
                       if (Result.isSuccess(followUpResult)) {
-                        for (const postId of followUpResult.success.deliveredUndeliveredPostIds) {
+                        for (const postId of followUpResult.success.accountedUndeliveredPostIds) {
                           deliveredPostIds.add(postId);
                         }
                         deliveredPostIds.add(triggerPost.id);
