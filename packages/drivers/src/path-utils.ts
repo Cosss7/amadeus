@@ -1,5 +1,6 @@
 import { accessSync, constants, statSync } from 'node:fs';
-import { delimiter, isAbsolute, join, resolve } from 'node:path';
+import { isAbsolute, posix, resolve } from 'node:path';
+import { findWindowsExecutable, getWin32SpawnableExts } from '@amadeus/execution';
 
 export function hasPathSeparator(value: string): boolean {
   return value.includes('/') || value.includes('\\');
@@ -24,14 +25,11 @@ export function resolveConfiguredExecutable(baseDir: string, executable: string)
   return trimmed;
 }
 
-function isExecutableFile(filePath: string): boolean {
+function isPosixExecutableFile(filePath: string): boolean {
   try {
     const info = statSync(filePath);
     if (!info.isFile()) {
       return false;
-    }
-    if (process.platform === 'win32') {
-      return true;
     }
     accessSync(filePath, constants.X_OK);
     return true;
@@ -40,8 +38,8 @@ function isExecutableFile(filePath: string): boolean {
   }
 }
 
-export function getPathEnv(env: NodeJS.ProcessEnv): string {
-  if (process.platform === 'win32') {
+export function getPathEnv(env: NodeJS.ProcessEnv, platform: NodeJS.Platform = process.platform): string {
+  if (platform === 'win32') {
     for (const [key, value] of Object.entries(env)) {
       if (key.toUpperCase() === 'PATH' && typeof value === 'string') {
         return value;
@@ -52,66 +50,47 @@ export function getPathEnv(env: NodeJS.ProcessEnv): string {
   return env['PATH'] ?? '';
 }
 
-export function getPathExtEnv(env: NodeJS.ProcessEnv): readonly string[] {
-  if (process.platform !== 'win32') {
+export function getPathExtEnv(env: NodeJS.ProcessEnv, platform: NodeJS.Platform = process.platform): readonly string[] {
+  if (platform !== 'win32') {
     return [''];
   }
-  let raw = '.COM;.EXE;.BAT;.CMD';
-  for (const [key, value] of Object.entries(env)) {
-    if (key.toUpperCase() === 'PATHEXT' && typeof value === 'string' && value.trim().length > 0) {
-      raw = value;
-      break;
-    }
-  }
-  return raw
-    .split(';')
-    .map((ext) => ext.trim())
-    .filter((ext) => ext.length > 0);
+  return getWin32SpawnableExts(env);
 }
 
 export function lookPath(
   executable: string,
   env: NodeJS.ProcessEnv = process.env,
-  options?: { readonly exactWindowsName?: boolean | undefined },
+  options?: {
+    readonly platform?: NodeJS.Platform | undefined;
+    readonly isFile?: ((filePath: string) => boolean) | undefined;
+  },
 ): string | undefined {
   const trimmed = executable.trim();
   if (trimmed.length === 0) {
     return undefined;
   }
 
-  if (hasPathSeparator(trimmed)) {
-    if (isExecutableFile(trimmed)) {
-      return trimmed;
-    }
-    if (process.platform === 'win32' && !options?.exactWindowsName) {
-      for (const ext of getPathExtEnv(env)) {
-        const candidate = `${trimmed}${ext}`;
-        if (isExecutableFile(candidate)) {
-          return candidate;
-        }
-      }
-    }
-    return undefined;
+  const platform = options?.platform ?? process.platform;
+  if (platform === 'win32') {
+    return findWindowsExecutable(trimmed, env, { isFile: options?.isFile });
   }
 
-  const pathValue = getPathEnv(env);
+  const isExecutable = options?.isFile ?? isPosixExecutableFile;
+  if (hasPathSeparator(trimmed)) {
+    return isExecutable(trimmed) ? trimmed : undefined;
+  }
+
+  const pathValue = getPathEnv(env, platform);
   if (pathValue.length === 0) {
     return undefined;
   }
 
-  const dirs = pathValue.split(delimiter).filter((dir) => dir.trim().length > 0);
-  const exts = process.platform === 'win32' ? (options?.exactWindowsName ? [''] : ['', ...getPathExtEnv(env)]) : [''];
-
+  const dirs = pathValue.split(':').filter((dir) => dir.trim().length > 0);
   for (const rawDir of dirs) {
-    const dir = rawDir.trim().replace(/^"(.*)"$/, '$1');
-    if (process.platform === 'win32' && options?.exactWindowsName && !isAbsolute(dir)) {
-      continue;
-    }
-    for (const ext of exts) {
-      const candidate = join(dir, `${trimmed}${ext}`);
-      if (isExecutableFile(candidate)) {
-        return candidate;
-      }
+    const dir = rawDir.trim();
+    const candidate = posix.join(dir, trimmed);
+    if (isExecutable(candidate)) {
+      return candidate;
     }
   }
 

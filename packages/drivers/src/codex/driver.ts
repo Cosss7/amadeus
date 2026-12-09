@@ -141,7 +141,11 @@ export const makeCodexDriver = Effect.fn('CodexDriver.make')(function* (
     discoveredCatalog,
   );
 
-  const checkLaunchAvailability = (): { readonly available: boolean; readonly reason: string } => {
+  type LaunchAvailability =
+    | { readonly available: true; readonly reason: string; readonly resolvedBin: string }
+    | { readonly available: false; readonly reason: string };
+
+  const checkLaunchAvailability = (): LaunchAvailability => {
     const command0 = options.command[0];
     if (command0 === undefined || command0.trim().length === 0) {
       return {
@@ -159,13 +163,17 @@ export const makeCodexDriver = Effect.fn('CodexDriver.make')(function* (
     return {
       available: true,
       reason: 'Codex App Server is available; authentication and model access are verified during execution',
+      resolvedBin: foundBin,
     };
   };
 
   const probe: Effect.Effect<DriverProbeResult> = Effect.gen(function* () {
     const check = checkLaunchAvailability();
     if (check.available) {
-      discoveredCatalog = yield* discoverCodexCatalog(supervisor, options);
+      discoveredCatalog = yield* discoverCodexCatalog(supervisor, {
+        ...options,
+        command: [check.resolvedBin, ...options.command.slice(1)],
+      });
     } else {
       discoveredCatalog = EMPTY_CODEX_CATALOG;
     }
@@ -251,7 +259,7 @@ export const makeCodexDriver = Effect.fn('CodexDriver.make')(function* (
 
     const proc = yield* supervisor
       .spawn({
-        command: options.command[0]!,
+        command: availability.resolvedBin,
         args: options.command.slice(1),
         cwd,
         env: childEnv,

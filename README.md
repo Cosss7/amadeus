@@ -52,7 +52,7 @@ pnpm amadeus --help  # 查看统一 CLI（up / down / serve / demo / post / read
 
 ## 使用真实 dsh
 
-`pnpm start` 默认使用 `PATH` 中第一个匹配的 dsh 启动入口，Windows 查找 `dsh.exe`，macOS 和 Linux 查找 `dsh`。启动探测通过后，可在 Agent 设置中选择 `dsh`。Worker 默认使用 `sdk`，也可在注册时选择已发现的自定义 SDK profile。注册界面按实际使用的 dsh profile 提供模型和推理强度。实际执行需要可用的 profile 和认证。[dsh 驱动配置](docs/reference/drivers.md)
+`pnpm start` 默认使用 `PATH` 中第一个匹配的 dsh 启动入口（Windows 按 `PATHEXT` 顺序查找可启动的 `dsh.exe`/`dsh.cmd` 等，macOS 和 Linux 查找 `dsh`）。启动探测通过后，可在 Agent 设置中选择 `dsh`。Worker 默认使用 `sdk`，也可在注册时选择已发现的自定义 SDK profile。注册界面按实际使用的 dsh profile 提供模型和推理强度。实际执行需要可用的 profile 和认证。[dsh 驱动配置](docs/reference/drivers.md)
 
 需要指定启动入口、profile 或原生历史目录时，在 `.amadeus/config.yaml` 中配置 `drivers.dsh`。
 
@@ -74,7 +74,7 @@ drivers:
 
 ## 使用 Codex
 
-`pnpm start` 默认从 `PATH` 查找 `codex` 并使用 `app-server` 参数。需要指定其他入口或参数时，配置 `drivers.codex.command`。Windows 可填 `codex.exe` 的完整路径。
+`pnpm start` 默认从 `PATH` 查找 `codex` 并使用 `app-server` 参数（Windows 按 `PATHEXT` 顺序查找可启动的 `codex.exe`/`codex.cmd` 等）。需要指定其他入口或参数时，配置 `drivers.codex.command`。Windows 可填 `codex.exe` 或 `codex.cmd` 的完整路径。
 
 ```yaml
 drivers:

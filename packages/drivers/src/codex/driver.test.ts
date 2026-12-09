@@ -1,6 +1,6 @@
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import type { RouterToolInput } from '@amadeus/contract';
 import { ProcessSupervisor } from '@amadeus/execution';
 import { describe, expect, it } from '@effect/vitest';
@@ -770,4 +770,98 @@ describe('@amadeus/drivers CodexDriver', () => {
       }).pipe(Effect.provide(ProcessSupervisor.layer)),
     ),
   );
+
+  if (process.platform === 'win32') {
+    it.live('auto-discovers npm codex.cmd on Windows while ignoring extensionless shims and discovers models', () =>
+      withTempDir((dir) =>
+        Effect.gen(function* () {
+          const supervisor = yield* ProcessSupervisor;
+          const shOnlyDir = join(dir, 'sh-only');
+          const npmBinDir = join(dir, 'npm-bin');
+          const pkgBinDir = join(npmBinDir, 'node_modules', '@openai', 'codex', 'bin');
+          const codexHome = join(dir, 'codex-home');
+          const workDir = join(dir, 'work');
+          mkdirSync(shOnlyDir, { recursive: true });
+          mkdirSync(pkgBinDir, { recursive: true });
+          mkdirSync(codexHome, { recursive: true });
+          mkdirSync(workDir, { recursive: true });
+
+          // Earlier PATH dir has only extensionless POSIX shim + PowerShell script.
+          writeFileSync(join(shOnlyDir, 'codex'), '#!/bin/sh\necho should-not-run\n', 'utf8');
+          writeFileSync(join(shOnlyDir, 'codex.ps1'), 'Write-Output "should-not-run"\n', 'utf8');
+
+          // Later PATH dir mirrors npm global install: extensionless codex + codex.cmd + codex.ps1.
+          const mockScript = createMockCodexScript(pkgBinDir);
+          writeFileSync(join(npmBinDir, 'codex'), '#!/bin/sh\necho should-not-run\n', 'utf8');
+          writeFileSync(join(npmBinDir, 'codex.ps1'), 'Write-Output "should-not-run"\n', 'utf8');
+          writeFileSync(
+            join(npmBinDir, 'codex.cmd'),
+            [
+              '@ECHO off',
+              'GOTO start',
+              ':find_dp0',
+              'SET dp0=%~dp0',
+              'EXIT /b',
+              ':start',
+              'SETLOCAL',
+              'CALL :find_dp0',
+              '',
+              'IF EXIST "%dp0%\\node.exe" (',
+              '  SET "_prog=%dp0%\\node.exe"',
+              ') ELSE (',
+              '  SET "_prog=node"',
+              '  SET PATHEXT=%PATHEXT:;.JS;=;%',
+              ')',
+              '',
+              `endLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & "%_prog%"  "%dp0%\\node_modules\\@openai\\codex\\bin\\${basename(mockScript)}" %*`,
+            ].join('\r\n'),
+            'utf8',
+          );
+
+          // 1. Only sh-only dir on PATH -> unavailable (never misreports extensionless script as available).
+          const missingDriver = yield* makeCodexDriver(supervisor, {
+            home: codexHome,
+            env: { PATH: shOnlyDir, PATHEXT: '.COM;.EXE;.BAT;.CMD;.VBS;.JS;.PS1' },
+          });
+          const missingProbe = yield* missingDriver.probe;
+          expect(missingProbe.available).toBe(false);
+
+          // 2. sh-only before npm-bin -> skips extensionless codex, unwraps codex.cmd, discovers full catalog & runs turn!
+          const nodeDir = dirname(process.execPath);
+          const driver = yield* makeCodexDriver(supervisor, {
+            home: codexHome,
+            env: {
+              ...process.env,
+              PATH: `${shOnlyDir};${npmBinDir};${nodeDir}`,
+              PATHEXT: '.COM;.EXE;.BAT;.CMD;.VBS;.JS;.PS1',
+            },
+          });
+          const probed = yield* driver.probe;
+          expect(probed.available).toBe(true);
+          expect(probed.worker.defaultModel).toBe('gpt-5-codex');
+          expect(probed.worker.models).toEqual([
+            { id: 'gpt-5-codex', reasoningEfforts: ['low', 'high'] },
+            { id: 'gpt-5-mini', reasoningEfforts: ['medium'] },
+          ]);
+
+          const outcome = yield* Effect.scoped(
+            driver.executeTurn(
+              {
+                runId: 'run-win-shim',
+                role: 'worker',
+                logicalSessionId: 'sess-win-shim',
+                cwd: workDir,
+                prompt: 'via windows codex.cmd',
+                executionConfig: { driverId: 'codex' },
+              },
+              {},
+              yield* Deferred.make<void>(),
+            ),
+          );
+          expect(outcome.status).toBe('completed');
+          expect(outcome.output).toBe('codex-reply:via windows codex.cmd');
+        }).pipe(Effect.provide(ProcessSupervisor.layer)),
+      ),
+    );
+  }
 });

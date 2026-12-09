@@ -6,7 +6,7 @@
 
 守护进程启动时加载 YAML 与环境变量配置，并由 `DriverRegistryLive` 构造驱动实例并发执行一次启动探测（`probe`），将结果供 `/api/state` 目录、Agent 注册校验与调度器共享。默认生产模式仅注册真实驱动 `[codex, dsh]`，不暴露内置 `fake`；`fake` 仅在 `pnpm demo`、传入 `fakeController` 的测试或显式设置 `AMADEUS_ENABLE_FAKE_DRIVER=1` 时启用。[配置解析](../../packages/server/src/config.ts) · [驱动注册表测试](../../packages/drivers/src/registry.test.ts)
 
-部署文件在顶层 `drivers.dsh` 与 `drivers.codex` 下配置驱动，遇到未知字段报错并指出行号。未显式配置命令且未开启 `AMADEUS_DISABLE_DRIVER_DISCOVERY=1` 时，驱动按 `PATH` 自动查找入口（dsh 在 Windows 查找 `dsh.exe`、Unix 查找 `dsh`；Codex 查找 `codex`）。启动探测只核验本机入口与目录配置，网络与模型认证在实际执行时验证。
+部署文件在顶层 `drivers.dsh` 与 `drivers.codex` 下配置驱动，遇到未知字段报错并指出行号。未显式配置命令且未开启 `AMADEUS_DISABLE_DRIVER_DISCOVERY=1` 时，驱动按 `PATH` 自动查找入口（Windows 仅匹配绝对 `PATH` 目录中可直接启动的 `.com`/`.exe`/`.bat`/`.cmd`，跳过无扩展名脚本与 `.ps1` 等，且 `ProcessSupervisor` 会将标准 npm/pnpm `.cmd` 垫片直接解包为 `node.exe` / 目标 `.exe`，其余 `.cmd`/`.bat` 经 `ComSpec` 安全包装启动；Unix 查找可执行文件）。启动探测只核验本机入口与目录配置，网络与模型认证在实际执行时验证。
 
 新增 Worker 或设置 Christina 时，先检查驱动启动可用性，再按角色校验 `model` 与 `options`。驱动失去可用性后，已有注册仍可查询并在界面展示不可用诊断；重送 Christina 当前已保存配置在原驱动不可用时亦保持幂等返回。[Agent 管理实现](../../packages/domain/src/agents.ts) · [注册界面](../../apps/web/src/App.tsx)
 

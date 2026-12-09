@@ -140,7 +140,11 @@ export const makeDshDriver = Effect.fn('DshDriver.make')(function* (
     return discovered.byProfile.get(profile) ?? EMPTY_DSH_CATALOG;
   };
 
-  const checkLaunchAvailability = Effect.gen(function* () {
+  type LaunchAvailability =
+    | { readonly available: true; readonly reason: string; readonly resolvedBin: string }
+    | { readonly available: false; readonly reason: string };
+
+  const checkLaunchAvailability: Effect.Effect<LaunchAvailability> = Effect.gen(function* () {
     const command0 = options.command[0];
     if (command0 === undefined || command0.trim().length === 0) {
       return {
@@ -187,13 +191,17 @@ export const makeDshDriver = Effect.fn('DshDriver.make')(function* (
     return {
       available: true,
       reason: 'launch program is available; authentication and model access are verified during execution',
+      resolvedBin: foundBin,
     };
   });
 
   const probe: Effect.Effect<DriverProbeResult> = Effect.gen(function* () {
     const check = yield* checkLaunchAvailability;
     if (check.available) {
-      discovered = yield* discoverDshCatalogs(supervisor, options);
+      discovered = yield* discoverDshCatalogs(supervisor, {
+        ...options,
+        command: [check.resolvedBin, ...options.command.slice(1)],
+      });
     } else {
       discovered = {
         profiles: discoverDshProfiles(options.home, options.profile),
@@ -323,7 +331,7 @@ export const makeDshDriver = Effect.fn('DshDriver.make')(function* (
     const provider = resolveDshExecutionProvider(activeCatalog, options.provider);
     const model = yield* resolveDshExecutionModel(activeCatalog, request.executionConfig.model, provider);
 
-    const command0 = options.command[0]!;
+    const command0 = availability.resolvedBin;
     const args = [...options.command.slice(1)];
     if (effectiveProfile.length > 0) {
       args.push('--profile', effectiveProfile);

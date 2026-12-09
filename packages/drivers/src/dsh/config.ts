@@ -37,13 +37,6 @@ export interface ResolvedDshOptions {
   readonly rpcTimeoutMs: number;
 }
 
-function discoverDshExecutable(env: NodeJS.ProcessEnv): string | undefined {
-  if (process.platform === 'win32') {
-    return lookPath('dsh.exe', env, { exactWindowsName: true });
-  }
-  return lookPath('dsh', env);
-}
-
 function isNodeExecutable(command0: string): boolean {
   const base = basename(command0).toLowerCase();
   return base === 'node' || base === 'node.exe' || base === 'nodejs';
@@ -102,7 +95,7 @@ export const resolveDshOptions = Effect.fn('DshConfig.resolve')(function* (
 
   // 3. Auto-discover from PATH if command was not explicitly configured.
   if (command.length === 0 && !config.disableAutoDiscovery) {
-    const discovered = discoverDshExecutable(env);
+    const discovered = lookPath('dsh', env);
     if (discovered !== undefined) {
       command = [discovered];
     }

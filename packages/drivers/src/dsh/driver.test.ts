@@ -598,4 +598,65 @@ describe('@amadeus/drivers DshDriver', () => {
       }),
     ),
   );
+
+  if (process.platform === 'win32') {
+    it.live('auto-discovers custom dsh.cmd wrapper on Windows while ignoring extensionless shims', () =>
+      withTempDir((dir) =>
+        Effect.gen(function* () {
+          const supervisor = yield* ProcessSupervisor;
+          const binDir = join(dir, 'cli-bin');
+          const homeDir = join(dir, 'dsh-home');
+          const workDir = join(dir, 'workspace');
+          mkdirSync(binDir, { recursive: true });
+          mkdirSync(homeDir, { recursive: true });
+          mkdirSync(workDir, { recursive: true });
+
+          const mockScript = createMockDshScript(dir);
+          // Extensionless Unix shim alongside custom Windows .cmd wrapper (like DeepSeek Harness desktop app).
+          writeFileSync(join(binDir, 'dsh'), '#!/bin/sh\necho should-not-run\n', 'utf8');
+          writeFileSync(
+            join(binDir, 'dsh.cmd'),
+            [
+              '@echo off',
+              'setlocal DisableDelayedExpansion',
+              `"${process.execPath}" "${mockScript}" %*`,
+              'exit /b %errorlevel%',
+            ].join('\r\n'),
+            'utf8',
+          );
+
+          const driver = yield* makeDshDriver(supervisor, {
+            home: homeDir,
+            env: {
+              ...process.env,
+              PATH: binDir,
+              PATHEXT: '.COM;.EXE;.BAT;.CMD;.VBS;.JS',
+            },
+          });
+
+          const probed = yield* driver.probe;
+          expect(probed.available).toBe(true);
+          expect(probed.worker.defaultModel).toBe('deepseek-chat');
+          expect(probed.router.defaultModel).toBe('deepseek-router-v1');
+
+          const outcome = yield* Effect.scoped(
+            driver.executeTurn(
+              {
+                runId: 'run-win-dsh-cmd',
+                role: 'worker',
+                logicalSessionId: 'sess-win-dsh-cmd',
+                cwd: workDir,
+                prompt: 'via windows dsh.cmd',
+                executionConfig: { driverId: 'dsh' },
+              },
+              {},
+              yield* Deferred.make<void>(),
+            ),
+          );
+          expect(outcome.status).toBe('completed');
+          expect(outcome.output).toBe('dsh-reply:via windows dsh.cmd');
+        }).pipe(Effect.provide(ProcessSupervisor.layer)),
+      ),
+    );
+  }
 });
