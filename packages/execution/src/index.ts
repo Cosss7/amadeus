@@ -61,6 +61,27 @@ export {
 } from './win32-job.ts';
 
 export {
+  buildWindowsCmdShimCommandLine,
+  findWindowsExecutable,
+  getWin32SpawnableExts,
+  isBareWindowsExecutable,
+  isCmdInterpretedProgram,
+  isWin32RunnableFile,
+  isWin32SpawnableProgram,
+  parseWindowsCmdShim,
+  quoteWindowsCmdArgument,
+  resolveWindowsCmdShim,
+  resolveWindowsSpawn,
+  validateWindowsCmdArguments,
+  WIN32_SPAWNABLE_EXTENSIONS,
+  WindowsCmdLineBreakError,
+  windowsSystem32Binary,
+  type ParsedWindowsCmdShim,
+  type ResolvedWindowsSpawn,
+  type WindowsCmdShimResolution,
+} from './win32-spawn.ts';
+
+export {
   acquireScopedWorkerInvocationFile,
   DEFAULT_WORKER_CLI_ENTRY,
   ensureWorkerCliShimBin,

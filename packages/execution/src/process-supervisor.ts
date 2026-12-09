@@ -6,6 +6,7 @@ import { Cause, Clock, Context, Deferred, Effect, Exit, Layer, Option, Schema, S
 import { trimTrailingIncompleteUtf8 } from './utf8.ts';
 import { createWin32JobObject, isWin32Platform } from './win32-job.ts';
 import type { AssignProcessResult, Win32JobObject } from './win32-job.ts';
+import { resolveWindowsSpawn, type ResolvedWindowsSpawn } from './win32-spawn.ts';
 
 const NANOS_PER_MILLI = 1_000_000n;
 const DEFAULT_GRACE_PERIOD_MS = 1_500;
@@ -633,6 +634,21 @@ function makeProcessSupervisorService(inspector: UnixProcessInspector): ProcessS
     const acquired = yield* Effect.acquireRelease(
       Effect.gen(function* () {
         const win32 = inspector.isWin32();
+        const launch: ResolvedWindowsSpawn = win32
+          ? yield* Effect.try({
+              try: () => resolveWindowsSpawn(spec.command, spec.args ?? [], spec.env ?? process.env),
+              catch: (cause) =>
+                new ProcessSupervisorError({
+                  reason: 'spawn_failed',
+                  message:
+                    cause instanceof Error
+                      ? `Failed to prepare Windows spawn for "${spec.command}": ${cause.message}`
+                      : `Failed to prepare Windows spawn for "${spec.command}"`,
+                  cause,
+                }),
+            })
+          : { file: spec.command, args: spec.args ?? [] };
+
         let job: Win32JobObject | null = null;
         if (win32) {
           job = yield* Effect.try({
@@ -646,12 +662,17 @@ function makeProcessSupervisorService(inspector: UnixProcessInspector): ProcessS
           });
         }
 
+        const effectiveEnv = launch.env ?? spec.env;
         const spawnOptions: SpawnOptions = {
           stdio: [spec.stdin ?? 'pipe', spec.stdout ?? 'pipe', spec.stderr ?? 'pipe'],
           detached: !win32,
+          shell: false,
           windowsHide: true,
+          ...(launch.windowsVerbatimArguments !== undefined
+            ? { windowsVerbatimArguments: launch.windowsVerbatimArguments }
+            : {}),
           ...(spec.cwd !== undefined ? { cwd: spec.cwd } : {}),
-          ...(spec.env !== undefined ? { env: spec.env } : {}),
+          ...(effectiveEnv !== undefined ? { env: effectiveEnv } : {}),
         };
 
         const exitDeferred = Deferred.makeUnsafe<ProcessExit, never>();
@@ -664,7 +685,7 @@ function makeProcessSupervisorService(inspector: UnixProcessInspector): ProcessS
           let child: ChildProcess;
 
           try {
-            child = spawnChildProcess(spec.command, [...(spec.args ?? [])], spawnOptions);
+            child = spawnChildProcess(launch.file, [...launch.args], spawnOptions);
           } catch (cause) {
             job?.close();
             resume(
