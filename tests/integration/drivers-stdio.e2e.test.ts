@@ -519,9 +519,8 @@ describe('E2E Drivers over Real Stdio & YAML Config (Codex & dsh)', () => {
 
           // 1. Model catalog returned in GET /api/state!
           const state = await runApi(client.directory.getState());
-          const codexWorkerCatalog = state.drivers.find((d) => d.id === 'codex');
-          const codexRouterCatalog = state.routerDrivers.find((d) => d.id === 'codex');
-          expect(codexWorkerCatalog).toMatchObject({
+          const codexCatalog = state.drivers.find((d) => d.id === 'codex');
+          expect(codexCatalog).toMatchObject({
             id: 'codex',
             available: true,
             defaultModel: 'gpt-5-codex-e2e',
@@ -530,8 +529,6 @@ describe('E2E Drivers over Real Stdio & YAML Config (Codex & dsh)', () => {
               { id: 'gpt-5-mini-e2e', reasoningEfforts: ['medium'] },
             ],
           });
-          expect(codexRouterCatalog?.available).toBe(true);
-          expect(codexRouterCatalog?.defaultModel).toBe('gpt-5-codex-e2e');
 
           // 2. Configure Christina & register Worker both on codex!
           await runApi(
@@ -756,15 +753,13 @@ describe('E2E Drivers over Real Stdio & YAML Config (Codex & dsh)', () => {
 
           // 1. Verify dsh catalog discovery in GET /api/state!
           const state = await runApi(client.directory.getState());
-          const dshWorkerCatalog = state.drivers.find((d) => d.id === 'dsh');
-          const dshRouterCatalog = state.routerDrivers.find((d) => d.id === 'dsh');
-          expect(dshWorkerCatalog).toMatchObject({
+          const dshCatalog = state.drivers.find((d) => d.id === 'dsh');
+          expect(dshCatalog).toMatchObject({
             id: 'dsh',
             available: true,
             defaultProfile: 'sdk',
             defaultModel: 'deepseek-chat-e2e',
           });
-          expect(dshRouterCatalog).toEqual(dshWorkerCatalog);
 
           // 2. Configure Christina & register Worker both on dsh!
           await runApi(

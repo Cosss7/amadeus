@@ -105,7 +105,6 @@ describe('E2E Lifecycle (CLI up/down/serve & SQLite exclusivity)', () => {
           const client = await makeApiClient(baseUrl);
           const state = await runApi(client.directory.getState());
           expect(state.drivers.map((d) => d.id)).toEqual(['codex', 'dsh']);
-          expect(state.routerDrivers.map((d) => d.id)).toEqual(['codex', 'dsh']);
           const fakeResp = await fetch(`${baseUrl}/api/router-agent`, {
             method: 'PUT',
             headers: { 'content-type': 'application/json' },

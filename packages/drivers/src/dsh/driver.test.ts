@@ -261,23 +261,22 @@ describe('@amadeus/drivers DshDriver', () => {
 
         // New registration rejects sdk-minimal
         const regErr = yield* Effect.flip(
-          driver.validateConfig('worker', { driverId: 'dsh', options: { profile: 'sdk-minimal' } }),
+          driver.validateConfig({ driverId: 'dsh', options: { profile: 'sdk-minimal' } }),
         );
         expect(regErr.code).toBe('invalid_config');
 
-        // Existing legacy worker execution allows sdk-minimal
+        // Existing legacy execution allows sdk-minimal
         yield* driver.validateConfig(
-          'worker',
           { driverId: 'dsh', options: { profile: 'sdk-minimal' } },
           { allowLegacyProfile: true },
         );
 
-        // Router accepts selectable SDK profiles just like Worker
-        yield* driver.validateConfig('router', { driverId: 'dsh', options: { profile: 'custom-bundle' } });
-        const unknownRouterProfileErr = yield* Effect.flip(
-          driver.validateConfig('router', { driverId: 'dsh', options: { profile: 'unknown-profile' } }),
+        // Selectable SDK profiles pass validation; unknown profiles fail
+        yield* driver.validateConfig({ driverId: 'dsh', options: { profile: 'custom-bundle' } });
+        const unknownProfileErr = yield* Effect.flip(
+          driver.validateConfig({ driverId: 'dsh', options: { profile: 'unknown-profile' } }),
         );
-        expect(unknownRouterProfileErr.code).toBe('invalid_config');
+        expect(unknownProfileErr.code).toBe('invalid_config');
       }).pipe(Effect.provide(ProcessSupervisor.layer)),
     ),
   );
@@ -305,16 +304,15 @@ describe('@amadeus/drivers DshDriver', () => {
         // 1. Startup probe & catalog discovery
         const probed = yield* driver.probe;
         expect(probed.available).toBe(true);
-        expect(probed.worker.defaultModel).toBe('deepseek-chat');
-        expect(probed.worker.modelsByProfile?.['sdk']).toEqual([
+        expect(probed.catalog.defaultModel).toBe('deepseek-chat');
+        expect(probed.catalog.modelsByProfile?.['sdk']).toEqual([
           { id: 'deepseek-chat', reasoningEfforts: ['low', 'high'] },
           { id: 'deepseek-reasoner', reasoningEfforts: ['high'] },
         ]);
-        expect(probed.router).toEqual(probed.worker);
 
         // Reasoning effort validation against catalog
         const effortErr = yield* Effect.flip(
-          driver.validateConfig('worker', {
+          driver.validateConfig({
             driverId: 'dsh',
             model: 'deepseek-reasoner',
             options: { reasoningEffort: 'low' },
@@ -623,8 +621,7 @@ describe('@amadeus/drivers DshDriver', () => {
 
           const probed = yield* driver.probe;
           expect(probed.available).toBe(true);
-          expect(probed.worker.defaultModel).toBe('deepseek-chat');
-          expect(probed.router.defaultModel).toBe('deepseek-chat');
+          expect(probed.catalog.defaultModel).toBe('deepseek-chat');
 
           const outcome = yield* Effect.scoped(
             driver.executeTurn(

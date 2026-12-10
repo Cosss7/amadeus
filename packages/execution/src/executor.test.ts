@@ -8,7 +8,6 @@ import {
   DriverError,
   DriverRegistry,
   type Driver,
-  type DriverRole,
   type DriverRunCallbacks,
   type DriverTurnOutcome,
   type DriverTurnRequest,
@@ -53,8 +52,8 @@ function makeTestDriver(
   return {
     id,
     defaultName: id,
-    probe: Effect.succeed({ available, worker: entry, router: entry }),
-    catalog: (_role: DriverRole) => entry,
+    probe: Effect.succeed({ available, catalog: entry }),
+    catalog: () => entry,
     validateConfig: () => Effect.void,
     executeTurn,
   };

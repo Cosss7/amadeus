@@ -304,10 +304,9 @@ export class Executor extends Context.Service<
                 }
                 const driver = driverExit.value;
 
-                if (!driverRegistry.isAvailable(driver.id, request.role)) {
+                if (!driverRegistry.isAvailable(driver.id)) {
                   const catalogEntry =
-                    driverRegistry.catalog(request.role).find((item) => item.id === driver.id) ??
-                    driver.catalog(request.role);
+                    driverRegistry.catalog().find((item) => item.id === driver.id) ?? driver.catalog();
                   return {
                     kind: 'early' as const,
                     outcome: {
@@ -316,16 +315,15 @@ export class Executor extends Context.Service<
                       failure: {
                         phase: 'prepare',
                         code: 'driver_unavailable',
-                        message:
-                          catalogEntry.reason || `Driver "${driver.id}" is unavailable for role "${request.role}"`,
+                        message: catalogEntry.reason || `Driver "${driver.id}" is unavailable`,
                       },
                     } satisfies ExecuteRunOutcome,
                   };
                 }
 
                 const validateExit = yield* Effect.exit(
-                  driver.validateConfig(request.role, request.executionConfig, {
-                    allowLegacyProfile: request.role === 'worker',
+                  driver.validateConfig(request.executionConfig, {
+                    allowLegacyProfile: true,
                   }),
                 );
                 if (Exit.isFailure(validateExit)) {

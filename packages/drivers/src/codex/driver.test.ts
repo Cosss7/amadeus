@@ -343,20 +343,20 @@ describe('@amadeus/drivers CodexDriver', () => {
         // 1. Probe & paginated catalog discovery
         const probed = yield* driver.probe;
         expect(probed.available).toBe(true);
-        expect(probed.worker.defaultModel).toBe('gpt-5-codex');
-        expect(probed.worker.models).toEqual([
+        expect(probed.catalog.defaultModel).toBe('gpt-5-codex');
+        expect(probed.catalog.models).toEqual([
           { id: 'gpt-5-codex', reasoningEfforts: ['low', 'high'] },
           { id: 'gpt-5-mini', reasoningEfforts: ['medium'] },
         ]);
 
         // Reject unsupported profile option & unsupported reasoning effort
         const profileErr = yield* Effect.flip(
-          driver.validateConfig('worker', { driverId: 'codex', options: { profile: 'sdk' } }),
+          driver.validateConfig({ driverId: 'codex', options: { profile: 'sdk' } }),
         );
         expect(profileErr.code).toBe('invalid_config');
 
         const effortErr = yield* Effect.flip(
-          driver.validateConfig('worker', {
+          driver.validateConfig({
             driverId: 'codex',
             model: 'gpt-5-mini',
             options: { reasoningEffort: 'high' },
@@ -792,8 +792,8 @@ describe('@amadeus/drivers CodexDriver', () => {
           });
           const probed = yield* driver.probe;
           expect(probed.available).toBe(true);
-          expect(probed.worker.defaultModel).toBe('gpt-5-codex');
-          expect(probed.worker.models).toEqual([
+          expect(probed.catalog.defaultModel).toBe('gpt-5-codex');
+          expect(probed.catalog.models).toEqual([
             { id: 'gpt-5-codex', reasoningEfforts: ['low', 'high'] },
             { id: 'gpt-5-mini', reasoningEfforts: ['medium'] },
           ]);

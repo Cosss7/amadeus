@@ -306,14 +306,12 @@ export function makeFakeDriver(controller: FakeDriverController = new FakeDriver
 
   const probe: Effect.Effect<DriverProbeResult> = Effect.succeed({
     available: true,
-    worker: catalogEntry,
-    router: catalogEntry,
+    catalog: catalogEntry,
   });
 
-  const catalog = (_role: DriverRole): DriverCatalogEntry => catalogEntry;
+  const catalog = (): DriverCatalogEntry => catalogEntry;
 
   const validateConfig = Effect.fn('FakeDriver.validateConfig')(function* (
-    _role: DriverRole,
     config: AgentExecutionConfig,
   ): Effect.fn.Return<void, DriverError> {
     if (config.driverId !== FAKE_DRIVER_ID) {
@@ -337,7 +335,7 @@ export function makeFakeDriver(controller: FakeDriverController = new FakeDriver
     callbacks: DriverRunCallbacks,
     stopSignal: Deferred.Deferred<void>,
   ): Effect.fn.Return<DriverTurnOutcome, DriverError, Scope.Scope> {
-    yield* validateConfig(request.role, request.executionConfig);
+    yield* validateConfig(request.executionConfig);
 
     const handler = controller.resolveHandler(request);
     if (

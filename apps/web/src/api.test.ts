@@ -124,14 +124,6 @@ const sampleState: StateView = {
       supportsReasoningEffort: true,
     },
   ],
-  routerDrivers: [
-    {
-      id: 'fake',
-      defaultName: 'Fake',
-      available: true,
-      reason: '',
-    },
-  ],
   agents: [sampleAgent],
   routerAgent: sampleRouter,
 };

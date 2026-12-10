@@ -26,8 +26,8 @@ describe('@amadeus/drivers FakeDriver', () => {
 
           const probed = yield* driver.probe;
           expect(probed.available).toBe(true);
-          expect(probed.worker.id).toBe(FAKE_DRIVER_ID);
-          expect(probed.router.available).toBe(true);
+          expect(probed.catalog.id).toBe(FAKE_DRIVER_ID);
+          expect(probed.catalog.available).toBe(true);
 
           const hookOrder: Array<string> = [];
 

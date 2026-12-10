@@ -10,7 +10,6 @@ import {
   mergeProcessEnv,
   type Driver,
   type DriverProbeResult,
-  type DriverRole,
   type DriverRunCallbacks,
   type DriverTurnOutcome,
   type DriverTurnRequest,
@@ -253,15 +252,13 @@ export const makeDshDriver = Effect.fn('DshDriver.make')(function* (
     cachedEntry = buildDshCatalogEntry(options, check.available, check.reason, discovered);
     return {
       available: check.available,
-      worker: cachedEntry,
-      router: cachedEntry,
+      catalog: cachedEntry,
     };
   });
 
-  const catalog = (_role: DriverRole): DriverCatalogEntry => cachedEntry;
+  const catalog = (): DriverCatalogEntry => cachedEntry;
 
   const validateConfig = Effect.fn('DshDriver.validateConfig')(function* (
-    _role: DriverRole,
     agentConfig: AgentExecutionConfig,
     validateOptions?: ValidateConfigOptions,
   ): Effect.fn.Return<void, DriverError> {
@@ -309,7 +306,7 @@ export const makeDshDriver = Effect.fn('DshDriver.make')(function* (
     callbacks: DriverRunCallbacks,
     stopSignal: Deferred.Deferred<void>,
   ): Effect.fn.Return<DriverTurnOutcome, DriverError, Scope.Scope> {
-    yield* validateConfig(request.role, request.executionConfig, {
+    yield* validateConfig(request.executionConfig, {
       allowLegacyProfile: true,
     });
 

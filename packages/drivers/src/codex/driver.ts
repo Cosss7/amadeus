@@ -6,7 +6,6 @@ import {
   mergeProcessEnv,
   type Driver,
   type DriverProbeResult,
-  type DriverRole,
   type DriverRunCallbacks,
   type DriverTurnOutcome,
   type DriverTurnRequest,
@@ -144,15 +143,13 @@ export const makeCodexDriver = Effect.fn('CodexDriver.make')(function* (
     cachedEntry = buildCodexCatalogEntry(check.available, check.reason, discoveredCatalog);
     return {
       available: check.available,
-      worker: cachedEntry,
-      router: cachedEntry,
+      catalog: cachedEntry,
     };
   });
 
-  const catalog = (_role: DriverRole): DriverCatalogEntry => cachedEntry;
+  const catalog = (): DriverCatalogEntry => cachedEntry;
 
   const validateConfig = Effect.fn('CodexDriver.validateConfig')(function* (
-    _role: DriverRole,
     agentConfig: AgentExecutionConfig,
   ): Effect.fn.Return<void, DriverError> {
     if (agentConfig.driverId !== CODEX_DRIVER_ID) {
@@ -177,7 +174,7 @@ export const makeCodexDriver = Effect.fn('CodexDriver.make')(function* (
     callbacks: DriverRunCallbacks,
     stopSignal: Deferred.Deferred<void>,
   ): Effect.fn.Return<DriverTurnOutcome, DriverError, Scope.Scope> {
-    yield* validateConfig(request.role, request.executionConfig);
+    yield* validateConfig(request.executionConfig);
 
     const availability = checkLaunchAvailability();
     if (!availability.available) {

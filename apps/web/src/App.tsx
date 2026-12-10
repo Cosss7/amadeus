@@ -420,12 +420,7 @@ export function App({ api }: { api: WorkspaceAPI }) {
                   <>
                     <div className="collection">
                       {routerAgent && (
-                        <AgentForm
-                          api={api}
-                          routerAgent={routerAgent}
-                          drivers={directory.routerDrivers}
-                          refresh={refresh}
-                        />
+                        <AgentForm api={api} routerAgent={routerAgent} drivers={directory.drivers} refresh={refresh} />
                       )}
                       <section aria-label="已注册 Agent">
                         <Agents agents={directory.agents} drivers={directory.drivers} />

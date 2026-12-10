@@ -1790,25 +1790,25 @@ describe('@amadeus/domain Scheduler', () => {
 
           const controller = new FakeDriverController();
           const fakeBase = makeFakeDriver(controller);
-          const codexEntry = { ...fakeBase.catalog('worker'), id: 'codex', defaultName: 'codex' };
+          const codexEntry = { ...fakeBase.catalog(), id: 'codex', defaultName: 'codex' };
           const codexLikeDriver: Driver = {
             ...fakeBase,
             id: 'codex',
             defaultName: 'codex',
             workerCollaborationMode: 'dynamic_tools',
-            probe: Effect.succeed({ available: true, worker: codexEntry, router: codexEntry }),
+            probe: Effect.succeed({ available: true, catalog: codexEntry }),
             catalog: () => codexEntry,
             validateConfig: () => Effect.void,
             executeTurn: (req, cb, stop) =>
               fakeBase.executeTurn({ ...req, executionConfig: { ...req.executionConfig, driverId: 'fake' } }, cb, stop),
           };
-          const dshEntry = { ...fakeBase.catalog('worker'), id: 'dsh', defaultName: 'dsh' };
+          const dshEntry = { ...fakeBase.catalog(), id: 'dsh', defaultName: 'dsh' };
           const dshLikeDriver: Driver = {
             ...fakeBase,
             id: 'dsh',
             defaultName: 'dsh',
             workerCollaborationMode: 'cli',
-            probe: Effect.succeed({ available: true, worker: dshEntry, router: dshEntry }),
+            probe: Effect.succeed({ available: true, catalog: dshEntry }),
             catalog: () => dshEntry,
             validateConfig: () => Effect.void,
             executeTurn: (req, cb, stop) =>

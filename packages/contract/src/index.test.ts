@@ -59,14 +59,6 @@ describe('@amadeus/contract schemas & errors', () => {
           supportsReasoningEffort: true,
         },
       ],
-      routerDrivers: [
-        {
-          id: 'fake',
-          defaultName: 'Fake',
-          available: true,
-          reason: '',
-        },
-      ],
       agents: [
         {
           id: 'agent_1',

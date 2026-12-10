@@ -89,7 +89,7 @@ export function makeAgentsOperations(
       ...(input.options !== undefined ? { options: input.options } : {}),
     });
 
-    yield* driverRegistry.validateConfig('worker', execConfig).pipe(Effect.mapError(mapDriverValidationError));
+    yield* driverRegistry.validateConfig(execConfig).pipe(Effect.mapError(mapDriverValidationError));
 
     const now = yield* nowIso;
     const id = newAgentId();
@@ -148,7 +148,7 @@ export function makeAgentsOperations(
       return toRouterAgentView(current);
     }
 
-    yield* driverRegistry.validateConfig('router', normalized).pipe(Effect.mapError(mapDriverValidationError));
+    yield* driverRegistry.validateConfig(normalized).pipe(Effect.mapError(mapDriverValidationError));
 
     const now = yield* nowIso;
     const optionsJson = normalized.options !== undefined ? JSON.stringify(normalized.options) : null;
@@ -219,8 +219,7 @@ export function makeAgentsOperations(
 
           return {
             projects,
-            drivers: [...driverRegistry.catalog('worker')],
-            routerDrivers: [...driverRegistry.catalog('router')],
+            drivers: [...driverRegistry.catalog()],
             agents: agentRows.map(toAgentView),
             routerAgent: toRouterAgentView(routerRow),
           } satisfies StateView;

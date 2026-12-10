@@ -271,7 +271,6 @@ describe('@amadeus/domain CollaborationService', () => {
           expect(state.projects.length).toBe(2);
           expect(state.agents.length).toBe(1);
           expect(state.drivers.some((d) => d.id === 'fake' && d.available)).toBe(true);
-          expect(state.routerDrivers.some((d) => d.id === 'fake' && d.available)).toBe(true);
 
           yield* scheduler.drain;
         }).pipe(Effect.provide(env.layer));

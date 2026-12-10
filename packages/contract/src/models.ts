@@ -333,7 +333,6 @@ export type HealthView = typeof HealthView.Type;
 export const StateView = Schema.Struct({
   projects: Schema.Array(ProjectView),
   drivers: Schema.Array(DriverCatalogEntry),
-  routerDrivers: Schema.Array(DriverCatalogEntry),
   agents: Schema.Array(AgentView),
   routerAgent: RouterAgentView,
 });

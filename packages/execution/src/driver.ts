@@ -46,8 +46,7 @@ export class DriverError extends Schema.TaggedError<DriverError>()('DriverError'
 
 export interface DriverProbeResult {
   readonly available: boolean;
-  readonly worker: DriverCatalogEntry;
-  readonly router: DriverCatalogEntry;
+  readonly catalog: DriverCatalogEntry;
 }
 
 export interface DriverProcessSpawnedInfo {
@@ -113,9 +112,8 @@ export interface Driver {
   readonly defaultName: string;
   readonly workerCollaborationMode?: WorkerCollaborationMode | undefined;
   readonly probe: Effect.Effect<DriverProbeResult>;
-  readonly catalog: (role: DriverRole) => DriverCatalogEntry;
+  readonly catalog: () => DriverCatalogEntry;
   readonly validateConfig: (
-    role: DriverRole,
     config: AgentExecutionConfig,
     options?: ValidateConfigOptions,
   ) => Effect.Effect<void, DriverError>;
@@ -130,10 +128,9 @@ export class DriverRegistry extends Context.Service<
   DriverRegistry,
   {
     readonly get: (driverId: string) => Effect.Effect<Driver, DriverError>;
-    readonly catalog: (role: DriverRole) => ReadonlyArray<DriverCatalogEntry>;
-    readonly isAvailable: (driverId: string, role: DriverRole) => boolean;
+    readonly catalog: () => ReadonlyArray<DriverCatalogEntry>;
+    readonly isAvailable: (driverId: string) => boolean;
     readonly validateConfig: (
-      role: DriverRole,
       config: AgentExecutionConfig,
       options?: ValidateConfigOptions,
     ) => Effect.Effect<void, DriverError>;
@@ -174,32 +171,31 @@ export class DriverRegistry extends Context.Service<
         return driver;
       });
 
-      const catalog = (role: DriverRole): ReadonlyArray<DriverCatalogEntry> =>
+      const catalog = (): ReadonlyArray<DriverCatalogEntry> =>
         orderedIds.map((id) => {
           const probed = probeResults.get(id);
           if (probed !== undefined) {
-            return role === 'router' ? probed.router : probed.worker;
+            return probed.catalog;
           }
-          return driverMap.get(id)!.catalog(role);
+          return driverMap.get(id)!.catalog();
         });
 
-      const isAvailable = (driverId: string, role: DriverRole): boolean => {
+      const isAvailable = (driverId: string): boolean => {
         const probed = probeResults.get(driverId);
         if (probed !== undefined) {
-          return role === 'router' ? probed.router.available : probed.worker.available;
+          return probed.catalog.available;
         }
         const driver = driverMap.get(driverId);
-        return driver !== undefined ? driver.catalog(role).available : false;
+        return driver !== undefined ? driver.catalog().available : false;
       };
 
       const validateConfig = Effect.fn('DriverRegistry.validateConfig')(function* (
-        role: DriverRole,
         config: AgentExecutionConfig,
         options?: ValidateConfigOptions,
       ): Effect.fn.Return<void, DriverError> {
         const driver = yield* get(config.driverId);
-        if (!isAvailable(driver.id, role)) {
-          const entry = role === 'router' ? probeResults.get(driver.id)?.router : probeResults.get(driver.id)?.worker;
+        if (!isAvailable(driver.id)) {
+          const entry = probeResults.get(driver.id)?.catalog;
           const reason = entry?.reason || `Driver "${driver.id}" is unavailable`;
           return yield* new DriverError({
             code: 'driver_unavailable',
@@ -207,7 +203,7 @@ export class DriverRegistry extends Context.Service<
             message: reason,
           });
         }
-        yield* driver.validateConfig(role, config, options);
+        yield* driver.validateConfig(config, options);
       });
 
       const workerCollaborationMode = (driverId: string): WorkerCollaborationMode =>

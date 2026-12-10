@@ -11,7 +11,6 @@ import {
   ToolTokenRegistry,
   WorkspaceManager,
   type Driver,
-  type DriverRole,
 } from '@amadeus/execution';
 import { SqliteClient } from '@effect/sql-sqlite-node';
 import { Context, Effect, Layer } from 'effect';
@@ -64,8 +63,8 @@ export function makeUnavailableDriver(id: string, reason = `Driver "${id}" is cu
   return {
     id,
     defaultName: id,
-    probe: Effect.succeed({ available: false, worker: entry, router: entry }),
-    catalog: (_role: DriverRole) => entry,
+    probe: Effect.succeed({ available: false, catalog: entry }),
+    catalog: () => entry,
     validateConfig: () =>
       Effect.fail(
         new DriverError({

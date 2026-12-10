@@ -740,7 +740,7 @@ export class Scheduler extends Context.Service<Scheduler, SchedulerInterface>()(
                     SELECT driver_id FROM sessions WHERE id = ${prep.session_id}
                   `;
                   const driverId = prepSessions[0]?.driver_id;
-                  if (driverId !== undefined && !driverRegistry.isAvailable(driverId, 'router')) {
+                  if (driverId !== undefined && !driverRegistry.isAvailable(driverId)) {
                     yield* tx.sql`
                       UPDATE works
                       SET state = 'failed',
@@ -1808,7 +1808,7 @@ export class Scheduler extends Context.Service<Scheduler, SchedulerInterface>()(
                 }
 
                 const role = work.kind === 'worker' ? 'worker' : 'router';
-                if (!driverRegistry.isAvailable(session.driver_id, role)) {
+                if (!driverRegistry.isAvailable(session.driver_id)) {
                   return undefined;
                 }
 
