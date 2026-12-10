@@ -563,7 +563,6 @@ const profile = process.argv[process.argv.indexOf('--profile') + 1];
 const entries = {
   sdk: { 'deepseek-flash': ['off', 'low', 'high', 'max'] },
   'review-sdk': { 'review-native-default': ['off', 'high'], 'deepseek-flash': ['low'], 'review-model': ['low'], 'plain-model': undefined },
-  'amadeus-router': { 'router-model': ['high'] },
 }[profile];
 const models = Object.entries(entries).map(([id, reasoningEfforts]) => ({ id, reasoningEfforts }));
 writeFileSync(file + '.tmp', JSON.stringify({ defaultModel: models[0].id, models }));
@@ -582,12 +581,13 @@ renameSync(file + '.tmp', file);
     assert.deepEqual(await driverOptions('#agent-driver'), ['dsh', 'fake']);
 
     await primary.select('#router-agent-driver', 'dsh');
-    assert.equal(await pageEvaluate<boolean>(`Boolean(document.querySelector('#router-agent-profile'))`), false);
+    assert.equal(await pageEvaluate<boolean>(`Boolean(document.querySelector('#router-agent-profile'))`), true);
     assert.equal(
       await pageEvaluate<boolean>(`Boolean(document.querySelector('.router-agent-settings [name="name"]'))`),
       false,
     );
-    await primary.select('#router-agent-model', 'model:router-model');
+    await primary.select('#router-agent-profile', 'review-sdk');
+    await primary.select('#router-agent-model', 'model:review-native-default');
     await primary.select('#router-agent-reasoning', 'high');
     const saveRouter = async (): Promise<RouterAgentView> => {
       await pageEvaluate(`document.querySelector('.router-agent-settings').requestSubmit()`);
@@ -601,8 +601,8 @@ renameSync(file + '.tmp', file);
     const dshRouter = await saveRouter();
     assert.deepEqual(dshRouter.config, {
       driverId: 'dsh',
-      model: 'router-model',
-      options: { reasoningEffort: 'high' },
+      model: 'review-native-default',
+      options: { profile: 'review-sdk', reasoningEffort: 'high' },
     });
 
     await primary.select('#router-agent-driver', 'fake');

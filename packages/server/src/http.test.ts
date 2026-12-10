@@ -1050,7 +1050,6 @@ describe('HTTP/SSE Server', () => {
               disableAutoDiscovery: true,
               enableFakeDriver: true,
               fakeController,
-              routerHistoryRoot: join(dir, 'router-history'),
               dsh: { configDir: dir, workingDir: dir, env: offlineEnvironment(), disableAutoDiscovery: true },
               codex: { configDir: dir, workingDir: dir, env: offlineEnvironment(), disableAutoDiscovery: true },
             }).pipe(Layer.provide(processSupervisorLayer));

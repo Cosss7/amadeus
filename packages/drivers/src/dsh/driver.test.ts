@@ -24,7 +24,7 @@ function createMockDshScript(dir: string): string {
   const scriptPath = join(dir, 'mock-dsh.mjs');
   const script = `
 import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { createInterface } from 'node:readline';
 
 const args = process.argv.slice(2);
@@ -36,21 +36,14 @@ const patchFile = patchIdx >= 0 ? args[patchIdx + 1] : '';
 // Catalog discovery mode
 if (process.env.AMADEUS_DSH_CATALOG_FILE) {
   const filename = process.env.AMADEUS_DSH_CATALOG_FILE;
-  const payload =
-    profile === 'amadeus-router'
-      ? {
-          provider: process.env.AMADEUS_DSH_CATALOG_PROVIDER || 'deepseek-official',
-          defaultModel: 'deepseek-router-v1',
-          models: [{ id: 'deepseek-router-v1', reasoningEfforts: ['medium', 'high'] }],
-        }
-      : {
-          provider: process.env.AMADEUS_DSH_CATALOG_PROVIDER || 'deepseek-official',
-          defaultModel: 'deepseek-chat',
-          models: [
-            { id: 'deepseek-chat', reasoningEfforts: ['low', 'high'] },
-            { id: 'deepseek-reasoner', reasoningEfforts: ['high'] },
-          ],
-        };
+  const payload = {
+    provider: process.env.AMADEUS_DSH_CATALOG_PROVIDER || 'deepseek-official',
+    defaultModel: 'deepseek-chat',
+    models: [
+      { id: 'deepseek-chat', reasoningEfforts: ['low', 'high'] },
+      { id: 'deepseek-reasoner', reasoningEfforts: ['high'] },
+    ],
+  };
   writeFileSync(filename + '.tmp', JSON.stringify(payload));
   renameSync(filename + '.tmp', filename);
   process.exit(0);
@@ -76,19 +69,17 @@ function send(obj) {
 rl.on('line', (line) => {
   if (!line.trim()) return;
   const msg = JSON.parse(line);
-  log({ method: msg.method, params: msg.params, profile, dshHome: process.env.DSH_HOME, historyRoot: process.env.AMADEUS_ROUTER_HISTORY_ROOT });
+  log({ method: msg.method, params: msg.params, profile, patchFile, dshHome: process.env.DSH_HOME });
 
   if (msg.method === 'initialize') {
-    // For Christina router profile, verify isolated temp home files & write ready marker unless suppressed.
-    if (profile === 'amadeus-router') {
-      const home = process.env.DSH_HOME || '';
-      const hasCreds = existsSync(join(home, '.credentials.yaml'));
-      const hasEnv = existsSync(join(home, '.env'));
-      const hasTool = existsSync(join(home, 'profiles', 'amadeus-router', 'router-tool.mjs'));
-      const hasPatch = existsSync(join(home, 'profiles', 'amadeus-router', 'cordis.patch.yml'));
+    // When collaboration tool patch is passed, verify patch files & write ready marker unless suppressed.
+    if (patchFile) {
+      const patchDir = dirname(patchFile);
+      const hasTool = existsSync(join(patchDir, 'router-tool.mjs'));
+      const hasPatch = existsSync(patchFile);
       const invFile = process.env.AMADEUS_INVOCATION_FILE || '';
       const inv = invFile && existsSync(invFile) ? JSON.parse(readFileSync(invFile, 'utf8')) : null;
-      log({ routerCheck: { home, hasCreds, hasEnv, hasTool, hasPatch, credential: inv?.credential } });
+      log({ routerCheck: { home: process.env.DSH_HOME || '', patchDir, hasTool, hasPatch, credential: inv?.credential } });
       if (process.env.MOCK_DSH_SKIP_READY !== '1' && process.env.AMADEUS_ROUTER_READY_FILE) {
         writeFileSync(process.env.AMADEUS_ROUTER_READY_FILE, 'ready');
       }
@@ -210,7 +201,7 @@ describe('@amadeus/drivers DshDriver', () => {
         expect(retiredErr.code).toBe('invalid_config');
 
         // Rejects path-traversal and disallowed profile names in deployment config
-        for (const badProfile of ['../evil', 'web', 'amadeus-router']) {
+        for (const badProfile of ['../evil', 'web', 'headless']) {
           const badErr = yield* Effect.flip(
             resolveDshOptions({
               profile: badProfile,
@@ -281,16 +272,17 @@ describe('@amadeus/drivers DshDriver', () => {
           { allowLegacyProfile: true },
         );
 
-        // Router rejects profile option
-        const routerProfileErr = yield* Effect.flip(
-          driver.validateConfig('router', { driverId: 'dsh', options: { profile: 'sdk' } }),
+        // Router accepts selectable SDK profiles just like Worker
+        yield* driver.validateConfig('router', { driverId: 'dsh', options: { profile: 'custom-bundle' } });
+        const unknownRouterProfileErr = yield* Effect.flip(
+          driver.validateConfig('router', { driverId: 'dsh', options: { profile: 'unknown-profile' } }),
         );
-        expect(routerProfileErr.code).toBe('invalid_config');
+        expect(unknownRouterProfileErr.code).toBe('invalid_config');
       }).pipe(Effect.provide(ProcessSupervisor.layer)),
     ),
   );
 
-  it.live('runs catalog discovery, worker create/resume/stop, and Christina isolated temp home cleanup', () =>
+  it.live('runs catalog discovery, worker create/resume/stop, and Christina patch cleanup on user home', () =>
     withTempDir((dir) =>
       Effect.gen(function* () {
         const supervisor = yield* ProcessSupervisor;
@@ -318,8 +310,7 @@ describe('@amadeus/drivers DshDriver', () => {
           { id: 'deepseek-chat', reasoningEfforts: ['low', 'high'] },
           { id: 'deepseek-reasoner', reasoningEfforts: ['high'] },
         ]);
-        expect(probed.router.defaultModel).toBe('deepseek-router-v1');
-        expect(probed.router.models).toEqual([{ id: 'deepseek-router-v1', reasoningEfforts: ['medium', 'high'] }]);
+        expect(probed.router).toEqual(probed.worker);
 
         // Reasoning effort validation against catalog
         const effortErr = yield* Effect.flip(
@@ -402,7 +393,7 @@ describe('@amadeus/drivers DshDriver', () => {
         const stopOutcome = yield* Fiber.join(stopFiber);
         expect(stopOutcome.status).toBe('stopped');
 
-        // 5. Christina isolated temp home creation, credential copy, readiness check & cleanup on scope exit
+        // 5. Christina runs directly on user DSH_HOME with scoped --patch cleanup on scope exit
         const routerOutcome = yield* Effect.scoped(
           driver.executeTurn(
             {
@@ -411,7 +402,7 @@ describe('@amadeus/drivers DshDriver', () => {
               logicalSessionId: 'sess-router',
               cwd: workDir,
               prompt: 'route project',
-              executionConfig: { driverId: 'dsh' },
+              executionConfig: { driverId: 'dsh', options: { profile: 'sdk' } },
               toolEndpoint: 'http://127.0.0.1:4100/internal/tools/router/invoke',
               toolCredential: 'ephemeral-router-token',
             },
@@ -430,21 +421,17 @@ describe('@amadeus/drivers DshDriver', () => {
         expect(routerCheckEntry).toBeDefined();
         const routerCheck = routerCheckEntry!['routerCheck'] as {
           home: string;
-          hasCreds: boolean;
-          hasEnv: boolean;
+          patchDir: string;
           hasTool: boolean;
           hasPatch: boolean;
           credential: string;
         };
-        expect(routerCheck.hasCreds).toBe(true);
-        expect(routerCheck.hasEnv).toBe(true);
+        expect(routerCheck.home).toBe(homeDir);
         expect(routerCheck.hasTool).toBe(true);
         expect(routerCheck.hasPatch).toBe(true);
         expect(routerCheck.credential).toBe('ephemeral-router-token');
-        // Temp home must be deleted once Scope exits!
-        expect(existsSync(routerCheck.home)).toBe(false);
-        // Persistent router history root must still exist under base home!
-        expect(existsSync(join(homeDir, 'amadeus-router', 'sessions'))).toBe(true);
+        // Scoped temp patch dir must be deleted once Scope exits!
+        expect(existsSync(routerCheck.patchDir)).toBe(false);
 
         // 6. Christina fails cleanly if ready marker is missing
         const readyMissingErr = yield* Effect.flip(
@@ -637,7 +624,7 @@ describe('@amadeus/drivers DshDriver', () => {
           const probed = yield* driver.probe;
           expect(probed.available).toBe(true);
           expect(probed.worker.defaultModel).toBe('deepseek-chat');
-          expect(probed.router.defaultModel).toBe('deepseek-router-v1');
+          expect(probed.router.defaultModel).toBe('deepseek-chat');
 
           const outcome = yield* Effect.scoped(
             driver.executeTurn(

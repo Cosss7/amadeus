@@ -1,12 +1,21 @@
+import { readFileSync } from 'node:fs';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, sep } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import type { ModelOption } from '@amadeus/contract';
 import { DriverError, type ProcessSupervisor } from '@amadeus/execution';
 import { Clock, Effect, Predicate } from 'effect';
 import { DSH_OFFICIAL_PROVIDER, DSH_SDK_FALLBACK_MODEL, type ResolvedDshOptions } from './config.ts';
-import { discoverDshProfiles, DSH_ROUTER_PROFILE_NAME, isSelectableDshProfile } from './profiles.ts';
-import { createRouterHomeDirectory, loadDshCatalogPluginAsset } from './router.ts';
+import { discoverDshProfiles, isSelectableDshProfile } from './profiles.ts';
+
+const ASSETS_DIR = fileURLToPath(new URL('../../assets/dsh/', import.meta.url));
+let cachedCatalogPlugin: Buffer | undefined;
+
+function loadDshCatalogPluginAsset(): Buffer {
+  cachedCatalogPlugin ??= readFileSync(join(ASSETS_DIR, 'catalog.mjs'));
+  return cachedCatalogPlugin;
+}
 
 const NANOS_PER_MILLI = 1_000_000n;
 const CATALOG_POLL_INTERVAL_MS = 25;
@@ -26,7 +35,6 @@ export const EMPTY_DSH_CATALOG: DshModelCatalog = {
 export interface DshDiscoveredCatalogs {
   readonly profiles: readonly string[];
   readonly byProfile: ReadonlyMap<string, DshModelCatalog>;
-  readonly router: DshModelCatalog;
 }
 
 export function resolveDshExecutionProvider(catalog: DshModelCatalog, configuredProvider: string): string {
@@ -136,7 +144,6 @@ const discoverSingleDshProfile = (
   supervisor: ProcessSupervisor['Service'],
   options: ResolvedDshOptions,
   profile: string,
-  isRouter: boolean,
 ): Effect.Effect<DshModelCatalog> =>
   Effect.scoped(
     Effect.gen(function* () {
@@ -157,27 +164,6 @@ const discoverSingleDshProfile = (
           }).pipe(Effect.ignore),
       );
 
-      let launchHome = options.home;
-      let routerPatchPrefix = '';
-      const extraEnv: Record<string, string> = {
-        AMADEUS_DSH_CATALOG_PROVIDER: options.provider,
-        DSH_TELEMETRY_DISABLED: '1',
-      };
-
-      if (isRouter) {
-        const routerHome = yield* Effect.tryPromise({
-          try: () =>
-            createRouterHomeDirectory(options.home, {
-              parentDir: scratchDir,
-              historyRoot: join(scratchDir, 'sessions'),
-            }),
-          catch: () => undefined,
-        });
-        launchHome = routerHome.home;
-        extraEnv['AMADEUS_ROUTER_HISTORY_ROOT'] = routerHome.historyRoot;
-        routerPatchPrefix = '- id: amadeus-thread-tools\n  disabled: true\n';
-      }
-
       const pluginPath = join(scratchDir, 'catalog.mjs');
       const patchPath = join(scratchDir, 'catalog.yml');
       const resultFile = join(scratchDir, 'result.json');
@@ -185,7 +171,7 @@ const discoverSingleDshProfile = (
       yield* Effect.tryPromise({
         try: async () => {
           await writeFile(pluginPath, loadDshCatalogPluginAsset(), { mode: 0o600 });
-          const patchContent = `${routerPatchPrefix}- insert:\n    - id: amadeus-model-catalog\n      name: ${JSON.stringify(toPosixPath(pluginPath))}\n`;
+          const patchContent = `- insert:\n    - id: amadeus-model-catalog\n      name: ${JSON.stringify(toPosixPath(pluginPath))}\n`;
           await writeFile(patchPath, patchContent, { mode: 0o600 });
         },
         catch: () => undefined,
@@ -193,8 +179,9 @@ const discoverSingleDshProfile = (
 
       const procEnv: NodeJS.ProcessEnv = {
         ...options.env,
-        ...extraEnv,
-        DSH_HOME: launchHome,
+        AMADEUS_DSH_CATALOG_PROVIDER: options.provider,
+        DSH_TELEMETRY_DISABLED: '1',
+        DSH_HOME: options.home,
         AMADEUS_DSH_CATALOG_FILE: resultFile,
       };
 
@@ -270,49 +257,33 @@ export const discoverDshCatalogs = Effect.fn('DshCatalog.discoverAll')(function*
     return {
       profiles,
       byProfile: new Map<string, DshModelCatalog>(),
-      router: EMPTY_DSH_CATALOG,
     };
   }
 
-  interface DiscoveryJob {
-    readonly profile: string;
-    readonly isRouter: boolean;
-  }
-
-  const jobs: Array<DiscoveryJob> = [];
+  const jobs: Array<string> = [];
   if (isSelectableDshProfile(options.profile)) {
-    jobs.push({ profile: options.profile, isRouter: false });
+    jobs.push(options.profile);
   }
-  jobs.push({ profile: DSH_ROUTER_PROFILE_NAME, isRouter: true });
   for (const profile of profiles) {
     if (profile !== options.profile) {
-      jobs.push({ profile, isRouter: false });
+      jobs.push(profile);
     }
   }
 
   const results = yield* Effect.all(
-    jobs.map((job) =>
-      discoverSingleDshProfile(supervisor, options, job.profile, job.isRouter).pipe(
-        Effect.map((catalog) => ({ job, catalog })),
-      ),
+    jobs.map((profile) =>
+      discoverSingleDshProfile(supervisor, options, profile).pipe(Effect.map((catalog) => ({ profile, catalog }))),
     ),
     { concurrency: 3 },
   );
 
   const byProfile = new Map<string, DshModelCatalog>();
-  let router: DshModelCatalog = EMPTY_DSH_CATALOG;
-
-  for (const { job, catalog } of results) {
-    if (job.isRouter) {
-      router = catalog;
-    } else {
-      byProfile.set(job.profile, catalog);
-    }
+  for (const { profile, catalog } of results) {
+    byProfile.set(profile, catalog);
   }
 
   return {
     profiles,
     byProfile,
-    router,
   };
 });

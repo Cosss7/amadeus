@@ -16,7 +16,6 @@ export interface DshDriverConfig {
   readonly profile?: string | undefined;
   readonly provider?: string | undefined;
   readonly home?: string | undefined;
-  readonly routerHistoryRoot?: string | undefined;
   readonly configDir?: string | undefined;
   readonly workingDir?: string | undefined;
   readonly env?: NodeJS.ProcessEnv | undefined;
@@ -31,7 +30,6 @@ export interface ResolvedDshOptions {
   readonly profile: string;
   readonly provider: string;
   readonly home: string;
-  readonly routerHistoryRoot: string | undefined;
   readonly env: NodeJS.ProcessEnv;
   readonly catalogTimeoutMs: number;
   readonly rpcTimeoutMs: number;
@@ -142,18 +140,12 @@ export const resolveDshOptions = Effect.fn('DshConfig.resolve')(function* (
     });
   }
 
-  const routerHistoryRoot =
-    config.routerHistoryRoot !== undefined && config.routerHistoryRoot.trim().length > 0
-      ? resolveConfiguredPath(configDir, config.routerHistoryRoot)
-      : undefined;
-
   return {
     command,
     entryScript,
     profile,
     provider,
     home,
-    routerHistoryRoot,
     env,
     catalogTimeoutMs: config.catalogTimeoutMs ?? DEFAULT_DSH_CATALOG_TIMEOUT_MS,
     rpcTimeoutMs: config.rpcTimeoutMs ?? DEFAULT_DSH_RPC_TIMEOUT_MS,

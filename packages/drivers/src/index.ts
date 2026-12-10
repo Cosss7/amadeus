@@ -36,7 +36,6 @@ export {
 export {
   DEFAULT_DSH_WORKER_PROFILE,
   discoverDshProfiles,
-  DSH_ROUTER_PROFILE_NAME,
   isSelectableDshProfile,
   isValidDshProfile,
   RETIRED_DSH_WORKER_PROFILE,
@@ -51,13 +50,6 @@ export {
   type DshDiscoveredCatalogs,
   type DshModelCatalog,
 } from './dsh/catalog.ts';
-
-export {
-  acquireScopedDshRouterHome,
-  createRouterHomeDirectory,
-  type CreateRouterHomeOptions,
-  type ScopedDshRouterHome,
-} from './dsh/router.ts';
 
 export { makeDshDriver } from './dsh/driver.ts';
 

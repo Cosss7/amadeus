@@ -202,12 +202,11 @@ export function apply(ctx) {
     throw new Error('The Amadeus Thread tool requires an activity credential');
   }
   ctx.on('agent/created', ({ agent }) => {
-    agent.ctx.tools.restrict({ allow: [] });
     for (const tool of tools) {
       registerTool(agent.ctx.tools, tool, endpoint, invocation.credential);
     }
     const names = new Set(ctx.tools.schemas(agent).map((tool) => tool.name));
-    if (names.size !== tools.length || tools.some((tool) => !names.has(tool.name))) {
+    if (tools.some((tool) => !names.has(tool.name))) {
       throw new Error('The Christina tool configuration is invalid');
     }
   });

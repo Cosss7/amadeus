@@ -1,6 +1,9 @@
 import { randomUUID } from 'node:crypto';
-import { readFile, stat } from 'node:fs/promises';
-import { resolve } from 'node:path';
+import { readFileSync } from 'node:fs';
+import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join, resolve, sep } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import type { AgentExecutionConfig, DriverCatalogEntry, ModelOption } from '@amadeus/contract';
 import {
   DriverError,
@@ -27,8 +30,64 @@ import {
   type DshModelCatalog,
 } from './catalog.ts';
 import { DSH_DRIVER_ID, resolveDshOptions, type DshDriverConfig, type ResolvedDshOptions } from './config.ts';
-import { discoverDshProfiles, DSH_ROUTER_PROFILE_NAME, isValidDshProfile } from './profiles.ts';
-import { acquireScopedDshRouterHome, type ScopedDshRouterHome } from './router.ts';
+import { discoverDshProfiles, isValidDshProfile } from './profiles.ts';
+
+const ASSETS_DIR = fileURLToPath(new URL('../../assets/dsh/', import.meta.url));
+let cachedRouterToolAsset: Buffer | undefined;
+
+function loadDshRouterToolAsset(): Buffer {
+  cachedRouterToolAsset ??= readFileSync(join(ASSETS_DIR, 'router-tool.mjs'));
+  return cachedRouterToolAsset;
+}
+
+function toPosixPath(filePath: string): string {
+  return sep === '/' ? filePath : filePath.split(sep).join('/');
+}
+
+interface ScopedDshToolPatch {
+  readonly dir: string;
+  readonly patchFile: string;
+  readonly invocationFile: string;
+  readonly readyFile: string;
+}
+
+const acquireScopedDshToolPatch = Effect.fn('DshDriver.acquireScopedToolPatch')(function* (
+  toolCredential: string,
+): Effect.fn.Return<ScopedDshToolPatch, DriverError, Scope.Scope> {
+  return yield* Effect.acquireRelease(
+    Effect.tryPromise({
+      try: async () => {
+        const dir = await mkdtemp(join(tmpdir(), 'amadeus-dsh-patch-'));
+        try {
+          const pluginPath = join(dir, 'router-tool.mjs');
+          const patchFile = join(dir, 'patch.yml');
+          const invocationFile = join(dir, 'invocation.json');
+          const readyFile = join(dir, 'ready');
+          await writeFile(pluginPath, loadDshRouterToolAsset(), { mode: 0o600 });
+          const patchContent = `- insert:\n    - id: amadeus-thread-tools\n      name: ${JSON.stringify(toPosixPath(pluginPath))}\n`;
+          await writeFile(patchFile, patchContent, { mode: 0o600 });
+          await writeFile(invocationFile, JSON.stringify({ credential: toolCredential }), { mode: 0o600 });
+          return { dir, patchFile, invocationFile, readyFile };
+        } catch (cause) {
+          await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }).catch(() => {});
+          throw cause;
+        }
+      },
+      catch: (cause) =>
+        new DriverError({
+          code: 'session_open_failed',
+          phase: 'prepare',
+          message: `Failed to prepare dsh collaboration tool patch: ${cause instanceof Error ? cause.message : String(cause)}`,
+          cause,
+        }),
+    }),
+    (staged) =>
+      Effect.tryPromise({
+        try: () => rm(staged.dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }),
+        catch: () => undefined,
+      }).pipe(Effect.ignore),
+  );
+});
 
 interface DshTurnEndState {
   readonly reason: string;
@@ -56,12 +115,12 @@ function mapRpcError(
   });
 }
 
-function buildDshCatalogEntries(
+function buildDshCatalogEntry(
   options: ResolvedDshOptions,
   available: boolean,
   reason: string,
   discovered: DshDiscoveredCatalogs,
-): { readonly worker: DriverCatalogEntry; readonly router: DriverCatalogEntry } {
+): DriverCatalogEntry {
   const modelsByProfile: Record<string, Array<ModelOption>> = {};
   const defaultModelsByProfile: Record<string, string> = {};
 
@@ -77,7 +136,7 @@ function buildDshCatalogEntries(
 
   const defaultCatalog = discovered.byProfile.get(options.profile) ?? EMPTY_DSH_CATALOG;
 
-  const worker: DriverCatalogEntry = {
+  return {
     id: DSH_DRIVER_ID,
     defaultName: 'dsh',
     available,
@@ -89,18 +148,6 @@ function buildDshCatalogEntries(
     ...(Object.keys(modelsByProfile).length > 0 ? { modelsByProfile } : {}),
     supportsReasoningEffort: true,
   };
-
-  const router: DriverCatalogEntry = {
-    id: DSH_DRIVER_ID,
-    defaultName: 'dsh',
-    available,
-    reason,
-    ...(discovered.router.defaultModel.length > 0 ? { defaultModel: discovered.router.defaultModel } : {}),
-    ...(discovered.router.models.length > 0 ? { models: [...discovered.router.models] } : {}),
-    supportsReasoningEffort: true,
-  };
-
-  return { worker, router };
 }
 
 function extractTextFromContentBlocks(content: unknown): string {
@@ -128,17 +175,11 @@ export const makeDshDriver = Effect.fn('DshDriver.make')(function* (
   let discovered: DshDiscoveredCatalogs = {
     profiles: discoverDshProfiles(options.home, options.profile),
     byProfile: new Map<string, DshModelCatalog>(),
-    router: EMPTY_DSH_CATALOG,
   };
 
-  let cachedEntries = buildDshCatalogEntries(options, false, 'dsh driver has not been probed yet', discovered);
+  let cachedEntry = buildDshCatalogEntry(options, false, 'dsh driver has not been probed yet', discovered);
 
-  const catalogFor = (profile: string, role: DriverRole): DshModelCatalog => {
-    if (role === 'router') {
-      return discovered.router;
-    }
-    return discovered.byProfile.get(profile) ?? EMPTY_DSH_CATALOG;
-  };
+  const catalogFor = (profile: string): DshModelCatalog => discovered.byProfile.get(profile) ?? EMPTY_DSH_CATALOG;
 
   type LaunchAvailability =
     | { readonly available: true; readonly reason: string; readonly resolvedBin: string }
@@ -206,23 +247,21 @@ export const makeDshDriver = Effect.fn('DshDriver.make')(function* (
       discovered = {
         profiles: discoverDshProfiles(options.home, options.profile),
         byProfile: new Map<string, DshModelCatalog>(),
-        router: EMPTY_DSH_CATALOG,
       };
     }
 
-    cachedEntries = buildDshCatalogEntries(options, check.available, check.reason, discovered);
+    cachedEntry = buildDshCatalogEntry(options, check.available, check.reason, discovered);
     return {
       available: check.available,
-      worker: cachedEntries.worker,
-      router: cachedEntries.router,
+      worker: cachedEntry,
+      router: cachedEntry,
     };
   });
 
-  const catalog = (role: DriverRole): DriverCatalogEntry =>
-    role === 'router' ? cachedEntries.router : cachedEntries.worker;
+  const catalog = (_role: DriverRole): DriverCatalogEntry => cachedEntry;
 
   const validateConfig = Effect.fn('DshDriver.validateConfig')(function* (
-    role: DriverRole,
+    _role: DriverRole,
     agentConfig: AgentExecutionConfig,
     validateOptions?: ValidateConfigOptions,
   ): Effect.fn.Return<void, DriverError> {
@@ -235,18 +274,6 @@ export const makeDshDriver = Effect.fn('DshDriver.make')(function* (
     }
 
     const requestedProfile = agentConfig.options?.profile;
-    if (role === 'router') {
-      if (requestedProfile !== undefined) {
-        return yield* new DriverError({
-          code: 'invalid_config',
-          phase: 'prepare',
-          message: '不支持的 Christina dsh 选项：profile',
-        });
-      }
-      yield* validateDshReasoningEffort(discovered.router, agentConfig.model, agentConfig.options?.reasoningEffort);
-      return;
-    }
-
     let effectiveProfile = options.profile;
     if (requestedProfile !== undefined) {
       if (validateOptions?.allowLegacyProfile) {
@@ -271,7 +298,7 @@ export const makeDshDriver = Effect.fn('DshDriver.make')(function* (
     }
 
     yield* validateDshReasoningEffort(
-      catalogFor(effectiveProfile, 'worker'),
+      catalogFor(effectiveProfile),
       agentConfig.model,
       agentConfig.options?.reasoningEffort,
     );
@@ -283,7 +310,7 @@ export const makeDshDriver = Effect.fn('DshDriver.make')(function* (
     stopSignal: Deferred.Deferred<void>,
   ): Effect.fn.Return<DriverTurnOutcome, DriverError, Scope.Scope> {
     yield* validateConfig(request.role, request.executionConfig, {
-      allowLegacyProfile: request.role === 'worker',
+      allowLegacyProfile: true,
     });
 
     const availability = yield* checkLaunchAvailability;
@@ -297,13 +324,10 @@ export const makeDshDriver = Effect.fn('DshDriver.make')(function* (
 
     const cwd = resolve(request.cwd);
     const isRouter = request.role === 'router';
-    const baseHome = resolve(options.home);
-    let effectiveProfile = isRouter
-      ? DSH_ROUTER_PROFILE_NAME
-      : (request.executionConfig.options?.profile ?? options.profile);
+    const launchHome = resolve(options.home);
+    const effectiveProfile = request.executionConfig.options?.profile ?? options.profile;
 
-    let launchHome = baseHome;
-    let routerHome: ScopedDshRouterHome | undefined;
+    let toolPatch: ScopedDshToolPatch | undefined;
 
     if (isRouter) {
       if (
@@ -319,15 +343,10 @@ export const makeDshDriver = Effect.fn('DshDriver.make')(function* (
         });
       }
 
-      routerHome = yield* acquireScopedDshRouterHome(baseHome, {
-        ...(options.routerHistoryRoot !== undefined ? { historyRoot: options.routerHistoryRoot } : {}),
-        toolCredential: request.toolCredential,
-      });
-      launchHome = routerHome.home;
-      effectiveProfile = DSH_ROUTER_PROFILE_NAME;
+      toolPatch = yield* acquireScopedDshToolPatch(request.toolCredential);
     }
 
-    const activeCatalog = catalogFor(effectiveProfile, request.role);
+    const activeCatalog = catalogFor(effectiveProfile);
     const provider = resolveDshExecutionProvider(activeCatalog, options.provider);
     const model = yield* resolveDshExecutionModel(activeCatalog, request.executionConfig.model, provider);
 
@@ -336,18 +355,20 @@ export const makeDshDriver = Effect.fn('DshDriver.make')(function* (
     if (effectiveProfile.length > 0) {
       args.push('--profile', effectiveProfile);
     }
+    if (toolPatch !== undefined) {
+      args.push('--patch', toolPatch.patchFile);
+    }
 
     const childEnv = mergeProcessEnv(
       options.env,
       {
         ...(request.env ?? {}),
         DSH_HOME: launchHome,
-        ...(routerHome !== undefined
+        ...(toolPatch !== undefined
           ? {
               AMADEUS_THREAD_TOOL_ENDPOINT: request.toolEndpoint!,
-              AMADEUS_INVOCATION_FILE: routerHome.invocationFile!,
-              AMADEUS_ROUTER_HISTORY_ROOT: routerHome.historyRoot,
-              AMADEUS_ROUTER_READY_FILE: routerHome.readyFile,
+              AMADEUS_INVOCATION_FILE: toolPatch.invocationFile,
+              AMADEUS_ROUTER_READY_FILE: toolPatch.readyFile,
             }
           : {}),
       },
@@ -463,10 +484,10 @@ export const makeDshDriver = Effect.fn('DshDriver.make')(function* (
       .request('initialize', initParams, options.rpcTimeoutMs)
       .pipe(Effect.mapError((err) => mapRpcError(err, 'prepare')));
 
-    // 2. For Christina, verify the isolated router tool plugin signaled readiness before any input.
-    if (routerHome !== undefined) {
+    // 2. When collaboration tools are patched in, verify the tool plugin signaled readiness before any input.
+    if (toolPatch !== undefined) {
       const marker = yield* Effect.tryPromise({
-        try: () => readFile(routerHome.readyFile, 'utf8'),
+        try: () => readFile(toolPatch.readyFile, 'utf8'),
         catch: () => undefined,
       }).pipe(Effect.option);
       if (Option.isNone(marker) || marker.value !== 'ready') {

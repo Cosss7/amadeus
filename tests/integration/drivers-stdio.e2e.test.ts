@@ -255,32 +255,27 @@ async function createMockDshStdioScript(dir: string): Promise<string> {
   const scriptPath = join(dir, 'mock-dsh-e2e.mjs');
   const script = `
 import { appendFileSync, existsSync, renameSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { pathToFileURL } from 'node:url';
 
 const args = process.argv.slice(2);
 const profileIdx = args.indexOf('--profile');
 const profile = profileIdx >= 0 ? args[profileIdx + 1] : '';
+const patchIdx = args.indexOf('--patch');
+const patchFile = patchIdx >= 0 ? args[patchIdx + 1] : '';
 
 // 1. Catalog discovery mode (invoked during daemon startup probe)
 if (process.env.AMADEUS_DSH_CATALOG_FILE) {
   const filename = process.env.AMADEUS_DSH_CATALOG_FILE;
-  const payload =
-    profile === 'amadeus-router'
-      ? {
-          provider: process.env.AMADEUS_DSH_CATALOG_PROVIDER || 'deepseek-official',
-          defaultModel: 'deepseek-router-e2e',
-          models: [{ id: 'deepseek-router-e2e', reasoningEfforts: ['medium', 'high'] }],
-        }
-      : {
-          provider: process.env.AMADEUS_DSH_CATALOG_PROVIDER || 'deepseek-official',
-          defaultModel: 'deepseek-chat-e2e',
-          models: [
-            { id: 'deepseek-chat-e2e', reasoningEfforts: ['low', 'high'] },
-            { id: 'deepseek-reasoner-e2e', reasoningEfforts: ['high'] },
-          ],
-        };
+  const payload = {
+    provider: process.env.AMADEUS_DSH_CATALOG_PROVIDER || 'deepseek-official',
+    defaultModel: 'deepseek-chat-e2e',
+    models: [
+      { id: 'deepseek-chat-e2e', reasoningEfforts: ['low', 'high'] },
+      { id: 'deepseek-reasoner-e2e', reasoningEfforts: ['high'] },
+    ],
+  };
   writeFileSync(filename + '.tmp', JSON.stringify(payload), 'utf8');
   renameSync(filename + '.tmp', filename);
   process.exit(0);
@@ -309,20 +304,18 @@ async function handleLine(line) {
     method: msg.method,
     params: msg.params,
     profile,
+    patchFile,
     dshHome: process.env.DSH_HOME,
-    historyRoot: process.env.AMADEUS_ROUTER_HISTORY_ROOT,
   });
 
   if (msg.method === 'initialize') {
-    if (profile === 'amadeus-router') {
-      const home = process.env.DSH_HOME || '';
-      const toolPath = join(home, 'profiles', 'amadeus-router', 'router-tool.mjs');
-      const hasCreds = existsSync(join(home, '.credentials.yaml'));
-      const hasEnv = existsSync(join(home, '.env'));
+    if (patchFile) {
+      const patchDir = dirname(patchFile);
+      const toolPath = join(patchDir, 'router-tool.mjs');
       const hasTool = existsSync(toolPath);
-      const hasPatch = existsSync(join(home, 'profiles', 'amadeus-router', 'cordis.patch.yml'));
+      const hasPatch = existsSync(patchFile);
 
-      // Dynamically import and execute the REAL router-tool.mjs staged into the isolated temp home!
+      // Dynamically import and execute the REAL router-tool.mjs staged into the scoped patch dir!
       const routerToolMod = await import(pathToFileURL(toolPath).href);
       let onAgentCreated;
       const fakeCtx = {
@@ -340,7 +333,6 @@ async function handleLine(line) {
         agent: {
           ctx: {
             tools: {
-              restrict: () => {},
               register: (tool) => {
                 registeredTools.set(tool.name, tool);
               },
@@ -350,10 +342,10 @@ async function handleLine(line) {
       });
 
       log({
-        routerTempHomeCheck: {
-          home,
-          hasCreds,
-          hasEnv,
+        routerPatchCheck: {
+          home: process.env.DSH_HOME || '',
+          patchDir,
+          profile,
           hasTool,
           hasPatch,
           registeredToolCount: registeredTools.size,
@@ -399,7 +391,7 @@ async function handleLine(line) {
 
     let replyText = 'dsh worker reply for session=' + sessionId;
 
-    if (profile === 'amadeus-router') {
+    if (registeredTools.has('list_threads')) {
       if (lastPrompt.includes('prepare_worker_context')) {
         const prepTool = registeredTools.get('prepare_worker_context');
         await prepTool.execute(
@@ -716,7 +708,7 @@ describe('E2E Drivers over Real Stdio & YAML Config (Codex & dsh)', () => {
   );
 
   it(
-    'dsh E2E: exposes catalog, resumes Worker session, runs Christina with real router-tool.mjs over loopback HTTP -> ToolAuth -> SQLite -> SSE, and cleans up isolated temp home',
+    'dsh E2E: exposes catalog, resumes Worker session, runs Christina on user home with real router-tool.mjs over loopback HTTP -> ToolAuth -> SQLite -> SSE, and cleans up scoped patch dir',
     { timeout: 45_000 },
     async () => {
       await withTempDir('amadeus-e2e-dsh-', async (dir) => {
@@ -772,16 +764,12 @@ describe('E2E Drivers over Real Stdio & YAML Config (Codex & dsh)', () => {
             defaultProfile: 'sdk',
             defaultModel: 'deepseek-chat-e2e',
           });
-          expect(dshRouterCatalog).toMatchObject({
-            id: 'dsh',
-            available: true,
-            defaultModel: 'deepseek-router-e2e',
-          });
+          expect(dshRouterCatalog).toEqual(dshWorkerCatalog);
 
           // 2. Configure Christina & register Worker both on dsh!
           await runApi(
             client.directory.setRouterAgent({
-              payload: { driverId: 'dsh', model: 'deepseek-router-e2e' },
+              payload: { driverId: 'dsh', model: 'deepseek-chat-e2e', options: { profile: 'sdk' } },
             }),
           );
           const worker = await runApi(
@@ -933,13 +921,13 @@ describe('E2E Drivers over Real Stdio & YAML Config (Codex & dsh)', () => {
           expect(workerResume).toBeDefined();
 
           const routerChecks = logEntries
-            .filter((e) => 'routerTempHomeCheck' in e)
+            .filter((e) => 'routerPatchCheck' in e)
             .map(
               (e) =>
-                e['routerTempHomeCheck'] as {
+                e['routerPatchCheck'] as {
                   readonly home: string;
-                  readonly hasCreds: boolean;
-                  readonly hasEnv: boolean;
+                  readonly patchDir: string;
+                  readonly profile: string;
                   readonly hasTool: boolean;
                   readonly hasPatch: boolean;
                   readonly registeredToolCount: number;
@@ -947,15 +935,14 @@ describe('E2E Drivers over Real Stdio & YAML Config (Codex & dsh)', () => {
             );
           expect(routerChecks.length).toBeGreaterThanOrEqual(2); // prep turn + direct Christina turn
           for (const check of routerChecks) {
-            expect(check.home).not.toBe(dshHome);
-            expect(check.hasCreds).toBe(true);
-            expect(check.hasEnv).toBe(true);
+            expect(check.home).toBe(dshHome);
+            expect(check.profile).toBe('sdk');
             expect(check.hasTool).toBe(true);
             expect(check.hasPatch).toBe(true);
             expect(check.registeredToolCount).toBe(9);
-            // Isolated temp home MUST be cleaned up after turn completion!
-            await waitFor(() => (!existsSync(check.home) ? true : undefined), {
-              label: `temp router home cleanup (${check.home})`,
+            // Scoped patch dir MUST be cleaned up after turn completion!
+            await waitFor(() => (!existsSync(check.patchDir) ? true : undefined), {
+              label: `scoped dsh patch cleanup (${check.patchDir})`,
               timeoutMs: 5_000,
             });
           }

@@ -12,7 +12,6 @@ export interface DriversConfig {
   readonly dsh?: DshDriverConfig | undefined;
   readonly codex?: CodexDriverConfig | undefined;
   readonly fakeController?: FakeDriverController | undefined;
-  readonly routerHistoryRoot?: string | undefined;
 }
 
 export function DriverRegistryLive(
@@ -26,9 +25,6 @@ export function DriverRegistryLive(
       const dshConfig: DshDriverConfig = {
         ...config.dsh,
         disableAutoDiscovery: config.dsh?.disableAutoDiscovery ?? config.disableAutoDiscovery,
-        ...(config.dsh?.routerHistoryRoot === undefined && config.routerHistoryRoot !== undefined
-          ? { routerHistoryRoot: config.routerHistoryRoot }
-          : {}),
       };
 
       const codexConfig: CodexDriverConfig = {

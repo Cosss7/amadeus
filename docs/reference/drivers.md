@@ -25,8 +25,8 @@
 Amadeus 通过 stdio JSON-RPC 连接 dsh 的 SDK profile（[dsh/driver.ts](../../packages/drivers/src/dsh/driver.ts) · [dsh CLI 帮助](https://github.com/deepseek-ai/deepseek-harness/blob/master/docs/cli-help.zh.md#dsh-sdk)）。dsh 自行决定最大输出 Token 数，注册与初始化均不暴露该项。
 
 - **Profile 发现**：新注册 Worker 默认使用 `sdk`，只读扫描有效 home 下的 profile 清单发现自定义 SDK profile（[dsh/profiles.ts](../../packages/drivers/src/dsh/profiles.ts)）。`sdk-minimal` 已退出新注册与部署选项，已有注册仍可按原 profile 执行。
-- **目录与模型解析**：启动探测通过只读插件（[catalog.mjs](../../packages/drivers/assets/dsh/catalog.mjs)）获取各 profile 与 `amadeus-router` 的模型及推理强度目录（[dsh/catalog.ts](../../packages/drivers/src/dsh/catalog.ts)）。未显式选择模型时依次回退至 profile 默认模型、目录首项或 `deepseek-official` 下的 `deepseek-flash`。
-- **Christina 隔离运行**：Christina 使用专用 `amadeus-router` profile 与隔离临时 home（[dsh/router.ts](../../packages/drivers/src/dsh/router.ts)、[router.cordis.patch.yml](../../packages/drivers/assets/dsh/router.cordis.patch.yml)、[router-tool.mjs](../../packages/drivers/assets/dsh/router-tool.mjs)），启动时复制 `.credentials.yaml` / `.env` 至临时目录、核对工具就绪标记、将原生历史持久化到 `router-history` 并在 `Scope` 关闭时自动清理临时目录。
+- **目录与模型解析**：启动探测通过只读插件（[catalog.mjs](../../packages/drivers/assets/dsh/catalog.mjs)）获取各可用 SDK profile 的模型及推理强度目录（[dsh/catalog.ts](../../packages/drivers/src/dsh/catalog.ts)）。未显式选择模型时依次回退至 profile 默认模型、目录首项或 `deepseek-official` 下的 `deepseek-flash`。
+- **Christina 协作工具挂载**：Christina 与 Worker 共用用户本机 `DSH_HOME` 与所选 SDK profile，不复制凭据或禁用内置工具，仅通过临时 `--patch` 挂载 [router-tool.mjs](../../packages/drivers/assets/dsh/router-tool.mjs)、核对工具就绪标记并在 `Scope` 关闭时自动清理临时补丁目录。
 - **环境变量覆盖**：支持 `AMADEUS_DSH_BIN`、`AMADEUS_DSH_HOME`（或 `DSH_HOME`）、`AMADEUS_DSH_PROFILE`、`AMADEUS_DSH_PROVIDER`。[dsh 配置](../../packages/drivers/src/dsh/config.ts) · [dsh 驱动测试](../../packages/drivers/src/dsh/driver.test.ts)
 
 ## Codex

@@ -1,5 +1,4 @@
 import { createServer } from 'node:http';
-import { join } from 'node:path';
 import {
   CollaborationService,
   DEFAULT_SCHEDULER_CONFIG,
@@ -154,7 +153,6 @@ export const startDaemon = Effect.fn('Daemon.start')(function* (
       disableAutoDiscovery: config.drivers.disableAutoDiscovery,
       enableFakeDriver: config.drivers.enableFakeDriver,
       ...(options.fakeController !== undefined ? { fakeController: options.fakeController } : {}),
-      routerHistoryRoot: join(config.execution.workspaceRoot, 'router-history'),
       dsh: {
         ...config.drivers.dsh,
         configDir: config.configDir,

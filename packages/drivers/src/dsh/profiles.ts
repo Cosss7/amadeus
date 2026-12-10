@@ -5,18 +5,8 @@ import { parse as parseYaml } from 'yaml';
 
 export const DEFAULT_DSH_WORKER_PROFILE = 'sdk' as const;
 export const RETIRED_DSH_WORKER_PROFILE = 'sdk-minimal' as const;
-export const DSH_ROUTER_PROFILE_NAME = 'amadeus-router' as const;
 
-const DISALLOWED_PROFILES = new Set([
-  '.',
-  '..',
-  'node_modules',
-  'web',
-  'desktop',
-  'headless',
-  'acp',
-  DSH_ROUTER_PROFILE_NAME,
-]);
+const DISALLOWED_PROFILES = new Set(['.', '..', 'node_modules', 'web', 'desktop', 'headless', 'acp']);
 const SDK_BUNDLES = new Set(['@deepseek-ai/dsh-sdk-app', '@deepseek-ai/dsh-sdk-minimal']);
 const NON_SDK_BUNDLES = new Set(['@deepseek-ai/dsh-web-app', '@deepseek-ai/dsh-headless', '@deepseek-ai/dsh-acp-app']);
 const SDK_SERVER_PACKAGE = '@deepseek-ai/dsh-sdk-jsonrpc-server';
