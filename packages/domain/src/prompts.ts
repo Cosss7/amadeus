@@ -121,21 +121,48 @@ function formatSequenceRanges(sequences: ReadonlyArray<number>): string {
   return ranges.join(', ');
 }
 
-export type WorkerCollaborationMode = 'cli' | 'dynamic_tools';
-
-function formatWorkerToolGuidance(mode: WorkerCollaborationMode): string {
-  if (mode === 'dynamic_tools') {
-    return '- Use the `read_thread` tool to read additional Thread history if needed, and use the `post` tool to publish progress updates, ask questions (`@你`), or hand off work.';
-  }
-  return "- Use `amadeus read-thread` to read additional Thread history, and pipe the post body via stdin to `amadeus post` (e.g. `printf '%s\\n' '...' | amadeus post` or PowerShell pipe) when posting progress, asking `@你`, or handing off.";
+function formatWorkerToolGuidance(): string {
+  return '- Use the `read_thread` tool to read additional Thread history if needed, and use the `publish_post` tool to publish progress updates, ask questions (`@你`), or hand off work in this Thread.';
 }
 
-function formatOmittedPostsNote(omittedSequences: ReadonlyArray<number>, mode: WorkerCollaborationMode): string {
+function formatOmittedPostsNote(omittedSequences: ReadonlyArray<number>): string {
   const ranges = formatSequenceRanges(omittedSequences);
-  if (mode === 'dynamic_tools') {
-    return `Note: ${omittedSequences.length} earlier undelivered post(s) (sequences: ${ranges}) were omitted to stay within the 4 MiB prompt budget. Use the \`read_thread\` tool with \`afterSequence\` to inspect them on demand.`;
-  }
-  return `Note: ${omittedSequences.length} earlier undelivered post(s) (sequences: ${ranges}) were omitted to stay within the 4 MiB prompt budget. Use \`amadeus read-thread --after-sequence <N>\` to inspect them on demand.`;
+  return `Note: ${omittedSequences.length} earlier undelivered post(s) (sequences: ${ranges}) were omitted to stay within the 4 MiB prompt budget. Use the \`read_thread\` tool with \`afterSequence\` to inspect them on demand.`;
+}
+
+export interface WorkerSystemInstructionsInput {
+  readonly projectName: string;
+  readonly threadId: string;
+  readonly threadTitle: string;
+  readonly threadAgentName: string;
+}
+
+export function renderWorkerSystemInstructions(input: WorkerSystemInstructionsInput): string {
+  return [
+    `You are "${escapePromptMetadata(input.threadAgentName)}", a Worker Agent collaborating in Amadeus.`,
+    `Project: ${escapePromptMetadata(input.projectName)}`,
+    `Thread: "${escapePromptMetadata(input.threadTitle)}" (id: ${escapePromptMetadata(input.threadId)})`,
+    'Collaboration rules:',
+    '- Your final text response will be published as a formal Post in this Thread.',
+    '- Include at most ONE @mention per Post (use @你 to ask the human user a question, @Christina to coordinate with the Router, or another valid participant).',
+    '- You may read any Thread in this project with `read_thread`, and publish intermediate Posts only to your own Thread with `publish_post`.',
+  ].join('\n');
+}
+
+export interface RouterSystemInstructionsInput {
+  readonly projectId: string;
+  readonly projectName: string;
+}
+
+export function renderRouterSystemInstructions(input: RouterSystemInstructionsInput): string {
+  return [
+    'You are Christina, the Amadeus project Router Agent.',
+    `Project: "${escapePromptMetadata(input.projectName)}" (id: ${escapePromptMetadata(input.projectId)})`,
+    'Collaboration rules:',
+    '- Use the Amadeus tools (`list_threads`, `read_thread`, `create_thread`, `update_thread`, `publish_post`, `edit_post`, `close_thread`, `reopen_thread`, `prepare_worker_context`) to inspect and coordinate Threads in this project and hand work to Workers using structured mentions.',
+    '- Your final text response is posted as Christina in the triggering Thread (except during Worker context preparation turns, where it is recorded internally).',
+    '- To close the triggering Thread together with your final reply, call `close_thread` with `finalBody` set to your public reply.',
+  ].join('\n');
 }
 
 export interface WorkerFirstTurnPromptInput {
@@ -147,13 +174,11 @@ export interface WorkerFirstTurnPromptInput {
   readonly contextPosts?: ReadonlyArray<PromptPostData> | undefined;
   readonly christinaNote?: string | undefined;
   readonly mentionableTargets?: MentionableTargets | undefined;
-  readonly collaborationMode?: WorkerCollaborationMode | undefined;
 }
 
 export function renderWorkerFirstTurnPrompt(
   input: WorkerFirstTurnPromptInput,
 ): Effect.Effect<string, PromptBudgetError> {
-  const mode = input.collaborationMode ?? 'cli';
   const sections: Array<string> = [
     `You are "${escapePromptMetadata(input.threadAgentName)}", a Worker Agent collaborating in Amadeus.`,
     `Project: ${escapePromptMetadata(input.projectName)}`,
@@ -162,7 +187,7 @@ export function renderWorkerFirstTurnPrompt(
       'Instructions:',
       '- Your final text response will be published as a formal Post in this Thread.',
       '- Include at most ONE @mention in a post (use @你 to ask the human user a question, @Christina to coordinate with the Router, or another valid participant).',
-      formatWorkerToolGuidance(mode),
+      formatWorkerToolGuidance(),
       `- ${formatMentionTargetsHint(input.mentionableTargets)}`,
     ].join('\n'),
   ];
@@ -189,7 +214,6 @@ export interface WorkerFollowUpTurnPromptInput {
   readonly undeliveredPosts: ReadonlyArray<PromptPostData>;
   readonly triggeringPost: PromptPostData;
   readonly mentionableTargets?: MentionableTargets | undefined;
-  readonly collaborationMode?: WorkerCollaborationMode | undefined;
 }
 
 export interface RenderedWorkerFollowUpPrompt {
@@ -210,11 +234,10 @@ function assembleFollowUpPromptFromParts(
   renderedUndeliveredXml: ReadonlyArray<string>,
   startIdx: number,
   omittedSequences: ReadonlyArray<number>,
-  mode: WorkerCollaborationMode,
 ): string {
   const sections: Array<string> = [headerBlock];
   if (omittedSequences.length > 0) {
-    sections.push(formatOmittedPostsNote(omittedSequences, mode));
+    sections.push(formatOmittedPostsNote(omittedSequences));
   }
   if (startIdx < renderedUndeliveredXml.length) {
     sections.push(`${UNDELIVERED_SECTION_PREFIX}${renderedUndeliveredXml.slice(startIdx).join('\n\n')}`);
@@ -227,7 +250,6 @@ export function renderWorkerFollowUpTurnPromptWithBudget(
   input: WorkerFollowUpTurnPromptInput,
   maxBytes: number = MAX_PROMPT_BYTES,
 ): Effect.Effect<RenderedWorkerFollowUpPrompt, PromptBudgetError> {
-  const mode = input.collaborationMode ?? 'cli';
   const total = input.undeliveredPosts.length;
   const allPostIds = input.undeliveredPosts.map((p) => p.id);
   const allSequences = input.undeliveredPosts.map((p) => p.sequence);
@@ -239,7 +261,7 @@ export function renderWorkerFollowUpTurnPromptWithBudget(
       '- Review any previously undelivered Thread posts below and respond to the triggering post.',
       '- Your final text response will be published as a formal Post in this Thread.',
       '- Include at most ONE @mention per post.',
-      formatWorkerToolGuidance(mode),
+      formatWorkerToolGuidance(),
       `- ${formatMentionTargetsHint(input.mentionableTargets)}`,
     ].join('\n'),
   ].join('\n\n');
@@ -257,7 +279,7 @@ export function renderWorkerFollowUpTurnPromptWithBudget(
   const computeCandidateBytes = (startIdx: number, omitted: ReadonlyArray<number>): number => {
     let bytes = baseBytes;
     if (omitted.length > 0) {
-      bytes += 2 + Buffer.byteLength(formatOmittedPostsNote(omitted, mode), 'utf8');
+      bytes += 2 + Buffer.byteLength(formatOmittedPostsNote(omitted), 'utf8');
     }
     if (startIdx < total) {
       bytes += 2 + UNDELIVERED_SECTION_PREFIX_BYTES + suffixXmlBytes[startIdx]!;
@@ -268,7 +290,7 @@ export function renderWorkerFollowUpTurnPromptWithBudget(
   // Fast path: full prompt fits within budget.
   if (computeCandidateBytes(0, []) <= maxBytes) {
     return Effect.succeed({
-      prompt: assembleFollowUpPromptFromParts(headerBlock, triggerBlock, renderedUndeliveredXml, 0, [], mode),
+      prompt: assembleFollowUpPromptFromParts(headerBlock, triggerBlock, renderedUndeliveredXml, 0, []),
       deliveredUndeliveredPostIds: allPostIds,
       accountedUndeliveredPostIds: allPostIds,
       omittedSequences: [],
@@ -295,14 +317,7 @@ export function renderWorkerFollowUpTurnPromptWithBudget(
   if (bestStartIdx !== undefined) {
     const omitted = allSequences.slice(0, bestStartIdx);
     return Effect.succeed({
-      prompt: assembleFollowUpPromptFromParts(
-        headerBlock,
-        triggerBlock,
-        renderedUndeliveredXml,
-        bestStartIdx,
-        omitted,
-        mode,
-      ),
+      prompt: assembleFollowUpPromptFromParts(headerBlock, triggerBlock, renderedUndeliveredXml, bestStartIdx, omitted),
       deliveredUndeliveredPostIds: allPostIds.slice(bestStartIdx),
       accountedUndeliveredPostIds: allPostIds,
       omittedSequences: omitted,

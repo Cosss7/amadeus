@@ -71,11 +71,12 @@ describe('@amadeus/domain Scheduler', () => {
               // 1st turn in queue: Christina worker_preparation selects ONLY post1 + note.
               controller.enqueue((ctx) =>
                 Effect.gen(function* () {
-                  expect(ctx.request.role).toBe('router');
+                  expect(ctx.request.tools?.some((t) => t.name === 'prepare_worker_context')).toBe(true);
+                  expect(ctx.request.systemInstructions).toContain('Christina');
                   expect(ctx.request.prompt).toContain('prepare_worker_context');
                   return {
                     kind: 'reply' as const,
-                    routerToolCalls: [
+                    toolCalls: [
                       {
                         input: {
                           action: 'prepare_worker_context' as const,
@@ -93,7 +94,8 @@ describe('@amadeus/domain Scheduler', () => {
               // 2nd turn in queue: Worker Turn 1 records prompt and replies.
               controller.enqueue((ctx) =>
                 Effect.sync(() => {
-                  expect(ctx.request.role).toBe('worker');
+                  expect(ctx.request.tools?.map((t) => t.name)).toEqual(['publish_post', 'read_thread']);
+                  expect(ctx.request.systemInstructions).toContain('Worker Agent');
                   receivedWorkerPrompts.push(ctx.request.prompt);
                   return { kind: 'reply' as const, text: 'Turn 1 complete!' };
                 }),
@@ -124,7 +126,7 @@ describe('@amadeus/domain Scheduler', () => {
 
               controller.enqueue((ctx) =>
                 Effect.sync(() => {
-                  expect(ctx.request.role).toBe('worker');
+                  expect(ctx.request.tools?.map((t) => t.name)).toEqual(['publish_post', 'read_thread']);
                   expect(ctx.request.nativeSessionId).toBeDefined();
                   receivedWorkerPrompts.push(ctx.request.prompt);
                   return { kind: 'reply' as const, text: 'Turn 2 saw skipped post!' };
@@ -584,7 +586,7 @@ describe('@amadeus/domain Scheduler', () => {
               controller.enqueue(() =>
                 Effect.succeed({
                   kind: 'reply' as const,
-                  routerToolCalls: [
+                  toolCalls: [
                     {
                       input: {
                         action: 'close_thread' as const,
@@ -955,28 +957,26 @@ describe('@amadeus/domain Scheduler', () => {
               let closeThreadId = '';
               controller.setDefaultHandler((ctx) =>
                 Effect.gen(function* () {
-                  if (ctx.request.role === 'router' && ctx.request.prompt.includes('prepare_worker_context')) {
+                  const isRouter = ctx.request.tools?.some((t) => t.name === 'list_threads') ?? false;
+                  if (isRouter && ctx.request.prompt.includes('prepare_worker_context')) {
                     yield* ctx.emitSessionOpened();
                     yield* ctx.emitInputAccepted();
-                    yield* ctx.invokeRouterTool(
-                      { action: 'prepare_worker_context', operationId: `prep-${ctx.request.runId}` },
-                      `prep-${ctx.request.runId}`,
-                    );
+                    yield* ctx.invokeTool({
+                      action: 'prepare_worker_context',
+                      operationId: `prep-${ctx.request.runId}`,
+                    });
                     // Silent completion with empty text MUST succeed!
                     return { kind: 'reply' as const, text: '' };
                   }
-                  if (ctx.request.role === 'router') {
+                  if (isRouter) {
                     yield* ctx.emitSessionOpened();
                     yield* ctx.emitInputAccepted();
-                    yield* ctx.invokeRouterTool(
-                      {
-                        action: 'close_thread',
-                        operationId: `close-${ctx.request.runId}`,
-                        threadId: closeThreadId,
-                        finalBody: 'Closed cleanly without extra text.',
-                      },
-                      `close-${ctx.request.runId}`,
-                    );
+                    yield* ctx.invokeTool({
+                      action: 'close_thread',
+                      operationId: `close-${ctx.request.runId}`,
+                      threadId: closeThreadId,
+                      finalBody: 'Closed cleanly without extra text.',
+                    });
                     // Silent completion after close_thread(finalBody) MUST succeed!
                     return { kind: 'reply' as const, text: '' };
                   }
@@ -1057,7 +1057,7 @@ describe('@amadeus/domain Scheduler', () => {
 
               controller.setDefaultHandler((ctx) =>
                 Effect.gen(function* () {
-                  if (ctx.request.role === 'router') {
+                  if (ctx.request.tools?.some((t) => t.name === 'list_threads')) {
                     return { kind: 'reply' as const, text: 'prep done' };
                   }
                   capturedWorkerPrompts.push(ctx.request.prompt);
@@ -1065,9 +1065,9 @@ describe('@amadeus/domain Scheduler', () => {
                   yield* ctx.emitInputAccepted();
                   if (capturedWorkerPrompts.length === 1) {
                     // Publish an intermediate pending question while Turn 1 still holds the Thread lock!
-                    yield* ctx.request.workerToolInvoker!({
-                      action: 'post',
-                      requestId: 'req-a2-question',
+                    yield* ctx.invokeTool({
+                      action: 'publish_post',
+                      operationId: 'req-a2-question',
                       body: 'Need confirmation before next steps? @你',
                     });
                     yield* Deferred.succeed(questionReady, undefined);
@@ -1222,7 +1222,10 @@ describe('@amadeus/domain Scheduler', () => {
               // H6: cancelWork on queued Worker while linked worker_preparation Run is running stops the prep Run!
               controller.setDefaultHandler((ctx) =>
                 Effect.gen(function* () {
-                  if (ctx.request.role === 'router' && ctx.request.prompt.includes('prepare_worker_context')) {
+                  if (
+                    ctx.request.tools?.some((t) => t.name === 'prepare_worker_context') &&
+                    ctx.request.prompt.includes('prepare_worker_context')
+                  ) {
                     yield* ctx.emitSessionOpened();
                     yield* ctx.emitInputAccepted();
                     yield* Deferred.succeed(prepRunning, undefined);
@@ -1614,7 +1617,7 @@ describe('@amadeus/domain Scheduler', () => {
                   let defectRunId = '';
                   controller.setDefaultHandler((ctx) =>
                     Effect.gen(function* () {
-                      if (ctx.request.role === 'router') {
+                      if (ctx.request.tools?.some((t) => t.name === 'list_threads')) {
                         return { kind: 'reply' as const, text: 'prep ok' };
                       }
                       if (ctx.request.prompt.includes('DEFECT_D_STATE')) {
@@ -1781,7 +1784,7 @@ describe('@amadeus/domain Scheduler', () => {
   );
 
   it.live(
-    'passes driver collaborationMode to Worker prompts and prevents omitted >4 MiB old posts from re-injecting on later turns (R2-H2, R2-H6 & R2-M1b)',
+    'passes unified tool guidance and role systemInstructions to Worker prompts and prevents omitted >4 MiB old posts from re-injecting on later turns',
     () =>
       withTempDir((baseDir) =>
         Effect.gen(function* () {
@@ -1795,7 +1798,6 @@ describe('@amadeus/domain Scheduler', () => {
             ...fakeBase,
             id: 'codex',
             defaultName: 'codex',
-            workerCollaborationMode: 'dynamic_tools',
             probe: Effect.succeed({ available: true, catalog: codexEntry }),
             catalog: () => codexEntry,
             validateConfig: () => Effect.void,
@@ -1807,7 +1809,6 @@ describe('@amadeus/domain Scheduler', () => {
             ...fakeBase,
             id: 'dsh',
             defaultName: 'dsh',
-            workerCollaborationMode: 'cli',
             probe: Effect.succeed({ available: true, catalog: dshEntry }),
             catalog: () => dshEntry,
             validateConfig: () => Effect.void,
@@ -1841,7 +1842,7 @@ describe('@amadeus/domain Scheduler', () => {
               const capturedBySession = new Map<string, Array<string>>();
               controller.setDefaultHandler((ctx) =>
                 Effect.gen(function* () {
-                  if (ctx.request.role === 'router') {
+                  if (ctx.request.tools?.some((t) => t.name === 'list_threads')) {
                     return { kind: 'reply' as const, text: 'prep ok' };
                   }
                   const list = capturedBySession.get(ctx.request.logicalSessionId) ?? [];
@@ -1851,12 +1852,12 @@ describe('@amadeus/domain Scheduler', () => {
                 }),
               );
 
-              // 1. Verify codex (dynamic_tools) vs dsh (cli) first-turn prompts!
+              // 1. Verify both codex and dsh receive identical structured tool guidance!
               const tCodex = yield* collab.createThread({
                 clientId: 'thr-mode-codex',
                 projectId: project.id,
-                title: 'Codex Dynamic Tools',
-                body: 'Work with dynamic tools',
+                title: 'Codex Structured Tools',
+                body: 'Work with structured tools',
                 mention: { kind: 'registered_agent', id: codexWorker.id },
               });
               const codexTa = tCodex.threadAgents[0]!;
@@ -1864,8 +1865,8 @@ describe('@amadeus/domain Scheduler', () => {
               const tDsh = yield* collab.createThread({
                 clientId: 'thr-mode-dsh',
                 projectId: project.id,
-                title: 'DSH CLI Tools',
-                body: 'Work with CLI tools',
+                title: 'DSH Structured Tools',
+                body: 'Work with structured tools',
                 mention: { kind: 'registered_agent', id: dshWorker.id },
               });
               const dshTa = tDsh.threadAgents[0]!;
@@ -1881,13 +1882,15 @@ describe('@amadeus/domain Scheduler', () => {
 
               const codexTurn1 = capturedBySession.get(codexTa.sessionId)?.[0] ?? '';
               expect(codexTurn1).toContain('read_thread');
+              expect(codexTurn1).toContain('publish_post');
               expect(codexTurn1).not.toContain('amadeus post');
               expect(codexTurn1).not.toContain('amadeus read-thread');
 
               const dshTurn1 = capturedBySession.get(dshTa.sessionId)?.[0] ?? '';
-              expect(dshTurn1).toContain('amadeus read-thread');
-              expect(dshTurn1).toContain('stdin');
-              expect(dshTurn1).toContain('amadeus post');
+              expect(dshTurn1).toContain('read_thread');
+              expect(dshTurn1).toContain('publish_post');
+              expect(dshTurn1).not.toContain('amadeus post');
+              expect(dshTurn1).not.toContain('amadeus read-thread');
 
               // 2. R2-M1b: Insert 9 large undelivered posts (~4.5 MiB total > 4 MiB budget) on tCodex before Turn 2!
               const chunk500k = 'Z'.repeat(500 * 1024);

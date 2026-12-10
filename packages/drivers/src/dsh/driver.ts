@@ -4,7 +4,12 @@ import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import type { AgentExecutionConfig, DriverCatalogEntry, ModelOption } from '@amadeus/contract';
+import type {
+  AgentExecutionConfig,
+  CollaborationToolDefinition,
+  DriverCatalogEntry,
+  ModelOption,
+} from '@amadeus/contract';
 import {
   DriverError,
   mergeProcessEnv,
@@ -32,11 +37,11 @@ import { DSH_DRIVER_ID, resolveDshOptions, type DshDriverConfig, type ResolvedDs
 import { discoverDshProfiles, isValidDshProfile } from './profiles.ts';
 
 const ASSETS_DIR = fileURLToPath(new URL('../../assets/dsh/', import.meta.url));
-let cachedRouterToolAsset: Buffer | undefined;
+let cachedAmadeusToolsAsset: Buffer | undefined;
 
-function loadDshRouterToolAsset(): Buffer {
-  cachedRouterToolAsset ??= readFileSync(join(ASSETS_DIR, 'router-tool.mjs'));
-  return cachedRouterToolAsset;
+function loadDshAmadeusToolsAsset(): Buffer {
+  cachedAmadeusToolsAsset ??= readFileSync(join(ASSETS_DIR, 'amadeus-tools.mjs'));
+  return cachedAmadeusToolsAsset;
 }
 
 function toPosixPath(filePath: string): string {
@@ -50,22 +55,32 @@ interface ScopedDshToolPatch {
   readonly readyFile: string;
 }
 
-const acquireScopedDshToolPatch = Effect.fn('DshDriver.acquireScopedToolPatch')(function* (
-  toolCredential: string,
-): Effect.fn.Return<ScopedDshToolPatch, DriverError, Scope.Scope> {
+const acquireScopedDshToolPatch = Effect.fn('DshDriver.acquireScopedToolPatch')(function* (input: {
+  readonly endpoint: string;
+  readonly credential: string;
+  readonly tools: ReadonlyArray<CollaborationToolDefinition>;
+}): Effect.fn.Return<ScopedDshToolPatch, DriverError, Scope.Scope> {
   return yield* Effect.acquireRelease(
     Effect.tryPromise({
       try: async () => {
         const dir = await mkdtemp(join(tmpdir(), 'amadeus-dsh-patch-'));
         try {
-          const pluginPath = join(dir, 'router-tool.mjs');
+          const pluginPath = join(dir, 'amadeus-tools.mjs');
           const patchFile = join(dir, 'patch.yml');
           const invocationFile = join(dir, 'invocation.json');
           const readyFile = join(dir, 'ready');
-          await writeFile(pluginPath, loadDshRouterToolAsset(), { mode: 0o600 });
-          const patchContent = `- insert:\n    - id: amadeus-thread-tools\n      name: ${JSON.stringify(toPosixPath(pluginPath))}\n`;
+          await writeFile(pluginPath, loadDshAmadeusToolsAsset(), { mode: 0o600 });
+          const patchContent = `- insert:\n    - id: amadeus-collaboration-tools\n      name: ${JSON.stringify(toPosixPath(pluginPath))}\n`;
           await writeFile(patchFile, patchContent, { mode: 0o600 });
-          await writeFile(invocationFile, JSON.stringify({ credential: toolCredential }), { mode: 0o600 });
+          await writeFile(
+            invocationFile,
+            JSON.stringify({
+              endpoint: input.endpoint,
+              credential: input.credential,
+              tools: input.tools,
+            }),
+            { mode: 0o600 },
+          );
           return { dir, patchFile, invocationFile, readyFile };
         } catch (cause) {
           await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }).catch(() => {});
@@ -320,13 +335,13 @@ export const makeDshDriver = Effect.fn('DshDriver.make')(function* (
     }
 
     const cwd = resolve(request.cwd);
-    const isRouter = request.role === 'router';
     const launchHome = resolve(options.home);
     const effectiveProfile = request.executionConfig.options?.profile ?? options.profile;
+    const declaredTools = request.tools ?? [];
 
     let toolPatch: ScopedDshToolPatch | undefined;
 
-    if (isRouter) {
+    if (declaredTools.length > 0) {
       if (
         request.toolEndpoint === undefined ||
         request.toolEndpoint.trim().length === 0 ||
@@ -336,11 +351,15 @@ export const makeDshDriver = Effect.fn('DshDriver.make')(function* (
         return yield* new DriverError({
           code: 'invalid_config',
           phase: 'prepare',
-          message: 'Christina requires an activity-scoped Thread tool endpoint and credential',
+          message: 'dsh collaboration tools require an activity-scoped toolEndpoint and toolCredential',
         });
       }
 
-      toolPatch = yield* acquireScopedDshToolPatch(request.toolCredential);
+      toolPatch = yield* acquireScopedDshToolPatch({
+        endpoint: request.toolEndpoint,
+        credential: request.toolCredential,
+        tools: declaredTools,
+      });
     }
 
     const activeCatalog = catalogFor(effectiveProfile);
@@ -356,21 +375,16 @@ export const makeDshDriver = Effect.fn('DshDriver.make')(function* (
       args.push('--patch', toolPatch.patchFile);
     }
 
-    const childEnv = mergeProcessEnv(
-      options.env,
-      {
-        ...(request.env ?? {}),
-        DSH_HOME: launchHome,
-        ...(toolPatch !== undefined
-          ? {
-              AMADEUS_THREAD_TOOL_ENDPOINT: request.toolEndpoint!,
-              AMADEUS_INVOCATION_FILE: toolPatch.invocationFile,
-              AMADEUS_ROUTER_READY_FILE: toolPatch.readyFile,
-            }
-          : {}),
-      },
-      isRouter ? undefined : request.workerBinDir,
-    );
+    const childEnv = mergeProcessEnv(options.env, {
+      ...(request.env ?? {}),
+      DSH_HOME: launchHome,
+      ...(toolPatch !== undefined
+        ? {
+            AMADEUS_INVOCATION_FILE: toolPatch.invocationFile,
+            AMADEUS_TOOLS_READY_FILE: toolPatch.readyFile,
+          }
+        : {}),
+    });
 
     const proc = yield* supervisor
       .spawn({
@@ -491,7 +505,7 @@ export const makeDshDriver = Effect.fn('DshDriver.make')(function* (
         return yield* new DriverError({
           code: 'session_open_failed',
           phase: 'prepare',
-          message: 'dsh did not install Christina Thread tools (ready marker missing)',
+          message: 'dsh did not install Amadeus collaboration tools (ready marker missing)',
         });
       }
     }
@@ -554,12 +568,22 @@ export const makeDshDriver = Effect.fn('DshDriver.make')(function* (
     }
 
     // 5. Submit prompt and confirm messageId receipt.
+    // On the first turn of a new session, prepend role system instructions without altering the user's dsh profile.
+    const trimmedSystem =
+      request.nativeSessionId === undefined && request.systemInstructions !== undefined
+        ? request.systemInstructions.trim()
+        : '';
+    const promptText =
+      trimmedSystem.length > 0
+        ? `<system_instructions>\n${trimmedSystem}\n</system_instructions>\n\n${request.prompt}`
+        : request.prompt;
+
     const promptResult = yield* client
       .request(
         'session/prompt',
         {
           sessionId: nativeSessionId,
-          contentBlocks: [{ type: 'text', text: request.prompt }],
+          contentBlocks: [{ type: 'text', text: promptText }],
         },
         options.rpcTimeoutMs,
       )

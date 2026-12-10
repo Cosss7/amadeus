@@ -26,7 +26,7 @@ Amadeus 通过 stdio JSON-RPC 连接 dsh 的 SDK profile（[dsh/driver.ts](../..
 
 - **Profile 发现**：新注册 Worker 默认使用 `sdk`，只读扫描有效 home 下的 profile 清单发现自定义 SDK profile（[dsh/profiles.ts](../../packages/drivers/src/dsh/profiles.ts)）。`sdk-minimal` 已退出新注册与部署选项，已有注册仍可按原 profile 执行。
 - **目录与模型解析**：启动探测通过只读插件（[catalog.mjs](../../packages/drivers/assets/dsh/catalog.mjs)）获取各可用 SDK profile 的模型及推理强度目录（[dsh/catalog.ts](../../packages/drivers/src/dsh/catalog.ts)）。未显式选择模型时依次回退至 profile 默认模型、目录首项或 `deepseek-official` 下的 `deepseek-flash`。
-- **Christina 协作工具挂载**：Christina 与 Worker 共用用户本机 `DSH_HOME` 与所选 SDK profile，不复制凭据或禁用内置工具，仅通过临时 `--patch` 挂载 [router-tool.mjs](../../packages/drivers/assets/dsh/router-tool.mjs)、核对工具就绪标记并在 `Scope` 关闭时自动清理临时补丁目录。
+- **协作工具挂载**：`dsh` 与用户本机 `DSH_HOME` 及所选 SDK profile 协作，不复制凭据或禁用内置工具，当本轮提供协作工具时通过临时 `--patch` 挂载通用插件 [amadeus-tools.mjs](../../packages/drivers/assets/dsh/amadeus-tools.mjs)、核对工具就绪标记并在 `Scope` 关闭时自动清理临时补丁目录。
 - **环境变量覆盖**：支持 `AMADEUS_DSH_BIN`、`AMADEUS_DSH_HOME`（或 `DSH_HOME`）、`AMADEUS_DSH_PROFILE`、`AMADEUS_DSH_PROVIDER`。[dsh 配置](../../packages/drivers/src/dsh/config.ts) · [dsh 驱动测试](../../packages/drivers/src/dsh/driver.test.ts)
 
 ## Codex
@@ -34,8 +34,7 @@ Amadeus 通过 stdio JSON-RPC 连接 dsh 的 SDK profile（[dsh/driver.ts](../..
 默认从 `PATH` 查找 `codex` 并以 `app-server` 参数启动，可通过 `drivers.codex.command` 覆盖，认证由本机 Codex home（`drivers.codex.home`、`CODEX_HOME` 或 `~/.codex`）处理（[codex/driver.ts](../../packages/drivers/src/codex/driver.ts) · [codex/config.ts](../../packages/drivers/src/codex/config.ts) · [Codex App Server](https://learn.chatgpt.com/docs/app-server)）。
 
 - **模型目录与接续**：启动探测通过 App Server 查询可用模型与推理强度（[codex/models.ts](../../packages/drivers/src/codex/models.ts)）。每轮执行拉起独立 App Server 实例，保存并复用原生 `threadId` 接续历史（`thread/resume` 开启 `excludeTurns: true` 避免回传冗余全量历史），按本轮 `turnId` 收集终态输出并由 `ProcessSupervisor` 确认进程树退出。
-- **Worker 协作工具与网络策略**：Codex 驱动声明 `workerCollaborationMode: 'dynamic_tools'`，`drivers.codex.networkAccess` 为布尔配置，默认 `false`。默认断网沙箱下，Codex Worker 回合通过 App Server 动态工具提供 `post` 与 `read_thread`（经 stdio JSON-RPC 回调，不依赖回环网络），且不向子进程环境与 `shell_environment_policy.set` 注入 `AMADEUS_INVOCATION_FILE` 或 `amadeus` PATH 垫片，避免模型误调断网不可达的 CLI；仅当 `networkAccess: true`（或未启用动态工具）时才一并注入 CLI 垫片与 `0600` 凭证文件。
-- **Christina 只读沙箱与动态工具**：Christina 回合启用只读沙箱、关闭命令网络，禁用 Shell、网页搜索、应用、插件与 Hooks，读取 `config/read` 逐项禁用继承的 MCP 服务器，并注册 9 项 Amadeus 协作动态工具（[codex/router.ts](../../packages/drivers/src/codex/router.ts)）。完成 `prepare_worker_context` 或带 `finalBody` 的 `close_thread` 后允许无额外回复文本静默完成。[Codex 驱动测试](../../packages/drivers/src/codex/driver.test.ts) · [stdio 集成测试](../../tests/integration/drivers-stdio.e2e.test.ts)
+- **统一沙箱与动态协作工具**：Codex 所有回合统一使用 `approvalPolicy: 'never'`、`workspace-write` 沙箱与 `networkAccess: true`，完整复用用户 `~/.codex/config.toml`；通过 `developerInstructions` 注入角色系统指令，并将上层传入的协作工具通用映射为 App Server 动态工具（[codex/tools.ts](../../packages/drivers/src/codex/tools.ts)）。[Codex 驱动测试](../../packages/drivers/src/codex/driver.test.ts) · [stdio 集成测试](../../tests/integration/drivers-stdio.e2e.test.ts)
 
 ## 原生历史与跨重启接续
 

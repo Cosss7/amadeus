@@ -19,6 +19,8 @@ import {
 import {
   AgentExecutionConfig,
   AgentView,
+  CollaborationToolInput,
+  CollaborationToolResponse,
   CreateAgentInput,
   CreatePostInput,
   CreateProjectInput,
@@ -30,18 +32,12 @@ import {
   ProjectView,
   RetryCommandInput,
   RouterAgentView,
-  RouterToolInput,
-  RouterToolResponse,
   SetProjectDirectoryInput,
   StateView,
   ThreadDetail,
   ThreadSummary,
   ThreadView,
   UpdateThreadInput,
-  WorkerPostInput,
-  WorkerPostResponse,
-  WorkerReadThreadQuery,
-  WorkerReadThreadResponse,
   WorkspaceView,
   WorkView,
 } from './models.ts';
@@ -168,19 +164,9 @@ export class ThreadsGroup extends HttpApiGroup.make('threads').add(
 
 export class InternalToolsGroup extends HttpApiGroup.make('internalTools')
   .add(
-    HttpApiEndpoint.post('workerPost', '/internal/tools/worker/post', {
-      payload: WorkerPostInput,
-      success: WorkerPostResponse,
-      error: [BadRequestError, ForbiddenError, NotFoundError, ConflictError],
-    }),
-    HttpApiEndpoint.get('workerReadThread', '/internal/tools/worker/read-thread', {
-      query: WorkerReadThreadQuery,
-      success: WorkerReadThreadResponse,
-      error: [BadRequestError, ForbiddenError, NotFoundError],
-    }),
-    HttpApiEndpoint.post('routerInvoke', '/internal/tools/router/invoke', {
-      payload: RouterToolInput,
-      success: RouterToolResponse,
+    HttpApiEndpoint.post('invoke', '/internal/tools/invoke', {
+      payload: CollaborationToolInput,
+      success: CollaborationToolResponse,
       error: [BadRequestError, ForbiddenError, NotFoundError, ConflictError],
     }),
   )

@@ -89,9 +89,10 @@ export interface PostTableRow {
   readonly current_body: string;
 }
 
-export interface AgentPostOperationRow {
+export interface ToolOperationRow {
   readonly run_id: string;
-  readonly request_id: string;
+  readonly action: string;
+  readonly operation_id: string;
   readonly payload_fingerprint: string;
   readonly response_json: string;
   readonly created_at: string;
@@ -308,7 +309,7 @@ export class Harness implements HarnessLifecycle {
     };
   }
 
-  queryTable<T>(table: 'runs' | 'works' | 'sessions' | 'posts' | 'agent_post_operations' | 'thread_workspaces'): T[] {
+  queryTable<T>(table: 'runs' | 'works' | 'sessions' | 'posts' | 'tool_operations' | 'thread_workspaces'): T[] {
     const db = new DatabaseSync(this.database, { readOnly: true });
     try {
       return db.prepare(`SELECT * FROM ${table} ORDER BY rowid`).all() as unknown as T[];
@@ -334,10 +335,12 @@ export class Harness implements HarnessLifecycle {
   }
 
   postOperations(): VerifiablePostOperation[] {
-    return this.queryTable<AgentPostOperationRow>('agent_post_operations').map((row) => ({
-      requestId: row.request_id,
-      response: JSON.parse(row.response_json) as VerifiablePostOperation['response'],
-    }));
+    return this.queryTable<ToolOperationRow>('tool_operations')
+      .filter((row) => row.action === 'publish_post')
+      .map((row) => ({
+        operationId: row.operation_id,
+        response: JSON.parse(row.response_json) as VerifiablePostOperation['response'],
+      }));
   }
 
   nonce(): string {
@@ -587,9 +590,7 @@ export class Harness implements HarnessLifecycle {
     for (const [nativeId, group] of byNativeId) {
       const firstSession = sessionById.get(group[0]!.session_id);
       const isRouter = firstSession?.kind === 'router';
-      const records = isRouter
-        ? readNativeHistory(path.join(this.workspaceRoot, 'router-history'), nativeId, true)
-        : readNativeHistory(this.config.dsh.home, nativeId, false);
+      const records = readNativeHistory(this.config.dsh.home, nativeId, false);
 
       const routerSessionCwd = path.join(this.workspaceRoot, 'router', group[0]!.id);
       const verifiableRuns: VerifiableRun[] = group.map((run) => {
@@ -688,7 +689,7 @@ export class Harness implements HarnessLifecycle {
     for (const owned of this.processes) {
       writeFileSync(path.join(this.directory, owned.label + '.log'), owned.output, { mode: 0o600 });
     }
-    for (const table of ['runs', 'works', 'sessions', 'posts', 'agent_post_operations'] as const) {
+    for (const table of ['runs', 'works', 'sessions', 'posts', 'tool_operations'] as const) {
       try {
         this.write(table + '.json', this.queryTable(table));
       } catch {

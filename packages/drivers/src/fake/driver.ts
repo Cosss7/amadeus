@@ -1,14 +1,18 @@
 import { randomUUID } from 'node:crypto';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
-import type { AgentExecutionConfig, DriverCatalogEntry, RouterToolInput, RouterToolResponse } from '@amadeus/contract';
+import type {
+  AgentExecutionConfig,
+  CollaborationToolInput,
+  CollaborationToolResponse,
+  DriverCatalogEntry,
+} from '@amadeus/contract';
 import {
   DriverError,
   type Driver,
   type DriverErrorCode,
   type DriverPhase,
   type DriverProbeResult,
-  type DriverRole,
   type DriverRunCallbacks,
   type DriverTurnOutcome,
   type DriverTurnRequest,
@@ -26,7 +30,6 @@ export interface FakeSessionTurnRecord {
 
 export interface FakeSessionRecord {
   readonly nativeSessionId: string;
-  readonly role: DriverRole;
   readonly logicalSessionId: string;
   readonly turns: Array<FakeSessionTurnRecord>;
 }
@@ -36,9 +39,8 @@ export interface FakeFileWrite {
   readonly content: string;
 }
 
-export interface FakeRouterToolCall {
-  readonly input: RouterToolInput;
-  readonly operationId?: string | undefined;
+export interface FakeToolCall {
+  readonly input: CollaborationToolInput;
 }
 
 export type FakeTurnAction =
@@ -47,7 +49,7 @@ export type FakeTurnAction =
       readonly text: string;
       readonly delayMs?: number | undefined;
       readonly writeFiles?: ReadonlyArray<FakeFileWrite> | undefined;
-      readonly routerToolCalls?: ReadonlyArray<FakeRouterToolCall> | undefined;
+      readonly toolCalls?: ReadonlyArray<FakeToolCall> | undefined;
       readonly emitOutputBeforeDelay?: boolean | undefined;
     }
   | {
@@ -72,10 +74,7 @@ export interface FakeTurnContext {
   readonly emitSessionOpened: () => Effect.Effect<void>;
   readonly emitInputAccepted: () => Effect.Effect<void>;
   readonly emitTerminalOutput: (output: string) => Effect.Effect<void>;
-  readonly invokeRouterTool: (
-    input: RouterToolInput,
-    operationId?: string,
-  ) => Effect.Effect<RouterToolResponse, DriverError>;
+  readonly invokeTool: (input: CollaborationToolInput) => Effect.Effect<CollaborationToolResponse, DriverError>;
 }
 
 export type FakeTurnHandler = (
@@ -165,7 +164,6 @@ export class FakeDriverController {
     if (existing === undefined) {
       existing = {
         nativeSessionId: id,
-        role: request.role,
         logicalSessionId: request.logicalSessionId,
         turns: [],
       };
@@ -263,10 +261,8 @@ function resolveDefaultFakeAction(
     }
   }
 
-  if (
-    request.role === 'router' &&
-    !request.prompt.includes('preparing the initial context for a newly assigned Worker Agent')
-  ) {
+  const canEditPost = request.tools?.some((tool) => tool.name === 'edit_post') ?? false;
+  if (canEditPost && !request.prompt.includes('preparing the initial context for a newly assigned Worker Agent')) {
     const lastBody = extractLastPostBody(request.prompt);
     const editMatch = lastBody?.match(/^\[fake:edit_post\s+postId=([^\]]+)\]([\s\S]+)$/);
     const threadMatch = request.prompt.match(/Triggering Thread:[\s\S]*?\(id:\s*([^)\s]+)\)/);
@@ -278,9 +274,8 @@ function resolveDefaultFakeAction(
         return {
           kind: 'reply',
           text: '已按要求编辑该 Post。',
-          routerToolCalls: [
+          toolCalls: [
             {
-              operationId: `fake-edit-${request.runId}`,
               input: {
                 action: 'edit_post',
                 operationId: `fake-edit-${request.runId}`,
@@ -297,7 +292,7 @@ function resolveDefaultFakeAction(
 
   return {
     kind: 'reply',
-    text: `[fake:${request.role} turn ${session.turns.length + 1}] ${extractDefaultFakeSummary(request.prompt)}`,
+    text: `[fake turn ${session.turns.length + 1}] ${extractDefaultFakeSummary(request.prompt)}`,
   };
 }
 
@@ -390,21 +385,18 @@ export function makeFakeDriver(controller: FakeDriverController = new FakeDriver
         }
       });
 
-    const invokeRouterTool = (
-      input: RouterToolInput,
-      operationId?: string,
-    ): Effect.Effect<RouterToolResponse, DriverError> => {
-      if (request.routerToolInvoker === undefined) {
+    const invokeTool = (input: CollaborationToolInput): Effect.Effect<CollaborationToolResponse, DriverError> => {
+      if (request.toolInvoker === undefined) {
         return Effect.fail(
           new DriverError({
             code: 'invalid_config',
             phase: 'execute',
             nativeSessionId,
-            message: 'Router tool invoker is not configured for fake driver run',
+            message: 'Collaboration tool invoker is not configured for fake driver run',
           }),
         );
       }
-      return request.routerToolInvoker(input, operationId);
+      return request.toolInvoker(input);
     };
 
     const action: FakeTurnAction | string | DriverTurnOutcome =
@@ -418,7 +410,7 @@ export function makeFakeDriver(controller: FakeDriverController = new FakeDriver
             emitSessionOpened,
             emitInputAccepted,
             emitTerminalOutput,
-            invokeRouterTool,
+            invokeTool,
           })
         : resolveDefaultFakeAction(controller, request, session);
 
@@ -482,12 +474,12 @@ export function makeFakeDriver(controller: FakeDriverController = new FakeDriver
     }
     yield* emitInputAccepted();
 
-    if (action.routerToolCalls !== undefined) {
-      for (const toolCall of action.routerToolCalls) {
+    if (action.toolCalls !== undefined) {
+      for (const toolCall of action.toolCalls) {
         if (Deferred.isDoneUnsafe(stopSignal)) {
           return { status: 'stopped', nativeSessionId, osPgid: null };
         }
-        yield* invokeRouterTool(toolCall.input, toolCall.operationId);
+        yield* invokeTool(toolCall.input);
       }
     }
 

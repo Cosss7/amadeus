@@ -1,12 +1,12 @@
+import { getCollaborationToolsForRole } from '@amadeus/contract';
 import {
   DriverError,
   DriverRegistry,
   Executor,
   WorkspaceError,
   WorkspaceManager,
-  type RouterToolInvoker,
+  type CollaborationToolInvoker,
   type ToolTokenGrant,
-  type WorkerToolInvoker,
 } from '@amadeus/execution';
 import { Cause, Context, DateTime, Effect, Exit, Fiber, Layer, Option, Ref, Result, Scope, Semaphore } from 'effect';
 import { makeSchedulerSignal, SchedulerConfig, SchedulerWakeup } from './config.ts';
@@ -36,11 +36,13 @@ import {
 } from './internal/store.ts';
 import type { MentionableTargets } from './mentions.ts';
 import {
+  renderRouterSystemInstructions,
   renderRouterTurnPrompt,
   renderWorkerCorrectionPrompt,
   renderWorkerFirstTurnPrompt,
   renderWorkerFollowUpTurnPromptWithBudget,
   renderWorkerPreparationPrompt,
+  renderWorkerSystemInstructions,
   type PromptPostData,
 } from './prompts.ts';
 import { RunMentionTargets } from './run-targets.ts';
@@ -74,6 +76,7 @@ interface ClaimedRunPayload {
     readonly projectResolvedPath: string;
   };
   readonly prompt: string;
+  readonly systemInstructions: string;
   readonly deliveredPostIds: ReadonlyArray<string>;
   readonly mentionableTargets: MentionableTargets;
 }
@@ -815,7 +818,17 @@ export class Scheduler extends Context.Service<Scheduler, SchedulerInterface>()(
 
       const executeClaimedRun = (claimed: ClaimedRunPayload): Effect.Effect<void> =>
         Effect.gen(function* () {
-          const { runId, work, projectId, session, workspace, prompt, deliveredPostIds, mentionableTargets } = claimed;
+          const {
+            runId,
+            work,
+            projectId,
+            session,
+            workspace,
+            prompt,
+            systemInstructions,
+            deliveredPostIds,
+            mentionableTargets,
+          } = claimed;
           const role = work.kind === 'worker' ? 'worker' : 'router';
           const execConfig = parseExecutionConfigJson(session.config_json);
 
@@ -999,63 +1012,28 @@ export class Scheduler extends Context.Service<Scheduler, SchedulerInterface>()(
 
             let validationErrorMessage: string | undefined;
 
-            const routerToolInvoker: RouterToolInvoker | undefined =
-              role === 'router'
-                ? (input, _operationId) => {
-                    const grant: ToolTokenGrant = {
-                      token: '',
-                      runId,
-                      role: 'router',
-                      projectId,
-                      threadId: work.thread_id,
-                      sessionId: session.id,
-                    };
-                    return tools.invokeRouterTool(grant, input).pipe(
-                      Effect.mapError(
-                        (err) =>
-                          new DriverError({
-                            code: err._tag === 'BadRequestError' ? 'invalid_config' : 'turn_failed',
-                            phase: 'execute',
-                            message: err.message,
-                            cause: err,
-                          }),
-                      ),
-                    );
-                  }
-                : undefined;
-
-            const workerToolInvoker: WorkerToolInvoker | undefined =
-              role === 'worker'
-                ? (input) => {
-                    const grant: ToolTokenGrant = {
-                      token: '',
-                      runId,
-                      role: 'worker',
-                      projectId,
-                      threadId: work.thread_id,
-                      sessionId: session.id,
-                      ...(work.thread_agent_id !== null ? { threadAgentId: work.thread_agent_id } : {}),
-                    };
-                    const mapWorkerToolError = (err: { readonly _tag: string; readonly message: string }) =>
-                      new DriverError({
-                        code: err._tag === 'BadRequestError' ? 'invalid_config' : 'turn_failed',
-                        phase: 'execute',
-                        message: err.message,
-                        cause: err,
-                      });
-                    if (input.action === 'post') {
-                      return tools
-                        .invokeWorkerPost(grant, { requestId: input.requestId, body: input.body })
-                        .pipe(Effect.mapError(mapWorkerToolError));
-                    }
-                    return tools
-                      .invokeWorkerReadThread(grant, {
-                        threadId: input.threadId,
-                        ...(input.afterSequence !== undefined ? { afterSequence: input.afterSequence } : {}),
-                      })
-                      .pipe(Effect.mapError(mapWorkerToolError));
-                  }
-                : undefined;
+            const toolInvoker: CollaborationToolInvoker = (input) => {
+              const grant: ToolTokenGrant = {
+                token: '',
+                runId,
+                role,
+                projectId,
+                threadId: work.thread_id,
+                sessionId: session.id,
+                ...(work.thread_agent_id !== null ? { threadAgentId: work.thread_agent_id } : {}),
+              };
+              return tools.invokeTool(grant, input).pipe(
+                Effect.mapError(
+                  (err) =>
+                    new DriverError({
+                      code: err._tag === 'BadRequestError' ? 'invalid_config' : 'turn_failed',
+                      phase: 'execute',
+                      message: err.message,
+                      cause: err,
+                    }),
+                ),
+              );
+            };
 
             const outcome = yield* executor.executeRun({
               runId,
@@ -1068,9 +1046,10 @@ export class Scheduler extends Context.Service<Scheduler, SchedulerInterface>()(
               executionConfig: execConfig,
               ...(session.native_session_id !== null ? { nativeSessionId: session.native_session_id } : {}),
               prompt,
+              systemInstructions,
+              tools: getCollaborationToolsForRole(role),
               ...(executeWorkspace !== undefined ? { workspace: executeWorkspace } : {}),
-              ...(routerToolInvoker !== undefined ? { routerToolInvoker } : {}),
-              ...(workerToolInvoker !== undefined ? { workerToolInvoker } : {}),
+              toolInvoker,
               callbacks: {
                 onProcessSpawned: (info) =>
                   Effect.gen(function* () {
@@ -1950,8 +1929,13 @@ export class Scheduler extends Context.Service<Scheduler, SchedulerInterface>()(
                 const mentionableTargets = yield* loadMentionableTargetsTx(tx.sql, work.thread_id);
                 const deliveredPostIds = new Set<string>();
                 let promptResult: Result.Result<string, import('./prompts.ts').PromptBudgetError>;
+                let systemInstructions: string;
 
                 if (work.kind === 'worker_preparation') {
+                  systemInstructions = renderRouterSystemInstructions({
+                    projectId: project.id,
+                    projectName: project.name,
+                  });
                   const ctxRows = yield* tx.sql<{ readonly work_id: string }>`
                     SELECT work_id FROM worker_initial_contexts WHERE preparation_work_id = ${work.id}
                   `;
@@ -1986,6 +1970,10 @@ export class Scheduler extends Context.Service<Scheduler, SchedulerInterface>()(
                     }),
                   );
                 } else if (work.kind === 'router') {
+                  systemInstructions = renderRouterSystemInstructions({
+                    projectId: project.id,
+                    projectName: project.name,
+                  });
                   promptResult = yield* Effect.result(
                     renderRouterTurnPrompt({
                       projectId: project.id,
@@ -2002,17 +1990,12 @@ export class Scheduler extends Context.Service<Scheduler, SchedulerInterface>()(
                     WHERE id = ${work.thread_agent_id}
                   `;
                   const taName = taRows[0]?.name ?? work.thread_agent_id ?? 'Worker';
-                  const driverOpt =
-                    driverRegistry.workerCollaborationMode === undefined
-                      ? yield* Effect.option(driverRegistry.get(session.driver_id))
-                      : Option.none();
-                  const collaborationMode =
-                    driverRegistry.workerCollaborationMode?.(session.driver_id) ??
-                    (Option.isSome(driverOpt) && driverOpt.value.workerCollaborationMode !== undefined
-                      ? driverOpt.value.workerCollaborationMode
-                      : session.driver_id === 'codex'
-                        ? 'dynamic_tools'
-                        : 'cli');
+                  systemInstructions = renderWorkerSystemInstructions({
+                    projectName: project.name,
+                    threadId: thread.id,
+                    threadTitle: thread.title,
+                    threadAgentName: taName,
+                  });
 
                   if (work.state === 'correcting') {
                     const prevFailedRuns = yield* tx.sql<RunRow>`
@@ -2103,7 +2086,6 @@ export class Scheduler extends Context.Service<Scheduler, SchedulerInterface>()(
                           ...(contextPosts.length > 0 ? { contextPosts } : {}),
                           ...(selection.note !== undefined ? { christinaNote: selection.note } : {}),
                           mentionableTargets,
-                          collaborationMode,
                         }),
                       );
                     } else {
@@ -2184,7 +2166,6 @@ export class Scheduler extends Context.Service<Scheduler, SchedulerInterface>()(
                           undeliveredPosts,
                           triggeringPost: triggerPromptPost,
                           mentionableTargets,
-                          collaborationMode,
                         }),
                       );
                       if (Result.isSuccess(followUpResult)) {
@@ -2257,6 +2238,7 @@ export class Scheduler extends Context.Service<Scheduler, SchedulerInterface>()(
                     session,
                     ...(workspacePayload !== undefined ? { workspace: workspacePayload } : {}),
                     prompt: promptResult.success,
+                    systemInstructions,
                     deliveredPostIds: [...deliveredPostIds],
                     mentionableTargets,
                   } satisfies ClaimedRunPayload,

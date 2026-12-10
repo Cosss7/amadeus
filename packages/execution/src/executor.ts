@@ -1,15 +1,13 @@
-import type { AgentExecutionConfig, WorkspaceKind } from '@amadeus/contract';
+import type { AgentExecutionConfig, AgentRole, CollaborationToolDefinition, WorkspaceKind } from '@amadeus/contract';
 import { Cause, Context, Deferred, Effect, Exit, Layer, Ref, Semaphore } from 'effect';
 import {
   DriverError,
   DriverRegistry,
+  type CollaborationToolInvoker,
   type DriverPhase,
-  type DriverRole,
   type DriverRunCallbacks,
   type DriverTurnOutcome,
   type DriverTurnRequest,
-  type RouterToolInvoker,
-  type WorkerToolInvoker,
 } from './driver.ts';
 import {
   ActiveProcessTracker,
@@ -18,12 +16,6 @@ import {
   type TrackedProcessEntry,
 } from './process-supervisor.ts';
 import { ToolTokenRegistry } from './tool-tokens.ts';
-import {
-  acquireScopedWorkerInvocationFile,
-  ensureWorkerCliShimBin,
-  findEnvValue,
-  prependPathEntry,
-} from './worker-shim.ts';
 import { WorkspaceError, WorkspaceManager } from './workspace-manager.ts';
 
 export interface ExecutorConfigOptions {
@@ -50,16 +42,17 @@ export interface ExecuteRunRequest {
   readonly projectId: string;
   readonly threadId: string;
   readonly sessionId: string;
-  readonly role: DriverRole;
+  readonly role: AgentRole;
   readonly threadAgentId?: string | undefined;
   readonly executionConfig: AgentExecutionConfig;
   readonly nativeSessionId?: string | undefined;
   readonly prompt: string;
+  readonly systemInstructions?: string | undefined;
+  readonly tools?: ReadonlyArray<CollaborationToolDefinition> | undefined;
   readonly workspace?: ExecuteRunWorkspace | undefined;
   readonly cwd?: string | undefined;
   readonly callbacks?: DriverRunCallbacks | undefined;
-  readonly routerToolInvoker?: RouterToolInvoker | undefined;
-  readonly workerToolInvoker?: WorkerToolInvoker | undefined;
+  readonly toolInvoker?: CollaborationToolInvoker | undefined;
   readonly env?: Readonly<Record<string, string>> | undefined;
 }
 
@@ -103,12 +96,12 @@ function interruptCauseOf(cause: Cause.Cause<unknown>): Cause.Cause<never> {
   return found._tag === 'Success' ? Cause.interrupt(found.success.fiberId) : Cause.interrupt();
 }
 
-function buildToolEndpoint(baseUrl: string | undefined, role: DriverRole): string | undefined {
+function buildToolEndpoint(baseUrl: string | undefined): string | undefined {
   if (baseUrl === undefined || baseUrl.trim().length === 0) {
     return undefined;
   }
   const normalized = baseUrl.replace(/\/+$/, '');
-  return role === 'router' ? `${normalized}/internal/tools/router/invoke` : normalized;
+  return `${normalized}/internal/tools/invoke`;
 }
 
 export class Executor extends Context.Service<
@@ -409,7 +402,7 @@ export class Executor extends Context.Service<
                   threadAgentId: request.threadAgentId,
                 });
 
-                const toolEndpoint = buildToolEndpoint(config.toolBaseUrl, request.role);
+                const toolEndpoint = buildToolEndpoint(config.toolBaseUrl);
 
                 return yield* Effect.gen(function* () {
                   if (isStopped()) {
@@ -494,60 +487,23 @@ export class Executor extends Context.Service<
                         const env: Record<string, string> = {
                           ...(request.env ?? {}),
                         };
-                        let workerBinDir: string | undefined;
-                        if (request.role === 'worker') {
-                          workerBinDir = yield* ensureWorkerCliShimBin(
-                            workspaceManager.workspaceStorageRoot,
-                            config.cliEntryPath,
-                          );
-                          env['AMADEUS_RUN_ID'] = request.runId;
-                          env['AMADEUS_THREAD_ID'] = request.threadId;
-                          env['AMADEUS_PROJECT_ID'] = request.projectId;
-                          const explicitPath =
-                            request.env !== undefined ? findEnvValue(request.env, 'PATH') : undefined;
-                          if (explicitPath !== undefined) {
-                            for (const key of Object.keys(env)) {
-                              if (key.toLowerCase() === 'path') {
-                                delete env[key];
-                              }
-                            }
-                            env['PATH'] = prependPathEntry(explicitPath, workerBinDir);
-                          }
-                          if (toolEndpoint !== undefined) {
-                            const invocationFile = yield* acquireScopedWorkerInvocationFile(
-                              workspaceManager.workspaceStorageRoot,
-                              {
-                                apiBaseUrl: toolEndpoint,
-                                credential: grant.token,
-                                runId: request.runId,
-                                threadId: request.threadId,
-                                projectId: request.projectId,
-                              },
-                            );
-                            env['AMADEUS_INVOCATION_FILE'] = invocationFile;
-                          }
-                        }
 
                         const turnRequest: DriverTurnRequest = {
                           runId: request.runId,
-                          role: request.role,
                           logicalSessionId: request.sessionId,
-                          threadId: request.threadId,
                           cwd,
                           prompt: request.prompt,
+                          ...(request.systemInstructions !== undefined
+                            ? { systemInstructions: request.systemInstructions }
+                            : {}),
                           executionConfig: request.executionConfig,
                           ...(request.nativeSessionId !== undefined
                             ? { nativeSessionId: request.nativeSessionId }
                             : {}),
+                          ...(request.tools !== undefined ? { tools: request.tools } : {}),
                           ...(toolEndpoint !== undefined ? { toolEndpoint } : {}),
                           toolCredential: grant.token,
-                          ...(workerBinDir !== undefined ? { workerBinDir } : {}),
-                          ...(request.routerToolInvoker !== undefined
-                            ? { routerToolInvoker: request.routerToolInvoker }
-                            : {}),
-                          ...(request.workerToolInvoker !== undefined
-                            ? { workerToolInvoker: request.workerToolInvoker }
-                            : {}),
+                          ...(request.toolInvoker !== undefined ? { toolInvoker: request.toolInvoker } : {}),
                           env,
                         };
 

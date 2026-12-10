@@ -14,9 +14,9 @@ export {
   FakeDriverController,
   makeFakeDriver,
   type FakeFileWrite,
-  type FakeRouterToolCall,
   type FakeSessionRecord,
   type FakeSessionTurnRecord,
+  type FakeToolCall,
   type FakeTurnAction,
   type FakeTurnContext,
   type FakeTurnHandler,
@@ -71,14 +71,12 @@ export {
 } from './codex/models.ts';
 
 export {
-  CODEX_ROUTER_TOOL_DEFINITIONS,
-  CODEX_WORKER_TOOL_DEFINITIONS,
   handleCodexDynamicToolCall,
-  handleCodexWorkerToolCall,
+  toCodexDynamicTools,
   type ActiveCodexTurnState,
   type CodexDynamicToolDefinition,
   type CodexToolCallResult,
-} from './codex/router.ts';
+} from './codex/tools.ts';
 
 export { makeCodexDriver } from './codex/driver.ts';
 

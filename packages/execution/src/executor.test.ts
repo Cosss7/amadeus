@@ -519,170 +519,157 @@ describe('@amadeus/execution Executor', () => {
     ),
   );
 
-  it.live('injects Worker CLI shim PATH + scoped invocation file and omits plaintext token env vars', () =>
-    withTempDir((baseDir) =>
-      Effect.gen(function* () {
-        const rootDir = join(baseDir, 'projects');
-        const storageDir = join(baseDir, 'storage');
-        const projectDir = join(rootDir, 'env-check');
-        mkdirSync(projectDir, { recursive: true });
+  it.live(
+    'passes unified toolEndpoint + ephemeral credential to driver without exposing plaintext token env vars',
+    () =>
+      withTempDir((baseDir) =>
+        Effect.gen(function* () {
+          const rootDir = join(baseDir, 'projects');
+          const storageDir = join(baseDir, 'storage');
+          const projectDir = join(rootDir, 'env-check');
+          mkdirSync(projectDir, { recursive: true });
 
-        let capturedEnv: Readonly<Record<string, string>> | undefined;
-        let capturedBinDir: string | undefined;
-        let observedInvocationPayload: Record<string, unknown> | undefined;
-        const interruptReady = yield* Deferred.make<void>();
+          let capturedEnv: Readonly<Record<string, string>> | undefined;
+          let capturedEndpoint: string | undefined;
+          let capturedCredential: string | undefined;
+          const interruptReady = yield* Deferred.make<void>();
 
-        const driver = makeTestDriver('test', true, (req, callbacks) =>
-          Effect.gen(function* () {
-            capturedEnv = req.env;
-            capturedBinDir = req.workerBinDir;
-            const invFile = req.env?.['AMADEUS_INVOCATION_FILE'];
-            if (invFile !== undefined && existsSync(invFile)) {
-              observedInvocationPayload = JSON.parse(readFileSync(invFile, 'utf8')) as Record<string, unknown>;
-            }
-            yield* callbacks.onSessionOpened?.({ nativeSessionId: `ns-${req.runId}`, osPgid: null }) ?? Effect.void;
-            yield* callbacks.onInputAccepted?.() ?? Effect.void;
-            if (req.runId === 'run-interrupt') {
-              yield* Deferred.succeed(interruptReady, undefined);
-              return yield* Effect.never;
-            }
-            yield* callbacks.onTerminalOutput?.('done') ?? Effect.void;
-            return { status: 'completed', output: 'done', nativeSessionId: `ns-${req.runId}`, osPgid: null };
-          }),
-        );
+          const driver = makeTestDriver('test', true, (req, callbacks) =>
+            Effect.gen(function* () {
+              capturedEnv = req.env;
+              capturedEndpoint = req.toolEndpoint;
+              capturedCredential = req.toolCredential;
+              yield* callbacks.onSessionOpened?.({ nativeSessionId: `ns-${req.runId}`, osPgid: null }) ?? Effect.void;
+              yield* callbacks.onInputAccepted?.() ?? Effect.void;
+              if (req.runId === 'run-interrupt') {
+                yield* Deferred.succeed(interruptReady, undefined);
+                return yield* Effect.never;
+              }
+              yield* callbacks.onTerminalOutput?.('done') ?? Effect.void;
+              return { status: 'completed', output: 'done', nativeSessionId: `ns-${req.runId}`, osPgid: null };
+            }),
+          );
 
-        const base = Layer.mergeAll(
-          ProcessSupervisor.layer,
-          ToolTokenRegistry.layer,
-          DriverRegistry.makeLayer([driver]),
-        );
-        const realWorkspace = WorkspaceManager.makeLayer({
-          authorizedRoots: [rootDir],
-          workspaceStorageRoot: storageDir,
-        }).pipe(Layer.provide(base));
+          const base = Layer.mergeAll(
+            ProcessSupervisor.layer,
+            ToolTokenRegistry.layer,
+            DriverRegistry.makeLayer([driver]),
+          );
+          const realWorkspace = WorkspaceManager.makeLayer({
+            authorizedRoots: [rootDir],
+            workspaceStorageRoot: storageDir,
+          }).pipe(Layer.provide(base));
 
-        // 1. With toolBaseUrl: creates scoped invocation file & bin shim, cleans up invocation file on exit!
-        const layerWithTools = Executor.makeLayer({ maxConcurrent: 2, toolBaseUrl: 'http://127.0.0.1:4100' }).pipe(
-          Layer.provideMerge(Layer.mergeAll(base, realWorkspace)),
-        );
-        yield* Effect.gen(function* () {
-          const executor = yield* Executor;
-          const wsManager = yield* WorkspaceManager;
-          const verified = yield* wsManager.verifyAuthorizedDirectory(projectDir);
-          const prepared = yield* wsManager.prepareThreadWorkspace({
-            threadId: 'th-tools',
-            projectResolvedPath: verified.resolvedPath,
-            isGit: false,
-          });
-          const outcome = yield* executor.executeRun({
-            runId: 'run-tools',
-            workId: 'w-tools',
-            projectId: 'p-tools',
-            threadId: 'th-tools',
-            sessionId: 's-tools',
-            role: 'worker',
-            executionConfig: { driverId: 'test' },
-            prompt: 'check invocation file',
-            workspace: {
-              kind: prepared.kind,
-              cwd: prepared.cwd,
+          // 1. With toolBaseUrl: passes unified /internal/tools/invoke endpoint and revokes token on exit!
+          const layerWithTools = Executor.makeLayer({ maxConcurrent: 2, toolBaseUrl: 'http://127.0.0.1:4100' }).pipe(
+            Layer.provideMerge(Layer.mergeAll(base, realWorkspace)),
+          );
+          yield* Effect.gen(function* () {
+            const executor = yield* Executor;
+            const wsManager = yield* WorkspaceManager;
+            const tokenRegistry = yield* ToolTokenRegistry;
+            const verified = yield* wsManager.verifyAuthorizedDirectory(projectDir);
+            const prepared = yield* wsManager.prepareThreadWorkspace({
+              threadId: 'th-tools',
               projectResolvedPath: verified.resolvedPath,
-            },
-          });
-          expect(outcome.status).toBe('completed');
-          expect(capturedEnv?.['AMADEUS_API_BASE_URL']).toBeUndefined();
-          expect(capturedEnv?.['AMADEUS_TOOL_TOKEN']).toBeUndefined();
-          expect(capturedBinDir).toBeDefined();
-          // Executor must NOT overwrite PATH with global process.env.PATH when request.env omits PATH,
-          // so drivers with custom options.env.PATH keep their custom PATH via mergeProcessEnv!
-          expect(capturedEnv?.['PATH']).toBeUndefined();
-          const customDriverPath = `/custom/driver/bin${delimiter}/usr/bin`;
-          const mergedDriverEnv = mergeProcessEnv({ PATH: customDriverPath }, capturedEnv, capturedBinDir);
-          expect(mergedDriverEnv['PATH']).toBe(`${capturedBinDir!}${delimiter}${customDriverPath}`);
-          expect(existsSync(join(capturedBinDir!, 'amadeus'))).toBe(true);
-          if (process.platform === 'win32') {
-            expect(existsSync(join(capturedBinDir!, 'amadeus.cmd'))).toBe(true);
-          }
-          expect(observedInvocationPayload).toMatchObject({
-            apiBaseUrl: 'http://127.0.0.1:4100',
-            runId: 'run-tools',
-            threadId: 'th-tools',
-            projectId: 'p-tools',
-          });
-          expect(typeof observedInvocationPayload?.['credential']).toBe('string');
-          expect((observedInvocationPayload?.['credential'] as string).length).toBeGreaterThan(20);
-          // Scoped invocation file MUST be deleted as soon as the run exits!
-          expect(existsSync(capturedEnv!['AMADEUS_INVOCATION_FILE']!)).toBe(false);
-        }).pipe(Effect.provide(layerWithTools));
-
-        // 2. Without toolBaseUrl: omits AMADEUS_INVOCATION_FILE while still injecting identity vars & propagating interruption.
-        capturedEnv = undefined;
-        const layer = Executor.makeLayer({ maxConcurrent: 2 }).pipe(
-          Layer.provideMerge(Layer.mergeAll(base, realWorkspace)),
-        );
-
-        yield* Effect.gen(function* () {
-          const executor = yield* Executor;
-          const wsManager = yield* WorkspaceManager;
-          const verified = yield* wsManager.verifyAuthorizedDirectory(projectDir);
-          const prepared = yield* wsManager.prepareThreadWorkspace({
-            threadId: 'th-env',
-            projectResolvedPath: verified.resolvedPath,
-            isGit: false,
-          });
-
-          const outcome = yield* executor.executeRun({
-            runId: 'run-env',
-            workId: 'w-env',
-            projectId: 'p-env',
-            threadId: 'th-env',
-            sessionId: 's-env',
-            role: 'worker',
-            executionConfig: { driverId: 'test' },
-            prompt: 'check env',
-            workspace: {
-              kind: prepared.kind,
-              cwd: prepared.cwd,
-              projectResolvedPath: verified.resolvedPath,
-            },
-          });
-          expect(outcome.status).toBe('completed');
-          expect(capturedEnv?.['AMADEUS_RUN_ID']).toBe('run-env');
-          expect(capturedEnv?.['AMADEUS_THREAD_ID']).toBe('th-env');
-          expect(capturedEnv?.['AMADEUS_PROJECT_ID']).toBe('p-env');
-          expect(capturedEnv?.['AMADEUS_INVOCATION_FILE']).toBeUndefined();
-          expect(capturedEnv?.['AMADEUS_API_BASE_URL']).toBeUndefined();
-          expect(capturedEnv?.['AMADEUS_TOOL_TOKEN']).toBeUndefined();
-
-          // External fiber interruption propagates cleanly and releases activeRunCount.
-          const fiber = yield* Effect.forkChild(
-            executor.executeRun({
-              runId: 'run-interrupt',
-              workId: 'w-int',
-              projectId: 'p-env',
-              threadId: 'th-env',
-              sessionId: 's-int',
+              isGit: false,
+            });
+            const outcome = yield* executor.executeRun({
+              runId: 'run-tools',
+              workId: 'w-tools',
+              projectId: 'p-tools',
+              threadId: 'th-tools',
+              sessionId: 's-tools',
               role: 'worker',
               executionConfig: { driverId: 'test' },
-              prompt: 'forever',
+              prompt: 'check tool endpoint',
               workspace: {
                 kind: prepared.kind,
                 cwd: prepared.cwd,
                 projectResolvedPath: verified.resolvedPath,
               },
-            }),
+            });
+            expect(outcome.status).toBe('completed');
+            expect(capturedEnv?.['AMADEUS_API_BASE_URL']).toBeUndefined();
+            expect(capturedEnv?.['AMADEUS_TOOL_TOKEN']).toBeUndefined();
+            expect(capturedEnv?.['AMADEUS_INVOCATION_FILE']).toBeUndefined();
+            expect(capturedEndpoint).toBe('http://127.0.0.1:4100/internal/tools/invoke');
+            expect(typeof capturedCredential).toBe('string');
+            expect(capturedCredential!.length).toBeGreaterThan(20);
+            // Token MUST be revoked as soon as the run exits!
+            expect(yield* tokenRegistry.verify(capturedCredential!)).toBeUndefined();
+            const customDriverPath = `/custom/driver/bin${delimiter}/usr/bin`;
+            const mergedDriverEnv = mergeProcessEnv({ PATH: customDriverPath }, capturedEnv);
+            expect(mergedDriverEnv['PATH']).toBe(customDriverPath);
+          }).pipe(Effect.provide(layerWithTools));
+
+          // 2. Without toolBaseUrl: omits toolEndpoint & propagates interruption cleanly.
+          capturedEnv = undefined;
+          capturedEndpoint = undefined;
+          const layer = Executor.makeLayer({ maxConcurrent: 2 }).pipe(
+            Layer.provideMerge(Layer.mergeAll(base, realWorkspace)),
           );
-          yield* Deferred.await(interruptReady);
-          yield* Fiber.interrupt(fiber);
-          const exit = yield* Fiber.await(fiber);
-          expect(Exit.isFailure(exit)).toBe(true);
-          if (Exit.isFailure(exit)) {
-            expect(Cause.hasInterrupts(exit.cause)).toBe(true);
-          }
-          expect(yield* executor.activeRunCount).toBe(0);
-        }).pipe(Effect.provide(layer));
-      }),
-    ),
+
+          yield* Effect.gen(function* () {
+            const executor = yield* Executor;
+            const wsManager = yield* WorkspaceManager;
+            const verified = yield* wsManager.verifyAuthorizedDirectory(projectDir);
+            const prepared = yield* wsManager.prepareThreadWorkspace({
+              threadId: 'th-env',
+              projectResolvedPath: verified.resolvedPath,
+              isGit: false,
+            });
+
+            const outcome = yield* executor.executeRun({
+              runId: 'run-env',
+              workId: 'w-env',
+              projectId: 'p-env',
+              threadId: 'th-env',
+              sessionId: 's-env',
+              role: 'worker',
+              executionConfig: { driverId: 'test' },
+              prompt: 'check env',
+              workspace: {
+                kind: prepared.kind,
+                cwd: prepared.cwd,
+                projectResolvedPath: verified.resolvedPath,
+              },
+            });
+            expect(outcome.status).toBe('completed');
+            expect(capturedEndpoint).toBeUndefined();
+            expect(capturedEnv?.['AMADEUS_INVOCATION_FILE']).toBeUndefined();
+            expect(capturedEnv?.['AMADEUS_API_BASE_URL']).toBeUndefined();
+            expect(capturedEnv?.['AMADEUS_TOOL_TOKEN']).toBeUndefined();
+
+            // External fiber interruption propagates cleanly and releases activeRunCount.
+            const fiber = yield* Effect.forkChild(
+              executor.executeRun({
+                runId: 'run-interrupt',
+                workId: 'w-int',
+                projectId: 'p-env',
+                threadId: 'th-env',
+                sessionId: 's-int',
+                role: 'worker',
+                executionConfig: { driverId: 'test' },
+                prompt: 'forever',
+                workspace: {
+                  kind: prepared.kind,
+                  cwd: prepared.cwd,
+                  projectResolvedPath: verified.resolvedPath,
+                },
+              }),
+            );
+            yield* Deferred.await(interruptReady);
+            yield* Fiber.interrupt(fiber);
+            const exit = yield* Fiber.await(fiber);
+            expect(Exit.isFailure(exit)).toBe(true);
+            if (Exit.isFailure(exit)) {
+              expect(Cause.hasInterrupts(exit.cause)).toBe(true);
+            }
+            expect(yield* executor.activeRunCount).toBe(0);
+          }).pipe(Effect.provide(layer));
+        }),
+      ),
   );
 
   it.live('retains run lock and retries cleanup until stubborn tracked process trees confirm empty', () =>
@@ -891,7 +878,6 @@ describe('@amadeus/execution Executor', () => {
                 };
               }),
             ),
-            workerCollaborationMode: 'dynamic_tools',
           };
 
           const base = Layer.mergeAll(
@@ -912,11 +898,7 @@ describe('@amadeus/execution Executor', () => {
 
           yield* Effect.gen(function* () {
             const executor = yield* Executor;
-            const registry = yield* DriverRegistry;
             const wsManager = yield* WorkspaceManager;
-
-            expect(registry.workerCollaborationMode?.('mixed-driver')).toBe('dynamic_tools');
-            expect(registry.workerCollaborationMode?.('unknown-driver')).toBe('cli');
 
             const verA = yield* wsManager.verifyAuthorizedDirectory(projA);
             const prepA = yield* wsManager.prepareThreadWorkspace({

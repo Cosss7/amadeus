@@ -398,11 +398,11 @@ describe('scripts/real-dsh acceptance contract (offline)', () => {
       ),
     ).toThrow(/no final Post/);
 
-    // Posting tool feedback ordering: only the 3 succeeded calls persist in agent_post_operations,
+    // Posting tool feedback ordering: only the 3 succeeded calls persist in tool_operations,
     // while invalid-op is proven via native tool/result history before corrected-op.
     const call = (id: string): NativeHistoryRecord => ({
       type: 'tool/call',
-      data: { callId: id, arguments: { command: `amadeus post --request-id ${id}` } },
+      data: { callId: id, arguments: { operationId: id, body: `body-${id}` } },
     });
     const toolResult: NativeHistoryRecord = {
       type: 'tool/result',
@@ -426,13 +426,16 @@ describe('scripts/real-dsh acceptance contract (offline)', () => {
       call('question-op'),
     ];
     const operations: VerifiablePostOperation[] = [
-      { requestId: 'progress-op', response: { post: { id: 'p-1', body: '已读取 Thread 背景。' } } },
-      { requestId: 'corrected-op', response: { post: { id: 'p-2', body: '已根据本轮工具错误修正。' } } },
-      { requestId: 'question-op', response: { post: { id: 'p-3', body: '请选择蓝色或绿色。' } } },
+      { operationId: 'progress-op', response: { post: { id: 'p-1', body: '已读取 Thread 背景。' } } },
+      { operationId: 'corrected-op', response: { post: { id: 'p-2', body: '已根据本轮工具错误修正。' } } },
+      { operationId: 'question-op', response: { post: { id: 'p-3', body: '请选择蓝色或绿色。' } } },
     ];
     verifyPostingFeedback(span, operations);
     expect(() =>
-      verifyPostingFeedback(span, [...operations, { requestId: 'invalid-op', response: { code: 'invalid_argument' } }]),
+      verifyPostingFeedback(span, [
+        ...operations,
+        { operationId: 'invalid-op', response: { code: 'invalid_argument' } },
+      ]),
     ).toThrow(/invalid-op must not persist/);
     expect(() => verifyPostingFeedback([span[0]!, span[1]!, span[4]!, toolResult, span[5]!], operations)).toThrow(
       /return before/,

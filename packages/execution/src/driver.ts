@@ -1,19 +1,12 @@
 import type {
   AgentExecutionConfig,
+  CollaborationToolDefinition,
+  CollaborationToolInput,
+  CollaborationToolResponse,
   DriverCatalogEntry,
-  RouterToolInput,
-  RouterToolResponse,
-  WorkerPostInput,
-  WorkerPostResponse,
-  WorkerReadThreadQuery,
-  WorkerReadThreadResponse,
 } from '@amadeus/contract';
 import { Context, Deferred, Effect, Layer, Schema, Scope } from 'effect';
 import type { ProcessGroupIdentity } from './process-supervisor.ts';
-
-export type DriverRole = 'worker' | 'router';
-
-export type WorkerCollaborationMode = 'cli' | 'dynamic_tools';
 
 export type DriverErrorCode =
   | 'driver_not_found'
@@ -67,32 +60,22 @@ export interface DriverRunCallbacks {
   readonly onTerminalOutput?: ((output: string) => Effect.Effect<void>) | undefined;
 }
 
-export type RouterToolInvoker = (
-  input: RouterToolInput,
-  operationId?: string,
-) => Effect.Effect<RouterToolResponse, DriverError>;
-
-export type WorkerToolInput =
-  ({ readonly action: 'post' } & WorkerPostInput) | ({ readonly action: 'read_thread' } & WorkerReadThreadQuery);
-
-export type WorkerToolInvoker = (
-  input: WorkerToolInput,
-) => Effect.Effect<WorkerPostResponse | WorkerReadThreadResponse, DriverError>;
+export type CollaborationToolInvoker = (
+  input: CollaborationToolInput,
+) => Effect.Effect<CollaborationToolResponse, DriverError>;
 
 export interface DriverTurnRequest {
   readonly runId: string;
-  readonly role: DriverRole;
   readonly logicalSessionId: string;
-  readonly threadId?: string | undefined;
   readonly cwd: string;
   readonly prompt: string;
+  readonly systemInstructions?: string | undefined;
   readonly executionConfig: AgentExecutionConfig;
   readonly nativeSessionId?: string | undefined;
+  readonly tools?: ReadonlyArray<CollaborationToolDefinition> | undefined;
   readonly toolEndpoint?: string | undefined;
   readonly toolCredential?: string | undefined;
-  readonly workerBinDir?: string | undefined;
-  readonly routerToolInvoker?: RouterToolInvoker | undefined;
-  readonly workerToolInvoker?: WorkerToolInvoker | undefined;
+  readonly toolInvoker?: CollaborationToolInvoker | undefined;
   readonly env?: Readonly<Record<string, string>> | undefined;
 }
 
@@ -110,7 +93,6 @@ export interface ValidateConfigOptions {
 export interface Driver {
   readonly id: string;
   readonly defaultName: string;
-  readonly workerCollaborationMode?: WorkerCollaborationMode | undefined;
   readonly probe: Effect.Effect<DriverProbeResult>;
   readonly catalog: () => DriverCatalogEntry;
   readonly validateConfig: (
@@ -134,7 +116,6 @@ export class DriverRegistry extends Context.Service<
       config: AgentExecutionConfig,
       options?: ValidateConfigOptions,
     ) => Effect.Effect<void, DriverError>;
-    readonly workerCollaborationMode?: ((driverId: string) => WorkerCollaborationMode) | undefined;
   }
 >()('@amadeus/execution/DriverRegistry') {
   static make(drivers: ReadonlyArray<Driver>): Effect.Effect<DriverRegistry['Service']> {
@@ -206,15 +187,11 @@ export class DriverRegistry extends Context.Service<
         yield* driver.validateConfig(config, options);
       });
 
-      const workerCollaborationMode = (driverId: string): WorkerCollaborationMode =>
-        driverMap.get(driverId)?.workerCollaborationMode ?? 'cli';
-
       return DriverRegistry.of({
         get,
         catalog,
         isAvailable,
         validateConfig,
-        workerCollaborationMode,
       });
     });
   }

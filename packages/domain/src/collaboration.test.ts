@@ -361,7 +361,7 @@ describe('@amadeus/domain CollaborationService', () => {
               sessionId: routerWork.sessionId,
             };
 
-            yield* collab.invokeRouterTool(routerGrant, {
+            yield* collab.invokeTool(routerGrant, {
               action: 'edit_post',
               operationId: 'op-edit-1',
               threadId: t1.thread.id,
@@ -408,36 +408,69 @@ describe('@amadeus/domain CollaborationService', () => {
               threadAgentId: t1Agent.id,
             };
 
-            const q1 = yield* collab.invokeWorkerPost(workerGrant, {
-              requestId: 'req-q1',
+            const q1 = (yield* collab.invokeTool(workerGrant, {
+              action: 'publish_post',
+              operationId: 'req-q1',
               body: '@你 First question: option A or B?',
-            });
+            })) as { post: { id: string; needsReply?: boolean } };
             expect(q1.post.needsReply).toBe(true);
 
-            // Idempotent worker/post replay returns same post; changed body conflicts.
-            const q1Replay = yield* collab.invokeWorkerPost(workerGrant, {
-              requestId: 'req-q1',
+            // Idempotent worker publish_post replay returns same post; changed body conflicts.
+            const q1Replay = (yield* collab.invokeTool(workerGrant, {
+              action: 'publish_post',
+              operationId: 'req-q1',
               body: '@你 First question: option A or B?',
-            });
+            })) as { post: { id: string; needsReply?: boolean } };
             expect(q1Replay.post.id).toBe(q1.post.id);
 
             const q1Conflict = yield* Effect.result(
-              collab.invokeWorkerPost(workerGrant, { requestId: 'req-q1', body: '@你 Different question' }),
+              collab.invokeTool(workerGrant, {
+                action: 'publish_post',
+                operationId: 'req-q1',
+                body: '@你 Different question',
+              }),
             );
             expect(Result.isFailure(q1Conflict)).toBe(true);
             if (Result.isFailure(q1Conflict)) {
               expect(q1Conflict.failure._tag).toBe('ConflictError');
             }
 
-            const q2 = yield* collab.invokeWorkerPost(workerGrant, {
-              requestId: 'req-q2',
+            const q2 = (yield* collab.invokeTool(workerGrant, {
+              action: 'publish_post',
+              operationId: 'req-q2',
               body: '@you Second question: deploy today?',
-            });
+            })) as { post: { id: string; needsReply?: boolean } };
             expect(q2.post.needsReply).toBe(true);
+
+            // Worker cannot publish to another Thread or call Router-only tools.
+            const workerOtherThread = yield* Effect.result(
+              collab.invokeTool(workerGrant, {
+                action: 'publish_post',
+                operationId: 'req-other-thr',
+                threadId: t2.thread.id,
+                body: 'Cross-thread attempt',
+              }),
+            );
+            expect(Result.isFailure(workerOtherThread)).toBe(true);
+            if (Result.isFailure(workerOtherThread)) {
+              expect(workerOtherThread.failure._tag).toBe('ForbiddenError');
+            }
+
+            const workerListForbidden = yield* Effect.result(
+              collab.invokeTool(workerGrant, { action: 'list_threads' }),
+            );
+            expect(Result.isFailure(workerListForbidden)).toBe(true);
+            if (Result.isFailure(workerListForbidden)) {
+              expect(workerListForbidden.failure._tag).toBe('ForbiddenError');
+            }
 
             // Invalid worker mention fails cleanly without publishing.
             const badMention = yield* Effect.result(
-              collab.invokeWorkerPost(workerGrant, { requestId: 'req-bad', body: '@ghost hello' }),
+              collab.invokeTool(workerGrant, {
+                action: 'publish_post',
+                operationId: 'req-bad',
+                body: '@ghost hello',
+              }),
             );
             expect(Result.isFailure(badMention)).toBe(true);
             if (Result.isFailure(badMention)) {
@@ -485,17 +518,18 @@ describe('@amadeus/domain CollaborationService', () => {
               title: 'Other',
               body: 'Private',
             });
-            // Temporarily reactivate worker run to test workerReadThread.
+            // Temporarily reactivate worker run to test read_thread.
             yield* db.sql`UPDATE runs SET released_at = NULL WHERE id = 'run-w1'`;
-            const workerReadPage = yield* collab.invokeWorkerReadThread(workerGrant, {
+            const workerReadPage = (yield* collab.invokeTool(workerGrant, {
+              action: 'read_thread',
               threadId: t1.thread.id,
               afterSequence: 1,
-            });
+            })) as { posts: ReadonlyArray<{ sequence: number }> };
             expect(workerReadPage.posts.length).toBeGreaterThanOrEqual(3);
             expect(workerReadPage.posts[0]?.sequence).toBe(2);
 
             const workerCrossProj = yield* Effect.result(
-              collab.invokeWorkerReadThread(workerGrant, { threadId: p2Thread.thread.id }),
+              collab.invokeTool(workerGrant, { action: 'read_thread', threadId: p2Thread.thread.id }),
             );
             expect(Result.isFailure(workerCrossProj)).toBe(true);
             if (Result.isFailure(workerCrossProj)) {
@@ -590,7 +624,7 @@ describe('@amadeus/domain CollaborationService', () => {
             };
 
             // 1. list_threads returns only P1 threads + registeredAgents.
-            const listed = yield* collab.invokeRouterTool(grant, { action: 'list_threads' });
+            const listed = yield* collab.invokeTool(grant, { action: 'list_threads' });
             const listedThreads = listed['threads'] as Array<{ id: string }>;
             const listedAgents = listed['registeredAgents'] as Array<{ id: string }>;
             expect(listedThreads.map((t) => t.id)).toEqual([triggerThread.thread.id]);
@@ -598,14 +632,14 @@ describe('@amadeus/domain CollaborationService', () => {
 
             // 2. read_thread enforces project scope.
             const crossProjectRead = yield* Effect.result(
-              collab.invokeRouterTool(grant, { action: 'read_thread', threadId: otherP2Thread.thread.id }),
+              collab.invokeTool(grant, { action: 'read_thread', threadId: otherP2Thread.thread.id }),
             );
             expect(Result.isFailure(crossProjectRead)).toBe(true);
             if (Result.isFailure(crossProjectRead)) {
               expect(crossProjectRead.failure._tag).toBe('ForbiddenError');
             }
 
-            const readPage = yield* collab.invokeRouterTool(grant, {
+            const readPage = yield* collab.invokeTool(grant, {
               action: 'read_thread',
               threadId: triggerThread.thread.id,
             });
@@ -613,7 +647,7 @@ describe('@amadeus/domain CollaborationService', () => {
 
             // 3. prepare_worker_context rejected on regular router run (only valid on worker_preparation).
             const badPrep = yield* Effect.result(
-              collab.invokeRouterTool(grant, { action: 'prepare_worker_context', operationId: 'op-bad-prep' }),
+              collab.invokeTool(grant, { action: 'prepare_worker_context', operationId: 'op-bad-prep' }),
             );
             expect(Result.isFailure(badPrep)).toBe(true);
             if (Result.isFailure(badPrep)) {
@@ -621,7 +655,7 @@ describe('@amadeus/domain CollaborationService', () => {
             }
 
             // 4. create_thread with registered_agent + inline workerContext skips redundant worker_preparation!
-            const created = yield* collab.invokeRouterTool(grant, {
+            const created = yield* collab.invokeTool(grant, {
               action: 'create_thread',
               operationId: 'op-create-1',
               title: 'Subtask',
@@ -648,7 +682,7 @@ describe('@amadeus/domain CollaborationService', () => {
             expect(subCtxRows[0]?.selection_json).toContain('Start with contract tests');
 
             // OperationId idempotent replay & mismatch conflict.
-            const createdReplay = yield* collab.invokeRouterTool(grant, {
+            const createdReplay = yield* collab.invokeTool(grant, {
               action: 'create_thread',
               operationId: 'op-create-1',
               title: 'Subtask',
@@ -660,7 +694,7 @@ describe('@amadeus/domain CollaborationService', () => {
             expect((createdReplay['thread'] as { id: string }).id).toBe(subThreadId);
 
             const createdConflict = yield* Effect.result(
-              collab.invokeRouterTool(grant, {
+              collab.invokeTool(grant, {
                 action: 'create_thread',
                 operationId: 'op-create-1',
                 title: 'Different',
@@ -673,7 +707,7 @@ describe('@amadeus/domain CollaborationService', () => {
             }
 
             // 5. update_thread & 6. publish_post & 7. edit_post
-            yield* collab.invokeRouterTool(grant, {
+            yield* collab.invokeTool(grant, {
               action: 'update_thread',
               operationId: 'op-upd-1',
               threadId: subThreadId,
@@ -681,7 +715,7 @@ describe('@amadeus/domain CollaborationService', () => {
               tags: ['backend', 'v2'],
             });
 
-            const pub = yield* collab.invokeRouterTool(grant, {
+            const pub = yield* collab.invokeTool(grant, {
               action: 'publish_post',
               operationId: 'op-pub-1',
               threadId: subThreadId,
@@ -689,7 +723,7 @@ describe('@amadeus/domain CollaborationService', () => {
             });
             const pubPostId = (pub['post'] as { id: string }).id;
 
-            const edited = yield* collab.invokeRouterTool(grant, {
+            const edited = yield* collab.invokeTool(grant, {
               action: 'edit_post',
               operationId: 'op-ed-1',
               threadId: subThreadId,
@@ -700,7 +734,7 @@ describe('@amadeus/domain CollaborationService', () => {
 
             // 8. close_thread on OTHER thread rejects finalBody & rejects while active work exists.
             const badOtherClose = yield* Effect.result(
-              collab.invokeRouterTool(grant, {
+              collab.invokeTool(grant, {
                 action: 'close_thread',
                 operationId: 'op-close-bad1',
                 threadId: subThreadId,
@@ -710,7 +744,7 @@ describe('@amadeus/domain CollaborationService', () => {
             expect(Result.isFailure(badOtherClose)).toBe(true);
 
             const blockedOtherClose = yield* Effect.result(
-              collab.invokeRouterTool(grant, {
+              collab.invokeTool(grant, {
                 action: 'close_thread',
                 operationId: 'op-close-bad2',
                 threadId: subThreadId,
@@ -720,7 +754,7 @@ describe('@amadeus/domain CollaborationService', () => {
 
             // Cancel subWork -> now closing & reopening subThread succeeds!
             yield* collab.cancelWork(subThreadId, subWorkId);
-            yield* collab.invokeRouterTool(grant, {
+            yield* collab.invokeTool(grant, {
               action: 'close_thread',
               operationId: 'op-close-sub',
               threadId: subThreadId,
@@ -728,7 +762,7 @@ describe('@amadeus/domain CollaborationService', () => {
             expect((yield* collab.getThread(subThreadId)).thread.closedAt).toBeDefined();
 
             // 9. reopen_thread
-            yield* collab.invokeRouterTool(grant, {
+            yield* collab.invokeTool(grant, {
               action: 'reopen_thread',
               operationId: 'op-reopen-sub',
               threadId: subThreadId,
@@ -737,7 +771,7 @@ describe('@amadeus/domain CollaborationService', () => {
 
             // Closing triggering Thread WITHOUT finalBody is rejected.
             const missingFinal = yield* Effect.result(
-              collab.invokeRouterTool(grant, {
+              collab.invokeTool(grant, {
                 action: 'close_thread',
                 operationId: 'op-close-trig-no-body',
                 threadId: triggerThread.thread.id,
@@ -747,7 +781,7 @@ describe('@amadeus/domain CollaborationService', () => {
 
             // Closing triggering Thread WITH finalBody exempts ONLY current Router work,
             // atomically publishes final reply, sets runs.published_post_id, and closes Thread!
-            const closedTrig = yield* collab.invokeRouterTool(grant, {
+            const closedTrig = yield* collab.invokeTool(grant, {
               action: 'close_thread',
               operationId: 'op-close-trig-ok',
               threadId: triggerThread.thread.id,
@@ -808,9 +842,9 @@ describe('@amadeus/domain CollaborationService', () => {
           };
 
           // Read-only tools succeed.
-          const listed = yield* collab.invokeRouterTool(prepGrant, { action: 'list_threads' });
+          const listed = yield* collab.invokeTool(prepGrant, { action: 'list_threads' });
           expect((listed['threads'] as Array<unknown>).length).toBe(1);
-          const read = yield* collab.invokeRouterTool(prepGrant, {
+          const read = yield* collab.invokeTool(prepGrant, {
             action: 'read_thread',
             threadId: detail.thread.id,
           });
@@ -857,7 +891,7 @@ describe('@amadeus/domain CollaborationService', () => {
           ];
 
           for (const input of forbiddenCalls) {
-            const res = yield* Effect.result(collab.invokeRouterTool(prepGrant, input));
+            const res = yield* Effect.result(collab.invokeTool(prepGrant, input));
             expect(Result.isFailure(res)).toBe(true);
             if (Result.isFailure(res)) {
               expect(res.failure._tag).toBe('ForbiddenError');
@@ -865,7 +899,7 @@ describe('@amadeus/domain CollaborationService', () => {
           }
 
           // prepare_worker_context itself succeeds cleanly!
-          const prepRes = yield* collab.invokeRouterTool(prepGrant, {
+          const prepRes = yield* collab.invokeTool(prepGrant, {
             action: 'prepare_worker_context',
             operationId: 'op-prep-ok',
             note: 'Context ready',
@@ -873,7 +907,7 @@ describe('@amadeus/domain CollaborationService', () => {
           expect(prepRes['workId']).toBe(post1.work!.id);
 
           // Exact same operationId replay succeeds idempotently.
-          const prepReplay = yield* collab.invokeRouterTool(prepGrant, {
+          const prepReplay = yield* collab.invokeTool(prepGrant, {
             action: 'prepare_worker_context',
             operationId: 'op-prep-ok',
             note: 'Context ready',
@@ -882,7 +916,7 @@ describe('@amadeus/domain CollaborationService', () => {
 
           // Overwriting an already-resolved worker context with a new operationId MUST fail with ConflictError!
           const overwriteRes = yield* Effect.result(
-            collab.invokeRouterTool(prepGrant, {
+            collab.invokeTool(prepGrant, {
               action: 'prepare_worker_context',
               operationId: 'op-prep-overwrite',
               note: 'Late overwrite',
@@ -991,7 +1025,7 @@ describe('@amadeus/domain CollaborationService', () => {
             };
 
             const dupPostRes = yield* Effect.result(
-              collab.invokeRouterTool(prepGrant, {
+              collab.invokeTool(prepGrant, {
                 action: 'prepare_worker_context',
                 operationId: 'op-dup-post',
                 posts: [
@@ -1006,7 +1040,7 @@ describe('@amadeus/domain CollaborationService', () => {
             }
 
             const trigPostRes = yield* Effect.result(
-              collab.invokeRouterTool(prepGrant, {
+              collab.invokeTool(prepGrant, {
                 action: 'prepare_worker_context',
                 operationId: 'op-trig-post',
                 posts: [{ postId: assignPost.id, revision: 1 }],
@@ -1035,10 +1069,11 @@ describe('@amadeus/domain CollaborationService', () => {
               sessionId: ta.sessionId,
               threadAgentId: ta.id,
             };
-            const qRes = yield* collab.invokeWorkerPost(workerGrant, {
-              requestId: 'req-ask-q',
+            const qRes = (yield* collab.invokeTool(workerGrant, {
+              action: 'publish_post',
+              operationId: 'req-ask-q',
               body: '@你 Please confirm choice?',
-            });
+            })) as { post: { id: string } };
             const answerPost = yield* collab.createPost(ctxThread.thread.id, {
               clientId: 'answer-q-1',
               body: 'Option A',
@@ -1129,12 +1164,12 @@ describe('@amadeus/domain CollaborationService', () => {
               sessionId: routerWork.sessionId,
             };
 
-            const listed = yield* collab.invokeRouterTool(routerGrant, { action: 'list_threads' });
+            const listed = yield* collab.invokeTool(routerGrant, { action: 'list_threads' });
             const listedThreads = listed['threads'] as Array<{ id: string }>;
             expect(listedThreads[0]?.id).toBe(tPending.thread.id);
 
             // Unchanged edit_post MUST NOT create revision 2 or set editedBy, and MUST return needsReply & work!
-            const noopEdit = yield* collab.invokeRouterTool(routerGrant, {
+            const noopEdit = yield* collab.invokeTool(routerGrant, {
               action: 'edit_post',
               operationId: 'op-noop-edit',
               threadId: tPending.thread.id,
@@ -1147,7 +1182,7 @@ describe('@amadeus/domain CollaborationService', () => {
             expect(noopPost.needsReply).toBe(true);
             expect((yield* collab.getPostRevisions(tPending.thread.id, tPending.posts[0]!.id)).length).toBe(1);
 
-            const noopWorkEdit = yield* collab.invokeRouterTool(routerGrant, {
+            const noopWorkEdit = yield* collab.invokeTool(routerGrant, {
               action: 'edit_post',
               operationId: 'op-noop-work-edit',
               threadId: tRecent.thread.id,
@@ -1157,14 +1192,14 @@ describe('@amadeus/domain CollaborationService', () => {
             expect((noopWorkEdit['post'] as { work?: { id: string } }).work?.id).toBe(routerWork.id);
 
             // close_thread(finalBody) followed by reopen_thread on triggering Thread in same Run MUST fail!
-            yield* collab.invokeRouterTool(routerGrant, {
+            yield* collab.invokeTool(routerGrant, {
               action: 'close_thread',
               operationId: 'op-close-trig',
               threadId: tRecent.thread.id,
               finalBody: 'Closing triggering thread.',
             });
             const reopenAfterClose = yield* Effect.result(
-              collab.invokeRouterTool(routerGrant, {
+              collab.invokeTool(routerGrant, {
                 action: 'reopen_thread',
                 operationId: 'op-reopen-trig',
                 threadId: tRecent.thread.id,
@@ -1268,7 +1303,7 @@ describe('@amadeus/domain CollaborationService', () => {
               sessionId: budgetPrep.session_id,
             };
             const overBudgetSelection = yield* Effect.result(
-              collab.invokeRouterTool(budgetPrepGrant, {
+              collab.invokeTool(budgetPrepGrant, {
                 action: 'prepare_worker_context',
                 operationId: 'op-over-3mib',
                 posts: bigPostIds.map((postId) => ({ postId, revision: 1 })),
@@ -1279,7 +1314,7 @@ describe('@amadeus/domain CollaborationService', () => {
               expect(overBudgetSelection.failure._tag).toBe('BadRequestError');
             }
             // Selecting 2 posts (1 MiB <= 3 MiB) succeeds cleanly!
-            const withinBudgetSelection = yield* collab.invokeRouterTool(budgetPrepGrant, {
+            const withinBudgetSelection = yield* collab.invokeTool(budgetPrepGrant, {
               action: 'prepare_worker_context',
               operationId: 'op-under-3mib',
               posts: bigPostIds.slice(0, 2).map((postId) => ({ postId, revision: 1 })),

@@ -1,13 +1,10 @@
-import { spawn } from 'node:child_process';
 import { writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { describe, expect, it } from '@effect/vitest';
 import { Deferred, Effect } from 'effect';
-import type { WorkerPostResponse, WorkerReadThreadResponse } from '../../packages/contract/src/index.ts';
+import type { PostView, ReadThreadResponse } from '../../packages/contract/src/index.ts';
 import { ROUTER_AGENT_ID } from '../../packages/domain/src/index.ts';
 import { FakeDriverController } from '../../packages/drivers/src/index.ts';
-import { mergeProcessEnv } from '../../packages/execution/src/index.ts';
-import { offlineEnvironment } from '../../packages/server/src/index.ts';
 import {
   createGitRepo,
   openSseStream,
@@ -17,31 +14,6 @@ import {
   withTempDir,
   type SseClientHandle,
 } from './helpers.ts';
-
-function runInjectedAmadeus(
-  args: readonly string[],
-  env: NodeJS.ProcessEnv,
-): Promise<{ readonly code: number; readonly stdout: string; readonly stderr: string }> {
-  return new Promise((resolvePromise, reject) => {
-    const command = process.platform === 'win32' ? (process.env['ComSpec'] ?? 'cmd.exe') : 'amadeus';
-    const commandArgs = process.platform === 'win32' ? ['/d', '/c', 'amadeus', ...args] : [...args];
-    const child = spawn(command, commandArgs, {
-      env,
-      windowsHide: true,
-      stdio: ['ignore', 'pipe', 'pipe'],
-    });
-    const out: Array<string> = [];
-    const err: Array<string> = [];
-    child.stdout?.setEncoding('utf8');
-    child.stderr?.setEncoding('utf8');
-    child.stdout?.on('data', (chunk: string) => out.push(chunk));
-    child.stderr?.on('data', (chunk: string) => err.push(chunk));
-    child.once('error', reject);
-    child.once('close', (code) => {
-      resolvePromise({ code: code ?? 1, stdout: out.join(''), stderr: err.join('') });
-    });
-  });
-}
 
 async function writeServerConfig(
   configPath: string,
@@ -62,9 +34,9 @@ async function writeServerConfig(
   );
 }
 
-describe('E2E Collaboration (HTTP API, SSE, Git worktree, CLI worker tools, Christina tools, cancel/stop)', () => {
+describe('E2E Collaboration (HTTP API, SSE, Git worktree, unified collaboration tools, cancel/stop)', () => {
   it(
-    'runs full collaboration flow: router gate, Christina prep, git_worktree, pending question priority, reply resume, CLI post/read-thread, edit_post revisions, close/reopen, and SSE events',
+    'runs full collaboration flow: router gate, Christina prep, git_worktree, pending question priority, reply resume, unified HTTP tools, edit_post revisions, close/reopen, and SSE events',
     { timeout: 45_000 },
     async () => {
       await withTempDir('amadeus-e2e-collab-', async (dir) => {
@@ -135,57 +107,48 @@ describe('E2E Collaboration (HTTP API, SSE, Git worktree, CLI worker tools, Chri
           let workerTurn1Cwd = '';
           let workerTurn1NativeSessionId = '';
           let workerTurn2NativeSessionId = '';
-          let cliFirstPostId = '';
-          let cliReplayPostId = '';
-          let cliConflictExitCode = 0;
-          let cliConflictStderr = '';
-          let cliReadFullCount = 0;
-          let cliReadAfterSeqPosts: ReadonlyArray<{ readonly sequence: number; readonly body: string }> = [];
+          let toolFirstPostId = '';
+          let toolReplayPostId = '';
+          let toolConflictStatus = 0;
+          let toolReadFullCount = 0;
+          let toolReadAfterSeqPosts: ReadonlyArray<{ readonly sequence: number; readonly body: string }> = [];
           let targetThreadId = '';
           let targetPostIdToEdit = '';
 
           fakeController.setDefaultHandler((ctx) =>
             Effect.gen(function* () {
+              const isRouter = ctx.request.tools?.some((t) => t.name === 'list_threads') ?? false;
               // Christina worker_preparation turn
-              if (ctx.request.role === 'router' && ctx.request.prompt.includes('prepare_worker_context')) {
+              if (isRouter && ctx.request.prompt.includes('prepare_worker_context')) {
                 prepInvoked = true;
                 yield* ctx.emitSessionOpened();
                 yield* ctx.emitInputAccepted();
-                yield* ctx.invokeRouterTool(
-                  {
-                    action: 'prepare_worker_context',
-                    operationId: `prep-${ctx.request.runId}`,
-                    note: 'Prepared note: verify isolated git worktree.',
-                  },
-                  `prep-${ctx.request.runId}`,
-                );
+                yield* ctx.invokeTool({
+                  action: 'prepare_worker_context',
+                  operationId: `prep-${ctx.request.runId}`,
+                  note: 'Prepared note: verify isolated git worktree.',
+                });
                 return { kind: 'reply' as const, text: 'Preparation complete' };
               }
 
               // Christina direct mention turn: edit_post + close_thread(finalBody)
-              if (ctx.request.role === 'router') {
+              if (isRouter) {
                 yield* ctx.emitSessionOpened();
                 yield* ctx.emitInputAccepted();
                 const threadId = targetThreadId;
-                yield* ctx.invokeRouterTool(
-                  {
-                    action: 'edit_post',
-                    operationId: 'christina-edit-1',
-                    threadId,
-                    postId: targetPostIdToEdit,
-                    body: 'Refined task specification edited by Christina',
-                  },
-                  'christina-edit-1',
-                );
-                yield* ctx.invokeRouterTool(
-                  {
-                    action: 'close_thread',
-                    operationId: 'christina-close-1',
-                    threadId,
-                    finalBody: 'Final summary published atomically with thread closure.',
-                  },
-                  'christina-close-1',
-                );
+                yield* ctx.invokeTool({
+                  action: 'edit_post',
+                  operationId: 'christina-edit-1',
+                  threadId,
+                  postId: targetPostIdToEdit,
+                  body: 'Refined task specification edited by Christina',
+                });
+                yield* ctx.invokeTool({
+                  action: 'close_thread',
+                  operationId: 'christina-close-1',
+                  threadId,
+                  finalBody: 'Final summary published atomically with thread closure.',
+                });
                 return { kind: 'reply' as const, text: 'Ignored because close_thread already published finalBody' };
               }
 
@@ -200,7 +163,7 @@ describe('E2E Collaboration (HTTP API, SSE, Git worktree, CLI worker tools, Chri
                 };
               }
 
-              // Worker Turn 2 (resumed after user replyToPostId): invoke real `amadeus post` & `amadeus read-thread` via injected PATH + AMADEUS_INVOCATION_FILE!
+              // Worker Turn 2 (resumed after user replyToPostId): invoke unified POST /internal/tools/invoke over loopback HTTP!
               workerTurn2NativeSessionId = ctx.nativeSessionId;
               yield* ctx.emitSessionOpened();
               yield* ctx.emitInputAccepted();
@@ -208,66 +171,71 @@ describe('E2E Collaboration (HTTP API, SSE, Git worktree, CLI worker tools, Chri
               if (ctx.request.env?.['AMADEUS_TOOL_TOKEN'] !== undefined) {
                 throw new Error('AMADEUS_TOOL_TOKEN must not be exposed as a plaintext environment variable');
               }
-              if (ctx.request.env?.['AMADEUS_INVOCATION_FILE'] === undefined) {
-                throw new Error('AMADEUS_INVOCATION_FILE must be injected for active Worker runs');
+
+              const endpoint = ctx.request.toolEndpoint!;
+              const token = ctx.request.toolCredential!;
+              const callHttpTool = (payload: Record<string, unknown>) =>
+                Effect.promise(async () => {
+                  const res = await fetch(endpoint, {
+                    method: 'POST',
+                    headers: {
+                      authorization: `Bearer ${token}`,
+                      'content-type': 'application/json',
+                    },
+                    body: JSON.stringify(payload),
+                  });
+                  return { status: res.status, json: (await res.json()) as Record<string, unknown> };
+                });
+
+              // 1) Publish progress post via unified /internal/tools/invoke!
+              const postRes1 = yield* callHttpTool({
+                action: 'publish_post',
+                operationId: 'worker-op-1',
+                body: 'Progress note published via unified tool',
+              });
+              if (postRes1.status !== 200) {
+                throw new Error(`publish_post failed: ${JSON.stringify(postRes1)}`);
               }
+              toolFirstPostId = (postRes1.json['post'] as PostView).id;
 
-              const toolEnv = mergeProcessEnv(offlineEnvironment(), ctx.request.env, ctx.request.workerBinDir);
-
-              // 1) Publish progress post via real `amadeus` command resolved from injected PATH!
-              const postRes1 = yield* Effect.promise(() =>
-                runInjectedAmadeus(
-                  ['post', '--request-id', 'cli-req-1', 'Progress note published via amadeus CLI'],
-                  toolEnv,
-                ),
-              );
-              if (postRes1.code !== 0) {
-                throw new Error(`amadeus post failed: ${postRes1.stderr}`);
+              // 2) Exact idempotent replay with same operationId -> returns identical post ID!
+              const postResReplay = yield* callHttpTool({
+                action: 'publish_post',
+                operationId: 'worker-op-1',
+                body: 'Progress note published via unified tool',
+              });
+              if (postResReplay.status !== 200) {
+                throw new Error(`publish_post replay failed: ${JSON.stringify(postResReplay)}`);
               }
-              const parsedPost1 = JSON.parse(postRes1.stdout.trim()) as WorkerPostResponse;
-              cliFirstPostId = parsedPost1.post.id;
+              toolReplayPostId = (postResReplay.json['post'] as PostView).id;
 
-              // 2) Exact idempotent replay with same --request-id -> returns identical post ID!
-              const postResReplay = yield* Effect.promise(() =>
-                runInjectedAmadeus(
-                  ['post', '--request-id', 'cli-req-1', 'Progress note published via amadeus CLI'],
-                  toolEnv,
-                ),
-              );
-              if (postResReplay.code !== 0) {
-                throw new Error(`amadeus post idempotent replay failed: ${postResReplay.stderr}`);
+              // 3) Conflicting payload with same operationId -> must fail (409)
+              const postResConflict = yield* callHttpTool({
+                action: 'publish_post',
+                operationId: 'worker-op-1',
+                body: 'Mutated conflicting body',
+              });
+              toolConflictStatus = postResConflict.status;
+
+              // 4) Read full thread via unified read_thread (defaulting to current Thread)!
+              const readFullRes = yield* callHttpTool({ action: 'read_thread' });
+              if (readFullRes.status !== 200) {
+                throw new Error(`read_thread failed: ${JSON.stringify(readFullRes)}`);
               }
-              const parsedReplay = JSON.parse(postResReplay.stdout.trim()) as WorkerPostResponse;
-              cliReplayPostId = parsedReplay.post.id;
+              const fullSnapshot = readFullRes.json as unknown as ReadThreadResponse;
+              toolReadFullCount = fullSnapshot.posts.length;
 
-              // 3) Conflicting payload with same --request-id -> must fail (409)
-              const postResConflict = yield* Effect.promise(() =>
-                runInjectedAmadeus(['post', '--request-id', 'cli-req-1', 'Mutated conflicting body'], toolEnv),
-              );
-              cliConflictExitCode = postResConflict.code;
-              cliConflictStderr = postResConflict.stderr;
-
-              // 4) Read full thread via real `amadeus read-thread` resolved from injected PATH!
-              const readFullRes = yield* Effect.promise(() => runInjectedAmadeus(['read-thread'], toolEnv));
-              if (readFullRes.code !== 0) {
-                throw new Error(`amadeus read-thread failed: ${readFullRes.stderr}`);
+              // 5) Paginated read via read_thread with afterSequence: 2
+              const readAfterRes = yield* callHttpTool({ action: 'read_thread', afterSequence: 2 });
+              if (readAfterRes.status !== 200) {
+                throw new Error(`read_thread afterSequence failed: ${JSON.stringify(readAfterRes)}`);
               }
-              const fullSnapshot = JSON.parse(readFullRes.stdout.trim()) as WorkerReadThreadResponse;
-              cliReadFullCount = fullSnapshot.posts.length;
-
-              // 5) Paginated read via `amadeus read-thread --after-sequence 2`
-              const readAfterRes = yield* Effect.promise(() =>
-                runInjectedAmadeus(['read-thread', '--after-sequence', '2'], toolEnv),
-              );
-              if (readAfterRes.code !== 0) {
-                throw new Error(`amadeus read-thread --after-sequence failed: ${readAfterRes.stderr}`);
-              }
-              const afterSnapshot = JSON.parse(readAfterRes.stdout.trim()) as WorkerReadThreadResponse;
-              cliReadAfterSeqPosts = afterSnapshot.posts.map((p) => ({ sequence: p.sequence, body: p.body }));
+              const afterSnapshot = readAfterRes.json as unknown as ReadThreadResponse;
+              toolReadAfterSeqPosts = afterSnapshot.posts.map((p) => ({ sequence: p.sequence, body: p.body }));
 
               return {
                 kind: 'reply' as const,
-                text: 'Resumed session completed after CLI tool calls.',
+                text: 'Resumed session completed after unified tool calls.',
               };
             }),
           );
@@ -365,19 +333,18 @@ describe('E2E Collaboration (HTTP API, SSE, Git worktree, CLI worker tools, Chri
           expect(afterTurn2.threadAgents[0]?.sessionId).toBe(threadAgent.sessionId);
           expect(workerTurn2NativeSessionId).toBe(workerTurn1NativeSessionId);
 
-          // Verify CLI `amadeus post` & `amadeus read-thread` assertions!
-          expect(cliFirstPostId).toBeTruthy();
-          expect(cliReplayPostId).toBe(cliFirstPostId);
-          expect(cliConflictExitCode).not.toBe(0);
-          expect(cliConflictStderr).toMatch(/409|conflict/i);
-          expect(afterTurn2.posts.find((p) => p.id === cliFirstPostId)).toMatchObject({
-            id: cliFirstPostId,
-            body: 'Progress note published via amadeus CLI',
+          // Verify unified HTTP `publish_post` & `read_thread` assertions!
+          expect(toolFirstPostId).toBeTruthy();
+          expect(toolReplayPostId).toBe(toolFirstPostId);
+          expect(toolConflictStatus).toBe(409);
+          expect(afterTurn2.posts.find((p) => p.id === toolFirstPostId)).toMatchObject({
+            id: toolFirstPostId,
+            body: 'Progress note published via unified tool',
           });
-          expect(cliReadFullCount).toBe(4); // seq 1 (user), seq 2 (worker q), seq 3 (user answer), seq 4 (CLI progress)
-          expect(cliReadAfterSeqPosts).toEqual([
+          expect(toolReadFullCount).toBe(4); // seq 1 (user), seq 2 (worker q), seq 3 (user answer), seq 4 (progress)
+          expect(toolReadAfterSeqPosts).toEqual([
             { sequence: 3, body: 'Yes, please go ahead and deploy!' },
-            { sequence: 4, body: 'Progress note published via amadeus CLI' },
+            { sequence: 4, body: 'Progress note published via unified tool' },
           ]);
 
           // Pending question is now cleared!
@@ -460,13 +427,16 @@ describe('E2E Collaboration (HTTP API, SSE, Git worktree, CLI worker tools, Chri
 
         fakeController.setDefaultHandler((ctx) =>
           Effect.gen(function* () {
-            if (ctx.request.role === 'router' && ctx.request.prompt.includes('prepare_worker_context')) {
+            if (
+              ctx.request.tools?.some((t) => t.name === 'prepare_worker_context') &&
+              ctx.request.prompt.includes('prepare_worker_context')
+            ) {
               yield* ctx.emitSessionOpened();
               yield* ctx.emitInputAccepted();
-              yield* ctx.invokeRouterTool(
-                { action: 'prepare_worker_context', operationId: `prep-${ctx.request.runId}` },
-                `prep-${ctx.request.runId}`,
-              );
+              yield* ctx.invokeTool({
+                action: 'prepare_worker_context',
+                operationId: `prep-${ctx.request.runId}`,
+              });
               return { kind: 'reply' as const, text: 'Prep done' };
             }
             if (ctx.request.prompt.includes('BLOCK_UNTIL_STOPPED')) {

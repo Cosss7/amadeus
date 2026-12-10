@@ -279,16 +279,7 @@ export const AMADEUS_SCHEMA_STATEMENTS: readonly string[] = [
     ON session_delivered_posts(run_id)
     WHERE run_id IS NOT NULL`,
 
-  `CREATE TABLE IF NOT EXISTS agent_post_operations (
-    run_id TEXT NOT NULL REFERENCES runs(id),
-    request_id TEXT NOT NULL,
-    payload_fingerprint TEXT NOT NULL,
-    response_json TEXT NOT NULL,
-    created_at TEXT NOT NULL,
-    PRIMARY KEY(run_id, request_id)
-  )`,
-
-  `CREATE TABLE IF NOT EXISTS router_tool_operations (
+  `CREATE TABLE IF NOT EXISTS tool_operations (
     run_id TEXT NOT NULL REFERENCES runs(id),
     operation_id TEXT NOT NULL,
     tool_name TEXT NOT NULL,

@@ -13,12 +13,14 @@ import { parseWorkerMention, parseWorkerMentionSync, type MentionableTargets } f
 import {
   MAX_PROMPT_BYTES,
   renderPostXml,
+  renderRouterSystemInstructions,
   renderRouterTurnPrompt,
   renderWorkerCorrectionPrompt,
   renderWorkerFirstTurnPrompt,
   renderWorkerFollowUpTurnPrompt,
   renderWorkerFollowUpTurnPromptWithBudget,
   renderWorkerPreparationPrompt,
+  renderWorkerSystemInstructions,
 } from './prompts.ts';
 
 describe('@amadeus/domain prompts & mentions', () => {
@@ -482,7 +484,7 @@ describe('@amadeus/domain prompts & mentions', () => {
     });
   });
 
-  it.effect('renders driver-specific collaboration guidance for cli vs dynamic_tools modes', () =>
+  it.effect('renders unified structured tool guidance and role system instructions', () =>
     Effect.gen(function* () {
       const trig = {
         id: 'p-10',
@@ -492,49 +494,53 @@ describe('@amadeus/domain prompts & mentions', () => {
         body: 'Implement task',
       };
 
-      const cliFirst = yield* renderWorkerFirstTurnPrompt({
+      const workerSys = renderWorkerSystemInstructions({
         projectName: 'Amadeus',
         threadId: 'thr-1',
-        threadTitle: 'CLI Mode',
-        threadAgentName: 'dsh-alpha',
-        triggeringPost: trig,
-        collaborationMode: 'cli',
+        threadTitle: 'Tool Mode',
+        threadAgentName: 'coder-alpha',
       });
-      expect(cliFirst).toContain('amadeus read-thread');
-      expect(cliFirst).toContain('stdin');
-      expect(cliFirst).toContain('amadeus post');
+      expect(workerSys).toContain('coder-alpha');
+      expect(workerSys).toContain('read_thread');
+      expect(workerSys).toContain('publish_post');
 
-      const dynamicFirst = yield* renderWorkerFirstTurnPrompt({
+      const routerSys = renderRouterSystemInstructions({
+        projectId: 'proj-1',
+        projectName: 'Amadeus',
+      });
+      expect(routerSys).toContain('Christina');
+      expect(routerSys).toContain('create_thread');
+      expect(routerSys).toContain('close_thread');
+
+      const first = yield* renderWorkerFirstTurnPrompt({
         projectName: 'Amadeus',
         threadId: 'thr-1',
-        threadTitle: 'Dynamic Mode',
+        threadTitle: 'Tool Mode',
         threadAgentName: 'codex-alpha',
         triggeringPost: trig,
-        collaborationMode: 'dynamic_tools',
       });
-      expect(dynamicFirst).toContain('read_thread');
-      expect(dynamicFirst).toContain('post');
-      expect(dynamicFirst).not.toContain('amadeus read-thread');
-      expect(dynamicFirst).not.toContain('amadeus post');
+      expect(first).toContain('read_thread');
+      expect(first).toContain('publish_post');
+      expect(first).not.toContain('amadeus read-thread');
+      expect(first).not.toContain('amadeus post');
 
-      const dynamicDegraded = yield* renderWorkerFollowUpTurnPromptWithBudget(
+      const degraded = yield* renderWorkerFollowUpTurnPromptWithBudget(
         {
           projectName: 'Amadeus',
           threadId: 'thr-1',
-          threadTitle: 'Dynamic FollowUp',
+          threadTitle: 'FollowUp',
           threadAgentName: 'codex-alpha',
-          collaborationMode: 'dynamic_tools',
           undeliveredPosts: [
-            { id: 'p-1', sequence: 1, revision: 1, author: LOCAL_USER_AUTHOR, body: 'X'.repeat(600) },
+            { id: 'p-1', sequence: 1, revision: 1, author: LOCAL_USER_AUTHOR, body: 'X'.repeat(1_000) },
             { id: 'p-2', sequence: 2, revision: 1, author: LOCAL_USER_AUTHOR, body: 'Recent short' },
           ],
           triggeringPost: trig,
         },
-        1_100,
+        1_500,
       );
-      expect(dynamicDegraded.omittedSequences).toEqual([1]);
-      expect(dynamicDegraded.prompt).toContain('read_thread');
-      expect(dynamicDegraded.prompt).not.toContain('amadeus');
+      expect(degraded.omittedSequences).toEqual([1]);
+      expect(degraded.prompt).toContain('read_thread');
+      expect(degraded.prompt).not.toContain('amadeus read-thread');
     }),
   );
 

@@ -7,6 +7,7 @@ import {
   AmadeusApi,
   AMADEUS_VERSION,
   BadRequestError,
+  CollaborationToolInput,
   ConflictError,
   CreateAgentInput,
   CreatePostInput,
@@ -15,12 +16,13 @@ import {
   DriverOptions,
   DriverUnavailableError,
   ForbiddenError,
+  getCollaborationToolsForRole,
   HealthView,
   MentionInput,
   NotFoundError,
+  ReadThreadResponse,
   RetryCommandInput,
   RouterAgentRequiredError,
-  RouterToolInput,
   SetProjectDirectoryInput,
   StateView,
   ThreadDetail,
@@ -29,8 +31,6 @@ import {
   UpdateThreadInput,
   ViewChangeEvent,
   WorkerContextPostRef,
-  WorkerReadThreadQuery,
-  WorkerReadThreadResponse,
 } from './index.ts';
 
 describe('@amadeus/contract schemas & errors', () => {
@@ -158,7 +158,7 @@ describe('@amadeus/contract schemas & errors', () => {
     });
     expect(createThread.title).toBe('Hello');
 
-    const readResp = Schema.decodeUnknownSync(WorkerReadThreadResponse)({
+    const readResp = Schema.decodeUnknownSync(ReadThreadResponse)({
       thread: threadDetailInput.thread,
       posts: [
         {
@@ -219,24 +219,26 @@ describe('@amadeus/contract schemas & errors', () => {
       Schema.decodeUnknownSync(CreatePostInput)({ clientId: 'c1', body: 'hi', replyToPostId: '' }),
     ).toThrow();
 
-    // Numeric bounds: afterSequence >= 0 (decoded from URL query string), revision >= 1
-    expect(Schema.decodeUnknownSync(WorkerReadThreadQuery)({ threadId: 't1', afterSequence: '0' })).toEqual({
+    // Numeric bounds: afterSequence >= 0, revision >= 1
+    expect(
+      Schema.decodeUnknownSync(CollaborationToolInput)({ action: 'read_thread', threadId: 't1', afterSequence: 0 }),
+    ).toEqual({
+      action: 'read_thread',
       threadId: 't1',
       afterSequence: 0,
     });
-    expect(Schema.decodeUnknownSync(WorkerReadThreadQuery)({ threadId: 't1', afterSequence: '5' })).toEqual({
+    expect(
+      Schema.decodeUnknownSync(CollaborationToolInput)({ action: 'read_thread', threadId: 't1', afterSequence: 5 }),
+    ).toEqual({
+      action: 'read_thread',
       threadId: 't1',
       afterSequence: 5,
     });
-    expect(Schema.encodeSync(WorkerReadThreadQuery)({ threadId: 't1', afterSequence: 5 })).toEqual({
-      threadId: 't1',
-      afterSequence: '5',
-    });
-    expect(() => Schema.decodeUnknownSync(WorkerReadThreadQuery)({ threadId: 't1', afterSequence: '-1' })).toThrow();
-    expect(() => Schema.decodeUnknownSync(WorkerReadThreadQuery)({ threadId: 't1', afterSequence: '1.5' })).toThrow();
-    expect(() => Schema.decodeUnknownSync(WorkerReadThreadQuery)({ threadId: 't1', afterSequence: 'abc' })).toThrow();
     expect(() =>
-      Schema.decodeUnknownSync(RouterToolInput)({ action: 'read_thread', threadId: 't1', afterSequence: -1 }),
+      Schema.decodeUnknownSync(CollaborationToolInput)({ action: 'read_thread', threadId: 't1', afterSequence: -1 }),
+    ).toThrow();
+    expect(() =>
+      Schema.decodeUnknownSync(CollaborationToolInput)({ action: 'read_thread', threadId: 't1', afterSequence: 1.5 }),
     ).toThrow();
 
     expect(Schema.decodeUnknownSync(WorkerContextPostRef)({ postId: 'p1', revision: 1 })).toEqual({
@@ -247,11 +249,14 @@ describe('@amadeus/contract schemas & errors', () => {
     expect(() => Schema.decodeUnknownSync(WorkerContextPostRef)({ postId: 'p1', revision: -2 })).toThrow();
   });
 
-  it('decodes all 9 Christina RouterToolInput union variants and rejects invalid payloads', () => {
-    const decodeRouterTool = Schema.decodeUnknownSync(RouterToolInput);
+  it('decodes all 9 unified CollaborationToolInput union variants and exposes role tool catalogs', () => {
+    const decodeTool = Schema.decodeUnknownSync(CollaborationToolInput);
+    expect(getCollaborationToolsForRole('worker').map((t) => t.name)).toEqual(['publish_post', 'read_thread']);
+    expect(getCollaborationToolsForRole('router')).toHaveLength(9);
 
     const validInputs = [
       { action: 'list_threads' },
+      { action: 'read_thread', afterSequence: 0 },
       { action: 'read_thread', threadId: 't_1', afterSequence: 0 },
       {
         action: 'prepare_worker_context',
@@ -274,6 +279,11 @@ describe('@amadeus/contract schemas & errors', () => {
         threadId: 't_1',
         title: 'Renamed',
         tags: ['updated'],
+      },
+      {
+        action: 'publish_post',
+        operationId: 'op_4w',
+        body: 'Worker update in triggering thread',
       },
       {
         action: 'publish_post',
@@ -303,14 +313,14 @@ describe('@amadeus/contract schemas & errors', () => {
     ];
 
     for (const input of validInputs) {
-      const decoded = decodeRouterTool(input);
+      const decoded = decodeTool(input);
       expect(decoded).toEqual(input);
     }
 
-    expect(() => decodeRouterTool({ action: 'unknown_tool' })).toThrow();
-    expect(() => decodeRouterTool({ action: 'edit_post', operationId: 'op_x', threadId: 't_1' })).toThrow();
+    expect(() => decodeTool({ action: 'unknown_tool' })).toThrow();
+    expect(() => decodeTool({ action: 'edit_post', operationId: 'op_x', threadId: 't_1' })).toThrow();
     expect(() =>
-      decodeRouterTool({
+      decodeTool({
         action: 'create_thread',
         operationId: 'op_y',
         title: 'Invalid mention',
@@ -373,9 +383,7 @@ describe('@amadeus/contract schemas & errors', () => {
       expect(typeof client.threads.listPostRevisions).toBe('function');
       expect(typeof client.threads.cancelWork).toBe('function');
       expect(typeof client.threads.stopWork).toBe('function');
-      expect(typeof client.internalTools.workerPost).toBe('function');
-      expect(typeof client.internalTools.workerReadThread).toBe('function');
-      expect(typeof client.internalTools.routerInvoke).toBe('function');
+      expect(typeof client.internalTools.invoke).toBe('function');
 
       // ToolAuthMiddleware is attached to all internal tool endpoints and declares bearer security.
       const internalEndpoints = Object.values(AmadeusApi.groups.internalTools.endpoints);
@@ -394,9 +402,7 @@ describe('@amadeus/contract schemas & errors', () => {
       expect(urls.threads.listPostRevisions({ params: { id: 't1', postId: 'post1' } })).toBe(
         'http://127.0.0.1:4311/api/threads/t1/posts/post1/revisions',
       );
-      expect(urls.internalTools.workerReadThread({ query: { threadId: 't1', afterSequence: 3 } })).toBe(
-        'http://127.0.0.1:4311/internal/tools/worker/read-thread?threadId=t1&afterSequence=3',
-      );
+      expect(urls.internalTools.invoke()).toBe('http://127.0.0.1:4311/internal/tools/invoke');
 
       const spec = OpenApi.fromApi(AmadeusApi);
       expect(spec.paths['/api/agents']?.post?.responses?.['201']).toBeDefined();
@@ -405,10 +411,8 @@ describe('@amadeus/contract schemas & errors', () => {
       expect(spec.paths['/api/projects']?.post?.responses?.['201']).toBeDefined();
       expect(spec.paths['/api/threads']?.post?.responses?.['201']).toBeDefined();
       expect(spec.paths['/api/threads/{id}/posts']?.post?.responses?.['201']).toBeDefined();
-      expect(spec.paths['/internal/tools/worker/post']?.post?.responses?.['401']).toBeDefined();
-      expect(spec.paths['/internal/tools/worker/read-thread']?.get?.responses?.['401']).toBeDefined();
-      expect(spec.paths['/internal/tools/router/invoke']?.post?.responses?.['401']).toBeDefined();
-      expect(spec.paths['/internal/tools/router/invoke']?.post?.security).toBeDefined();
+      expect(spec.paths['/internal/tools/invoke']?.post?.responses?.['401']).toBeDefined();
+      expect(spec.paths['/internal/tools/invoke']?.post?.security).toBeDefined();
 
       // Request body/query/params stay strict while headers/success/error responses strip excess fields cleanly.
       expect(Option.getOrUndefined(Context.getOption(AmadeusApi.annotations, HttpApi.ParseOptions))).toEqual({

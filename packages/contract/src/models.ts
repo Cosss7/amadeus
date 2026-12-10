@@ -361,25 +361,6 @@ export const WorkerContextSelection = Schema.Struct({
 });
 export type WorkerContextSelection = typeof WorkerContextSelection.Type;
 
-export const WorkerPostInput = Schema.Struct({
-  requestId: Schema.NonEmptyString,
-  body: Schema.NonEmptyString,
-});
-export type WorkerPostInput = typeof WorkerPostInput.Type;
-
-export const WorkerPostResponse = Schema.Struct({
-  post: PostView,
-});
-export type WorkerPostResponse = typeof WorkerPostResponse.Type;
-
-export const NonNegativeIntFromString = Schema.FiniteFromString.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0));
-
-export const WorkerReadThreadQuery = Schema.Struct({
-  threadId: Schema.NonEmptyString,
-  afterSequence: Schema.optional(NonNegativeIntFromString),
-});
-export type WorkerReadThreadQuery = typeof WorkerReadThreadQuery.Type;
-
 export const ReadThreadPostView = Schema.Struct({
   id: Schema.String,
   sequence: PositiveInt,
@@ -395,53 +376,53 @@ export const ReadThreadPostView = Schema.Struct({
 });
 export type ReadThreadPostView = typeof ReadThreadPostView.Type;
 
-export const WorkerReadThreadResponse = Schema.Struct({
+export const ReadThreadResponse = Schema.Struct({
   thread: ThreadView,
   posts: Schema.Array(ReadThreadPostView),
   threadAgents: Schema.Array(ThreadAgentView),
   hasMore: Schema.Boolean,
   nextAfterSequence: Schema.optional(NonNegativeInt),
 });
-export type WorkerReadThreadResponse = typeof WorkerReadThreadResponse.Type;
+export type ReadThreadResponse = typeof ReadThreadResponse.Type;
 
-const RouterRegisteredAgentMention = Schema.Struct({
+const ToolRegisteredAgentMention = Schema.Struct({
   kind: Schema.Literal('registered_agent'),
   id: Schema.NonEmptyString,
 });
 
-const RouterPublishMention = Schema.Struct({
+const ToolPublishMention = Schema.Struct({
   kind: Schema.Literals(['registered_agent', 'thread_agent']),
   id: Schema.NonEmptyString,
 });
 
-export const RouterListThreadsInput = Schema.Struct({
+export const ListThreadsToolInput = Schema.Struct({
   action: Schema.Literal('list_threads'),
 });
 
-export const RouterReadThreadInput = Schema.Struct({
+export const ReadThreadToolInput = Schema.Struct({
   action: Schema.Literal('read_thread'),
-  threadId: Schema.NonEmptyString,
+  threadId: Schema.optional(Schema.NonEmptyString),
   afterSequence: Schema.optional(NonNegativeInt),
 });
 
-export const RouterPrepareWorkerContextInput = Schema.Struct({
+export const PrepareWorkerContextToolInput = Schema.Struct({
   action: Schema.Literal('prepare_worker_context'),
   operationId: Schema.NonEmptyString,
   posts: Schema.optional(Schema.Array(WorkerContextPostRef)),
   note: Schema.optional(Schema.NonEmptyString),
 });
 
-export const RouterCreateThreadInput = Schema.Struct({
+export const CreateThreadToolInput = Schema.Struct({
   action: Schema.Literal('create_thread'),
   operationId: Schema.NonEmptyString,
   title: Schema.NonEmptyString,
   body: Schema.NonEmptyString,
   tags: Schema.optional(Schema.Array(Schema.NonEmptyString)),
-  mention: Schema.optional(RouterRegisteredAgentMention),
+  mention: Schema.optional(ToolRegisteredAgentMention),
   workerContext: Schema.optional(WorkerContextSelection),
 });
 
-export const RouterUpdateThreadInput = Schema.Struct({
+export const UpdateThreadToolInput = Schema.Struct({
   action: Schema.Literal('update_thread'),
   operationId: Schema.NonEmptyString,
   threadId: Schema.NonEmptyString,
@@ -449,16 +430,16 @@ export const RouterUpdateThreadInput = Schema.Struct({
   tags: Schema.optional(Schema.Array(Schema.NonEmptyString)),
 });
 
-export const RouterPublishPostInput = Schema.Struct({
+export const PublishPostToolInput = Schema.Struct({
   action: Schema.Literal('publish_post'),
   operationId: Schema.NonEmptyString,
-  threadId: Schema.NonEmptyString,
+  threadId: Schema.optional(Schema.NonEmptyString),
   body: Schema.NonEmptyString,
-  mention: Schema.optional(RouterPublishMention),
+  mention: Schema.optional(ToolPublishMention),
   workerContext: Schema.optional(WorkerContextSelection),
 });
 
-export const RouterEditPostInput = Schema.Struct({
+export const EditPostToolInput = Schema.Struct({
   action: Schema.Literal('edit_post'),
   operationId: Schema.NonEmptyString,
   threadId: Schema.NonEmptyString,
@@ -466,31 +447,31 @@ export const RouterEditPostInput = Schema.Struct({
   body: Schema.NonEmptyString,
 });
 
-export const RouterCloseThreadInput = Schema.Struct({
+export const CloseThreadToolInput = Schema.Struct({
   action: Schema.Literal('close_thread'),
   operationId: Schema.NonEmptyString,
   threadId: Schema.NonEmptyString,
   finalBody: Schema.optional(Schema.NonEmptyString),
 });
 
-export const RouterReopenThreadInput = Schema.Struct({
+export const ReopenThreadToolInput = Schema.Struct({
   action: Schema.Literal('reopen_thread'),
   operationId: Schema.NonEmptyString,
   threadId: Schema.NonEmptyString,
 });
 
-export const RouterToolInput = Schema.Union([
-  RouterListThreadsInput,
-  RouterReadThreadInput,
-  RouterPrepareWorkerContextInput,
-  RouterCreateThreadInput,
-  RouterUpdateThreadInput,
-  RouterPublishPostInput,
-  RouterEditPostInput,
-  RouterCloseThreadInput,
-  RouterReopenThreadInput,
+export const CollaborationToolInput = Schema.Union([
+  ListThreadsToolInput,
+  ReadThreadToolInput,
+  PrepareWorkerContextToolInput,
+  CreateThreadToolInput,
+  UpdateThreadToolInput,
+  PublishPostToolInput,
+  EditPostToolInput,
+  CloseThreadToolInput,
+  ReopenThreadToolInput,
 ]);
-export type RouterToolInput = typeof RouterToolInput.Type;
+export type CollaborationToolInput = typeof CollaborationToolInput.Type;
 
-export const RouterToolResponse = Schema.Record(Schema.String, Schema.Unknown);
-export type RouterToolResponse = typeof RouterToolResponse.Type;
+export const CollaborationToolResponse = Schema.Record(Schema.String, Schema.Unknown);
+export type CollaborationToolResponse = typeof CollaborationToolResponse.Type;

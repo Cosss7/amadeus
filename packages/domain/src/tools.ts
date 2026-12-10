@@ -3,13 +3,9 @@ import {
   ConflictError,
   ForbiddenError,
   NotFoundError,
+  type CollaborationToolInput,
+  type CollaborationToolResponse,
   type MentionView,
-  type RouterToolInput,
-  type RouterToolResponse,
-  type WorkerPostInput,
-  type WorkerPostResponse,
-  type WorkerReadThreadQuery,
-  type WorkerReadThreadResponse,
   type WorkView,
 } from '@amadeus/contract';
 import type { ToolTokenGrant } from '@amadeus/execution';
@@ -51,33 +47,16 @@ import {
 import { parseWorkerMentionSync } from './mentions.ts';
 import { RunMentionTargets, type RunMentionTargetsStore } from './run-targets.ts';
 
-export type WorkerPostError = BadRequestError | ForbiddenError | NotFoundError | ConflictError;
-export type WorkerReadThreadError = BadRequestError | ForbiddenError | NotFoundError;
-export type RouterToolError = BadRequestError | ForbiddenError | NotFoundError | ConflictError;
+export type CollaborationToolError = BadRequestError | ForbiddenError | NotFoundError | ConflictError;
 
 export interface ToolsOperations {
-  readonly invokeWorkerPost: (
+  readonly invokeTool: (
     grant: ToolTokenGrant,
-    input: WorkerPostInput,
-  ) => Effect.Effect<WorkerPostResponse, WorkerPostError>;
-  readonly invokeWorkerReadThread: (
-    grant: ToolTokenGrant,
-    query: WorkerReadThreadQuery,
-  ) => Effect.Effect<WorkerReadThreadResponse, WorkerReadThreadError>;
-  readonly invokeRouterTool: (
-    grant: ToolTokenGrant,
-    input: RouterToolInput,
-  ) => Effect.Effect<RouterToolResponse, RouterToolError>;
+    input: CollaborationToolInput,
+  ) => Effect.Effect<CollaborationToolResponse, CollaborationToolError>;
 }
 
-interface AgentPostOperationRow {
-  readonly run_id: string;
-  readonly request_id: string;
-  readonly payload_fingerprint: string;
-  readonly response_json: string;
-}
-
-interface RouterToolOperationRow {
+interface ToolOperationRow {
   readonly run_id: string;
   readonly operation_id: string;
   readonly tool_name: string;
@@ -115,25 +94,8 @@ export function makeToolsOperations(db: AmadeusDb['Service'], options?: ToolsOpe
       yield* wakeup.notify;
     }
   });
-  const invokeWorkerPost = Effect.fn('Tools.invokeWorkerPost')(function* (
-    grant: ToolTokenGrant,
-    input: WorkerPostInput,
-  ) {
-    if (grant.role !== 'worker') {
-      return yield* new ForbiddenError({ message: 'Only Worker runs may invoke worker/post' });
-    }
 
-    const requestId = input.requestId.trim();
-    const trimmedBody = input.body.trim();
-    if (requestId.length === 0) {
-      return yield* new BadRequestError({ message: 'requestId cannot be empty' });
-    }
-    if (trimmedBody.length === 0) {
-      return yield* new BadRequestError({ message: 'Post body cannot be empty' });
-    }
-    yield* validatePostBodySize(input.body);
-
-    const payloadFingerprint = fingerprintPayload({ body: input.body });
+  const invokeTool = Effect.fn('Tools.invokeTool')(function* (grant: ToolTokenGrant, input: CollaborationToolInput) {
     const nowInstant = yield* DateTime.now;
     const now = DateTime.formatIso(nowInstant);
     const targetsStore = options?.runTargets ?? (yield* RunMentionTargets);
@@ -151,7 +113,7 @@ export function makeToolsOperations(db: AmadeusDb['Service'], options?: ToolsOpe
           const run = runRows[0];
           if (run === undefined || run.released_at !== null || run.thread_id !== grant.threadId) {
             return yield* new ForbiddenError({
-              message: `Run "${grant.runId}" is no longer active for worker/post`,
+              message: `Run "${grant.runId}" is no longer active`,
             });
           }
 
@@ -162,193 +124,31 @@ export function makeToolsOperations(db: AmadeusDb['Service'], options?: ToolsOpe
             WHERE id = ${run.work_id}
           `;
           const work = workRows[0];
-          if (work === undefined || work.kind !== 'worker') {
+          if (work === undefined) {
+            return yield* new ForbiddenError({ message: `Run "${grant.runId}" does not belong to a valid work` });
+          }
+
+          if (grant.role === 'worker' && work.kind !== 'worker') {
             return yield* new ForbiddenError({ message: `Run "${grant.runId}" does not belong to a Worker work` });
           }
-
-          // Check idempotent replay first on (run_id, request_id).
-          const existingOpRows = yield* tx.sql<AgentPostOperationRow>`
-            SELECT run_id, request_id, payload_fingerprint, response_json
-            FROM agent_post_operations
-            WHERE run_id = ${grant.runId} AND request_id = ${requestId}
-          `;
-          const existingOp = existingOpRows[0];
-          if (existingOp !== undefined) {
-            if (existingOp.payload_fingerprint !== payloadFingerprint) {
-              return yield* new ConflictError({
-                message: `requestId "${requestId}" was already used with a different post payload`,
-              });
-            }
-            return {
-              response: JSON.parse(existingOp.response_json) as WorkerPostResponse,
-              created: false as const,
-            };
-          }
-
-          if (work.stop_requested_at !== null || work.state === 'stopping') {
-            return yield* new ConflictError({
-              message: `Work "${work.id}" has been stopped and cannot publish additional posts`,
-            });
-          }
-
-          const thread = yield* loadThreadRowTx(tx.sql, grant.threadId);
-          if (thread.closed_at !== null) {
-            return yield* new ConflictError({
-              message: `Thread "${grant.threadId}" is closed and cannot receive new posts`,
-            });
-          }
-
-          const fixedTargets =
-            targetsStore.get(grant.runId) ??
-            parseMentionableTargetsJson(run.mentionable_targets_json) ??
-            (yield* loadMentionableTargetsTx(tx.sql, grant.threadId));
-          const parsedMention = parseWorkerMentionSync(input.body, fixedTargets);
-          if (!parsedMention.ok) {
-            return yield* new BadRequestError({ message: parsedMention.message });
-          }
-
-          const threadAgentId = grant.threadAgentId ?? work.thread_agent_id;
-          const taRows = yield* tx.sql<ThreadAgentRow>`
-            SELECT id, thread_id, registered_agent_id, name, session_id, created_at
-            FROM thread_agents
-            WHERE id = ${threadAgentId}
-          `;
-          const ta = taRows[0];
-          if (ta === undefined) {
-            return yield* new NotFoundError({ message: `ThreadAgent "${threadAgentId}" not found` });
-          }
-
-          const inserted = yield* insertPostWithSideEffectsTx(tx, {
-            projectId: thread.project_id,
-            threadId: thread.id,
-            author: { kind: 'agent', id: ta.id, name: ta.name },
-            body: input.body,
-            now,
-            mention: parsedMention.value.mention,
-            workerPrepTimeoutMs: options?.workerPrepTimeoutMs,
-          }).pipe(
-            Effect.catchTag('RouterAgentRequiredError', (e) => Effect.fail(new ForbiddenError({ message: e.message }))),
-          );
-
-          let workView: WorkView | undefined;
-          if (inserted.workResult !== undefined) {
-            const spawnedRows = yield* tx.sql<WorkRow>`
-              SELECT id, thread_id, post_id, kind, thread_agent_id, session_id, sequence, state,
-                     stop_requested_at, diagnostic_phase, diagnostic_message, created_at, updated_at
-              FROM works
-              WHERE id = ${inserted.workResult.workId}
-            `;
-            if (spawnedRows[0] !== undefined) {
-              workView = yield* buildWorkViewTx(tx.sql, spawnedRows[0]);
-            }
-          }
-
-          const response: WorkerPostResponse = {
-            post: toPostView(inserted.postRow, {
-              needsReply: parsedMention.value.targetsHumanUser,
-              work: workView,
-            }),
-          };
-
-          yield* tx.sql`
-            INSERT INTO agent_post_operations (run_id, request_id, payload_fingerprint, response_json, created_at)
-            VALUES (${grant.runId}, ${requestId}, ${payloadFingerprint}, ${JSON.stringify(response)}, ${now})
-          `;
-
-          return { response, created: true as const };
-        }),
-      )
-      .pipe(Effect.catchTag('SqlError', (e) => Effect.die(e)));
-
-    if (outcome.created) {
-      yield* notifyScheduler;
-    }
-
-    return outcome.response;
-  });
-
-  const invokeWorkerReadThread = Effect.fn('Tools.invokeWorkerReadThread')(function* (
-    grant: ToolTokenGrant,
-    query: WorkerReadThreadQuery,
-  ) {
-    if (grant.role !== 'worker') {
-      return yield* new ForbiddenError({ message: 'Only Worker runs may invoke worker/read-thread' });
-    }
-
-    const threadId = query.threadId.trim();
-    if (threadId.length === 0) {
-      return yield* new BadRequestError({ message: 'threadId cannot be empty' });
-    }
-
-    return yield* db
-      .transact((tx) =>
-        Effect.gen(function* () {
-          const runRows = yield* tx.sql<{ readonly id: string; readonly released_at: string | null }>`
-            SELECT id, released_at FROM runs WHERE id = ${grant.runId}
-          `;
-          if (runRows[0] === undefined || runRows[0].released_at !== null) {
-            return yield* new ForbiddenError({
-              message: `Run "${grant.runId}" is no longer active for worker/read-thread`,
-            });
-          }
-
-          yield* requireProjectThreadTx(tx, threadId, grant.projectId);
-          return yield* readThreadPageTx(tx.sql, threadId, query.afterSequence ?? 0, 50);
-        }),
-      )
-      .pipe(Effect.catchTag('SqlError', (e) => Effect.die(e)));
-  });
-
-  const invokeRouterTool = Effect.fn('Tools.invokeRouterTool')(function* (
-    grant: ToolTokenGrant,
-    input: RouterToolInput,
-  ) {
-    if (grant.role !== 'router') {
-      return yield* new ForbiddenError({ message: 'Only Christina (Router) runs may invoke router tools' });
-    }
-
-    const nowInstant = yield* DateTime.now;
-    const now = DateTime.formatIso(nowInstant);
-
-    const outcome = yield* db
-      .transact((tx) =>
-        Effect.gen(function* () {
-          const runRows = yield* tx.sql<RunRow>`
-            SELECT id, work_id, thread_id, session_id, workspace_id, status, os_pgid, os_boot_id, os_pgid_start_time,
-                   native_session_id, mentionable_targets_json, terminal_output, failure_code, failure_message,
-                   published_post_id, released_at, created_at, updated_at
-            FROM runs
-            WHERE id = ${grant.runId}
-          `;
-          const run = runRows[0];
-          if (run === undefined || run.released_at !== null) {
-            return yield* new ForbiddenError({
-              message: `Router run "${grant.runId}" is no longer active`,
-            });
-          }
-
-          const workRows = yield* tx.sql<WorkRow>`
-            SELECT id, thread_id, post_id, kind, thread_agent_id, session_id, sequence, state,
-                   stop_requested_at, diagnostic_phase, diagnostic_message, created_at, updated_at
-            FROM works
-            WHERE id = ${run.work_id}
-          `;
-          const work = workRows[0];
-          if (work === undefined || (work.kind !== 'router' && work.kind !== 'worker_preparation')) {
+          if (grant.role === 'router' && work.kind !== 'router' && work.kind !== 'worker_preparation') {
             return yield* new ForbiddenError({ message: `Run "${grant.runId}" is not a Router run` });
           }
 
           // Read-only tools: list_threads & read_thread.
           if (input.action === 'list_threads') {
-            const threads = yield* listThreadSummariesTx(tx.sql, { projectId: grant.projectId });
+            if (grant.role !== 'router') {
+              return yield* new ForbiddenError({ message: 'Only Christina (Router) runs may invoke list_threads' });
+            }
 
+            const threads = yield* listThreadSummariesTx(tx.sql, { projectId: grant.projectId });
             const agentRows = yield* tx.sql<RegisteredAgentRow>`
               SELECT id, name, driver_id, model, options_json, created_at
               FROM registered_agents
               ORDER BY created_at ASC, id ASC
             `;
 
-            const response: RouterToolResponse = {
+            const response: CollaborationToolResponse = {
               threads,
               registeredAgents: agentRows.map(toAgentView),
             };
@@ -356,10 +156,21 @@ export function makeToolsOperations(db: AmadeusDb['Service'], options?: ToolsOpe
           }
 
           if (input.action === 'read_thread') {
-            yield* requireProjectThreadTx(tx, input.threadId, grant.projectId);
-            const page = yield* readThreadPageTx(tx.sql, input.threadId, input.afterSequence ?? 0, 50);
-            const response: RouterToolResponse = { ...page };
+            const targetThreadId = (input.threadId ?? grant.threadId).trim();
+            if (targetThreadId.length === 0) {
+              return yield* new BadRequestError({ message: 'threadId cannot be empty' });
+            }
+            yield* requireProjectThreadTx(tx, targetThreadId, grant.projectId);
+            const page = yield* readThreadPageTx(tx.sql, targetThreadId, input.afterSequence ?? 0, 50);
+            const response: CollaborationToolResponse = { ...page };
             return { response, shouldWake: false };
+          }
+
+          // Role-based write authorization.
+          if (grant.role === 'worker' && input.action !== 'publish_post') {
+            return yield* new ForbiddenError({
+              message: `Tool "${input.action}" is not allowed for Worker runs; only read_thread and publish_post are permitted`,
+            });
           }
 
           if (work.kind === 'worker_preparation' && input.action !== 'prepare_worker_context') {
@@ -377,9 +188,9 @@ export function makeToolsOperations(db: AmadeusDb['Service'], options?: ToolsOpe
           const { operationId: _ignoredOpId, ...payloadWithoutOpId } = input;
           const payloadFingerprint = fingerprintPayload(payloadWithoutOpId);
 
-          const existingOpRows = yield* tx.sql<RouterToolOperationRow>`
+          const existingOpRows = yield* tx.sql<ToolOperationRow>`
             SELECT run_id, operation_id, tool_name, payload_fingerprint, response_json
-            FROM router_tool_operations
+            FROM tool_operations
             WHERE run_id = ${grant.runId} AND operation_id = ${operationId}
           `;
           const existingOp = existingOpRows[0];
@@ -390,18 +201,18 @@ export function makeToolsOperations(db: AmadeusDb['Service'], options?: ToolsOpe
               });
             }
             return {
-              response: JSON.parse(existingOp.response_json) as RouterToolResponse,
+              response: JSON.parse(existingOp.response_json) as CollaborationToolResponse,
               shouldWake: false,
             };
           }
 
           if (work.stop_requested_at !== null || work.state === 'stopping') {
             return yield* new ConflictError({
-              message: `Router work "${work.id}" has been stopped and cannot perform write operations`,
+              message: `Work "${work.id}" has been stopped and cannot perform write operations`,
             });
           }
 
-          let response: RouterToolResponse;
+          let response: CollaborationToolResponse;
           let shouldWake = false;
 
           switch (input.action) {
@@ -523,7 +334,6 @@ export function makeToolsOperations(db: AmadeusDb['Service'], options?: ToolsOpe
                 body: input.body,
                 now,
                 mention: mentionView,
-                // Christina herself assigns the new Worker -> store inline selection directly without spawning worker_preparation.
                 inlineWorkerContext: mentionView?.kind === 'registered_agent' ? (input.workerContext ?? {}) : undefined,
               }).pipe(
                 Effect.catchTag('RouterAgentRequiredError', (e) =>
@@ -595,13 +405,101 @@ export function makeToolsOperations(db: AmadeusDb['Service'], options?: ToolsOpe
                 return yield* new BadRequestError({ message: 'Post body cannot be empty' });
               }
               yield* validatePostBodySize(input.body);
+
+              if (grant.role === 'worker') {
+                const requestedThreadId = input.threadId?.trim();
+                if (
+                  requestedThreadId !== undefined &&
+                  requestedThreadId.length > 0 &&
+                  requestedThreadId !== grant.threadId
+                ) {
+                  return yield* new ForbiddenError({
+                    message: 'Workers can only publish posts to their own Thread',
+                  });
+                }
+                if (input.mention !== undefined || input.workerContext !== undefined) {
+                  return yield* new ForbiddenError({
+                    message:
+                      'Workers cannot pass structured mention or workerContext; include at most one @mention in body',
+                  });
+                }
+
+                const thread = yield* loadThreadRowTx(tx.sql, grant.threadId);
+                if (thread.closed_at !== null) {
+                  return yield* new ConflictError({
+                    message: `Thread "${grant.threadId}" is closed and cannot receive new posts`,
+                  });
+                }
+
+                const fixedTargets =
+                  targetsStore.get(grant.runId) ??
+                  parseMentionableTargetsJson(run.mentionable_targets_json) ??
+                  (yield* loadMentionableTargetsTx(tx.sql, grant.threadId));
+                const parsedMention = parseWorkerMentionSync(input.body, fixedTargets);
+                if (!parsedMention.ok) {
+                  return yield* new BadRequestError({ message: parsedMention.message });
+                }
+
+                const threadAgentId = grant.threadAgentId ?? work.thread_agent_id;
+                const taRows = yield* tx.sql<ThreadAgentRow>`
+                  SELECT id, thread_id, registered_agent_id, name, session_id, created_at
+                  FROM thread_agents
+                  WHERE id = ${threadAgentId}
+                `;
+                const ta = taRows[0];
+                if (ta === undefined) {
+                  return yield* new NotFoundError({ message: `ThreadAgent "${threadAgentId}" not found` });
+                }
+
+                const inserted = yield* insertPostWithSideEffectsTx(tx, {
+                  projectId: thread.project_id,
+                  threadId: thread.id,
+                  author: { kind: 'agent', id: ta.id, name: ta.name },
+                  body: input.body,
+                  now,
+                  mention: parsedMention.value.mention,
+                  workerPrepTimeoutMs: options?.workerPrepTimeoutMs,
+                }).pipe(
+                  Effect.catchTag('RouterAgentRequiredError', (e) =>
+                    Effect.fail(new ForbiddenError({ message: e.message })),
+                  ),
+                );
+
+                let workView: WorkView | undefined;
+                if (inserted.workResult !== undefined) {
+                  const spawnedRows = yield* tx.sql<WorkRow>`
+                    SELECT id, thread_id, post_id, kind, thread_agent_id, session_id, sequence, state,
+                           stop_requested_at, diagnostic_phase, diagnostic_message, created_at, updated_at
+                    FROM works
+                    WHERE id = ${inserted.workResult.workId}
+                  `;
+                  if (spawnedRows[0] !== undefined) {
+                    workView = yield* buildWorkViewTx(tx.sql, spawnedRows[0]);
+                  }
+                }
+
+                response = {
+                  post: toPostView(inserted.postRow, {
+                    needsReply: parsedMention.value.targetsHumanUser,
+                    work: workView,
+                  }),
+                };
+                shouldWake = true;
+                break;
+              }
+
+              // Router publish_post
+              const targetThreadId = input.threadId?.trim() ?? '';
+              if (targetThreadId.length === 0) {
+                return yield* new BadRequestError({ message: 'threadId is required for Router publish_post' });
+              }
               if (input.workerContext !== undefined && input.mention?.kind !== 'registered_agent') {
                 return yield* new BadRequestError({
                   message: 'workerContext is only valid when mentioning a registered_agent',
                 });
               }
 
-              const thread = yield* requireProjectThreadTx(tx, input.threadId, grant.projectId);
+              const thread = yield* requireProjectThreadTx(tx, targetThreadId, grant.projectId);
               if (thread.closed_at !== null) {
                 return yield* new ConflictError({
                   message: `Thread "${thread.id}" is closed and cannot receive new posts`,
@@ -685,7 +583,6 @@ export function makeToolsOperations(db: AmadeusDb['Service'], options?: ToolsOpe
               const workView =
                 postWorkRows[0] !== undefined ? yield* buildWorkViewTx(tx.sql, postWorkRows[0]) : undefined;
 
-              // Idempotent no-op when body is unchanged: do not create a redundant revision or mutate editedBy.
               if (input.body === post.current_body) {
                 response = {
                   post: toPostView(post, { needsReply, work: workView }),
@@ -761,7 +658,6 @@ export function makeToolsOperations(db: AmadeusDb['Service'], options?: ToolsOpe
                   });
                 }
 
-                // Exempt ONLY the current Router Work!
                 const otherActive = yield* hasActiveWorkOrUnreleasedRunOnThreadTx(tx.sql, thread.id, work.id);
                 if (otherActive) {
                   return yield* new ConflictError({
@@ -853,7 +749,7 @@ export function makeToolsOperations(db: AmadeusDb['Service'], options?: ToolsOpe
           }
 
           yield* tx.sql`
-            INSERT INTO router_tool_operations (
+            INSERT INTO tool_operations (
               run_id, operation_id, tool_name, payload_fingerprint, response_json, created_at
             ) VALUES (
               ${grant.runId}, ${operationId}, ${input.action}, ${payloadFingerprint}, ${JSON.stringify(response)}, ${now}
@@ -873,8 +769,6 @@ export function makeToolsOperations(db: AmadeusDb['Service'], options?: ToolsOpe
   });
 
   return {
-    invokeWorkerPost,
-    invokeWorkerReadThread,
-    invokeRouterTool,
+    invokeTool,
   };
 }

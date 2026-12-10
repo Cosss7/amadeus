@@ -311,12 +311,12 @@ async function handleLine(line) {
   if (msg.method === 'initialize') {
     if (patchFile) {
       const patchDir = dirname(patchFile);
-      const toolPath = join(patchDir, 'router-tool.mjs');
+      const toolPath = join(patchDir, 'amadeus-tools.mjs');
       const hasTool = existsSync(toolPath);
       const hasPatch = existsSync(patchFile);
 
-      // Dynamically import and execute the REAL router-tool.mjs staged into the scoped patch dir!
-      const routerToolMod = await import(pathToFileURL(toolPath).href);
+      // Dynamically import and execute the REAL amadeus-tools.mjs staged into the scoped patch dir!
+      const toolsMod = await import(pathToFileURL(toolPath).href);
       let onAgentCreated;
       const fakeCtx = {
         on: (event, handler) => {
@@ -328,7 +328,7 @@ async function handleLine(line) {
           schemas: () => [...registeredTools.keys()].map((name) => ({ name })),
         },
       };
-      routerToolMod.apply(fakeCtx);
+      toolsMod.apply(fakeCtx);
       onAgentCreated?.({
         agent: {
           ctx: {
@@ -342,7 +342,7 @@ async function handleLine(line) {
       });
 
       log({
-        routerPatchCheck: {
+        toolPatchCheck: {
           home: process.env.DSH_HOME || '',
           patchDir,
           profile,
@@ -915,11 +915,11 @@ describe('E2E Drivers over Real Stdio & YAML Config (Codex & dsh)', () => {
           );
           expect(workerResume).toBeDefined();
 
-          const routerChecks = logEntries
-            .filter((e) => 'routerPatchCheck' in e)
+          const patchChecks = logEntries
+            .filter((e) => 'toolPatchCheck' in e)
             .map(
               (e) =>
-                e['routerPatchCheck'] as {
+                e['toolPatchCheck'] as {
                   readonly home: string;
                   readonly patchDir: string;
                   readonly profile: string;
@@ -928,13 +928,15 @@ describe('E2E Drivers over Real Stdio & YAML Config (Codex & dsh)', () => {
                   readonly registeredToolCount: number;
                 },
             );
+          const routerChecks = patchChecks.filter((c) => c.registeredToolCount === 9);
+          const workerChecks = patchChecks.filter((c) => c.registeredToolCount === 2);
           expect(routerChecks.length).toBeGreaterThanOrEqual(2); // prep turn + direct Christina turn
-          for (const check of routerChecks) {
+          expect(workerChecks.length).toBeGreaterThanOrEqual(2); // worker turn 1 + turn 2
+          for (const check of patchChecks) {
             expect(check.home).toBe(dshHome);
             expect(check.profile).toBe('sdk');
             expect(check.hasTool).toBe(true);
             expect(check.hasPatch).toBe(true);
-            expect(check.registeredToolCount).toBe(9);
             // Scoped patch dir MUST be cleaned up after turn completion!
             await waitFor(() => (!existsSync(check.patchDir) ? true : undefined), {
               label: `scoped dsh patch cleanup (${check.patchDir})`,

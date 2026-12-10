@@ -464,21 +464,21 @@ describe('HTTP/SSE Server', () => {
   it('enforces ToolAuthMiddleware (401 on missing/invalid/revoked token, 200 on live run token)', async () => {
     await withTempServer(async ({ baseUrl, projectDir, fakeController }) => {
       // Missing bearer token -> 401
-      const noToken = await fetch(`${baseUrl}/internal/tools/worker/post`, {
+      const noToken = await fetch(`${baseUrl}/internal/tools/invoke`, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ requestId: 'r1', body: 'hi' }),
+        body: JSON.stringify({ action: 'publish_post', operationId: 'r1', body: 'hi' }),
       });
       expect(noToken.status).toBe(401);
 
       // Invalid bearer token -> 401
-      const badToken = await fetch(`${baseUrl}/internal/tools/worker/post`, {
+      const badToken = await fetch(`${baseUrl}/internal/tools/invoke`, {
         method: 'POST',
         headers: {
           authorization: 'Bearer invalid-token',
           'content-type': 'application/json',
         },
-        body: JSON.stringify({ requestId: 'r1', body: 'hi' }),
+        body: JSON.stringify({ action: 'publish_post', operationId: 'r1', body: 'hi' }),
       });
       expect(badToken.status).toBe(401);
 
@@ -488,54 +488,59 @@ describe('HTTP/SSE Server', () => {
       let workerReadAfterSeqStatus = 0;
       let workerReadAfterSeqBodies: Array<string> = [];
       let workerReadNegativeSeqStatus = 0;
+      let workerForbiddenListStatus = 0;
       const doneDeferred = Deferred.makeUnsafe<void>();
 
       fakeController.setDefaultHandler((ctx) =>
         Effect.gen(function* () {
           yield* ctx.emitSessionOpened();
           yield* ctx.emitInputAccepted();
-          if (ctx.request.role === 'worker') {
+          const isWorker = !(ctx.request.tools?.some((t) => t.name === 'list_threads') ?? false);
+          if (isWorker) {
             const endpoint = ctx.request.toolEndpoint!;
             const token = ctx.request.toolCredential!;
             capturedToken = token;
-            const threadId = ctx.request.env?.['AMADEUS_THREAD_ID'] ?? '';
 
-            // Call POST /internal/tools/worker/post over real HTTP using run-scoped token
+            // Call POST /internal/tools/invoke (publish_post) over real HTTP using run-scoped token
             const postRes = yield* Effect.promise(() =>
-              fetch(`${endpoint}/internal/tools/worker/post`, {
+              fetch(endpoint, {
                 method: 'POST',
                 headers: {
                   authorization: `Bearer ${token}`,
                   'content-type': 'application/json',
                 },
                 body: JSON.stringify({
-                  requestId: 'req-http-1',
+                  action: 'publish_post',
+                  operationId: 'req-http-1',
                   body: 'Progress update via HTTP tool',
                 }),
               }),
             );
             workerPostStatus = postRes.status;
 
-            // Call GET /internal/tools/worker/read-thread over real HTTP
+            // Call POST /internal/tools/invoke (read_thread) over real HTTP (defaults to current Thread)
             const readRes = yield* Effect.promise(() =>
-              fetch(`${endpoint}/internal/tools/worker/read-thread?threadId=${encodeURIComponent(threadId)}`, {
+              fetch(endpoint, {
+                method: 'POST',
                 headers: {
                   authorization: `Bearer ${token}`,
+                  'content-type': 'application/json',
                 },
+                body: JSON.stringify({ action: 'read_thread' }),
               }),
             );
             workerReadStatus = readRes.status;
 
-            // Call GET /internal/tools/worker/read-thread with afterSequence=1 (URL query string -> number)
+            // Call read_thread with afterSequence=1
             const readAfterRes = yield* Effect.promise(() =>
-              fetch(
-                `${endpoint}/internal/tools/worker/read-thread?threadId=${encodeURIComponent(threadId)}&afterSequence=1`,
-                {
-                  headers: {
-                    authorization: `Bearer ${token}`,
-                  },
+              fetch(endpoint, {
+                method: 'POST',
+                headers: {
+                  authorization: `Bearer ${token}`,
+                  'content-type': 'application/json',
                 },
-              ),
+                body: JSON.stringify({ action: 'read_thread', afterSequence: 1 }),
+              }),
             );
             workerReadAfterSeqStatus = readAfterRes.status;
             if (readAfterRes.ok) {
@@ -547,16 +552,29 @@ describe('HTTP/SSE Server', () => {
 
             // Negative afterSequence must be rejected (400)
             const readNegRes = yield* Effect.promise(() =>
-              fetch(
-                `${endpoint}/internal/tools/worker/read-thread?threadId=${encodeURIComponent(threadId)}&afterSequence=-1`,
-                {
-                  headers: {
-                    authorization: `Bearer ${token}`,
-                  },
+              fetch(endpoint, {
+                method: 'POST',
+                headers: {
+                  authorization: `Bearer ${token}`,
+                  'content-type': 'application/json',
                 },
-              ),
+                body: JSON.stringify({ action: 'read_thread', afterSequence: -1 }),
+              }),
             );
             workerReadNegativeSeqStatus = readNegRes.status;
+
+            // Worker calling router-only tool list_threads must be rejected (403)
+            const forbiddenRes = yield* Effect.promise(() =>
+              fetch(endpoint, {
+                method: 'POST',
+                headers: {
+                  authorization: `Bearer ${token}`,
+                  'content-type': 'application/json',
+                },
+                body: JSON.stringify({ action: 'list_threads' }),
+              }),
+            );
+            workerForbiddenListStatus = forbiddenRes.status;
 
             Deferred.doneUnsafe(doneDeferred, Effect.runSyncExit(Effect.void));
             return { kind: 'reply' as const, text: 'Final worker reply' };
@@ -606,16 +624,17 @@ describe('HTTP/SSE Server', () => {
       expect(workerReadAfterSeqStatus).toBe(200);
       expect(workerReadAfterSeqBodies).toEqual(['Progress update via HTTP tool']);
       expect(workerReadNegativeSeqStatus).toBe(400);
+      expect(workerForbiddenListStatus).toBe(403);
       expect(capturedToken.length).toBeGreaterThan(10);
 
       // Once run has finished, token is revoked -> 401
-      const revoked = await fetch(`${baseUrl}/internal/tools/worker/post`, {
+      const revoked = await fetch(`${baseUrl}/internal/tools/invoke`, {
         method: 'POST',
         headers: {
           authorization: `Bearer ${capturedToken}`,
           'content-type': 'application/json',
         },
-        body: JSON.stringify({ requestId: 'req-after-revoke', body: 'Should fail' }),
+        body: JSON.stringify({ action: 'publish_post', operationId: 'req-after-revoke', body: 'Should fail' }),
       });
       expect(revoked.status).toBe(401);
     });
@@ -873,7 +892,7 @@ describe('HTTP/SSE Server', () => {
       }
 
       // Cross-site write to non-canonical /INTERNAL/tools/* or /%69nternal/tools/* MUST NOT be misclassified as isInternalTool
-      for (const nonCanonicalInternal of ['/INTERNAL/tools/worker/post', '/%69nternal/tools/worker/post']) {
+      for (const nonCanonicalInternal of ['/INTERNAL/tools/invoke', '/%69nternal/tools/invoke']) {
         const crossSiteInternal = await rawHttpRequest({
           port,
           method: 'POST',
@@ -883,7 +902,7 @@ describe('HTTP/SSE Server', () => {
             origin: 'http://evil.example.com',
             'content-type': 'application/json',
           },
-          body: JSON.stringify({ requestId: 'r1', body: 'hi' }),
+          body: JSON.stringify({ action: 'publish_post', operationId: 'r1', body: 'hi' }),
         });
         expect(crossSiteInternal.status, `Expected 403 for cross-site POST ${nonCanonicalInternal}`).toBe(403);
         expect(crossSiteInternal.headers['cache-control']).toBe('no-store');
@@ -925,7 +944,7 @@ describe('HTTP/SSE Server', () => {
         });
       }
 
-      for (const postPath of ['/API/nonexistent', '/INTERNAL/tools/worker/post', '/%69nternal/tools/worker/post']) {
+      for (const postPath of ['/API/nonexistent', '/INTERNAL/tools/invoke', '/%69nternal/tools/invoke']) {
         const res = await rawHttpRequest({
           port,
           method: 'POST',
@@ -987,40 +1006,43 @@ describe('HTTP/SSE Server', () => {
               readonly postStatus: number;
               readonly readStatus: number;
               readonly token: string;
-              readonly threadId: string;
             }>();
 
             fakeController.setDefaultHandler((ctx) =>
               Effect.gen(function* () {
                 yield* ctx.emitSessionOpened();
                 yield* ctx.emitInputAccepted();
-                if (ctx.request.role === 'worker') {
+                const isWorker = !(ctx.request.tools?.some((t) => t.name === 'list_threads') ?? false);
+                if (isWorker) {
                   const endpoint = ctx.request.toolEndpoint!;
                   const token = ctx.request.toolCredential!;
-                  const threadId = ctx.request.env?.['AMADEUS_THREAD_ID'] ?? '';
 
                   yield* Deferred.succeed(workerEntered, undefined);
                   yield* Deferred.await(allowWorkerTools);
 
                   const postRes = yield* Effect.promise(() =>
-                    fetch(`${endpoint}/internal/tools/worker/post`, {
+                    fetch(endpoint, {
                       method: 'POST',
                       headers: {
                         authorization: `Bearer ${token}`,
                         'content-type': 'application/json',
                       },
                       body: JSON.stringify({
-                        requestId: 'req-during-shutdown',
+                        action: 'publish_post',
+                        operationId: 'req-during-shutdown',
                         body: 'In-flight worker progress during shutdown',
                       }),
                     }),
                   );
 
                   const readRes = yield* Effect.promise(() =>
-                    fetch(`${endpoint}/internal/tools/worker/read-thread?threadId=${encodeURIComponent(threadId)}`, {
+                    fetch(endpoint, {
+                      method: 'POST',
                       headers: {
                         authorization: `Bearer ${token}`,
+                        'content-type': 'application/json',
                       },
+                      body: JSON.stringify({ action: 'read_thread' }),
                     }),
                   );
 
@@ -1028,7 +1050,6 @@ describe('HTTP/SSE Server', () => {
                     postStatus: postRes.status,
                     readStatus: readRes.status,
                     token,
-                    threadId,
                   });
                   return { kind: 'reply' as const, text: 'Completed during grace window' };
                 }
@@ -1191,12 +1212,14 @@ describe('HTTP/SSE Server', () => {
             const nonCanonicalTool = yield* Effect.promise(() =>
               rawHttpRequest({
                 port: boundPort!,
-                method: 'GET',
-                path: `/INTERNAL/tools/worker/read-thread?threadId=${encodeURIComponent(toolResults.threadId)}`,
+                method: 'POST',
+                path: '/INTERNAL/tools/invoke',
                 headers: {
                   host: `127.0.0.1:${boundPort!}`,
                   authorization: `Bearer ${toolResults.token}`,
+                  'content-type': 'application/json',
                 },
+                body: JSON.stringify({ action: 'read_thread' }),
               }),
             );
             expect(nonCanonicalTool.status).toBe(503);

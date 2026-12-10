@@ -3,4 +3,5 @@ export const contractPackage = '@amadeus/contract' as const;
 
 export * from './errors.ts';
 export * from './models.ts';
+export * from './tools.ts';
 export * from './api.ts';

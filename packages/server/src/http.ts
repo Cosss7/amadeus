@@ -455,12 +455,8 @@ const InternalToolsHandlers = HttpApiBuilder.group(
   Effect.fn(function* (handlers) {
     const collaboration = yield* CollaborationService;
     return handlers.handleAll({
-      workerPost: ({ payload }) =>
-        requireToolGrant.pipe(Effect.flatMap((grant) => collaboration.invokeWorkerPost(grant, payload))),
-      workerReadThread: ({ query }) =>
-        requireToolGrant.pipe(Effect.flatMap((grant) => collaboration.invokeWorkerReadThread(grant, query))),
-      routerInvoke: ({ payload }) =>
-        requireToolGrant.pipe(Effect.flatMap((grant) => collaboration.invokeRouterTool(grant, payload))),
+      invoke: ({ payload }) =>
+        requireToolGrant.pipe(Effect.flatMap((grant) => collaboration.invokeTool(grant, payload))),
     });
   }),
 );

@@ -63,19 +63,23 @@ export {
   MAX_PROMPT_BYTES,
   PromptBudgetError,
   renderPostXml,
+  renderRouterSystemInstructions,
   renderRouterTurnPrompt,
   renderWorkerCorrectionPrompt,
   renderWorkerFirstTurnPrompt,
   renderWorkerFollowUpTurnPrompt,
   renderWorkerFollowUpTurnPromptWithBudget,
   renderWorkerPreparationPrompt,
+  renderWorkerSystemInstructions,
   type PromptPostData,
   type RenderedWorkerFollowUpPrompt,
+  type RouterSystemInstructionsInput,
   type RouterTurnPromptInput,
   type WorkerCorrectionPromptInput,
   type WorkerFirstTurnPromptInput,
   type WorkerFollowUpTurnPromptInput,
   type WorkerPreparationPromptInput,
+  type WorkerSystemInstructionsInput,
 } from './prompts.ts';
 
 export { RunMentionTargets, RunMentionTargetsStore } from './run-targets.ts';
@@ -85,11 +89,9 @@ export { makeProjectsOperations, type ProjectsOperations } from './projects.ts';
 export { makeThreadsOperations, type ThreadsOperations, type ThreadsOperationsOptions } from './threads.ts';
 export {
   makeToolsOperations,
-  type RouterToolError,
+  type CollaborationToolError,
   type ToolsOperations,
   type ToolsOperationsOptions,
-  type WorkerPostError,
-  type WorkerReadThreadError,
 } from './tools.ts';
 export { CollaborationService, type CollaborationServiceInterface } from './collaboration.ts';
 

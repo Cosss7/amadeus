@@ -1,17 +1,12 @@
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
-import type { RouterToolInput } from '@amadeus/contract';
+import { getCollaborationToolsForRole, type CollaborationToolInput } from '@amadeus/contract';
 import { ProcessSupervisor } from '@amadeus/execution';
 import { describe, expect, it } from '@effect/vitest';
 import { Deferred, Effect, Fiber } from 'effect';
 import { makeCodexDriver } from './driver.ts';
-import {
-  CODEX_ROUTER_TOOL_DEFINITIONS,
-  CODEX_WORKER_TOOL_DEFINITIONS,
-  handleCodexDynamicToolCall,
-  handleCodexWorkerToolCall,
-} from './router.ts';
+import { handleCodexDynamicToolCall, toCodexDynamicTools } from './tools.ts';
 
 function withTempDir<A, E, R>(use: (dir: string) => Effect.Effect<A, E, R>): Effect.Effect<A, E, R> {
   return Effect.acquireUseRelease(
@@ -205,8 +200,8 @@ rl.on('line', (line) => {
           threadId,
           turnId: activeTurnId,
           callId: 'wcall-post-1',
-          tool: 'post',
-          arguments: { body: 'intermediate update from offline codex worker' },
+          tool: 'publish_post',
+          arguments: { body: 'intermediate update from codex worker' },
         },
       });
       return;
@@ -364,18 +359,18 @@ describe('@amadeus/drivers CodexDriver', () => {
         );
         expect(effortErr.code).toBe('invalid_config');
 
-        // 2. Worker turn (thread/start)
+        // 2. Turn 1 (thread/start)
         const hooks: Array<string> = [];
         const turn1 = yield* Effect.scoped(
           driver.executeTurn(
             {
               runId: 'run-c1',
-              role: 'worker',
               logicalSessionId: 'sess-c1',
               cwd: workDir,
               prompt: 'fix bug',
+              systemInstructions: 'You are coder-alpha in Amadeus.',
               executionConfig: { driverId: 'codex', model: 'gpt-5-codex', options: { reasoningEffort: 'high' } },
-              env: { AMADEUS_INVOCATION_FILE: '/tmp/inv.json' },
+              env: { CUSTOM_FLAG: '1' },
             },
             {
               onSessionOpened: (info) => Effect.sync(() => void hooks.push(`opened:${info.nativeSessionId}`)),
@@ -395,11 +390,11 @@ describe('@amadeus/drivers CodexDriver', () => {
           driver.executeTurn(
             {
               runId: 'run-c2',
-              role: 'worker',
               logicalSessionId: 'sess-c1',
               cwd: workDir,
               nativeSessionId: turn1.nativeSessionId,
               prompt: 'REQUEST_APPROVAL',
+              systemInstructions: 'You are coder-alpha in Amadeus.',
               executionConfig: { driverId: 'codex' },
             },
             {},
@@ -416,8 +411,16 @@ describe('@amadeus/drivers CodexDriver', () => {
           .map((line) => JSON.parse(line) as Record<string, unknown>);
         // Codex RPC omits "jsonrpc" header cleanly.
         expect(logLines.some((entry) => entry['method'] === 'initialize' && entry['hasJsonRpc'] === false)).toBe(true);
+        const startThreadCall = logLines.find((entry) => entry['method'] === 'thread/start');
+        expect(startThreadCall?.['params']).toMatchObject({
+          developerInstructions: 'You are coder-alpha in Amadeus.',
+        });
         const resumeCall = logLines.find((entry) => entry['method'] === 'thread/resume');
-        expect(resumeCall?.['params']).toMatchObject({ threadId: 'codex-thread-1', excludeTurns: true });
+        expect(resumeCall?.['params']).toMatchObject({
+          threadId: 'codex-thread-1',
+          excludeTurns: true,
+          developerInstructions: 'You are coder-alpha in Amadeus.',
+        });
         const startTurnCall = logLines.find((entry) => entry['method'] === 'turn/start');
         expect((startTurnCall?.['params'] as Record<string, unknown>)?.['sandboxPolicy']).toMatchObject({
           type: 'workspaceWrite',
@@ -447,20 +450,22 @@ describe('@amadeus/drivers CodexDriver', () => {
             env: { ...process.env, MOCK_CODEX_LOG: logFile },
           });
 
-          const invokedTools: Array<{ input: RouterToolInput; operationId?: string | undefined }> = [];
+          const invokedTools: Array<CollaborationToolInput> = [];
+          const routerTools = getCollaborationToolsForRole('router');
 
           const routerOutcome = yield* Effect.scoped(
             driver.executeTurn(
               {
                 runId: 'run-r1',
-                role: 'router',
                 logicalSessionId: 'sess-r1',
                 cwd: workDir,
                 prompt: 'TEST_ROUTER_TOOLS',
+                systemInstructions: 'You are Christina.',
                 executionConfig: { driverId: 'codex' },
-                routerToolInvoker: (input, operationId) =>
+                tools: routerTools,
+                toolInvoker: (input) =>
                   Effect.sync(() => {
-                    invokedTools.push({ input, operationId });
+                    invokedTools.push(input);
                     return { postId: 'post-99' };
                   }),
               },
@@ -471,10 +476,9 @@ describe('@amadeus/drivers CodexDriver', () => {
 
           expect(routerOutcome.status).toBe('completed');
           expect(routerOutcome.output).toBe('router-done:{"ok":true,"stale":false}');
-          // Only the valid active-turn call reached routerToolInvoker; stale turnId was rejected!
+          // Only the valid active-turn call reached toolInvoker; stale turnId was rejected!
           expect(invokedTools).toHaveLength(1);
-          expect(invokedTools[0]?.operationId).toBe('call-op-42');
-          expect(invokedTools[0]?.input).toEqual({
+          expect(invokedTools[0]).toEqual({
             action: 'publish_post',
             operationId: 'call-op-42',
             threadId: 'th-1',
@@ -494,9 +498,10 @@ describe('@amadeus/drivers CodexDriver', () => {
           const threadStart = logLines.find((entry) => entry['method'] === 'thread/start');
           const threadParams = threadStart?.['params'] as Record<string, unknown>;
           expect(threadParams['sandbox']).toBe('workspace-write');
+          expect(threadParams['developerInstructions']).toBe('You are Christina.');
           expect(threadParams['config']).toBeUndefined();
-          expect((threadParams['dynamicTools'] as Array<unknown>).length).toBe(CODEX_ROUTER_TOOL_DEFINITIONS.length);
-          expect(CODEX_ROUTER_TOOL_DEFINITIONS).toHaveLength(9);
+          expect(threadParams['dynamicTools']).toEqual(toCodexDynamicTools(routerTools));
+          expect(routerTools).toHaveLength(9);
 
           const routerTurnStart = logLines.find((entry) => entry['method'] === 'turn/start');
           expect((routerTurnStart?.['params'] as Record<string, unknown>)['sandboxPolicy']).toEqual({
@@ -523,12 +528,12 @@ describe('@amadeus/drivers CodexDriver', () => {
               driver.executeTurn(
                 {
                   runId: 'run-r-stop',
-                  role: 'router',
                   logicalSessionId: 'sess-r2',
                   cwd: workDir,
                   prompt: 'WAIT_FOR_STOP',
                   executionConfig: { driverId: 'codex' },
-                  routerToolInvoker: () => Effect.succeed({}),
+                  tools: routerTools,
+                  toolInvoker: () => Effect.succeed({}),
                 },
                 {
                   onInputAccepted: () => Deferred.succeed(accepted, undefined).pipe(Effect.asVoid),
@@ -548,6 +553,7 @@ describe('@amadeus/drivers CodexDriver', () => {
   it.live('rejects reserved action/operationId keys and unknown properties in dynamic tool args', () =>
     Effect.gen(function* () {
       let invokerCalled = false;
+      const routerTools = getCollaborationToolsForRole('router');
       const forgedResult = yield* handleCodexDynamicToolCall(
         {
           threadId: 'codex-thread-1',
@@ -557,6 +563,7 @@ describe('@amadeus/drivers CodexDriver', () => {
           arguments: { action: 'reopen_thread', threadId: 'th-1', operationId: 'forged' },
         },
         { isActiveTurn: (tid, turn) => tid === 'codex-thread-1' && turn === 'turn-1' },
+        routerTools,
         () =>
           Effect.sync(() => {
             invokerCalled = true;
@@ -569,7 +576,7 @@ describe('@amadeus/drivers CodexDriver', () => {
       expect(forgedResult.contentItems[0]?.text).toContain('invalid_argument');
       expect(forgedResult.contentItems[0]?.text).toContain('reserved fields');
 
-      // Unknown excess properties on dynamic router tool input MUST be rejected!
+      // Unknown excess properties on dynamic tool input MUST be rejected!
       const excessArgResult = yield* handleCodexDynamicToolCall(
         {
           threadId: 'codex-thread-1',
@@ -579,6 +586,7 @@ describe('@amadeus/drivers CodexDriver', () => {
           arguments: { threadId: 'th-1', body: 'hi', unexpectedExtraField: true },
         },
         { isActiveTurn: (tid, turn) => tid === 'codex-thread-1' && turn === 'turn-1' },
+        routerTools,
         () =>
           Effect.sync(() => {
             invokerCalled = true;
@@ -588,6 +596,27 @@ describe('@amadeus/drivers CodexDriver', () => {
       expect(invokerCalled).toBe(false);
       expect(excessArgResult.success).toBe(false);
       expect(excessArgResult.contentItems[0]?.text).toContain('invalid_argument');
+
+      // Calling a tool not in allowedTools (e.g. list_threads when only worker tools are granted) is rejected!
+      const disallowedToolResult = yield* handleCodexDynamicToolCall(
+        {
+          threadId: 'codex-thread-1',
+          turnId: 'turn-1',
+          callId: 'call-3',
+          tool: 'list_threads',
+          arguments: {},
+        },
+        { isActiveTurn: (tid, turn) => tid === 'codex-thread-1' && turn === 'turn-1' },
+        getCollaborationToolsForRole('worker'),
+        () =>
+          Effect.sync(() => {
+            invokerCalled = true;
+            return { ok: true };
+          }),
+      );
+      expect(invokerCalled).toBe(false);
+      expect(disallowedToolResult.success).toBe(false);
+      expect(disallowedToolResult.contentItems[0]?.text).toContain('unsupported collaboration tool');
     }),
   );
 
@@ -608,33 +637,21 @@ describe('@amadeus/drivers CodexDriver', () => {
           disableAutoDiscovery: true,
           env: { ...process.env, MOCK_CODEX_LOG: logFile },
         });
-        expect(driver.workerCollaborationMode).toBe('dynamic_tools');
-
-        const fakeBinDir = join(dir, 'fake-worker-bin');
-        mkdirSync(fakeBinDir, { recursive: true });
-
-        const workerCalls: Array<unknown> = [];
+        const workerTools = getCollaborationToolsForRole('worker');
+        const workerCalls: Array<CollaborationToolInput> = [];
         const outcome = yield* Effect.scoped(
           driver.executeTurn(
             {
               runId: 'run-wtools',
-              role: 'worker',
               logicalSessionId: 'sess-wtools',
-              threadId: 'thr-offline-1',
               cwd: workDir,
               prompt: 'TEST_WORKER_TOOLS',
               executionConfig: { driverId: 'codex' },
-              workerBinDir: fakeBinDir,
-              env: {
-                AMADEUS_RUN_ID: 'run-wtools',
-                AMADEUS_THREAD_ID: 'thr-offline-1',
-                AMADEUS_PROJECT_ID: 'proj-1',
-                AMADEUS_INVOCATION_FILE: join(dir, 'should-not-be-injected.json'),
-              },
-              workerToolInvoker: (input) =>
+              tools: workerTools,
+              toolInvoker: (input) =>
                 Effect.sync(() => {
                   workerCalls.push(input);
-                  if (input.action === 'post') {
+                  if (input.action === 'publish_post') {
                     return {
                       post: {
                         id: 'post-w1',
@@ -650,7 +667,7 @@ describe('@amadeus/drivers CodexDriver', () => {
                     thread: {
                       id: 'thr-offline-1',
                       projectId: 'proj-1',
-                      title: 'Offline thread',
+                      title: 'Worker thread',
                       createdAt: new Date().toISOString(),
                     },
                     posts: [],
@@ -667,8 +684,8 @@ describe('@amadeus/drivers CodexDriver', () => {
         expect(outcome.status).toBe('completed');
         expect(outcome.output).toBe('worker-tools:{"postOk":true,"readOk":true}');
         expect(workerCalls).toEqual([
-          { action: 'post', requestId: 'wcall-post-1', body: 'intermediate update from offline codex worker' },
-          { action: 'read_thread', threadId: 'thr-offline-1', afterSequence: 1 },
+          { action: 'publish_post', operationId: 'wcall-post-1', body: 'intermediate update from codex worker' },
+          { action: 'read_thread', afterSequence: 1 },
         ]);
 
         const logLines = readFileSync(logFile, 'utf8')
@@ -679,7 +696,7 @@ describe('@amadeus/drivers CodexDriver', () => {
         expect(initCall?.['params']).toMatchObject({ capabilities: { experimentalApi: true } });
         const startCall = logLines.find((entry) => entry['method'] === 'thread/start');
         const startParams = startCall?.['params'] as Record<string, unknown>;
-        expect(startParams['dynamicTools']).toEqual(CODEX_WORKER_TOOL_DEFINITIONS);
+        expect(startParams['dynamicTools']).toEqual(toCodexDynamicTools(workerTools));
         const turnStart = logLines.find((entry) => entry['method'] === 'turn/start');
         expect((turnStart?.['params'] as Record<string, unknown>)['sandboxPolicy']).toEqual({
           type: 'workspaceWrite',
@@ -687,33 +704,17 @@ describe('@amadeus/drivers CodexDriver', () => {
           networkAccess: true,
         });
 
-        // Reject reserved field or unknown tool in Worker dynamic tool handler
-        const badWorkerCall = yield* handleCodexWorkerToolCall(
-          {
-            threadId: 't1',
-            turnId: 'u1',
-            callId: 'c1',
-            tool: 'post',
-            arguments: { action: 'read_thread', body: 'x' },
-          },
-          { isActiveTurn: () => true },
-          'thr-1',
-          () => Effect.die('should not run'),
-        );
-        expect(badWorkerCall.success).toBe(false);
-        expect(badWorkerCall.contentItems[0]?.text).toContain('reserved field');
-
         // Silent completion (e.g. Christina after prepare_worker_context or close_thread(finalBody)) succeeds with output: undefined!
         const silentOutcome = yield* Effect.scoped(
           driver.executeTurn(
             {
               runId: 'run-silent',
-              role: 'router',
               logicalSessionId: 'sess-silent',
               cwd: workDir,
               prompt: 'SILENT_COMPLETE',
               executionConfig: { driverId: 'codex' },
-              routerToolInvoker: () => Effect.succeed({}),
+              tools: getCollaborationToolsForRole('router'),
+              toolInvoker: () => Effect.succeed({}),
             },
             {},
             yield* Deferred.make<void>(),
@@ -802,7 +803,6 @@ describe('@amadeus/drivers CodexDriver', () => {
             driver.executeTurn(
               {
                 runId: 'run-win-shim',
-                role: 'worker',
                 logicalSessionId: 'sess-win-shim',
                 cwd: workDir,
                 prompt: 'via windows codex.cmd',

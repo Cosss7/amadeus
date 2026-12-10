@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { getCollaborationToolsForRole } from '@amadeus/contract';
 import { DriverError, ProcessSupervisor } from '@amadeus/execution';
 import { describe, expect, it } from '@effect/vitest';
 import { Deferred, Effect, Fiber } from 'effect';
@@ -75,13 +76,23 @@ rl.on('line', (line) => {
     // When collaboration tool patch is passed, verify patch files & write ready marker unless suppressed.
     if (patchFile) {
       const patchDir = dirname(patchFile);
-      const hasTool = existsSync(join(patchDir, 'router-tool.mjs'));
+      const hasTool = existsSync(join(patchDir, 'amadeus-tools.mjs'));
       const hasPatch = existsSync(patchFile);
       const invFile = process.env.AMADEUS_INVOCATION_FILE || '';
       const inv = invFile && existsSync(invFile) ? JSON.parse(readFileSync(invFile, 'utf8')) : null;
-      log({ routerCheck: { home: process.env.DSH_HOME || '', patchDir, hasTool, hasPatch, credential: inv?.credential } });
-      if (process.env.MOCK_DSH_SKIP_READY !== '1' && process.env.AMADEUS_ROUTER_READY_FILE) {
-        writeFileSync(process.env.AMADEUS_ROUTER_READY_FILE, 'ready');
+      log({
+        patchCheck: {
+          home: process.env.DSH_HOME || '',
+          patchDir,
+          hasTool,
+          hasPatch,
+          endpoint: inv?.endpoint,
+          credential: inv?.credential,
+          toolNames: Array.isArray(inv?.tools) ? inv.tools.map((t) => t.name) : [],
+        },
+      });
+      if (process.env.MOCK_DSH_SKIP_READY !== '1' && process.env.AMADEUS_TOOLS_READY_FILE) {
+        writeFileSync(process.env.AMADEUS_TOOLS_READY_FILE, 'ready');
       }
     }
     send({ jsonrpc: '2.0', id: msg.id, result: { ok: true } });
@@ -320,16 +331,16 @@ describe('@amadeus/drivers DshDriver', () => {
         );
         expect(effortErr.code).toBe('invalid_config');
 
-        // 2. Worker create turn
+        // 2. First turn (with systemInstructions prepended on initial session creation)
         const hooks: Array<string> = [];
         const createOutcome = yield* Effect.scoped(
           driver.executeTurn(
             {
               runId: 'run-create',
-              role: 'worker',
               logicalSessionId: 'sess-w1',
               cwd: workDir,
               prompt: 'hello dsh worker',
+              systemInstructions: 'You are coder-alpha.',
               executionConfig: { driverId: 'dsh', model: 'deepseek-chat', options: { reasoningEffort: 'high' } },
             },
             {
@@ -341,20 +352,23 @@ describe('@amadeus/drivers DshDriver', () => {
           ),
         );
         expect(createOutcome.status).toBe('completed');
-        expect(createOutcome.output).toBe('dsh-reply:hello dsh worker');
+        expect(createOutcome.output).toContain('<system_instructions>');
+        expect(createOutcome.output).toContain('You are coder-alpha.');
+        expect(createOutcome.output).toContain('hello dsh worker');
         expect(createOutcome.nativeSessionId).toBeTruthy();
-        expect(hooks).toEqual(['opened', 'accepted', 'output:dsh-reply:hello dsh worker']);
+        expect(hooks[0]).toBe('opened');
+        expect(hooks[1]).toBe('accepted');
 
-        // 3. Worker resume turn
+        // 3. Resume turn (does not re-prepend systemInstructions)
         const resumeOutcome = yield* Effect.scoped(
           driver.executeTurn(
             {
               runId: 'run-resume',
-              role: 'worker',
               logicalSessionId: 'sess-w1',
               cwd: workDir,
               nativeSessionId: createOutcome.nativeSessionId,
               prompt: 'second turn',
+              systemInstructions: 'You are coder-alpha.',
               executionConfig: { driverId: 'dsh' },
             },
             {},
@@ -365,7 +379,7 @@ describe('@amadeus/drivers DshDriver', () => {
         expect(resumeOutcome.nativeSessionId).toBe(createOutcome.nativeSessionId);
         expect(resumeOutcome.output).toBe('dsh-reply:second turn');
 
-        // 4. Worker stop during session/wait
+        // 4. Stop during session/wait
         const stopSignal = yield* Deferred.make<void>();
         const acceptedDeferred = yield* Deferred.make<void>();
         const stopFiber = yield* Effect.forkChild(
@@ -373,7 +387,6 @@ describe('@amadeus/drivers DshDriver', () => {
             driver.executeTurn(
               {
                 runId: 'run-stop',
-                role: 'worker',
                 logicalSessionId: 'sess-w2',
                 cwd: workDir,
                 prompt: 'WAIT_FOREVER',
@@ -391,17 +404,18 @@ describe('@amadeus/drivers DshDriver', () => {
         const stopOutcome = yield* Fiber.join(stopFiber);
         expect(stopOutcome.status).toBe('stopped');
 
-        // 5. Christina runs directly on user DSH_HOME with scoped --patch cleanup on scope exit
+        // 5. Generic tool patch runs directly on user DSH_HOME with scoped --patch cleanup on scope exit
+        const routerTools = getCollaborationToolsForRole('router');
         const routerOutcome = yield* Effect.scoped(
           driver.executeTurn(
             {
               runId: 'run-router',
-              role: 'router',
               logicalSessionId: 'sess-router',
               cwd: workDir,
               prompt: 'route project',
               executionConfig: { driverId: 'dsh', options: { profile: 'sdk' } },
-              toolEndpoint: 'http://127.0.0.1:4100/internal/tools/router/invoke',
+              tools: routerTools,
+              toolEndpoint: 'http://127.0.0.1:4100/internal/tools/invoke',
               toolCredential: 'ephemeral-router-token',
             },
             {},
@@ -415,34 +429,38 @@ describe('@amadeus/drivers DshDriver', () => {
           .trim()
           .split('\n')
           .map((line) => JSON.parse(line) as Record<string, unknown>);
-        const routerCheckEntry = logLines.find((entry) => 'routerCheck' in entry);
-        expect(routerCheckEntry).toBeDefined();
-        const routerCheck = routerCheckEntry!['routerCheck'] as {
+        const patchCheckEntry = logLines.find((entry) => 'patchCheck' in entry);
+        expect(patchCheckEntry).toBeDefined();
+        const patchCheck = patchCheckEntry!['patchCheck'] as {
           home: string;
           patchDir: string;
           hasTool: boolean;
           hasPatch: boolean;
+          endpoint: string;
           credential: string;
+          toolNames: Array<string>;
         };
-        expect(routerCheck.home).toBe(homeDir);
-        expect(routerCheck.hasTool).toBe(true);
-        expect(routerCheck.hasPatch).toBe(true);
-        expect(routerCheck.credential).toBe('ephemeral-router-token');
+        expect(patchCheck.home).toBe(homeDir);
+        expect(patchCheck.hasTool).toBe(true);
+        expect(patchCheck.hasPatch).toBe(true);
+        expect(patchCheck.endpoint).toBe('http://127.0.0.1:4100/internal/tools/invoke');
+        expect(patchCheck.credential).toBe('ephemeral-router-token');
+        expect(patchCheck.toolNames).toEqual(routerTools.map((t) => t.name));
         // Scoped temp patch dir must be deleted once Scope exits!
-        expect(existsSync(routerCheck.patchDir)).toBe(false);
+        expect(existsSync(patchCheck.patchDir)).toBe(false);
 
-        // 6. Christina fails cleanly if ready marker is missing
+        // 6. Fails cleanly if ready marker is missing when collaboration tools are provided
         const readyMissingErr = yield* Effect.flip(
           Effect.scoped(
             driver.executeTurn(
               {
                 runId: 'run-router-unready',
-                role: 'router',
                 logicalSessionId: 'sess-router-2',
                 cwd: workDir,
                 prompt: 'should fail',
                 executionConfig: { driverId: 'dsh' },
-                toolEndpoint: 'http://127.0.0.1:4100/internal/tools/router/invoke',
+                tools: getCollaborationToolsForRole('worker'),
+                toolEndpoint: 'http://127.0.0.1:4100/internal/tools/invoke',
                 toolCredential: 'token-2',
                 env: { MOCK_DSH_SKIP_READY: '1' },
               },
@@ -457,7 +475,7 @@ describe('@amadeus/drivers DshDriver', () => {
     ),
   );
 
-  it.live('router-tool.mjs rejects reserved action/operationId keys and works without cancellation signal', () =>
+  it.live('amadeus-tools.mjs registers declared tools, rejects reserved fields, and validates loopback URLs', () =>
     withTempDir((dir) =>
       Effect.tryPromise(async () => {
         const receivedRequests: Array<{ auth: string | undefined; body: unknown }> = [];
@@ -478,20 +496,26 @@ describe('@amadeus/drivers DshDriver', () => {
           throw new Error('Failed to bind test server');
         }
 
+        const declaredTools = getCollaborationToolsForRole('router');
         const invocationFile = join(dir, 'invocation.json');
         const readyFile = join(dir, 'ready');
-        writeFileSync(invocationFile, JSON.stringify({ credential: 'cred-123' }), 'utf8');
+        const writeInvocation = (endpoint: string) => {
+          writeFileSync(
+            invocationFile,
+            JSON.stringify({ endpoint, credential: 'cred-123', tools: declaredTools }),
+            'utf8',
+          );
+        };
+        writeInvocation(`http://127.0.0.1:${address.port}/internal/tools/invoke`);
 
-        const prevEndpoint = process.env['AMADEUS_THREAD_TOOL_ENDPOINT'];
         const prevInv = process.env['AMADEUS_INVOCATION_FILE'];
-        const prevReady = process.env['AMADEUS_ROUTER_READY_FILE'];
-        process.env['AMADEUS_THREAD_TOOL_ENDPOINT'] = `http://127.0.0.1:${address.port}/internal/tools/router/invoke`;
+        const prevReady = process.env['AMADEUS_TOOLS_READY_FILE'];
         process.env['AMADEUS_INVOCATION_FILE'] = invocationFile;
-        process.env['AMADEUS_ROUTER_READY_FILE'] = readyFile;
+        process.env['AMADEUS_TOOLS_READY_FILE'] = readyFile;
 
         try {
-          const toolModuleUrl = new URL('../../assets/dsh/router-tool.mjs', import.meta.url);
-          const routerToolModule = (await import(toolModuleUrl.href)) as {
+          const toolModuleUrl = new URL('../../assets/dsh/amadeus-tools.mjs', import.meta.url);
+          const amadeusToolsModule = (await import(toolModuleUrl.href)) as {
             apply: (ctx: unknown) => void;
           };
 
@@ -512,14 +536,13 @@ describe('@amadeus/drivers DshDriver', () => {
             },
           };
 
-          routerToolModule.apply(ctx);
+          amadeusToolsModule.apply(ctx);
           expect(readFileSync(readyFile, 'utf8')).toBe('ready');
 
           agentCreatedHandler?.({
             agent: {
               ctx: {
                 tools: {
-                  restrict: () => {},
                   register: (tool: {
                     name: string;
                     execute: (args: unknown, exec?: { callId?: string; signal?: AbortSignal }) => Promise<unknown>;
@@ -550,34 +573,32 @@ describe('@amadeus/drivers DshDriver', () => {
 
           // Verify full loopback host support (localhost, 127.0.0.2, [::1]) and reject non-loopback / non-http / userinfo.
           for (const [idx, url] of [
-            `http://localhost:${address.port}/internal/tools/router/invoke`,
-            `http://127.0.0.2:${address.port}/internal/tools/router/invoke`,
-            `http://[::1]:${address.port}/internal/tools/router/invoke`,
+            `http://localhost:${address.port}/internal/tools/invoke`,
+            `http://127.0.0.2:${address.port}/internal/tools/invoke`,
+            `http://[::1]:${address.port}/internal/tools/invoke`,
           ].entries()) {
             const loopReadyFile = join(dir, `ready-loop-${idx}`);
-            process.env['AMADEUS_THREAD_TOOL_ENDPOINT'] = url;
-            process.env['AMADEUS_ROUTER_READY_FILE'] = loopReadyFile;
-            routerToolModule.apply(ctx);
+            writeInvocation(url);
+            process.env['AMADEUS_TOOLS_READY_FILE'] = loopReadyFile;
+            amadeusToolsModule.apply(ctx);
             expect(readFileSync(loopReadyFile, 'utf8')).toBe('ready');
           }
 
           for (const [idx, badUrl] of [
-            `https://127.0.0.1:${address.port}/internal/tools/router/invoke`,
-            `http://user:pass@127.0.0.1:${address.port}/internal/tools/router/invoke`,
-            `http://192.168.1.10:${address.port}/internal/tools/router/invoke`,
-            `http://example.com:${address.port}/internal/tools/router/invoke`,
+            `https://127.0.0.1:${address.port}/internal/tools/invoke`,
+            `http://user:pass@127.0.0.1:${address.port}/internal/tools/invoke`,
+            `http://192.168.1.10:${address.port}/internal/tools/invoke`,
+            `http://example.com:${address.port}/internal/tools/invoke`,
           ].entries()) {
-            process.env['AMADEUS_THREAD_TOOL_ENDPOINT'] = badUrl;
-            process.env['AMADEUS_ROUTER_READY_FILE'] = join(dir, `ready-bad-${idx}`);
-            expect(() => routerToolModule.apply(ctx)).toThrow(/loopback HTTP executor endpoint/);
+            writeInvocation(badUrl);
+            process.env['AMADEUS_TOOLS_READY_FILE'] = join(dir, `ready-bad-${idx}`);
+            expect(() => amadeusToolsModule.apply(ctx)).toThrow(/loopback HTTP executor endpoint/);
           }
         } finally {
-          if (prevEndpoint === undefined) delete process.env['AMADEUS_THREAD_TOOL_ENDPOINT'];
-          else process.env['AMADEUS_THREAD_TOOL_ENDPOINT'] = prevEndpoint;
           if (prevInv === undefined) delete process.env['AMADEUS_INVOCATION_FILE'];
           else process.env['AMADEUS_INVOCATION_FILE'] = prevInv;
-          if (prevReady === undefined) delete process.env['AMADEUS_ROUTER_READY_FILE'];
-          else process.env['AMADEUS_ROUTER_READY_FILE'] = prevReady;
+          if (prevReady === undefined) delete process.env['AMADEUS_TOOLS_READY_FILE'];
+          else process.env['AMADEUS_TOOLS_READY_FILE'] = prevReady;
           await new Promise<void>((resolve) => server.close(() => resolve()));
         }
       }),
@@ -627,7 +648,6 @@ describe('@amadeus/drivers DshDriver', () => {
             driver.executeTurn(
               {
                 runId: 'run-win-dsh-cmd',
-                role: 'worker',
                 logicalSessionId: 'sess-win-dsh-cmd',
                 cwd: workDir,
                 prompt: 'via windows dsh.cmd',

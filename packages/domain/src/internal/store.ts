@@ -24,7 +24,7 @@ import {
   type ThreadSummary,
   type ThreadView,
   type WorkerContextSelection,
-  type WorkerReadThreadResponse,
+  type ReadThreadResponse,
   type WorkDiagnostic,
   type WorkDiagnosticPhase,
   type WorkspaceKind,
@@ -1310,7 +1310,7 @@ export const readThreadPageTx = (
   threadId: string,
   afterSequence: number,
   pageSize = 50,
-): Effect.Effect<WorkerReadThreadResponse, NotFoundError | SqlError.SqlError> =>
+): Effect.Effect<ReadThreadResponse, NotFoundError | SqlError.SqlError> =>
   Effect.gen(function* () {
     const threadRow = yield* loadThreadRowTx(sql, threadId);
     const limit = Math.max(1, pageSize);

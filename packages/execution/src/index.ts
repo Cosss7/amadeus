@@ -3,20 +3,17 @@ export const executionPackage = '@amadeus/execution' as const;
 export {
   DriverError,
   DriverRegistry,
+  type CollaborationToolInvoker,
   type Driver,
   type DriverErrorCode,
   type DriverPhase,
   type DriverProbeResult,
   type DriverProcessSpawnedInfo,
-  type DriverRole,
   type DriverRunCallbacks,
   type DriverSessionOpenedInfo,
   type DriverTurnOutcome,
   type DriverTurnRequest,
-  type RouterToolInvoker,
   type ValidateConfigOptions,
-  type WorkerToolInput,
-  type WorkerToolInvoker,
 } from './driver.ts';
 
 export {

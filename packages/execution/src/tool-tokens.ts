@@ -1,11 +1,11 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
+import type { AgentRole } from '@amadeus/contract';
 import { Context, Effect, Layer } from 'effect';
-import type { DriverRole } from './driver.ts';
 
 export interface ToolTokenGrant {
   readonly token: string;
   readonly runId: string;
-  readonly role: DriverRole;
+  readonly role: AgentRole;
   readonly projectId: string;
   readonly threadId: string;
   readonly sessionId: string;

@@ -62,7 +62,7 @@ export interface VerifiablePost {
 }
 
 export interface VerifiablePostOperation {
-  readonly requestId: string;
+  readonly operationId: string;
   readonly response: {
     readonly post?: { readonly id: string; readonly body: string } | undefined;
     readonly error?: { readonly code?: string | undefined } | undefined;
@@ -182,11 +182,11 @@ export function verifyPostingFeedback(
   span: readonly NativeHistoryRecord[],
   operations: readonly VerifiablePostOperation[],
 ): void {
-  const succeededIds = new Set(operations.map((operation) => operation.requestId));
-  assert.equal(succeededIds.has('invalid-op'), false, 'rejected invalid-op must not persist in agent_post_operations');
+  const succeededIds = new Set(operations.map((operation) => operation.operationId));
+  assert.equal(succeededIds.has('invalid-op'), false, 'rejected invalid-op must not persist in tool_operations');
   for (const id of ['progress-op', 'corrected-op', 'question-op']) {
-    const op = operations.find((operation) => operation.requestId === id);
-    assert.ok(op?.response.post?.id, `${id} must be persisted with a published post in agent_post_operations`);
+    const op = operations.find((operation) => operation.operationId === id);
+    assert.ok(op?.response.post?.id, `${id} must be persisted with a published post in tool_operations`);
   }
   const rejectedCall = span.find(
     (record) => record.type === 'tool/call' && callArguments(record).includes('invalid-op'),
@@ -194,7 +194,7 @@ export function verifyPostingFeedback(
   const correctedCall = span.find(
     (record) => record.type === 'tool/call' && callArguments(record).includes('corrected-op'),
   );
-  assert.ok(rejectedCall && correctedCall, 'separate original CLI calls must be recorded by the native driver');
+  assert.ok(rejectedCall && correctedCall, 'separate original tool calls must be recorded by the native driver');
   const rejectedIndex = span.indexOf(rejectedCall);
   const correctedIndex = span.indexOf(correctedCall);
   const resultIndex = span.findIndex(
@@ -205,18 +205,18 @@ export function verifyPostingFeedback(
   );
   assert.ok(
     resultIndex > rejectedIndex && resultIndex < correctedIndex,
-    'the CLI error must return before the model calls its correction',
+    'the tool error must return before the model calls its correction',
   );
   assert.match(nativeText(span[resultIndex]!), /invalid_argument/);
   assert.ok(
     span.slice(resultIndex + 1, correctedIndex).some((record) => record.type === 'assistant/message'),
-    'the model must respond after seeing the CLI error, before calling its correction',
+    'the model must respond after seeing the tool error, before calling its correction',
   );
   for (const id of ['progress-op', 'invalid-op', 'corrected-op', 'question-op']) {
     assert.equal(
       calls(span).filter((record) => callArguments(record).includes(id)).length,
       1,
-      `${id} must be one actual native CLI call`,
+      `${id} must be one actual native tool call`,
     );
   }
 }

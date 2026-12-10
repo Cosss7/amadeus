@@ -1,6 +1,7 @@
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { getCollaborationToolsForRole } from '@amadeus/contract';
 import { describe, expect, it } from '@effect/vitest';
 import { Deferred, Effect, Fiber } from 'effect';
 import { FAKE_DRIVER_ID, FakeDriverController, makeFakeDriver } from './driver.ts';
@@ -46,7 +47,6 @@ describe('@amadeus/drivers FakeDriver', () => {
           const turn1 = yield* driver.executeTurn(
             {
               runId: 'run-1',
-              role: 'worker',
               logicalSessionId: 'sess-1',
               cwd: dir,
               prompt: 'hello turn 1',
@@ -72,7 +72,6 @@ describe('@amadeus/drivers FakeDriver', () => {
           const turn2 = yield* driver.executeTurn(
             {
               runId: 'run-2',
-              role: 'worker',
               logicalSessionId: 'sess-1',
               cwd: dir,
               nativeSessionId: turn1.nativeSessionId,
@@ -85,7 +84,7 @@ describe('@amadeus/drivers FakeDriver', () => {
 
           expect(turn2.status).toBe('completed');
           expect(turn2.nativeSessionId).toBe(turn1.nativeSessionId);
-          expect(turn2.output).toBe('[fake:worker turn 2] follow up');
+          expect(turn2.output).toBe('[fake turn 2] follow up');
 
           const session = controller.getSession(turn1.nativeSessionId!);
           expect(session?.turns).toHaveLength(2);
@@ -101,13 +100,13 @@ describe('@amadeus/drivers FakeDriver', () => {
           const controller = new FakeDriverController();
           const driver = makeFakeDriver(controller);
 
-          // 1. Router tool callback
+          // 1. Collaboration tool callback
           const toolCalls: Array<{ action: string; operationId?: string | undefined }> = [];
           controller.onRun('run-router', () =>
             Effect.succeed({
               kind: 'reply',
               text: 'routed!',
-              routerToolCalls: [
+              toolCalls: [
                 { input: { action: 'list_threads' } },
                 {
                   input: {
@@ -116,7 +115,6 @@ describe('@amadeus/drivers FakeDriver', () => {
                     threadId: 'th-1',
                     body: 'delegated',
                   },
-                  operationId: 'op-1',
                 },
               ],
             }),
@@ -125,14 +123,17 @@ describe('@amadeus/drivers FakeDriver', () => {
           const routerOutcome = yield* driver.executeTurn(
             {
               runId: 'run-router',
-              role: 'router',
               logicalSessionId: 'router-sess',
               cwd: dir,
               prompt: 'coordinate',
               executionConfig: { driverId: 'fake' },
-              routerToolInvoker: (input, operationId) =>
+              tools: getCollaborationToolsForRole('router'),
+              toolInvoker: (input) =>
                 Effect.sync(() => {
-                  toolCalls.push({ action: input.action, operationId });
+                  toolCalls.push({
+                    action: input.action,
+                    operationId: 'operationId' in input ? input.operationId : undefined,
+                  });
                   return { ok: true };
                 }),
             },
@@ -155,7 +156,6 @@ describe('@amadeus/drivers FakeDriver', () => {
             driver.executeTurn(
               {
                 runId: 'run-stop',
-                role: 'worker',
                 logicalSessionId: 'sess-stop',
                 cwd: dir,
                 prompt: 'long task',
@@ -188,7 +188,6 @@ describe('@amadeus/drivers FakeDriver', () => {
             driver.executeTurn(
               {
                 runId: 'run-fail-early',
-                role: 'worker',
                 logicalSessionId: 'sess-fail-1',
                 cwd: dir,
                 prompt: 'hi',
@@ -216,7 +215,6 @@ describe('@amadeus/drivers FakeDriver', () => {
             driver.executeTurn(
               {
                 runId: 'run-fail-late',
-                role: 'worker',
                 logicalSessionId: 'sess-fail-2',
                 cwd: dir,
                 prompt: 'hi',
@@ -245,7 +243,6 @@ describe('@amadeus/drivers FakeDriver', () => {
             driver.executeTurn(
               {
                 runId: 'run-missing',
-                role: 'worker',
                 logicalSessionId: 'sess-missing',
                 nativeSessionId: 'fake-session-from-before-restart',
                 cwd: dir,
@@ -264,7 +261,6 @@ describe('@amadeus/drivers FakeDriver', () => {
             driver.executeTurn(
               {
                 runId: 'run-fail-1',
-                role: 'worker',
                 logicalSessionId: 'sess-fail-once',
                 cwd: dir,
                 prompt: 'hello',
@@ -281,7 +277,6 @@ describe('@amadeus/drivers FakeDriver', () => {
           const retryOk = yield* driver.executeTurn(
             {
               runId: 'run-fail-2',
-              role: 'worker',
               logicalSessionId: 'sess-fail-once',
               nativeSessionId: failErr.nativeSessionId,
               cwd: dir,
@@ -298,7 +293,6 @@ describe('@amadeus/drivers FakeDriver', () => {
             driver.executeTurn(
               {
                 runId: 'run-always-fail-1',
-                role: 'worker',
                 logicalSessionId: 'sess-always-fail',
                 cwd: dir,
                 prompt: 'fail 1',
@@ -316,7 +310,6 @@ describe('@amadeus/drivers FakeDriver', () => {
             driver.executeTurn(
               {
                 runId: 'run-always-fail-2',
-                role: 'worker',
                 logicalSessionId: 'sess-always-fail',
                 nativeSessionId: alwaysFail1.nativeSessionId,
                 cwd: dir,
@@ -337,7 +330,6 @@ describe('@amadeus/drivers FakeDriver', () => {
             driver.executeTurn(
               {
                 runId: 'run-wait',
-                role: 'worker',
                 logicalSessionId: 'sess-wait',
                 cwd: dir,
                 prompt: 'hold',
@@ -356,7 +348,6 @@ describe('@amadeus/drivers FakeDriver', () => {
           const ask1 = yield* driver.executeTurn(
             {
               runId: 'run-ask-1',
-              role: 'worker',
               logicalSessionId: 'sess-ask',
               cwd: dir,
               prompt: 'ask user',
@@ -371,7 +362,6 @@ describe('@amadeus/drivers FakeDriver', () => {
           const ask2 = yield* driver.executeTurn(
             {
               runId: 'run-ask-2',
-              role: 'worker',
               logicalSessionId: 'sess-ask',
               nativeSessionId: ask1.nativeSessionId,
               cwd: dir,
@@ -396,12 +386,12 @@ describe('@amadeus/drivers FakeDriver', () => {
           const editRes = yield* driver.executeTurn(
             {
               runId: 'run-edit',
-              role: 'router',
               logicalSessionId: 'sess-router',
               cwd: dir,
               prompt: editPrompt,
               executionConfig: { driverId: 'fake', model: 'test/router' },
-              routerToolInvoker: (input) =>
+              tools: getCollaborationToolsForRole('router'),
+              toolInvoker: (input) =>
                 Effect.sync(() => {
                   invoked.push(input as unknown as Record<string, unknown>);
                   return { ok: true };
@@ -433,12 +423,12 @@ describe('@amadeus/drivers FakeDriver', () => {
           const prepRes = yield* driver.executeTurn(
             {
               runId: 'run-prep-guard',
-              role: 'router',
               logicalSessionId: 'sess-router-prep',
               cwd: dir,
               prompt: prepPrompt,
               executionConfig: { driverId: 'fake', model: 'test/router' },
-              routerToolInvoker: (input) =>
+              tools: getCollaborationToolsForRole('router'),
+              toolInvoker: (input) =>
                 Effect.sync(() => {
                   prepInvoked.push(input as unknown as Record<string, unknown>);
                   return { ok: true };

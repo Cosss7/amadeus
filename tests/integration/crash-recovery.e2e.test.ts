@@ -46,13 +46,16 @@ describe('E2E Crash Recovery across Real Daemon Restarts', () => {
         const controller1 = new FakeDriverController();
         controller1.setDefaultHandler((ctx) =>
           Effect.gen(function* () {
-            if (ctx.request.role === 'router' && ctx.request.prompt.includes('prepare_worker_context')) {
+            if (
+              ctx.request.tools?.some((t) => t.name === 'prepare_worker_context') &&
+              ctx.request.prompt.includes('prepare_worker_context')
+            ) {
               yield* ctx.emitSessionOpened();
               yield* ctx.emitInputAccepted();
-              yield* ctx.invokeRouterTool(
-                { action: 'prepare_worker_context', operationId: `prep-${ctx.request.runId}` },
-                `prep-${ctx.request.runId}`,
-              );
+              yield* ctx.invokeTool({
+                action: 'prepare_worker_context',
+                operationId: `prep-${ctx.request.runId}`,
+              });
               return { kind: 'reply' as const, text: 'Prep done' };
             }
             return { kind: 'reply' as const, text: 'Initial turn 1 complete' };
