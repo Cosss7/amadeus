@@ -78,16 +78,7 @@ export {
   type WindowsCmdShimResolution,
 } from './win32-spawn.ts';
 
-export {
-  acquireScopedWorkerInvocationFile,
-  DEFAULT_WORKER_CLI_ENTRY,
-  ensureWorkerCliShimBin,
-  ensureWorkerCliShimBinAsync,
-  findEnvValue,
-  mergeProcessEnv,
-  prependPathEntry,
-  type WorkerInvocationPayload,
-} from './worker-shim.ts';
+export { mergeProcessEnv } from './env.ts';
 
 export {
   isPathWithinRoot,

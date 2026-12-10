@@ -22,9 +22,6 @@ function printHelp(): void {
       '  down [--addr IP:PORT] [--config FILE]   Stop owned local Amadeus daemon',
       '  serve [--config FILE] [--managed]       Run Amadeus daemon in current process',
       '  demo                                    Run isolated offline collaboration demo',
-      '  post [--request-id ID] [BODY...]        Publish a Worker post during an active run',
-      '  read-thread [--thread-id ID] [--after-sequence N]',
-      '                                          Read a project Thread snapshot during an active run',
       '  --help                                  Show this help message',
     ].join('\n'),
   );
@@ -651,14 +648,6 @@ export async function main(argv: readonly string[] = process.argv.slice(2)): Pro
         console.error(`[amadeus demo] ${error instanceof Error ? error.message : String(error)}`);
         return 1;
       }
-    case 'post': {
-      const { runPostTool } = await import('./post-tool.ts');
-      return runPostTool(rest);
-    }
-    case 'read-thread': {
-      const { runReadThreadTool } = await import('./post-tool.ts');
-      return runReadThreadTool(rest);
-    }
     case '__launch':
       return runInternalLauncher(rest);
     default:

@@ -22,7 +22,6 @@ export interface ExecutorConfigOptions {
   readonly maxConcurrent: number;
   readonly toolBaseUrl?: string | undefined;
   readonly cleanupRetryIntervalMs?: number | undefined;
-  readonly cliEntryPath?: string | undefined;
 }
 
 export class ExecutorConfig extends Context.Service<ExecutorConfig, ExecutorConfigOptions>()(

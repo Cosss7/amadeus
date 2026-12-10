@@ -20,7 +20,7 @@ import {
   type TrackedProcessEntry,
 } from './process-supervisor.ts';
 import { ToolTokenRegistry } from './tool-tokens.ts';
-import { mergeProcessEnv } from './worker-shim.ts';
+import { mergeProcessEnv } from './env.ts';
 import { WorkspaceManager } from './workspace-manager.ts';
 
 function withTempDir<A, E, R>(use: (dir: string) => Effect.Effect<A, E, R>): Effect.Effect<A, E, R> {
