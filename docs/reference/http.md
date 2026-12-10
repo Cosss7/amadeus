@@ -6,9 +6,9 @@
 
 ## 配置与提交
 
-客户端通过 `PUT /api/router-agent` 保存本实例的 Christina 执行配置（`driverId` 及可选 `model`、`options`）。状态快照（`GET /api/state`）通过 `routerAgent.config` 返回已保存的配置，通过 `drivers` 与 `routerDrivers` 分别返回 Worker 与 Router 角色的驱动目录与启动探测结果。在 Christina 完成首次配置前，中间件对项目、Thread、发帖、重试、取消和停止等写接口返回 `403 RouterAgentRequiredError`（`code: 'router_agent_required'`）。[本机协作准备条件](../domain/collaboration/agents.md#注册与本机准备)
+客户端通过 `PUT /api/router-agent` 保存本实例的 Christina 执行配置（`driverId` 及可选 `model`、`options`）。状态快照（`GET /api/state`）通过 `routerAgent.config` 返回已保存的配置，通过 `drivers` 返回统一的驱动目录与启动探测结果（供 Worker 注册与 Christina 配置共用）。在 Christina 完成首次配置前，中间件对项目、Thread、发帖、重试、取消和停止等写接口返回 `403 RouterAgentRequiredError`（`code: 'router_agent_required'`）。[本机协作准备条件](../domain/collaboration/agents.md#注册与本机准备)
 
-Worker 注册与 Router 配置的 `options` 支持固定字段 `profile` 和 `reasoningEffort`（非空字符串）。dsh Worker 可选用已发现的 SDK profile，Codex 与 dsh 的两个角色均可选择推理强度，具体可用值由驱动目录决定。[共享契约模型](../../packages/contract/src/models.ts) · [驱动配置目录](drivers.md)
+Worker 注册与 Router 配置的 `options` 支持固定字段 `profile` 和 `reasoningEffort`（非空字符串）。`dsh` 的 Worker 与 Christina 均可选用已发现的 SDK profile，Codex 与 `dsh` 的两个角色均可选择推理强度，具体可用值由驱动目录决定。[共享契约模型](../../packages/contract/src/models.ts) · [驱动配置目录](drivers.md)
 
 创建 Thread（`POST /api/threads`）与发表用户 Post（`POST /api/threads/:id/posts`）使用客户端提交身份 `clientId`，幂等与冲突规则见[发布与重试](../domain/collaboration/threads.md#发布与重试)。写请求返回即确认数据库事务已提交。停止接口（`POST /api/threads/:id/works/:workId/stop`）记录停止意图并触发进程树停止，返回更新后的 `WorkView`。[Thread 操作实现](../../packages/domain/src/threads.ts)
 

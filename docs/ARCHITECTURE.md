@@ -7,7 +7,7 @@ Amadeus 采用全栈 TypeScript + Effect v4 单进程本机守护架构，划分
 ```mermaid
 flowchart TB
     browser["apps/web (React 19 + Effect HttpApiClient + SSE)"]
-    cli["apps/cli (amadeus up / down / serve / demo / post / read-thread)"]
+    cli["apps/cli (amadeus up / down / serve / demo)"]
 
     subgraph daemon["packages/server 单进程守护实例"]
         http["HttpApiBuilder + 回环/CSRF/门禁中间件 + SSE PubSub"]
@@ -16,7 +16,7 @@ flowchart TB
         subgraph domain["packages/domain (Thread 协作)"]
             collab["CollaborationService (项目/Thread/Post/Agent/Router)"]
             scheduler["Scheduler + 提示词渲染"]
-            tools["协作工具 (Worker post/read-thread + Christina 9 项工具)"]
+            tools["统一协作工具 (按角色授权 publish_post / read_thread 与 Christina 9 项工具)"]
         end
 
         subgraph execution["packages/execution (Agent 执行)"]
@@ -27,7 +27,7 @@ flowchart TB
 
         subgraph drivers["packages/drivers (执行适配器)"]
             fake["fake (离线脚本驱动)"]
-            dsh["dsh (stdio JSON-RPC + 隔离 Router home)"]
+            dsh["dsh (stdio JSON-RPC + 通用工具插件)"]
             codex["codex (App Server stdio JSON-RPC + 动态工具)"]
         end
 
@@ -51,7 +51,7 @@ flowchart TB
     browser <-->|"强类型 HTTP + SSE /api/events"| http
     browser -.->|"共享契约"| contract
     http -.-> contract
-    cli -->|"实例控制 / 内部工具 HTTP"| http
+    cli -->|"实例控制"| http
     collab -->|"规范化表 + 单账本 runs"| database
     executor -->|"阶段落盘与独占索引"| database
     workspace -->|"核验与创建"| fs

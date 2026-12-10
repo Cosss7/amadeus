@@ -10,7 +10,7 @@
 
 ## 注册与本机准备
 
-本机实例保存一份适用于各项目的 Christina 执行配置，并可保存多份 Worker 注册。Worker 的注册名在本实例内唯一。新注册的 Worker 及新建或变更的 Christina 配置，须选择本次启动时探测通过、支持相应角色的驱动，再按该角色的规则选择模型和选项。驱动失去本机可用性后，已有配置仍可查看，并显示对应诊断。工作在执行器报告对应驱动可用后才具备派发条件。[本机探测与注册](../../reference/drivers.md) · [Agent 管理实现](../../../packages/domain/src/agents.ts)
+本机实例保存一份适用于各项目的 Christina 执行配置，并可保存多份 Worker 注册。Worker 的注册名在本实例内唯一。新注册的 Worker 及新建或变更的 Christina 配置，须选择本次启动时探测通过的驱动，再按该驱动的目录选择模型和选项。驱动失去本机可用性后，已有配置仍可查看，并显示对应诊断。工作在执行器报告对应驱动可用后才具备派发条件。[本机探测与注册](../../reference/drivers.md) · [Agent 管理实现](../../../packages/domain/src/agents.ts)
 
 先完成 Christina 的注册，才能创建项目、变更项目目录、管理 Thread、发帖、重试工作区或取消和停止工作。已有项目与讨论可以预先查看，Worker 也可以先注册。[HTTP 路由与门禁](../../../packages/server/src/http.ts)
 

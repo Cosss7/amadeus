@@ -16,10 +16,10 @@
 
 ## 输入渲染与预算
 
-协作服务在领取工作时由 [prompts.ts](../../packages/domain/src/prompts.ts) 将输入渲染为自然语言说明与 XML `<post>` 区块，按驱动协作模式（`cli` 或 `dynamic_tools`）提供对应工具指引，并在提交前强制检查 4 MiB（`MAX_PROMPT_BYTES`）UTF-8 字节预算：
+协作服务在领取工作时由 [prompts.ts](../../packages/domain/src/prompts.ts) 将输入渲染为自然语言说明与 XML `<post>` 区块，提供统一的结构化协作工具指引，并将角色系统指令单独通过 `systemInstructions` 传入驱动，在提交前强制检查 4 MiB（`MAX_PROMPT_BYTES`）UTF-8 字节预算：
 
 - `<post>` 属性包含 `id`、`sequence`、`revision`、`author_kind`（`user` 或 `agent`）和 `author`。回复特定 Post 时附加 `reply_to_post_id`；引用已编辑版本时附加 `edited_by_kind` 与 `edited_by`。顶层项目/Thread 元数据同样做 XML 转义，防止注入伪造 `<post>` 区块。
-- Worker 首轮输入固定包含触发 Post（初次发布版本），并按需附加 Christina 选入的上下文 Post 版本与 `note`（选择阶段前置限制 3 MiB 预算）；后续接续输入包含 `session_delivered_posts` 差集中、早于同会话更晚非取消 Work 的未交付 Post（最新版本）与本轮触发 Post。若未读积压超过 4 MiB，通过二分查找自动保留触发 Post 与最近的完整 Post，在提示词中明确注明已省略的早期 `sequence` 区间及按需读取方式（`amadeus read-thread` 或 `read_thread` 工具），并在本轮输入被接收时将该截止点前的全部未交付 Post（含已向会话交代省略区间的早期 Post）记入 `session_delivered_posts`，避免后续短消息回合将陈旧大帖逆序回灌进原生会话。
+- Worker 首轮输入固定包含触发 Post（初次发布版本），并按需附加 Christina 选入的上下文 Post 版本与 `note`（选择阶段前置限制 3 MiB 预算）；后续接续输入包含 `session_delivered_posts` 差集中、早于同会话更晚非取消 Work 的未交付 Post（最新版本）与本轮触发 Post。若未读积压超过 4 MiB，通过二分查找自动保留触发 Post 与最近的完整 Post，在提示词中明确注明已省略的早期 `sequence` 区间及按需读取方式（`read_thread` 工具），并在本轮输入被接收时将该截止点前的全部未交付 Post（含已向会话交代省略区间的早期 Post）记入 `session_delivered_posts`，避免后续短消息回合将陈旧大帖逆序回灌进原生会话。
 - 回复校验失败时渲染 `renderWorkerCorrectionPrompt` 携带校验错误与原回复（若被拒回复超过 64 KiB 自动截断保留首部 32 KiB 与尾部 16 KiB），在原 Work 上优先派发修正 Run。
 
 [提示词测试](../../packages/domain/src/prompts.test.ts)

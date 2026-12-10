@@ -18,7 +18,7 @@ Thread 协作把 Work 的一次 Run 交给 Agent 执行，并据执行阶段推�
 
 ## 执行期间的协作操作
 
-执行方为在途 Run 签发独立活动凭证（Worker 使用 Bearer Token，Codex Router 使用 stdio 动态工具回调），协作方据此确认操作归属的 `run_id`、角色、项目和触发 Thread。Worker 发帖和 Router 写入操作均按 `(run_id, request_id)` 或 `(run_id, operation_id)` 在数据库内幂等登记，同身份重放返回原决定，换内容则报冲突。[协作权限](collaboration/agents.md#协作权限) · [工具凭证](../../packages/execution/src/tool-tokens.ts) · [工具处理实现](../../packages/domain/src/tools.ts)
+执行方为每个在途 Run 签发独立活动凭证，统一通过 `POST /internal/tools/invoke`（Bearer Token）或进程内 `toolInvoker` 回调协作层；协作方据此确认操作归属的 `run_id`、角色、项目和触发 Thread，并按角色校验权限。所有写入类协作操作均按 `(run_id, action, operation_id)` 幂等登记于 `tool_operations`，同身份重放返回原决定，换内容则报冲突。[协作权限](collaboration/agents.md#协作权限) · [工具凭证](../../packages/execution/src/tool-tokens.ts) · [工具处理实现](../../packages/domain/src/tools.ts)
 
 ## 判例
 

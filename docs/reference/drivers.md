@@ -8,13 +8,13 @@
 
 部署文件在顶层 `drivers.dsh` 与 `drivers.codex` 下配置驱动，遇到未知字段报错并指出行号。未显式配置命令且未开启 `AMADEUS_DISABLE_DRIVER_DISCOVERY=1` 时，驱动按 `PATH` 自动查找入口（Windows 仅匹配绝对 `PATH` 目录中可直接启动的 `.com`/`.exe`/`.bat`/`.cmd`，跳过无扩展名脚本与 `.ps1` 等，且 `ProcessSupervisor` 会将标准 npm/pnpm `.cmd` 垫片直接解包为 `node.exe` / 目标 `.exe`，其余 `.cmd`/`.bat` 经 `ComSpec` 安全包装启动；Unix 查找可执行文件）。启动探测只核验本机入口与目录配置，网络与模型认证在实际执行时验证。
 
-新增 Worker 或设置 Christina 时，先检查驱动启动可用性，再按角色校验 `model` 与 `options`。驱动失去可用性后，已有注册仍可查询并在界面展示不可用诊断；重送 Christina 当前已保存配置在原驱动不可用时亦保持幂等返回。[Agent 管理实现](../../packages/domain/src/agents.ts) · [注册界面](../../apps/web/src/App.tsx)
+新增 Worker 或设置 Christina 时，先检查驱动启动可用性，再按统一驱动目录校验 `model` 与 `options`。驱动失去可用性后，已有注册仍可查询并在界面展示不可用诊断；重送 Christina 当前已保存配置在原驱动不可用时亦保持幂等返回。[Agent 管理实现](../../packages/domain/src/agents.ts) · [注册界面](../../apps/web/src/App.tsx)
 
 ## fake
 
 内置离线驱动（[fake/driver.ts](../../packages/drivers/src/fake/driver.ts)），无需外部依赖，生产默认不注册；常规回归、浏览器回归与 `pnpm demo` 通过 `AMADEUS_DISABLE_DRIVER_DISCOVERY=1` 关闭真实驱动自动发现，并显式传入 `fakeController` 或 `AMADEUS_ENABLE_FAKE_DRIVER=1` 启用 `fake`。
 
-- 支持编程式 `FakeDriverController`（供单元与集成测试注入回复、写文件、调用 Router 工具、模拟失败与停止竞态）。
+- 支持编程式 `FakeDriverController`（供单元与集成测试注入回复、写文件、调用协作工具、模拟失败与停止竞态）。
 - 在守护进程子进程中默认支持确定性测试指令（如 `test/fail-once`、`test/wait`、`test/handoff/你` 与 Router `[fake:edit_post ...]`），用于离线浏览器回归端到端覆盖。
 - 原生会话保存在内存中，守护进程重启后尝试接续旧 `fake` 原生句柄会返回 `session_open_failed` 诊断。
 
@@ -24,7 +24,7 @@
 
 Amadeus 通过 stdio JSON-RPC 连接 dsh 的 SDK profile（[dsh/driver.ts](../../packages/drivers/src/dsh/driver.ts) · [dsh CLI 帮助](https://github.com/deepseek-ai/deepseek-harness/blob/master/docs/cli-help.zh.md#dsh-sdk)）。dsh 自行决定最大输出 Token 数，注册与初始化均不暴露该项。
 
-- **Profile 发现**：新注册 Worker 默认使用 `sdk`，只读扫描有效 home 下的 profile 清单发现自定义 SDK profile（[dsh/profiles.ts](../../packages/drivers/src/dsh/profiles.ts)）。`sdk-minimal` 已退出新注册与部署选项，已有注册仍可按原 profile 执行。
+- **Profile 发现**：新配置默认使用 `sdk`（Worker 与 Christina 共享同一 profile 列表），只读扫描有效 home 下的 profile 清单发现自定义 SDK profile（[dsh/profiles.ts](../../packages/drivers/src/dsh/profiles.ts)）。`sdk-minimal` 已退出新注册与部署选项，已有注册仍可按原 profile 执行。
 - **目录与模型解析**：启动探测通过只读插件（[catalog.mjs](../../packages/drivers/assets/dsh/catalog.mjs)）获取各可用 SDK profile 的模型及推理强度目录（[dsh/catalog.ts](../../packages/drivers/src/dsh/catalog.ts)）。未显式选择模型时依次回退至 profile 默认模型、目录首项或 `deepseek-official` 下的 `deepseek-flash`。
 - **协作工具挂载**：`dsh` 与用户本机 `DSH_HOME` 及所选 SDK profile 协作，不复制凭据或禁用内置工具，当本轮提供协作工具时通过临时 `--patch` 挂载通用插件 [amadeus-tools.mjs](../../packages/drivers/assets/dsh/amadeus-tools.mjs)、核对工具就绪标记并在 `Scope` 关闭时自动清理临时补丁目录。
 - **环境变量覆盖**：支持 `AMADEUS_DSH_BIN`、`AMADEUS_DSH_HOME`（或 `DSH_HOME`）、`AMADEUS_DSH_PROFILE`、`AMADEUS_DSH_PROVIDER`。[dsh 配置](../../packages/drivers/src/dsh/config.ts) · [dsh 驱动测试](../../packages/drivers/src/dsh/driver.test.ts)

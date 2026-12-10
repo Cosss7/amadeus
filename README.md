@@ -43,7 +43,7 @@ pnpm start -- --config .amadeus/work.yaml
 pnpm build     # 构建 Web 静态资源至 .build/web
 pnpm demo      # 使用 .build/demo-* 下的独立仓库和数据进行离线演示
 pnpm clean     # 清理前端构建产物
-pnpm amadeus --help  # 查看统一 CLI（up / down / serve / demo / post / read-thread）
+pnpm amadeus --help  # 查看统一 CLI（up / down / serve / demo）
 ```
 
 演示使用独立的环回端口、状态目录、Git 仓库和数据库，通过正式 `amadeus up` / `amadeus down` 启停流程，用内置离线 `fake` 驱动发布回复并接续同一个 Agent 的会话。演示数据保存在 `.build/demo-*`。
@@ -52,7 +52,7 @@ pnpm amadeus --help  # 查看统一 CLI（up / down / serve / demo / post / read
 
 ## 使用真实 dsh
 
-`pnpm start` 默认使用 `PATH` 中第一个匹配的 dsh 启动入口（Windows 按 `PATHEXT` 顺序查找可启动的 `dsh.exe`/`dsh.cmd` 等，macOS 和 Linux 查找 `dsh`）。启动探测通过后，可在 Agent 设置中选择 `dsh`。Worker 默认使用 `sdk`，也可在注册时选择已发现的自定义 SDK profile。注册界面按实际使用的 dsh profile 提供模型和推理强度。实际执行需要可用的 profile 和认证。[dsh 驱动配置](docs/reference/drivers.md)
+`pnpm start` 默认使用 `PATH` 中第一个匹配的 dsh 启动入口（Windows 按 `PATHEXT` 顺序查找可启动的 `dsh.exe`/`dsh.cmd` 等，macOS 和 Linux 查找 `dsh`）。启动探测通过后，可在 Agent 设置中选择 `dsh`。Worker 与 Christina 均默认使用 `sdk`，也可在配置时选择已发现的自定义 SDK profile。配置界面按实际使用的 dsh profile 提供模型和推理强度。实际执行需要可用的 profile 和认证。[dsh 驱动配置](docs/reference/drivers.md)
 
 需要指定启动入口、profile 或原生历史目录时，在 `.amadeus/config.yaml` 中配置 `drivers.dsh`。
 
