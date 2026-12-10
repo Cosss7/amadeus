@@ -7,7 +7,6 @@ import { describe, expect, it } from '@effect/vitest';
 import { Deferred, Effect, Fiber } from 'effect';
 import { makeCodexDriver } from './driver.ts';
 import {
-  buildCodexRouterSessionConfig,
   CODEX_ROUTER_TOOL_DEFINITIONS,
   CODEX_WORKER_TOOL_DEFINITIONS,
   handleCodexDynamicToolCall,
@@ -337,7 +336,6 @@ describe('@amadeus/drivers CodexDriver', () => {
         const driver = yield* makeCodexDriver(supervisor, {
           command: [process.execPath, mockScript],
           home: codexHome,
-          networkAccess: true,
           disableAutoDiscovery: true,
           env: { ...process.env, MOCK_CODEX_LOG: logFile },
         });
@@ -429,206 +427,171 @@ describe('@amadeus/drivers CodexDriver', () => {
     ),
   );
 
-  it.live('runs Christina mode with MCP disabling, 9 dynamic tools, stale turnId rejection, and stop interrupt', () =>
-    withTempDir((dir) =>
-      Effect.gen(function* () {
-        const supervisor = yield* ProcessSupervisor;
-        const mockScript = createMockCodexScript(dir);
-        const codexHome = join(dir, 'codex-home');
-        const workDir = join(dir, 'router-work');
-        const logFile = join(dir, 'codex-router.jsonl');
-        mkdirSync(codexHome, { recursive: true });
-        mkdirSync(workDir, { recursive: true });
+  it.live(
+    'runs Christina mode with workspace-write sandbox, 9 dynamic tools, stale turnId rejection, and stop interrupt',
+    () =>
+      withTempDir((dir) =>
+        Effect.gen(function* () {
+          const supervisor = yield* ProcessSupervisor;
+          const mockScript = createMockCodexScript(dir);
+          const codexHome = join(dir, 'codex-home');
+          const workDir = join(dir, 'router-work');
+          const logFile = join(dir, 'codex-router.jsonl');
+          mkdirSync(codexHome, { recursive: true });
+          mkdirSync(workDir, { recursive: true });
 
-        const driver = yield* makeCodexDriver(supervisor, {
-          command: [process.execPath, mockScript],
-          home: codexHome,
-          disableAutoDiscovery: true,
-          env: { ...process.env, MOCK_CODEX_LOG: logFile },
-        });
+          const driver = yield* makeCodexDriver(supervisor, {
+            command: [process.execPath, mockScript],
+            home: codexHome,
+            disableAutoDiscovery: true,
+            env: { ...process.env, MOCK_CODEX_LOG: logFile },
+          });
 
-        const invokedTools: Array<{ input: RouterToolInput; operationId?: string | undefined }> = [];
+          const invokedTools: Array<{ input: RouterToolInput; operationId?: string | undefined }> = [];
 
-        const routerOutcome = yield* Effect.scoped(
-          driver.executeTurn(
-            {
-              runId: 'run-r1',
-              role: 'router',
-              logicalSessionId: 'sess-r1',
-              cwd: workDir,
-              prompt: 'TEST_ROUTER_TOOLS',
-              executionConfig: { driverId: 'codex' },
-              routerToolInvoker: (input, operationId) =>
-                Effect.sync(() => {
-                  invokedTools.push({ input, operationId });
-                  return { postId: 'post-99' };
-                }),
-            },
-            {},
-            yield* Deferred.make<void>(),
-          ),
-        );
-
-        expect(routerOutcome.status).toBe('completed');
-        expect(routerOutcome.output).toBe('router-done:{"ok":true,"stale":false}');
-        // Only the valid active-turn call reached routerToolInvoker; stale turnId was rejected!
-        expect(invokedTools).toHaveLength(1);
-        expect(invokedTools[0]?.operationId).toBe('call-op-42');
-        expect(invokedTools[0]?.input).toEqual({
-          action: 'publish_post',
-          operationId: 'call-op-42',
-          threadId: 'th-1',
-          body: 'hello from codex christina',
-        });
-
-        const logLines = readFileSync(logFile, 'utf8')
-          .trim()
-          .split('\n')
-          .map((line) => JSON.parse(line) as Record<string, unknown>);
-
-        // Verify initialize requested experimentalApi
-        const initCall = logLines.find((entry) => entry['method'] === 'initialize');
-        expect(initCall?.['params']).toMatchObject({ capabilities: { experimentalApi: true } });
-
-        // Verify thread/start disabled EVERY inherited MCP server + shell/web/apps/hooks + registered all 9 tools
-        const threadStart = logLines.find((entry) => entry['method'] === 'thread/start');
-        const threadParams = threadStart?.['params'] as Record<string, unknown>;
-        expect(threadParams['sandbox']).toBe('read-only');
-        expect((threadParams['dynamicTools'] as Array<unknown>).length).toBe(CODEX_ROUTER_TOOL_DEFINITIONS.length);
-        expect(CODEX_ROUTER_TOOL_DEFINITIONS).toHaveLength(9);
-        expect(threadParams['config']).toMatchObject({
-          mcp_servers: {
-            github: { enabled: false },
-            filesystem: { enabled: false },
-          },
-          web_search: 'disabled',
-          'features.shell_tool': false,
-          'features.apps': false,
-          'features.plugins': false,
-          'features.hooks': false,
-          'features.multi_agent': false,
-        });
-
-        // Verify stale tool call received activity_inactive error payload
-        const staleReply = logLines.find(
-          (entry) => (entry['serverReply'] as Record<string, unknown> | undefined)?.['id'] === 'tool-stale',
-        );
-        const staleResult = (
-          staleReply?.['serverReply'] as { result: { success: boolean; contentItems: Array<{ text: string }> } }
-        ).result;
-        expect(staleResult.success).toBe(false);
-        expect(staleResult.contentItems[0]?.text).toContain('activity_inactive');
-
-        // Verify stop sends turn/interrupt and returns status: 'stopped'
-        const stopSignal = yield* Deferred.make<void>();
-        const accepted = yield* Deferred.make<void>();
-        const stopFiber = yield* Effect.forkChild(
-          Effect.scoped(
+          const routerOutcome = yield* Effect.scoped(
             driver.executeTurn(
               {
-                runId: 'run-r-stop',
+                runId: 'run-r1',
                 role: 'router',
-                logicalSessionId: 'sess-r2',
+                logicalSessionId: 'sess-r1',
                 cwd: workDir,
-                prompt: 'WAIT_FOR_STOP',
+                prompt: 'TEST_ROUTER_TOOLS',
                 executionConfig: { driverId: 'codex' },
-                routerToolInvoker: () => Effect.succeed({}),
+                routerToolInvoker: (input, operationId) =>
+                  Effect.sync(() => {
+                    invokedTools.push({ input, operationId });
+                    return { postId: 'post-99' };
+                  }),
               },
-              {
-                onInputAccepted: () => Deferred.succeed(accepted, undefined).pipe(Effect.asVoid),
-              },
-              stopSignal,
+              {},
+              yield* Deferred.make<void>(),
             ),
-          ),
-        );
-        yield* Deferred.await(accepted);
-        yield* Deferred.succeed(stopSignal, undefined);
-        const stopOutcome = yield* Fiber.join(stopFiber);
-        expect(stopOutcome.status).toBe('stopped');
-      }).pipe(Effect.provide(ProcessSupervisor.layer)),
-    ),
+          );
+
+          expect(routerOutcome.status).toBe('completed');
+          expect(routerOutcome.output).toBe('router-done:{"ok":true,"stale":false}');
+          // Only the valid active-turn call reached routerToolInvoker; stale turnId was rejected!
+          expect(invokedTools).toHaveLength(1);
+          expect(invokedTools[0]?.operationId).toBe('call-op-42');
+          expect(invokedTools[0]?.input).toEqual({
+            action: 'publish_post',
+            operationId: 'call-op-42',
+            threadId: 'th-1',
+            body: 'hello from codex christina',
+          });
+
+          const logLines = readFileSync(logFile, 'utf8')
+            .trim()
+            .split('\n')
+            .map((line) => JSON.parse(line) as Record<string, unknown>);
+
+          // Verify initialize requested experimentalApi
+          const initCall = logLines.find((entry) => entry['method'] === 'initialize');
+          expect(initCall?.['params']).toMatchObject({ capabilities: { experimentalApi: true } });
+
+          // Verify thread/start uses workspace-write without overriding user config and registers all 9 tools
+          const threadStart = logLines.find((entry) => entry['method'] === 'thread/start');
+          const threadParams = threadStart?.['params'] as Record<string, unknown>;
+          expect(threadParams['sandbox']).toBe('workspace-write');
+          expect(threadParams['config']).toBeUndefined();
+          expect((threadParams['dynamicTools'] as Array<unknown>).length).toBe(CODEX_ROUTER_TOOL_DEFINITIONS.length);
+          expect(CODEX_ROUTER_TOOL_DEFINITIONS).toHaveLength(9);
+
+          const routerTurnStart = logLines.find((entry) => entry['method'] === 'turn/start');
+          expect((routerTurnStart?.['params'] as Record<string, unknown>)['sandboxPolicy']).toEqual({
+            type: 'workspaceWrite',
+            writableRoots: [workDir],
+            networkAccess: true,
+          });
+
+          // Verify stale tool call received activity_inactive error payload
+          const staleReply = logLines.find(
+            (entry) => (entry['serverReply'] as Record<string, unknown> | undefined)?.['id'] === 'tool-stale',
+          );
+          const staleResult = (
+            staleReply?.['serverReply'] as { result: { success: boolean; contentItems: Array<{ text: string }> } }
+          ).result;
+          expect(staleResult.success).toBe(false);
+          expect(staleResult.contentItems[0]?.text).toContain('activity_inactive');
+
+          // Verify stop sends turn/interrupt and returns status: 'stopped'
+          const stopSignal = yield* Deferred.make<void>();
+          const accepted = yield* Deferred.make<void>();
+          const stopFiber = yield* Effect.forkChild(
+            Effect.scoped(
+              driver.executeTurn(
+                {
+                  runId: 'run-r-stop',
+                  role: 'router',
+                  logicalSessionId: 'sess-r2',
+                  cwd: workDir,
+                  prompt: 'WAIT_FOR_STOP',
+                  executionConfig: { driverId: 'codex' },
+                  routerToolInvoker: () => Effect.succeed({}),
+                },
+                {
+                  onInputAccepted: () => Deferred.succeed(accepted, undefined).pipe(Effect.asVoid),
+                },
+                stopSignal,
+              ),
+            ),
+          );
+          yield* Deferred.await(accepted);
+          yield* Deferred.succeed(stopSignal, undefined);
+          const stopOutcome = yield* Fiber.join(stopFiber);
+          expect(stopOutcome.status).toBe('stopped');
+        }).pipe(Effect.provide(ProcessSupervisor.layer)),
+      ),
   );
 
-  it.live(
-    'rejects reserved action/operationId keys in dynamic tool args and validates mcp_servers in config/read',
-    () =>
-      Effect.gen(function* () {
-        let invokerCalled = false;
-        const forgedResult = yield* handleCodexDynamicToolCall(
-          {
-            threadId: 'codex-thread-1',
-            turnId: 'turn-1',
-            callId: 'call-1',
-            tool: 'list_threads',
-            arguments: { action: 'reopen_thread', threadId: 'th-1', operationId: 'forged' },
-          },
-          { isActiveTurn: (tid, turn) => tid === 'codex-thread-1' && turn === 'turn-1' },
-          () =>
-            Effect.sync(() => {
-              invokerCalled = true;
-              return { ok: true };
-            }),
-        );
+  it.live('rejects reserved action/operationId keys and unknown properties in dynamic tool args', () =>
+    Effect.gen(function* () {
+      let invokerCalled = false;
+      const forgedResult = yield* handleCodexDynamicToolCall(
+        {
+          threadId: 'codex-thread-1',
+          turnId: 'turn-1',
+          callId: 'call-1',
+          tool: 'list_threads',
+          arguments: { action: 'reopen_thread', threadId: 'th-1', operationId: 'forged' },
+        },
+        { isActiveTurn: (tid, turn) => tid === 'codex-thread-1' && turn === 'turn-1' },
+        () =>
+          Effect.sync(() => {
+            invokerCalled = true;
+            return { ok: true };
+          }),
+      );
 
-        expect(invokerCalled).toBe(false);
-        expect(forgedResult.success).toBe(false);
-        expect(forgedResult.contentItems[0]?.text).toContain('invalid_argument');
-        expect(forgedResult.contentItems[0]?.text).toContain('reserved fields');
+      expect(invokerCalled).toBe(false);
+      expect(forgedResult.success).toBe(false);
+      expect(forgedResult.contentItems[0]?.text).toContain('invalid_argument');
+      expect(forgedResult.contentItems[0]?.text).toContain('reserved fields');
 
-        // Unknown excess properties on dynamic router tool input MUST be rejected!
-        const excessArgResult = yield* handleCodexDynamicToolCall(
-          {
-            threadId: 'codex-thread-1',
-            turnId: 'turn-1',
-            callId: 'call-2',
-            tool: 'publish_post',
-            arguments: { threadId: 'th-1', body: 'hi', unexpectedExtraField: true },
-          },
-          { isActiveTurn: (tid, turn) => tid === 'codex-thread-1' && turn === 'turn-1' },
-          () =>
-            Effect.sync(() => {
-              invokerCalled = true;
-              return { ok: true };
-            }),
-        );
-        expect(invokerCalled).toBe(false);
-        expect(excessArgResult.success).toBe(false);
-        expect(excessArgResult.contentItems[0]?.text).toContain('invalid_argument');
-
-        // config/read with empty mcp_servers: {} succeeds
-        const emptyMcpConfig = yield* buildCodexRouterSessionConfig(
-          {
-            request: () => Effect.succeed({ config: { mcp_servers: {} } }),
-            notify: () => Effect.void,
-            closeStdin: Effect.void,
-            closed: Effect.void,
-            stderrTail: Effect.succeed(''),
-          },
-          '/tmp/router',
-          1_000,
-        );
-        expect(emptyMcpConfig['mcp_servers']).toEqual({});
-
-        // config/read missing mcp_servers fails cleanly
-        const missingMcpErr = yield* Effect.flip(
-          buildCodexRouterSessionConfig(
-            {
-              request: () => Effect.succeed({ config: { model: 'gpt-5' } }),
-              notify: () => Effect.void,
-              closeStdin: Effect.void,
-              closed: Effect.void,
-              stderrTail: Effect.succeed(''),
-            },
-            '/tmp/router',
-            1_000,
-          ),
-        );
-        expect(missingMcpErr.code).toBe('session_open_failed');
-        expect(missingMcpErr.message).toContain('MCP servers');
-      }),
+      // Unknown excess properties on dynamic router tool input MUST be rejected!
+      const excessArgResult = yield* handleCodexDynamicToolCall(
+        {
+          threadId: 'codex-thread-1',
+          turnId: 'turn-1',
+          callId: 'call-2',
+          tool: 'publish_post',
+          arguments: { threadId: 'th-1', body: 'hi', unexpectedExtraField: true },
+        },
+        { isActiveTurn: (tid, turn) => tid === 'codex-thread-1' && turn === 'turn-1' },
+        () =>
+          Effect.sync(() => {
+            invokerCalled = true;
+            return { ok: true };
+          }),
+      );
+      expect(invokerCalled).toBe(false);
+      expect(excessArgResult.success).toBe(false);
+      expect(excessArgResult.contentItems[0]?.text).toContain('invalid_argument');
+    }),
   );
 
-  it.live('exposes Worker dynamic tools under offline sandbox and permits silent turn completion', () =>
+  it.live('exposes Worker dynamic tools with workspace-write network access and permits silent turn completion', () =>
     withTempDir((dir) =>
       Effect.gen(function* () {
         const supervisor = yield* ProcessSupervisor;
@@ -639,7 +602,6 @@ describe('@amadeus/drivers CodexDriver', () => {
         mkdirSync(codexHome, { recursive: true });
         mkdirSync(workDir, { recursive: true });
 
-        // Default networkAccess is false!
         const driver = yield* makeCodexDriver(supervisor, {
           command: [process.execPath, mockScript],
           home: codexHome,
@@ -718,19 +680,11 @@ describe('@amadeus/drivers CodexDriver', () => {
         const startCall = logLines.find((entry) => entry['method'] === 'thread/start');
         const startParams = startCall?.['params'] as Record<string, unknown>;
         expect(startParams['dynamicTools']).toEqual(CODEX_WORKER_TOOL_DEFINITIONS);
-        // Under offline sandbox (!networkAccess && hasWorkerDynamicTools), neither childEnv nor
-        // shell_environment_policy.set may expose AMADEUS_INVOCATION_FILE or workerBinDir!
-        expect(startCall?.['envInvocationFile']).toBeNull();
-        expect(String(startCall?.['envPath'] ?? '')).not.toContain(fakeBinDir);
-        const startShellPolicy = (
-          startParams['config'] as { 'shell_environment_policy.set'?: Record<string, string> } | undefined
-        )?.['shell_environment_policy.set'];
-        expect(startShellPolicy?.['AMADEUS_INVOCATION_FILE']).toBeUndefined();
-        expect(startShellPolicy?.['PATH'] ?? '').not.toContain(fakeBinDir);
         const turnStart = logLines.find((entry) => entry['method'] === 'turn/start');
-        expect((turnStart?.['params'] as Record<string, unknown>)['sandboxPolicy']).toMatchObject({
+        expect((turnStart?.['params'] as Record<string, unknown>)['sandboxPolicy']).toEqual({
           type: 'workspaceWrite',
-          networkAccess: false,
+          writableRoots: [workDir],
+          networkAccess: true,
         });
 
         // Reject reserved field or unknown tool in Worker dynamic tool handler

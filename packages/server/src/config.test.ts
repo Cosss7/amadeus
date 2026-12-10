@@ -87,7 +87,6 @@ describe('ServerConfig', () => {
             '      - ./bin/codex',
             '      - app-server',
             '    home: ./codex-home',
-            '    networkAccess: true',
           ].join('\n'),
           'utf8',
         );
@@ -110,7 +109,6 @@ describe('ServerConfig', () => {
         expect(config.drivers.codex).toEqual({
           command: [resolve(cfgDir, 'bin/codex'), 'app-server'],
           home: resolve(cfgDir, 'codex-home'),
-          networkAccess: true,
         });
       }),
     ),

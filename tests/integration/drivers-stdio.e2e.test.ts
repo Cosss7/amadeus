@@ -123,15 +123,17 @@ async function handleLine(line) {
 
   if (msg.method === 'thread/start') {
     threadSeq += 1;
-    isRouterSession = msg.params?.sandbox === 'read-only';
+    isRouterSession =
+      Array.isArray(msg.params?.dynamicTools) &&
+      msg.params.dynamicTools.some((tool) => tool?.name === 'list_threads');
     threadId = (isRouterSession ? 'codex-router-thread-' : 'codex-worker-thread-') + process.pid + '-' + threadSeq;
     send({ id: msg.id, result: { thread: { id: threadId } } });
     return;
   }
 
   if (msg.method === 'thread/resume') {
-    isRouterSession = msg.params?.sandbox === 'read-only';
     threadId = msg.params.threadId;
+    isRouterSession = typeof threadId === 'string' && threadId.startsWith('codex-router-thread-');
     send({ id: msg.id, result: { thread: { id: threadId } } });
     return;
   }
@@ -482,7 +484,7 @@ function readJsonlLog(logFile: string): Array<Record<string, unknown>> {
 
 describe('E2E Drivers over Real Stdio & YAML Config (Codex & dsh)', () => {
   it(
-    'Codex E2E: exposes catalog in /api/state, resumes Worker threadId, disables MCP servers, and invokes Christina dynamic tools',
+    'Codex E2E: exposes catalog in /api/state, resumes Worker threadId, uses workspace-write with networkAccess, and invokes Christina dynamic tools',
     { timeout: 45_000 },
     async () => {
       await withTempDir('amadeus-e2e-codex-', async (dir) => {
@@ -508,7 +510,6 @@ describe('E2E Drivers over Real Stdio & YAML Config (Codex & dsh)', () => {
             `      - ${JSON.stringify(process.execPath)}`,
             `      - ${JSON.stringify(mockCodex)}`,
             `    home: ${JSON.stringify(codexHome)}`,
-            '    networkAccess: false',
           ].join('\n'),
           'utf8',
         );
@@ -694,23 +695,17 @@ describe('E2E Drivers over Real Stdio & YAML Config (Codex & dsh)', () => {
           );
           expect(workerResume).toBeDefined();
 
-          // Verify Christina thread/start disabled ALL inherited MCP servers from config/read!
+          // Verify Christina thread/start uses workspace-write without overriding user config and registers all 9 tools
           const routerThreadStart = logEntries.find(
             (e) =>
               e['method'] === 'thread/start' &&
-              (e['params'] as Record<string, unknown> | undefined)?.['sandbox'] === 'read-only',
+              Array.isArray((e['params'] as Record<string, unknown> | undefined)?.['dynamicTools']) &&
+              ((e['params'] as Record<string, unknown>)['dynamicTools'] as Array<unknown>).length === 9,
           );
           expect(routerThreadStart).toBeDefined();
           const routerParams = routerThreadStart!['params'] as Record<string, unknown>;
-          expect(routerParams['config']).toMatchObject({
-            mcp_servers: {
-              github: { enabled: false },
-              postgres: { enabled: false },
-            },
-            web_search: 'disabled',
-            'features.shell_tool': false,
-          });
-          expect(Array.isArray(routerParams['dynamicTools'])).toBe(true);
+          expect(routerParams['sandbox']).toBe('workspace-write');
+          expect(routerParams['config']).toBeUndefined();
           expect((routerParams['dynamicTools'] as Array<unknown>).length).toBe(9);
         } finally {
           await sse?.close().catch(() => {});

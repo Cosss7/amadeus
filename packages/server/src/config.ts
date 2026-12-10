@@ -38,7 +38,6 @@ export interface ServerDshDriverConfig {
 export interface ServerCodexDriverConfig {
   readonly command?: readonly string[] | undefined;
   readonly home?: string | undefined;
-  readonly networkAccess?: boolean | undefined;
 }
 
 export interface ServerExecutionConfig {
@@ -364,19 +363,6 @@ function expectPositiveInt(
   return Effect.succeed(node.value);
 }
 
-function expectBoolean(
-  node: unknown,
-  fieldPath: string,
-  file: string,
-  lineCounter: LineCounter,
-): Effect.Effect<boolean, ConfigError> {
-  const line = getLineNumber(lineCounter, node);
-  if (!isScalar(node) || typeof node.value !== 'boolean') {
-    return Effect.fail(invalidValueError(file, line, `Configuration field "${fieldPath}" must be a boolean`));
-  }
-  return Effect.succeed(node.value);
-}
-
 function expectStringArray(
   node: unknown,
   fieldPath: string,
@@ -439,7 +425,7 @@ const TOP_LEVEL_KEYS = new Set(['addr', 'database', 'execution', 'drivers']);
 const EXECUTION_KEYS = new Set(['roots', 'maxConcurrent', 'gitBin', 'workspaceRoot']);
 const DRIVERS_KEYS = new Set(['dsh', 'codex']);
 const DSH_DRIVER_KEYS = new Set(['command', 'home', 'profile', 'provider']);
-const CODEX_DRIVER_KEYS = new Set(['command', 'home', 'networkAccess']);
+const CODEX_DRIVER_KEYS = new Set(['command', 'home']);
 
 interface ParsedYamlConfig {
   addr?: string;
@@ -632,7 +618,6 @@ const parseYamlConfig = Effect.fn('ServerConfig.parseYaml')(function* (
       );
       let command: readonly string[] | undefined;
       let home: string | undefined;
-      let networkAccess: boolean | undefined;
 
       const cmdPair = codexEntries.get('command');
       if (cmdPair !== undefined) {
@@ -647,15 +632,9 @@ const parseYamlConfig = Effect.fn('ServerConfig.parseYaml')(function* (
         home = resolvePathFrom(configDir, rawHome);
       }
 
-      const netPair = codexEntries.get('networkAccess');
-      if (netPair !== undefined) {
-        networkAccess = yield* expectBoolean(netPair.value, 'drivers.codex.networkAccess', file, lineCounter);
-      }
-
       driversParsed.codex = {
         ...(command !== undefined ? { command } : {}),
         ...(home !== undefined ? { home } : {}),
-        ...(networkAccess !== undefined ? { networkAccess } : {}),
       };
     }
 

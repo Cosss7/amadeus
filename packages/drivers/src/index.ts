@@ -79,7 +79,6 @@ export {
 } from './codex/models.ts';
 
 export {
-  buildCodexRouterSessionConfig,
   CODEX_ROUTER_TOOL_DEFINITIONS,
   CODEX_WORKER_TOOL_DEFINITIONS,
   handleCodexDynamicToolCall,

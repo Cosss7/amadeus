@@ -1,4 +1,4 @@
-import { delimiter, resolve } from 'node:path';
+import { resolve } from 'node:path';
 import type { AgentExecutionConfig, DriverCatalogEntry } from '@amadeus/contract';
 import {
   DriverError,
@@ -24,7 +24,6 @@ import {
   type CodexModelCatalog,
 } from './models.ts';
 import {
-  buildCodexRouterSessionConfig,
   CODEX_ROUTER_TOOL_DEFINITIONS,
   CODEX_WORKER_TOOL_DEFINITIONS,
   handleCodexDynamicToolCall,
@@ -91,41 +90,6 @@ function buildCodexCatalogEntry(available: boolean, reason: string, catalog: Cod
     ...(catalog.models.length > 0 ? { models: [...catalog.models] } : {}),
     supportsReasoningEffort: true,
   };
-}
-
-function sanitizeOfflineWorkerEnv(
-  rawEnv: Readonly<Record<string, string>> | undefined,
-  workerBinDir: string | undefined,
-): Record<string, string> | undefined {
-  if (rawEnv === undefined) {
-    return undefined;
-  }
-  const normalizedBin =
-    workerBinDir !== undefined && workerBinDir.length > 0
-      ? process.platform === 'win32'
-        ? workerBinDir.toLowerCase()
-        : workerBinDir
-      : undefined;
-
-  const cleaned: Record<string, string> = {};
-  for (const [key, value] of Object.entries(rawEnv)) {
-    const upper = key.toUpperCase();
-    if (upper === 'AMADEUS_INVOCATION_FILE') {
-      continue;
-    }
-    if (upper === 'PATH' && normalizedBin !== undefined) {
-      const filtered = value
-        .split(delimiter)
-        .filter((part) => (process.platform === 'win32' ? part.toLowerCase() : part) !== normalizedBin)
-        .join(delimiter);
-      if (filtered.length > 0) {
-        cleaned[key] = filtered;
-      }
-      continue;
-    }
-    cleaned[key] = value;
-  }
-  return cleaned;
 }
 
 export const makeCodexDriver = Effect.fn('CodexDriver.make')(function* (
@@ -236,26 +200,15 @@ export const makeCodexDriver = Effect.fn('CodexDriver.make')(function* (
     const cwd = resolve(request.cwd);
     const workerEnv = isRouter ? undefined : request.env;
     const hasWorkerDynamicTools = !isRouter && request.workerToolInvoker !== undefined;
-    const suppressWorkerCliEnv = !options.networkAccess && hasWorkerDynamicTools;
-    const effectiveWorkerEnv = suppressWorkerCliEnv
-      ? sanitizeOfflineWorkerEnv(workerEnv, request.workerBinDir)
-      : workerEnv;
 
     const childEnv = mergeProcessEnv(
       options.env,
       {
-        ...(effectiveWorkerEnv ?? {}),
+        ...(workerEnv ?? {}),
         ...(options.home.length > 0 ? { CODEX_HOME: options.home } : {}),
       },
-      isRouter || suppressWorkerCliEnv ? undefined : request.workerBinDir,
+      isRouter ? undefined : request.workerBinDir,
     );
-    if (suppressWorkerCliEnv) {
-      for (const key of Object.keys(childEnv)) {
-        if (key.toUpperCase() === 'AMADEUS_INVOCATION_FILE') {
-          delete childEnv[key];
-        }
-      }
-    }
 
     const proc = yield* supervisor
       .spawn({
@@ -411,16 +364,14 @@ export const makeCodexDriver = Effect.fn('CodexDriver.make')(function* (
     const threadParams: Record<string, unknown> = {
       cwd,
       approvalPolicy: 'never',
-      sandbox: isRouter ? 'read-only' : 'workspace-write',
+      sandbox: 'workspace-write',
       ...(request.executionConfig.model !== undefined ? { model: request.executionConfig.model } : {}),
     };
 
-    if (isRouter) {
-      threadParams['config'] = yield* buildCodexRouterSessionConfig(client, cwd, options.rpcTimeoutMs);
-    } else if (effectiveWorkerEnv !== undefined && Object.keys(effectiveWorkerEnv).length > 0) {
-      const mergedPath = suppressWorkerCliEnv ? undefined : findEnvValue(childEnv, 'PATH');
+    if (!isRouter && workerEnv !== undefined && Object.keys(workerEnv).length > 0) {
+      const mergedPath = findEnvValue(childEnv, 'PATH');
       const shellEnv: Record<string, string> = {
-        ...effectiveWorkerEnv,
+        ...workerEnv,
         ...(mergedPath !== undefined ? { PATH: mergedPath } : {}),
       };
       threadParams['config'] = { 'shell_environment_policy.set': shellEnv };
@@ -494,15 +445,11 @@ export const makeCodexDriver = Effect.fn('CodexDriver.make')(function* (
       input: [{ type: 'text', text: request.prompt }],
       cwd,
       approvalPolicy: 'never',
-      sandboxPolicy: isRouter
-        ? { type: 'readOnly', networkAccess: false }
-        : {
-            type: 'workspaceWrite',
-            writableRoots: [cwd],
-            networkAccess: options.networkAccess,
-            excludeTmpdirEnvVar: true,
-            excludeSlashTmp: true,
-          },
+      sandboxPolicy: {
+        type: 'workspaceWrite',
+        writableRoots: [cwd],
+        networkAccess: true,
+      },
       ...(request.executionConfig.options?.reasoningEffort !== undefined
         ? { effort: request.executionConfig.options.reasoningEffort }
         : {}),

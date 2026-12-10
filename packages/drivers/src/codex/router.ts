@@ -1,7 +1,6 @@
 import { RouterToolInput } from '@amadeus/contract';
 import { DriverError, type RouterToolInvoker, type WorkerToolInput, type WorkerToolInvoker } from '@amadeus/execution';
 import { Cause, Effect, Exit, Option, Predicate, Schema } from 'effect';
-import type { StdioJsonRpcClient } from '../json-rpc.ts';
 
 const ROUTER_TOOL_CALL_TIMEOUT_MS = 20_000;
 
@@ -196,77 +195,6 @@ const WORKER_TOOL_NAMES = new Set<string>(CODEX_WORKER_TOOL_DEFINITIONS.map((too
 const ROUTER_TOOL_BY_NAME = new Map<string, InternalToolDefinition>(
   INTERNAL_ROUTER_TOOLS.map((tool) => [tool.name, tool]),
 );
-
-export const buildCodexRouterSessionConfig = Effect.fn('CodexRouter.buildSessionConfig')(function* (
-  client: StdioJsonRpcClient,
-  cwd: string,
-  timeoutMs: number,
-): Effect.fn.Return<Record<string, unknown>, DriverError> {
-  const response = yield* client.request('config/read', { cwd }, timeoutMs).pipe(
-    Effect.mapError(
-      (err) =>
-        new DriverError({
-          code: err.code === 'timeout' ? 'timeout' : 'session_open_failed',
-          phase: 'prepare',
-          message: `Codex config/read failed: ${err.message}`,
-          cause: err,
-        }),
-    ),
-  );
-
-  if (!Predicate.isObject(response) || Array.isArray(response)) {
-    return yield* new DriverError({
-      code: 'session_open_failed',
-      phase: 'prepare',
-      message: 'Codex config/read did not report the MCP servers configuration',
-    });
-  }
-
-  const configObj = (response as Record<string, unknown>)['config'];
-  if (!Predicate.isObject(configObj) || Array.isArray(configObj)) {
-    return yield* new DriverError({
-      code: 'session_open_failed',
-      phase: 'prepare',
-      message: 'Codex config/read did not report the MCP servers configuration',
-    });
-  }
-
-  const mcpServers = (configObj as Record<string, unknown>)['mcp_servers'];
-  if (!Predicate.isObject(mcpServers) || Array.isArray(mcpServers)) {
-    return yield* new DriverError({
-      code: 'session_open_failed',
-      phase: 'prepare',
-      message: 'Codex config/read did not report the MCP servers configuration',
-    });
-  }
-
-  // Disable every inherited MCP server explicitly so user's global Codex config stays untouched.
-  const disabledServers: Record<string, { readonly enabled: false }> = {};
-  for (const serverName of Object.keys(mcpServers as Record<string, unknown>)) {
-    disabledServers[serverName] = { enabled: false };
-  }
-
-  return {
-    mcp_servers: disabledServers,
-    web_search: 'disabled',
-    'agents.enabled': false,
-    'features.shell_tool': false,
-    'features.shell_snapshot': false,
-    'features.apps': false,
-    'features.plugins': false,
-    'features.view_image': false,
-    'features.browser_use': false,
-    'features.computer_use': false,
-    'features.apply_patch_freeform': false,
-    'features.hooks': false,
-    'features.multi_agent': false,
-    'features.multi_agent_v2': false,
-    'features.request_permissions_tool': false,
-    'features.memories': false,
-    'features.goals': false,
-    'features.code_mode.enabled': false,
-  };
-});
 
 export interface CodexToolCallResult {
   readonly success: boolean;

@@ -11,7 +11,6 @@ export const DEFAULT_CODEX_RPC_TIMEOUT_MS = 30_000;
 export interface CodexDriverConfig {
   readonly command?: readonly string[] | undefined;
   readonly home?: string | undefined;
-  readonly networkAccess?: boolean | undefined;
   readonly configDir?: string | undefined;
   readonly workingDir?: string | undefined;
   readonly env?: NodeJS.ProcessEnv | undefined;
@@ -23,7 +22,6 @@ export interface CodexDriverConfig {
 export interface ResolvedCodexOptions {
   readonly command: readonly string[];
   readonly home: string;
-  readonly networkAccess: boolean;
   readonly env: NodeJS.ProcessEnv;
   readonly discoveryTimeoutMs: number;
   readonly rpcTimeoutMs: number;
@@ -86,7 +84,6 @@ export const resolveCodexOptions = Effect.fn('CodexConfig.resolve')(function* (
   return {
     command,
     home,
-    networkAccess: config.networkAccess ?? false,
     env,
     discoveryTimeoutMs: config.discoveryTimeoutMs ?? DEFAULT_CODEX_DISCOVERY_TIMEOUT_MS,
     rpcTimeoutMs: config.rpcTimeoutMs ?? DEFAULT_CODEX_RPC_TIMEOUT_MS,
